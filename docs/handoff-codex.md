@@ -12,6 +12,9 @@ do projeto, as regras que não mudam e a fila de trabalho, em ordem. Leia antes 
 No Codex não há essa divisão: a mesma sessão planeja, implementa, roda o gate, faz commit, push e atualiza o Jira,
 seguindo as mesmas regras.
 
+O [plano de execução do Studio](plano-studio.md) orienta as próximas entregas de edição manual,
+os testes de compatibilidade e a expansão do processamento em GPU.
+
 ## 1. Estado
 
 - **Versão 1.0.0 lançada em 2026-11-24.** Depois dela entraram EDT-93 a EDT-99 (legendas em karaokê, edição de
