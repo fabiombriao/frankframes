@@ -1198,6 +1198,478 @@
         }
       ],
       "jiraKey": "EDT-101"
+    },
+    {
+      "name": "GPU no Studio e desempenho",
+      "summary": "Plano do Studio, etapa 0 · GPU no Studio e desempenho. Dependências e bases: EDT-101, EDT-103",
+      "priority": "Highest",
+      "stories": [
+        {
+          "summary": "Referência reproduzível do A001",
+          "labels": [
+            "plano-studio",
+            "etapa-0"
+          ],
+          "points": 5,
+          "acceptance": "Medir CLI com CEF/VRAM em três execuções por condição de cache. Registrar driver, dispositivo, PSNR por cena, memória e tempo por estágio.\n\nDependências e bases: EDT-101, EDT-103.\n\nTeste previsto: Confirmar 1.357 quadros em ordem, áudio sincronizado, zero callbacks software e zero cópias completas para RAM.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-109"
+        },
+        {
+          "summary": "Exportação acelerada pelo botão do Studio",
+          "labels": [
+            "plano-studio",
+            "etapa-0"
+          ],
+          "points": 8,
+          "acceptance": "Unificar sondagem de capacidades no produtor e mostrar rota prevista e efetiva no Studio e CLI, incluindo adaptador, decoder e encoder.\n\nDependências e bases: EDT-101, EDT-103.\n\nTeste previsto: Comparar A001 com a referência. Exercitar CEF ausente, codec incompatível, GPU ausente, VRAM esgotada e cancelamento.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-110"
+        },
+        {
+          "summary": "Perfil e otimização de captura CEF",
+          "labels": [
+            "plano-studio",
+            "etapa-0"
+          ],
+          "points": 8,
+          "acceptance": "Medir layout, seek, paint, fence e encode. Comparar reuso de geometria e superfícies em voo com invalidação e limite de memória.\n\nDependências e bases: EDT-101, EDT-103.\n\nTeste previsto: Repetir com texto animado, cursor e alfa. Conferir sequência e tempo total contra a referência.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-111"
+        },
+        {
+          "summary": "Inspeção de quadros com uma decodificação",
+          "labels": [
+            "plano-studio",
+            "etapa-0"
+          ],
+          "points": 8,
+          "acceptance": "Reaproveitar o frame entre PNG e luminância e avaliar redução na GPU.\n\nDependências e bases: EDT-101, EDT-103.\n\nTeste previsto: Comparar métricas, bytes transferidos e latência para um e muitos instantes com a inspeção anterior.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-112"
+        },
+        {
+          "summary": "Matriz de aceleração por adaptador e codec",
+          "labels": [
+            "plano-studio",
+            "etapa-0"
+          ],
+          "points": 8,
+          "acceptance": "Qualificar Linux CEF, AMD e Intel por fonte e saída. Documentar H.264 acelerado como decisão de política antes de habilitação.\n\nDependências e bases: EDT-101, EDT-103.\n\nTeste previsto: Registrar em máquina real os backends confirmados e diagnósticos de combinações incompatíveis.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-113"
+        }
+      ],
+      "jiraKey": "EDT-108"
+    },
+    {
+      "name": "Camadas autorais independentes",
+      "summary": "Plano do Studio, etapa 1 · Camadas autorais independentes. Dependências e bases: Etapa 0 para liberação. EDT-105 e EDT-106",
+      "priority": "Highest",
+      "stories": [
+        {
+          "summary": "Identidade de instâncias e edição transacional",
+          "labels": [
+            "plano-studio",
+            "etapa-1"
+          ],
+          "points": 8,
+          "acceptance": "Identificar grupo, filho e definição compartilhada. Abrir HTML legado sem regravá-lo e recuperar edição multifarquivo interrompida.\n\nDependências e bases: Etapa 0 para liberação. EDT-105 e EDT-106.\n\nTeste previsto: Comparar arquivos antes/depois da abertura. Simular escrita interrompida, conflito entre abas e undo único.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-115"
+        },
+        {
+          "summary": "Quatro linhas editáveis no cartão Folha de pagamento",
+          "labels": [
+            "plano-studio",
+            "etapa-1"
+          ],
+          "points": 8,
+          "acceptance": "Expor fundo, título, + e custo fixo na T2. Separar pintura do texto legado com prévia e preservar movimento herdado.\n\nDependências e bases: Etapa 0 para liberação. EDT-105 e EDT-106.\n\nTeste previsto: No Vídeo 3 aos 10 s, arrastar e redimensionar fundo, mudar cor e alfa e medir caixas dos irmãos. Alterar fonte só do título, desfazer, refazer, reabrir e exportar.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-116"
+        },
+        {
+          "summary": "Ferramentas de criação e organização de camadas",
+          "labels": [
+            "plano-studio",
+            "etapa-1"
+          ],
+          "points": 8,
+          "acceptance": "Criar forma, texto e imagem. Nomear, reordenar, bloquear, ocultar, agrupar e duplicar por instância.\n\nDependências e bases: Etapa 0 para liberação. EDT-105 e EDT-106.\n\nTeste previsto: Duplicar grupo com sobreposição, editar a cópia e comparar o original no preview e no master.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-117"
+        },
+        {
+          "summary": "Texto rico e camadas na geração e catálogo",
+          "labels": [
+            "plano-studio",
+            "etapa-1"
+          ],
+          "points": 8,
+          "acceptance": "Criar estilos por trecho, fontes locais, sombra, contorno e cores de marca. Emitir camadas semânticas em blocos e geração.\n\nDependências e bases: Etapa 0 para liberação. EDT-105 e EDT-106.\n\nTeste previsto: Validar geometria, quebras e motion em blocos antigos e novos. Conferir que bitmap e canvas exibem sua unidade real de edição.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-118"
+        }
+      ],
+      "jiraKey": "EDT-114"
+    },
+    {
+      "name": "Montagem não destrutiva",
+      "summary": "Plano do Studio, etapa 2 · Montagem não destrutiva. Dependências e bases: Etapa 1 para filhos. EDT-38, EDT-42 e EDT-43",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Multisseleção, vínculos e cópia independente",
+          "labels": [
+            "plano-studio",
+            "etapa-2"
+          ],
+          "points": 8,
+          "acceptance": "Vincular e desvincular som/imagem, copiar atributos e instantâneo, abrir subcomposições e escolher edição por instância.\n\nDependências e bases: Etapa 1 para filhos. EDT-38, EDT-42 e EDT-43.\n\nTeste previsto: Colar após alterar origem, editar bloco duplicado e verificar isolação e undo em grupo.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-120"
+        },
+        {
+          "summary": "Dividir e aparar clips com motion e rastreio",
+          "labels": [
+            "plano-studio",
+            "etapa-2"
+          ],
+          "points": 8,
+          "acceptance": "Recalcular tempos relativos, offset, câmera, velocidade, filhos e transições.\n\nDependências e bases: Etapa 1 para filhos. EDT-38, EDT-42 e EDT-43.\n\nTeste previsto: Cortar podcast rastreado e conferir nos dois lados a trajetória, as palavras e o áudio dentro de um quadro.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-121"
+        },
+        {
+          "summary": "Ripple e aparos entre vizinhos",
+          "labels": [
+            "plano-studio",
+            "etapa-2"
+          ],
+          "points": 8,
+          "acceptance": "Oferecer exclusão simples e com ripple, fechar lacuna, roll, slip e slide.\n\nDependências e bases: Etapa 1 para filhos. EDT-38, EDT-42 e EDT-43.\n\nTeste previsto: Executar as operações com faixas vinculadas e bloqueadas. Conferir posição e duração dos vizinhos após desfazer.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-122"
+        },
+        {
+          "summary": "Controles de faixas e intervalos",
+          "labels": [
+            "plano-studio",
+            "etapa-2"
+          ],
+          "points": 8,
+          "acceptance": "Criar marcadores, entrada/saída, mute, solo, bloqueio e atalhos.\n\nDependências e bases: Etapa 1 para filhos. EDT-38, EDT-42 e EDT-43.\n\nTeste previsto: Alternar estados com teclado e mouse e conferir limites do intervalo no primeiro e último quadro.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-123"
+        }
+      ],
+      "jiraKey": "EDT-119"
+    },
+    {
+      "name": "Projetos, biblioteca e reprodução",
+      "summary": "Plano do Studio, etapa 3 · Projetos, biblioteca e reprodução. Dependências e bases: Etapa 0 e integração com etapa 2",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Projetos recentes e recuperação de sessão",
+          "labels": [
+            "plano-studio",
+            "etapa-3"
+          ],
+          "points": 8,
+          "acceptance": "Criar e reabrir projetos em três proporções, manter histórico persistente e recuperar o último salvamento.\n\nDependências e bases: Etapa 0 e integração com etapa 2.\n\nTeste previsto: Simular encerramento durante escrita e reabrir projeto antigo em outra pasta.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-125"
+        },
+        {
+          "summary": "Biblioteca de mídia, prévia da fonte e relink",
+          "labels": [
+            "plano-studio",
+            "etapa-3"
+          ],
+          "points": 8,
+          "acceptance": "Organizar arquivos em pastas com busca e metadados, marcar intervalo na fonte e substituir B-roll.\n\nDependências e bases: Etapa 0 e integração com etapa 2.\n\nTeste previsto: Mover fonte, relinkar e confirmar duração, vínculos, offsets e master original.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-126"
+        },
+        {
+          "summary": "Proxies e miniaturas com orçamento de VRAM",
+          "labels": [
+            "plano-studio",
+            "etapa-3"
+          ],
+          "points": 8,
+          "acceptance": "Avaliar decode e redução na GPU, invalidar caches por fonte e limitar concorrência com export e IA.\n\nDependências e bases: Etapa 0 e integração com etapa 2.\n\nTeste previsto: Medir p95 do seek e frames perdidos sob carga, comparar proxy/original por quadro e exportar da fonte.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-127"
+        },
+        {
+          "summary": "Player por quadro e painéis responsivos",
+          "labels": [
+            "plano-studio",
+            "etapa-3"
+          ],
+          "points": 8,
+          "acceptance": "Expor timecode, guias, zoom, teclado e acesso aos painéis em tela estreita.\n\nDependências e bases: Etapa 0 e integração com etapa 2.\n\nTeste previsto: Percorrer um quadro em ambas as direções e abrir biblioteca, blocos, timeline e inspetor em 1440, 980 e 430 px.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-128"
+        }
+      ],
+      "jiraKey": "EDT-124"
+    },
+    {
+      "name": "IA e legendas pelo Studio",
+      "summary": "Plano do Studio, etapa 4 · IA e legendas pelo Studio. Dependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Transcrição, karaokê e SRT pelo Studio",
+          "labels": [
+            "plano-studio",
+            "etapa-4"
+          ],
+          "points": 8,
+          "acceptance": "Escolher trecho, idioma e provedor, corrigir tempos, buscar, unir/dividir frases e definir estilo por faixa.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Fazer ida e volta de SRT e comparar timestamps e destaque por palavra. Simular falha do provedor.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-130"
+        },
+        {
+          "summary": "Montagem por transcrição e legenda bilíngue",
+          "labels": [
+            "plano-studio",
+            "etapa-4"
+          ],
+          "points": 8,
+          "acceptance": "Pré-visualizar cortes de vícios de fala e tradução opcional quando o provedor suportar.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Comparar fala antes/depois de aplicar, preservar original e desfazer cortes com trilhas vinculadas.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-131"
+        },
+        {
+          "summary": "Reenquadramento e revisão de dois rostos",
+          "labels": [
+            "plano-studio",
+            "etapa-4"
+          ],
+          "points": 8,
+          "acceptance": "Acionar reframe pelo Studio, escolher intervalo, trocar painéis e ajustar foco por keyframe.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Ocultar temporariamente um rosto e revisar tracking, fala e exportação vertical.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-132"
+        },
+        {
+          "summary": "Otimização da amostragem do rastreio",
+          "labels": [
+            "plano-studio",
+            "etapa-4"
+          ],
+          "points": 8,
+          "acceptance": "Comparar seek atual de 250 ms com leitura sequencial e cache por fonte, intervalo e modelo.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Medir tempo por minuto, caixas e estabilidade na oclusão, separando decoder e delegado GPU.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-133"
+        },
+        {
+          "summary": "Geração, inspeção e variantes como jobs do Studio",
+          "labels": [
+            "plano-studio",
+            "etapa-4"
+          ],
+          "points": 8,
+          "acceptance": "Executar briefing, variáveis, variantes em lote e inspeção com progresso, prévia, cancelamento e aplicação reversível.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Cancelar durante geração e repetir após erro. Conferir isolamento das variantes e preservação do projeto.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-134"
+        }
+      ],
+      "jiraKey": "EDT-129"
+    },
+    {
+      "name": "Produção e mixagem de áudio",
+      "summary": "Plano do Studio, etapa 5 · Produção e mixagem de áudio. Dependências e bases: Etapas 2–3. EDT-23 a EDT-25 e EDT-90",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Controles de mix, fades e loudness",
+          "labels": [
+            "plano-studio",
+            "etapa-5"
+          ],
+          "points": 8,
+          "acceptance": "Expor dB, envelopes, papéis, ducking, normalização, medidores e pré-escuta.\n\nDependências e bases: Etapas 2–3. EDT-23 a EDT-25 e EDT-90.\n\nTeste previsto: Mixar fala, música e swoosh. Conferir LUFS, true peak e sincronia do arquivo entregue, incluindo silêncio.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-136"
+        },
+        {
+          "summary": "Mixer de faixas, locução e sincronismo",
+          "labels": [
+            "plano-studio",
+            "etapa-5"
+          ],
+          "points": 8,
+          "acceptance": "Gravar voz, extrair áudio, sincronizar e pré-escutar música/SFX da biblioteca.\n\nDependências e bases: Etapas 2–3. EDT-23 a EDT-25 e EDT-90.\n\nTeste previsto: Gravar, cancelar e retomar locução. Medir alinhamento com imagem e impedir duplicação de áudio.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-137"
+        },
+        {
+          "summary": "Tratamento de voz, EQ e avaliação de aceleração",
+          "labels": [
+            "plano-studio",
+            "etapa-5"
+          ],
+          "points": 8,
+          "acceptance": "Expor EQ e ruído. Avaliar backend GPU opcional para transcrição local, isolamento de voz e redução de picos da waveform.\n\nDependências e bases: Etapas 2–3. EDT-23 a EDT-25 e EDT-90.\n\nTeste previsto: Comparar tempo ponta a ponta, qualidade, palavras, timestamps, picos e uso de memória com a referência.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-138"
+        }
+      ],
+      "jiraKey": "EDT-135"
+    },
+    {
+      "name": "Motion, velocidade e acabamento visual",
+      "summary": "Plano do Studio, etapa 6 · Motion, velocidade e acabamento visual. Dependências e bases: Etapas 0–3. EDT-48 a EDT-55",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Transformação e recorte no canvas",
+          "labels": [
+            "plano-studio",
+            "etapa-6"
+          ],
+          "points": 8,
+          "acceptance": "Expor pivô, escala livre/travada, X/Y, rotação, crop, espelho, alinhamento e distribuição.\n\nDependências e bases: Etapas 0–3. EDT-48 a EDT-55.\n\nTeste previsto: Conferir caixas e transformação subpixel em vídeo rotacionado e grupos animados.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-140"
+        },
+        {
+          "summary": "Editor de curvas e galeria de transições",
+          "labels": [
+            "plano-studio",
+            "etapa-6"
+          ],
+          "points": 8,
+          "acceptance": "Oferecer presets visuais, transição por arraste, duração, múltiplos keyframes e cópia de atributos.\n\nDependências e bases: Etapas 0–3. EDT-48 a EDT-55.\n\nTeste previsto: Comparar início, meio e fim no preview e no render após mudar duração e desfazer.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-141"
+        },
+        {
+          "summary": "Remapeamento de tempo e tom",
+          "labels": [
+            "plano-studio",
+            "etapa-6"
+          ],
+          "points": 8,
+          "acceptance": "Implementar velocidade em curva, congelamento, reversão e opção de preservar tom.\n\nDependências e bases: Etapas 0–3. EDT-48 a EDT-55.\n\nTeste previsto: Comparar timestamps e áudio antes/depois de uma rampa, de uma reversão e do congelamento.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-142"
+        },
+        {
+          "summary": "Correção de cor e LUT na GPU",
+          "labels": [
+            "plano-studio",
+            "etapa-6"
+          ],
+          "points": 8,
+          "acceptance": "Adicionar HSL, rodas, curvas, intensidade e presets de cor ao compositor.\n\nDependências e bases: Etapas 0–3. EDT-48 a EDT-55.\n\nTeste previsto: Comparar amostras conhecidas e metadados de cor entre preview e arquivo final.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-143"
+        },
+        {
+          "summary": "B-roll sobreposto, máscaras e mesclagem em VRAM",
+          "labels": [
+            "plano-studio",
+            "etapa-6"
+          ],
+          "points": 8,
+          "acceptance": "Compor múltiplas fontes, modos de mesclagem, máscaras suaves, blur regional e filtros reutilizáveis.\n\nDependências e bases: Etapas 0–3. EDT-48 a EDT-55.\n\nTeste previsto: Medir custo por camada e transferências e comparar bordas, alfa e cor na sobreposição.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-144"
+        }
+      ],
+      "jiraKey": "EDT-139"
+    },
+    {
+      "name": "Entrega, revisão e aceite do editor",
+      "summary": "Plano do Studio, etapa 7 · Entrega, revisão e aceite do editor. Dependências e bases: Etapas 0, 2 e 3 para exportação. Demais etapas para aceite integrado",
+      "priority": "High",
+      "stories": [
+        {
+          "summary": "Exportação por intervalo, perfil e fila",
+          "labels": [
+            "plano-studio",
+            "etapa-7"
+          ],
+          "points": 8,
+          "acceptance": "Selecionar sequência, intervalo, resolução, FPS, bitrate e cor. Estimar tamanho, criar capa, legenda separada ou gravada, fila e lote.\n\nDependências e bases: Etapas 0, 2 e 3 para exportação. Demais etapas para aceite integrado.\n\nTeste previsto: Comparar trecho com master, cancelar item da fila e verificar integridade dos demais.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-146"
+        },
+        {
+          "summary": "Prévia de revisão para iPhone",
+          "labels": [
+            "plano-studio",
+            "etapa-7"
+          ],
+          "points": 8,
+          "acceptance": "Oferecer perfil compatível mantendo a política de H.264 e informar rota de vídeo utilizada.\n\nDependências e bases: Etapas 0, 2 e 3 para exportação. Demais etapas para aceite integrado.\n\nTeste previsto: Abrir em iPhone físico, testar play, áudio e seek em arquivo entregue junto ao master AV1.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-147"
+        },
+        {
+          "summary": "Aceite integrado e instalação em segundo computador",
+          "labels": [
+            "plano-studio",
+            "etapa-7"
+          ],
+          "points": 8,
+          "acceptance": "Executar sessão humana completa incluindo corte, tracking, legenda, B-roll, fundo independente, mix, salvamento e entrega.\n\nDependências e bases: Etapas 0, 2 e 3 para exportação. Demais etapas para aceite integrado.\n\nTeste previsto: Registrar evidência audiovisual e relatório GPU, testar retomada e instalar versão publicada em outro PC.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-148"
+        }
+      ],
+      "jiraKey": "EDT-145"
+    },
+    {
+      "name": "Pós-produção avançada e integrações",
+      "summary": "Plano do Studio, etapa 8 · Pós-produção avançada e integrações. Dependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto",
+      "priority": "Low",
+      "stories": [
+        {
+          "summary": "Multicâmera sincronizada por áudio",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 8,
+          "acceptance": "Sincronizar câmeras e alternar ângulo mantendo trilha única de fala.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Editar duas câmeras com atraso conhecido e medir sincronia a cada troca.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-150"
+        },
+        {
+          "summary": "Detecção de cenas e sugestões de cortes longos",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 8,
+          "acceptance": "Usar métricas de imagem para sugerir limites e permitir revisar antes de aplicar.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Medir falsos cortes em flashes e dissolves e conferir timestamps em vídeo longo.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-151"
+        },
+        {
+          "summary": "Estabilização, segmentação e retoque",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 8,
+          "acceptance": "Avaliar modelos e oferecer intensidade editável por efeito na GPU.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Conferir bordas em movimento, oclusão, estabilidade temporal e pico de VRAM.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-152"
+        },
+        {
+          "summary": "Câmera lenta interpolada na GPU",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 8,
+          "acceptance": "Avaliar interpolação na placa e expor qualidade e limite de velocidade.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Medir artefatos em cruzamento de objetos e comparar cadência e duração exportadas.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-153"
+        },
+        {
+          "summary": "Biblioteca de identidade, modelos e stickers",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 8,
+          "acceptance": "Cadastrar ativos de marca reutilizáveis com origem, cores, fontes e formas.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Reutilizar kit em segundo projeto e conferir fonte local, procedência e edição independente.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-154"
+        },
+        {
+          "summary": "Descoberta de revisão compartilhada e nuvem",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 3,
+          "acceptance": "Definir requisitos para comentários temporais, espaços, permissões, custo e uso de mídia de clientes.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Validar protótipo com acesso concedido e revogado, vinculação de comentário ao quadro e fluxo local offline.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-155"
+        },
+        {
+          "summary": "Descoberta de avatares e geração externa",
+          "labels": [
+            "plano-studio",
+            "etapa-8"
+          ],
+          "points": 3,
+          "acceptance": "Definir requisitos de provedor, consentimento, custos, procedência e aplicação reversível.\n\nDependências e bases: Etapas 2–7 por capacidade. Serviços externos após decisão de produto.\n\nTeste previsto: Avaliar amostra autorizada e simular indisponibilidade do provedor e cancelamento antes de promover integração.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.",
+          "jiraKey": "EDT-156"
+        }
+      ],
+      "jiraKey": "EDT-149"
     }
   ]
 }
