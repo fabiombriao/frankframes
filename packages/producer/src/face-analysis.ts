@@ -1,9 +1,10 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
 import { dirname, extname, join } from "node:path";
 import { assetPath, resolveChrome } from "@frankframes/engine";
 import puppeteer from "puppeteer-core";
@@ -101,7 +102,110 @@ export interface FaceAnalysis {
   samples: FaceSample[];
 }
 
-export async function analyzeFaces(input: string, start: number, requestedDuration?: number): Promise<FaceAnalysis> {
+const CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+function validAnalysis(value: unknown): value is FaceAnalysis {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as FaceAnalysis;
+  const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  return finite(item.aspect) && item.aspect > 1 && finite(item.duration) && item.duration > 0 &&
+    typeof item.adapter === "string" && item.adapter.length > 0 && Array.isArray(item.samples) && item.samples.length === Math.ceil(item.duration / 0.25) &&
+    item.samples.every((sample, index) => sample !== null && typeof sample === "object" && finite(sample.time) &&
+      sample.time === index * 0.25 && Array.isArray(sample.faces) && sample.faces.every((face) =>
+        face !== null && typeof face === "object" && finite(face.x) && finite(face.y) &&
+        finite(face.width) && face.width > 0 && finite(face.height) && face.height > 0 &&
+        finite(face.score) && face.score >= 0 && face.score <= 1));
+}
+
+// A identidade inclui ctime para detectar alterações mesmo quando o mtime é restaurado.
+async function sourceIdentity(input: string): Promise<string> {
+  const path = await realpath(input);
+  const info = await stat(path, { bigint: true });
+  if (!info.isFile()) throw new Error("fonte da análise precisa ser um arquivo");
+  return JSON.stringify([path, String(info.dev), String(info.ino), String(info.size),
+    String(info.mtimeNs), String(info.ctimeNs)]);
+}
+
+export function createFaceAnalyzer(deps: {
+  modelId: string;
+  analyze: (input: string, start: number, duration?: number) => Promise<FaceAnalysis>;
+  checkGpu: () => Promise<string>;
+  cacheDir?: string;
+}) {
+  const pending = new Map<string, Promise<FaceAnalysis>>();
+  const cacheDir = deps.cacheDir ?? assetPath("cache", "face-analysis");
+  return async (input: string, start: number, requestedDuration?: number): Promise<FaceAnalysis> => {
+    if (!Number.isFinite(start) || (requestedDuration !== undefined && !Number.isFinite(requestedDuration))) {
+      throw new Error("início e duração precisam ser finitos");
+    }
+    const identity = await sourceIdentity(input);
+    const key = hash(Buffer.from(JSON.stringify(["face-v2", identity, extname(input).toLowerCase(), start, requestedDuration ?? null, deps.modelId])));
+    const file = join(cacheDir, key + ".json");
+    let cached: FaceAnalysis | undefined;
+    try {
+      const info = await stat(file);
+      if (info.size <= CACHE_MAX_BYTES && Date.now() - info.mtimeMs <= CACHE_MAX_AGE_MS) {
+        const value: unknown = JSON.parse(await readFile(file, "utf8"));
+        if (validAnalysis(value)) cached = value;
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (cached !== undefined) {
+      const adapter = await deps.checkGpu();
+      if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+      return { ...cached, adapter };
+    }
+    let work = pending.get(key);
+    if (work === undefined) {
+      work = (async () => {
+        const result = await deps.analyze(input, start, requestedDuration);
+        if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+        await mkdir(cacheDir, { recursive: true });
+        const temporary = join(cacheDir, key + "." + randomUUID() + ".tmp");
+        try {
+          await writeFile(temporary, JSON.stringify(result), { flag: "wx" });
+          await rename(temporary, file);
+        } finally { await rm(temporary, { force: true }); }
+        return result;
+      })();
+      pending.set(key, work);
+      void work.then(() => pending.delete(key), () => pending.delete(key));
+    }
+    const result = await work;
+    if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+    return structuredClone(result);
+  };
+}
+
+export const analyzeFaces = createFaceAnalyzer({ modelId: MODEL_SHA256, analyze: analyzeSnapshot, checkGpu: checkHardwareGpu });
+
+async function checkHardwareGpu(): Promise<string> {
+  const chrome = await resolveChrome();
+  const browser = await puppeteer.launch({
+    executablePath: chrome.path, headless: "shell",
+    args: ["--disable-software-rasterizer", "--disable-background-networking",
+      ...(process.platform === "win32" ? ["--use-angle=d3d11"] : ["--enable-gpu"])],
+  });
+  try {
+    const page = await browser.newPage();
+    return await page.evaluate(() => {
+      const gl = document.createElement("canvas").getContext("webgl2");
+      const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+      const adapter = debug == null ? "" : String(gl?.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+      if (!adapter || /swiftshader|llvmpipe|software|basic render/i.test(adapter)) {
+        throw new Error("rastreio precisa de WebGL2 com GPU de hardware");
+      }
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      return adapter;
+    });
+  } finally {
+    await browser.close();
+  }
+}
+
+async function analyzeSnapshot(input: string, start: number, requestedDuration?: number): Promise<FaceAnalysis> {
   const chrome = await resolveChrome();
   const server = await serveAnalysis(input, await loadModel());
   try {

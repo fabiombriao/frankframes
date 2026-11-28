@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: importação de legendas SRT editáveis com tempos explícitos (EDT-130).
+- EDT-133: análise facial persiste resultados por identidade da fonte, intervalo e modelo, sem copiar nem reler a mídia integralmente; valida o cache, expira entradas após 30 dias e mantém a exigência de GPU.
 
 - EDT-110: sondagem prévia CEF/Vulkan no produtor e Studio, com opção de exigir a rota e diagnóstico preliminar sem prometer VRAM.
 - Studio: ganho em dB e orientação sobre papéis, ducking e normalização padrão (EDT-136, parcial).
