@@ -292,3 +292,36 @@ test("EDT-128: busca exata após zoom e rolagem nas telas estreitas", { timeout:
     } finally { await browser.close(); await server.close(); }
   });
 });
+
+test("EDT-136: ganho em dB e papel são gravados pelo inspetor real", async (t) => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withTempDir("ff-studio-gain-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<!doctype html><html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><div data-clip-id="clip" data-start="0" data-duration="3" data-volume="0.3333333">Teste</div></main></body></html>');
+    const server = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
+      await page.click('.clip-bar[data-clip-id="clip"]');
+      await page.waitForSelector('#fieldGainDb', { visible: true });
+      await page.click('#fieldGainDb');
+      await page.keyboard.down('Control');
+      await page.keyboard.press('KeyA');
+      await page.keyboard.up('Control');
+      await page.type('#fieldGainDb', '-6');
+      await page.select('#fieldRole', 'music');
+      assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('#inspector input')).filter((e) => !(e as HTMLInputElement).validity.valid).map((e) => [e.id, (e as HTMLInputElement).value])), []);
+      const response = page.waitForResponse((r) => r.url().includes('/api/clips/clip') && r.request().method() === 'POST');
+      await page.click('#applyButton');
+      assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => !document.querySelector('#applyButton')?.hasAttribute('disabled'));
+      const html = await readFile(entry, 'utf8');
+      assert.match(html, /data-audio-role="music"/);
+      const gain = Number(/data-volume="([^"]+)"/.exec(html)?.[1]);
+      assert.ok(Math.abs(gain - 10 ** (-6 / 20)) < 1e-12);
+    } finally { await browser.close(); await server.close(); }
+  });
+});

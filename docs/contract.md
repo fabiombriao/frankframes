@@ -1049,9 +1049,10 @@ Qualquer outra falha de medição continua falhando alto.
   duas vezes** ou um bloco cujo id colide com o de um clip seu, é `400 E_CONTRACT_INVALID` com `E_DUPLICATE_ID`, e a
   composição não muda. Desfazer remove o clip; **os arquivos copiados ficam em `blocks/<slug>/`** (como o arquivo
   importado em `assets/`), e inserir de novo reaproveita a cópia sem sobrescrever edição sua (`reused: true`).
-- **Texto** (`POST /api/clips {template:"text", start}`; botão "Inserir texto"). É o único template: cria um
-  `<div>` com o texto "Texto" no playhead, e o botão diz isso. Qualquer outro `template` (inclusive o antigo
-  `title`/`subtitle`) é `400 E_TEMPLATE_INVALID` com `hint`; nada vira texto genérico em silêncio.
+- **Texto** (`POST /api/clips {template:"text", start}`; botão "Inserir texto"). Cria um
+  `<div>` com o texto "Texto" no playhead, e o botão diz isso. Os demais templates não reconhecidos (inclusive o antigo
+  `title`/`subtitle`) resultam em `400 E_TEMPLATE_INVALID` com `hint`; nada vira texto genérico em silêncio.
+- **Retângulo** (`POST /api/clips {template:"rectangle", start, duration}`; botão "Inserir retângulo"): cria um `div` independente, posicionado na faixa visual superior. No Studio dura até 3 s, limitado ao fim da composição; cor de fundo e opacidade são editáveis em Camadas. Inserção e edição integram desfazer/refazer e persistem no HTML.
 - **Importar `.html`** (o mesmo "Importar", `POST /api/media?name=x.html&start=`). `.html`/`.htm` local entra como
   sub-composição (§5) em vez de mídia: o arquivo vai para `compositions/` (mesma regra de nome seguro e de não
   sobrescrever de `assets/`), o host recebe `data-start` no playhead e a `data-duration` **derivada da raiz do
@@ -1416,3 +1417,5 @@ O player oferece botões e setas esquerda/direita para buscar o quadro anterior 
 ### Efeitos sonoros do Studio
 
 O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
+
+**Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo e o Studio informa os valores da normalização padrão; não altera as opções do render ou do preview.

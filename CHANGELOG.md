@@ -5,6 +5,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - EDT-110: sondagem prévia CEF/Vulkan no produtor e Studio, com opção de exigir a rota e diagnóstico preliminar sem prometer VRAM.
+- Studio: ganho em dB e orientação sobre papéis, ducking e normalização padrão (EDT-136, parcial).
+- Studio: insere retângulo independente no playhead, com cor e opacidade editáveis (EDT-117).
 
 - O render com VRAM avisa quando a captura HTML passa pelo Chrome e pela memória do host (EDT-110).
 - Studio: busca em legendas e download SRT dos cues salvos, com tempos na composição (EDT-130, parcial).

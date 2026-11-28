@@ -246,3 +246,52 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
     }
   });
 });
+
+test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-rectangle-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY);
+    await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(studio.url);
+      await page.waitForSelector("#insertRectangleButton");
+      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForSelector("[data-ff-scrub]");
+      await frame.$eval("[data-ff-scrub]", (input) => { (input as HTMLInputElement).value = "120"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await page.waitForFunction(() => parseFloat(document.getElementById("playhead")!.style.left) > 0);
+      const response = page.waitForResponse((r) => r.url().endsWith("/api/clips") && r.request().method() === "POST");
+      await page.click("#insertRectangleButton");
+      const result = await (await response).json() as { id: string };
+      await page.waitForFunction((id) => (document.querySelector("#player") as HTMLIFrameElement).contentDocument?.querySelector(`[data-clip-id="${id}"]`), {}, result.id);
+      await page.click("#layersButton");
+      await page.waitForFunction((id) => Array.from(document.querySelectorAll("#layerPicker option")).some((o) => o.textContent === id), {}, result.id);
+      const value = await page.$$eval("#layerPicker option", (options, id) => (options.find((o) => o.textContent === id) as HTMLOptionElement).value, result.id);
+      await page.select("#layerPicker", value);
+      for (const [name, value] of [["background-color", "#648b24"], ["opacity", "0.5"]] as const) {
+        await page.$eval(`[data-layer-property="${name}"]`, (el, v) => { (el as HTMLInputElement).value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
+      }
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.click("#layerApply");
+      assert.equal((await saved).status(), 200);
+      const edited = await readFile(entry, "utf8");
+      assert.match(edited, /background-color: (?:rgb\(100, 139, 36\)|#648b24)/);
+      assert.match(edited, /opacity: 0\.5/);
+      for (const action of ["undo", "undo", "redo", "redo"]) {
+        const r = await page.evaluate(async (action) => fetch(`/api/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.json()), action);
+        assert.equal(r.changed, true);
+      }
+      assert.equal(await readFile(entry, "utf8"), edited);
+      await page.reload();
+      await page.waitForFunction((id) => (document.querySelector("#player") as HTMLIFrameElement).contentDocument?.querySelector(`[data-clip-id="${id}"]`), {}, result.id);
+      assert.match(await readFile(entry, "utf8"), new RegExp(`data-clip-id="${result.id}" data-start="4" data-duration="1"`));
+      assert.ok(edited.includes('data-clip-id="folha"'), "entrada anterior preservada");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

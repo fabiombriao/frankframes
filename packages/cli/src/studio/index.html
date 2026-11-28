@@ -15,6 +15,7 @@
     <div class="toolbar" role="toolbar" aria-label="Edição">
       <button id="importButton" type="button" class="tool-button" title="Importar vídeo, áudio, imagem ou uma sub-composição .html no playhead (ou arraste o arquivo para a janela)">Importar</button>
       <input id="importInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.mov,.mkv,.m4a,.opus,.flac,.html,.htm,text/html">
+      <button id="insertRectangleButton" type="button" class="tool-button">Inserir retângulo</button>
       <button id="insertTextButton" type="button" class="tool-button" title="Criar um texto simples editável no playhead (não é um bloco do catálogo)">Inserir texto</button>
       <button id="compositionButton" type="button" class="tool-button" title="Editar a composição: duração, largura, altura e fps da raiz">Composição</button>
       <button id="layersButton" type="button" class="tool-button" aria-controls="layerPanel" aria-pressed="false"
@@ -145,8 +146,12 @@
             <input id="fieldOffset" name="data-offset" data-field="data-offset" type="number" step="0.05" inputmode="decimal" placeholder="vazio">
           </label>
           <label>
-            <span>data-volume</span>
-            <input id="fieldVolume" name="data-volume" data-field="data-volume" type="number" step="0.01" min="0" inputmode="decimal" placeholder="vazio">
+            <span>Ganho linear (0 = silêncio)</span>
+            <input id="fieldVolume" name="data-volume" data-field="data-volume" type="number" step="any" min="0" inputmode="decimal" placeholder="vazio">
+          </label>
+          <label>
+            <span>Ganho (dB)</span>
+            <input id="fieldGainDb" type="number" step="any" inputmode="decimal" placeholder="silêncio ou padrão">
           </label>
           <label>
             <span>Fade de entrada (s)</span>
@@ -157,12 +162,12 @@
             <input id="fieldFadeOut" name="data-fade-out" data-field="data-fade-out" type="number" step="0.01" min="0" inputmode="decimal" placeholder="vazio">
           </label>
           <label>
-            <span>data-audio-role</span>
+            <span>Papel no mix (ducking)</span>
             <select id="fieldRole" name="data-audio-role" data-field="data-audio-role">
               <option value="">(vazio)</option>
-              <option value="voice">voice</option>
-              <option value="music">music</option>
-              <option value="sfx">sfx</option>
+              <option value="voice">Voz</option>
+              <option value="music">Música</option>
+              <option value="sfx">Efeito</option>
             </select>
           </label>
           <label>
@@ -170,6 +175,8 @@
             <input id="fieldRate" name="data-playback-rate" data-field="data-playback-rate" type="number" step="0.05" min="0.1" inputmode="decimal" placeholder="vazio">
           </label>
         </div>
+
+        <p>Música baixa 9 dB sob voz (ataque 80 ms, retorno 250 ms). O preview e a exportação padrão normalizam o mix para −14 LUFS, com teto de −1 dBTP na entrega. Para silêncio, use ganho linear 0.</p>
 
         <button id="applyButton" type="submit" class="primary-button" aria-label="Aplicar alterações ao clip selecionado">Aplicar</button>
         <div id="inspectorDiagnostics" class="diagnostics" role="status" aria-live="polite"></div>

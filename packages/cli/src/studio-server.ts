@@ -764,11 +764,11 @@ data: ${JSON.stringify(job)}
   const insertClip = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const template = body.template;
-    // EDT-88: sem plano B. Só existe o texto simples; bloco do catálogo é `POST /api/blocks` e nunca vira texto.
-    if (template !== "text") {
+    // Templates explícitos; blocos do catálogo usam `POST /api/blocks`.
+    if (template !== "text" && template !== "rectangle") {
       const message = `template desconhecido: ${JSON.stringify(template)}`;
       throw new ReplyError(400, "E_TEMPLATE_INVALID", message, [
-        { code: "E_TEMPLATE_INVALID", severity: "error", message, hint: 'o único template é "text" (texto simples); para um bloco do catálogo use POST /api/blocks' },
+        { code: "E_TEMPLATE_INVALID", severity: "error", message, hint: 'use "text" ou "rectangle"; para um bloco do catálogo use POST /api/blocks' },
       ]);
     }
     const start = numeric(body, "start");
@@ -783,12 +783,12 @@ data: ${JSON.stringify(job)}
     const id = nextClipId(source);
     const track = topTrack(source);
     // `position:absolute` porque a camada (`z-index`, §4) só vale em elemento posicionado.
-    const style = "position:absolute;left:0;right:0;top:45%;text-align:center";
-    const markup = `\n  <div data-clip-id="${id}" data-start="${start}" data-duration="${duration}" data-track="${track}" class="clip" style="${style}">Texto</div>\n`;
+    const style = template === "text" ? "position:absolute;left:0;right:0;top:45%;text-align:center" : "position:absolute;left:25%;top:25%;width:50%;height:50%;background-color:#ffffff;opacity:1";
+    const markup = `\n  <div data-clip-id="${id}" data-start="${start}" data-duration="${duration}" data-track="${track}" class="clip" style="${style}">${template === "text" ? "Texto" : ""}</div>\n`;
     const next = source.slice(0, root.index) + markup + source.slice(root.index);
 
     validated(next, "o clip novo deixaria o contrato inválido");
-    await commit("inserir texto", source, next);
+    await commit(template === "text" ? "inserir texto" : "inserir retângulo", source, next);
     sendJson(res, 200, { ok: true, id, history: history.state() });
   };
 

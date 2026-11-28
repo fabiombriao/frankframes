@@ -46,6 +46,7 @@ import { createLayerEditor } from "/layers.js";
   const fieldDuration = document.getElementById("fieldDuration");
   const fieldOffset = document.getElementById("fieldOffset");
   const fieldVolume = document.getElementById("fieldVolume");
+  const fieldGainDb = document.getElementById("fieldGainDb");
   const fieldFadeIn = document.getElementById("fieldFadeIn");
   const fieldFadeOut = document.getElementById("fieldFadeOut");
   const fieldRole = document.getElementById("fieldRole");
@@ -97,6 +98,7 @@ import { createLayerEditor } from "/layers.js";
   const snapGuideEl = document.getElementById("snapGuide");
   const importButton = document.getElementById("importButton");
   const importInput = document.getElementById("importInput");
+  const insertRectangleButton = document.getElementById("insertRectangleButton");
   const insertTextButton = document.getElementById("insertTextButton");
   const splitButton = document.getElementById("splitButton");
   const deleteButton = document.getElementById("deleteButton");
@@ -532,6 +534,7 @@ import { createLayerEditor } from "/layers.js";
     showField(fieldDuration, formatNumber(clip.duration));
     showField(fieldOffset, formatNumber(clip.offset));
     showField(fieldVolume, formatNumber(clip.volume));
+    showField(fieldGainDb, clip.volume === 0 ? "" : formatNumber(20 * Math.log10(clip.volume ?? 1)));
     showField(fieldFadeIn, formatNumber(clip.fadeIn));
     showField(fieldFadeOut, formatNumber(clip.fadeOut));
     fieldRole.value = clip.role ?? "";
@@ -946,6 +949,7 @@ import { createLayerEditor } from "/layers.js";
     deleteButton.disabled = state.busy || deletable() === null;
     importButton.disabled = state.busy;
     insertTextButton.disabled = state.busy;
+    insertRectangleButton.disabled = state.busy;
     updateExportButton();
   }
 
@@ -1395,6 +1399,17 @@ import { createLayerEditor } from "/layers.js";
       })),
     );
     const attributes = changes.attributes;
+    if (fieldGainDb.value !== fieldGainDb.dataset.shown) {
+      const db = Number(fieldGainDb.value);
+      const gain = 10 ** (db / 20);
+      if (fieldGainDb.value.trim() === "" || !Number.isFinite(db) || !Number.isFinite(gain) || gain === 0) {
+        changes.errors.push("Ganho em dB inválido; use ganho linear 0 para silêncio.");
+      } else if (fieldVolume.value !== fieldVolume.dataset.shown) {
+        changes.errors.push("Edite apenas um dos campos de ganho por vez.");
+      } else {
+        attributes["data-volume"] = String(gain);
+      }
+    }
     const errors = changes.errors.map((message) => ({ severity: "error", message }));
 
     const role = fieldRole.value;
@@ -2374,7 +2389,7 @@ import { createLayerEditor } from "/layers.js";
     return cut > 0 ? text.slice(0, cut + 1) : text;
   }
 
-  /* Texto simples no playhead: o único template do servidor; nunca substitui um bloco do catálogo. */
+  /* Texto simples no playhead; nunca substitui um bloco do catálogo. */
   async function insertText() {
     const start = toFrame(Math.max(0, state.playhead));
     return runTool(async () => {
@@ -2389,6 +2404,24 @@ import { createLayerEditor } from "/layers.js";
       const id = typeof result.payload.id === "string" ? result.payload.id : null;
       if (id && findClip(id)) selectClip(id);
       renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Texto inserido em " + formatSeconds(start) + "." }]);
+    });
+  }
+
+  async function insertRectangle() {
+    const start = toFrame(Math.max(0, Math.min(state.playhead, lastFrameTime(state.total, state.fps))));
+    const duration = Math.min(3, state.total - start);
+    if (!(duration > 0)) {
+      renderDiagnostics(toolDiagnostics, [{ severity: "error", message: "A composição precisa ter duração válida." }]);
+      return;
+    }
+    return runTool(async () => {
+      const result = await mutate("POST", "/api/clips", { template: "rectangle", start, duration });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      state.inspectorDirty = false;
+      await refreshComposition();
+      if (typeof result.payload.id === "string" && findClip(result.payload.id)) selectClip(result.payload.id);
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Retângulo inserido em " + formatSeconds(start) + "." }]);
     });
   }
 
@@ -2691,6 +2724,7 @@ import { createLayerEditor } from "/layers.js";
     importFiles(files);
   });
   insertTextButton.addEventListener("click", () => insertText());
+  insertRectangleButton.addEventListener("click", () => insertRectangle());
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
   undoButton.addEventListener("click", () => travel("undo"));
