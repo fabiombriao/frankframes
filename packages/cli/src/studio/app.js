@@ -1250,7 +1250,10 @@ import { createLayerEditor } from "/layers.js";
       return mutationQueue;
     }
     return runTool(async () => {
-      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/delete", {});
+      const ids = [...state.selectedIds];
+      const result = ids.length > 1
+        ? await mutate("POST", "/api/clips/delete-batch", { ids })
+        : await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/delete", {});
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
         renderDiagnostics(toolDiagnostics, result.diagnostics);
@@ -1258,7 +1261,7 @@ import { createLayerEditor } from "/layers.js";
       }
       clearInspector();
       await refreshComposition();
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: clip.id + " excluído; o resto da timeline não se moveu." }]);
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: ids.length > 1 ? ids.length + " clips excluídos." : clip.id + " excluído; o resto da timeline não se moveu." }]);
     });
   }
 

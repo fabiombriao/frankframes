@@ -1116,6 +1116,27 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
   };
 
+  /** Exclui o lote em memória antes de validar e gravar uma única versão. */
+  const removeBatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const ids = body.ids;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(ids).size !== ids.length) {
+      throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
+    }
+    const source = await readFile(entryPath, "utf8");
+    let next = source;
+    try {
+      for (const id of ids as string[]) next = deleteClip(next, { clipId: id });
+    } catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    const composition = validated(next, "a exclusão deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    await commit(`excluir ${ids.length} clips`, source, next);
+    sendJson(res, 200, { ok: true, duration: durationOf(composition), history: history.state() });
+  };
+
   /** `POST /api/clips/<id>/delete` com `{}`; ver `deleteClip`. */
   const remove = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     objectBody(await bodyJson(req));
@@ -1412,6 +1433,10 @@ data: ${JSON.stringify(job)}
     if (method === "POST") {
       if (pathname === "/api/layers") {
         await serial(() => patchLayer(req, res));
+        return;
+      }
+      if (pathname === "/api/clips/delete-batch") {
+        await serial(() => removeBatch(req, res));
         return;
       }
       if (pathname.startsWith("/api/clips/")) {

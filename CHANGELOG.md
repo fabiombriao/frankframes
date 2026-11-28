@@ -4,7 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Studio: seleção múltipla de clips com Ctrl+clique e limpeza com Escape (EDT-120, parcial).
+- Studio: seleção múltipla de clips com Ctrl+clique, limpeza com Escape e exclusão em lote reversível em um passo (EDT-120, parcial).
 
 - Studio: importação de legendas SRT editáveis com tempos explícitos (EDT-130).
 - EDT-133: análise facial persiste resultados por identidade da fonte, intervalo e modelo, sem copiar nem reler a mídia integralmente; valida o cache, expira entradas após 30 dias e mantém a exigência de GPU.

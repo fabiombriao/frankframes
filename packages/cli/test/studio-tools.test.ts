@@ -655,3 +655,23 @@ test("o Studio serve composition.js como JavaScript (EDT-84)", () =>
     assert.match(response.headers.get("content-type") ?? "", /text\/javascript/);
     assert.match(await response.text(), /export function compositionPatch/);
   }));
+
+
+test("EDT-120: exclusão em lote é indivisível e undo restaura tudo", () =>
+  withStudio(async (server, _dir, entry) => {
+    const before = await readFile(entry, "utf8");
+    const failed = await post(`${server.url}api/clips/delete-batch`, { ids: ["a", "ausente"] });
+    assert.equal(failed.status, 400);
+    assert.equal(await readFile(entry, "utf8"), before);
+    const duplicate = await post(`${server.url}api/clips/delete-batch`, { ids: ["a", "a"] });
+    assert.equal(duplicate.status, 400);
+    assert.equal(await readFile(entry, "utf8"), before);
+    const removed = await post(`${server.url}api/clips/delete-batch`, { ids: ["a", "b"] });
+    assert.equal(removed.status, 200);
+    const after = await readFile(entry, "utf8");
+    assert.doesNotMatch(after, /data-clip-id="[ab]"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), before);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), after);
+  }));

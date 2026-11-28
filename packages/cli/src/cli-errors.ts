@@ -8,6 +8,7 @@ export type CliCode = (typeof CLI_ERROR_CODES)[number];
 export const STUDIO_ERROR_CODES = [
   "E_STUDIO",
   "E_BODY_INVALID",
+  "E_EDIT_CONFLICT",
   "E_BODY_TOO_LARGE",
   "E_CAPTIONS_HOST",
   "E_SRT_INVALID",

@@ -1274,6 +1274,8 @@ Qualquer outra falha de medição continua falhando alto.
   fim, e o início é arredondado ao frame. O `data-offset` é calculado pelo servidor e a Studio recarrega a
   composição ao soltar.
 
+- **Excluir seleção múltipla (EDT-120).** Delete envia `POST /api/clips/delete-batch` com `{ids}` distintos e não vazios. O servidor calcula todas as exclusões em memória, valida o contrato e grava uma única versão; erro ou conflito detectado preserva o arquivo. Um Ctrl+Z restaura o conteúdo anterior inteiro. As mesmas restrições e ajustes de referências da exclusão individual se aplicam a cada clip.
+
 - **Copiar/colar/duplicar** (`POST /api/clips/<id>/duplicate`, corpo `{}`, e `POST /api/clips/<id>/paste`, corpo
   `{at}` em segundos; atalhos Ctrl+C, Ctrl+V no playhead e Ctrl+D logo depois do original, só com o foco fora de
   campos de edição e um clip editável selecionado, no caso de copiar e duplicar). Copia o elemento inteiro, com

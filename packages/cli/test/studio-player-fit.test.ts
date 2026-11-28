@@ -326,12 +326,12 @@ test("EDT-136: ganho em dB e papel são gravados pelo inspetor real", async (t) 
   });
 });
 
-test("EDT-120: seleção múltipla na timeline não exclui clips em grupo", { timeout: 60_000 }, async (t) => {
+test("EDT-120: exclusão múltipla preserva demais clips e Ctrl+Z restaura", { timeout: 60_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) { t.skip("Chrome indisponível"); return; }
   await withTempDir("ff-studio-multiselect-", async (dir) => {
     const entry = join(dir, "index.html");
-    await writeFile(entry, '<!doctype html><html><body><main data-composition-id="teste" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="2">A</div><div data-clip-id="b" data-start="4" data-duration="2">B</div></main></body></html>');
+    await writeFile(entry, '<!doctype html><html><body><main data-composition-id="teste" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="2">A</div><div data-clip-id="b" data-start="4" data-duration="2">B</div><div data-clip-id="c" data-start="7" data-duration="2">C</div></main></body></html>');
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
     try {
@@ -364,7 +364,13 @@ test("EDT-120: seleção múltipla na timeline não exclui clips em grupo", { ti
       await page.keyboard.up("Control");
       await page.keyboard.press("Delete");
       await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="b"]'));
-      assert.ok(await page.$('.clip-bar[data-clip-id="a"]'));
+      assert.equal(await page.$('.clip-bar[data-clip-id="a"]'), null);
+      assert.ok(await page.$('.clip-bar[data-clip-id="c"]'));
+      await page.keyboard.down("Control");
+      await page.keyboard.press("z");
+      await page.keyboard.up("Control");
+      await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+      assert.ok(await page.$('.clip-bar[data-clip-id="b"]'));
     } finally { await browser.close(); await server.close(); }
   });
 });
