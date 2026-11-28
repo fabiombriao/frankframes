@@ -395,3 +395,36 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
     }
   });
 });
+
+
+test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130)", { timeout: 180_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio, dir) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      const before = await readFile(studio.entry, "utf8");
+      const bad = join(dir, "bad.srt");
+      await writeFile(bad, "1\ninválido\ntexto\n");
+      const input = (await page.$("input#importInput"))!;
+      await input.uploadFile(bad);
+      await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("inválid"));
+      assert.equal(await readFile(studio.entry, "utf8"), before);
+      const file = join(dir, "legendas.srt");
+      await writeFile(file, "1\n00:00:01,250 --> 00:00:02,500\nOlá & mundo\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n");
+      await input.uploadFile(file);
+      await page.waitForFunction(() => document.querySelector("#captionsList li[data-cue-id$=\"-cap-1\"]"), { timeout: 15000 });
+      const entry = await readFile(studio.entry, "utf8");
+      const src = /data-composition-src="(compositions\/srt-[^"]+)"/.exec(entry)?.[1];
+      assert.ok(src);
+      const html = await readFile(join(dir, "projeto", src), "utf8");
+      const cues = readCaptionFile(html).cues;
+      assert.deepEqual(cues.map((cue) => [cue.start, cue.end, cue.text]), [[1.25, 2.5, "Olá & mundo"], [3, 4.75, "Segunda legenda"]]);
+      assert.match(html, /Olá &amp; mundo/);
+      await page.click("#undoButton");
+      await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="clip-1"]'), { timeout: 15000 });
+      assert.equal(await readFile(studio.entry, "utf8"), before);
+    } finally { await browser.close(); }
+  });
+});

@@ -1329,7 +1329,7 @@ import { createLayerEditor } from "/layers.js";
         notes[notes.length - 1] = {
           severity: "info",
           message:
-            file.name + " → " + payload.src + " em " + formatSeconds(start) + " (" + formatSeconds(duration) + ")" +
+            file.name + " → " + payload.src + " em " + formatSeconds(/\.srt$/i.test(file.name) ? 0 : start) + " (" + formatSeconds(duration) + ")" +
             (payload.reused ? ", arquivo idêntico reaproveitado" : ""),
         };
         lastId = typeof payload.id === "string" ? payload.id : lastId;

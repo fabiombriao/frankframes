@@ -106,6 +106,8 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_SIZE_INVALID` | erro | contrato |
 | `E_SPLIT_OUT_OF_RANGE` | erro | edição |
 | `E_SPLIT_UNSUPPORTED` | erro | edição |
+| `E_SRT_EXISTS` | erro | studio |
+| `E_SRT_INVALID` | erro | studio |
 | `E_START_INVALID` | erro | contrato |
 | `E_STUDIO` | erro | studio |
 | `E_TEMPLATE_INVALID` | erro | studio |

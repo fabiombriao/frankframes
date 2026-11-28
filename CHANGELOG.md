@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: importação de legendas SRT editáveis com tempos explícitos (EDT-130).
+
 - EDT-110: sondagem prévia CEF/Vulkan no produtor e Studio, com opção de exigir a rota e diagnóstico preliminar sem prometer VRAM.
 - Studio: ganho em dB e orientação sobre papéis, ducking e normalização padrão (EDT-136, parcial).
 - Studio: insere retângulo independente no playhead, com cor e opacidade editáveis (EDT-117).

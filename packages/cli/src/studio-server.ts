@@ -2,7 +2,7 @@
 import { watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
-import { readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -14,6 +14,7 @@ import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contra
 import { MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
+  buildCaptionComposition,
   applyPatches,
   applyTransition,
   annotateStudioLayers,
@@ -932,6 +933,57 @@ data: ${JSON.stringify(job)}
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
   const importMedia = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const name = url.searchParams.get("name") ?? "";
+    if (extname(name).toLowerCase() === ".srt") {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        const bytes = Buffer.from(chunk);
+        size += bytes.length;
+        if (size > MAX_BODY_BYTES) throw new ReplyError(413, "E_SRT_INVALID", "SRT excede 1 MB");
+        chunks.push(bytes);
+      }
+      const text = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+      const time = (value: string): number => {
+        const m = /^(\d{2,}):(\d{2}):(\d{2}),(\d{3})$/.exec(value);
+        if (!m || Number(m[2]) > 59 || Number(m[3]) > 59) throw new ReplyError(400, "E_SRT_INVALID", "tempo SRT inválido");
+        return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+      };
+      const segments = text.split(/\n[ \t]*\n/).map((block) => {
+        const lines = block.split("\n");
+        if (!/^\d+$/.test(lines[0] ?? "")) throw new ReplyError(400, "E_SRT_INVALID", "índice SRT inválido");
+        const match = /^(\d{2,}:\d{2}:\d{2},\d{3})[ \t]+-->[ \t]+(\d{2,}:\d{2}:\d{2},\d{3})$/.exec(lines[1] ?? "");
+        if (!match) throw new ReplyError(400, "E_SRT_INVALID", "linha de tempo SRT inválida");
+        const start = time(match[1]!); const end = time(match[2]!); const caption = lines.slice(2).join("\n").trim();
+        if (end <= start || !caption) throw new ReplyError(400, "E_SRT_INVALID", "legenda SRT vazia ou com duração inválida");
+        return { start, end, text: caption };
+      });
+      const source = await readFile(entryPath, "utf8");
+      const root = findRootClose(source);
+      if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
+      const composition = loadComposition(source);
+      const id = nextClipId(source);
+      const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080 })
+        .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
+      const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
+      const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
+      const file = join(entryDir, src);
+      await mkdir(dirname(file), { recursive: true });
+      let created = false;
+      try { await writeFile(file, html, { encoding: "utf8", flag: "wx" }); created = true; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_SRT_EXISTS", "arquivo de legendas existente foi alterado");
+      }
+      try {
+        const duration = Math.max(...segments.map((segment) => segment.end));
+        const markup = `\n  ${subCompositionMarkup(id, src, 0, duration, topTrack(source))}\n`;
+        const next = source.slice(0, root.index) + markup + source.slice(root.index);
+        await validatedTree(next, "o SRT deixaria o contrato inválido");
+        await commit(`importar ${name}`, source, next);
+        sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
+      } catch (error) { if (created) await unlink(file); throw error; }
+      return;
+    }
     if (isSubCompositionFile(name)) {
       const htmlStart = Number(url.searchParams.get("start") ?? "0");
       if (!Number.isFinite(htmlStart) || htmlStart < 0) throw new ReplyError(400, "E_BODY_INVALID", '"start" precisa ser número >= 0');
