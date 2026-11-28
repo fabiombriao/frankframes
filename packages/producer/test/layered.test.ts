@@ -123,8 +123,11 @@ video {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:
   assert.deepEqual(prepared.layeredSources?.map(({ timing }) => [timing.clipId, timing.start, timing.offset]), [
     ["a", 0, 0], ["b", 0.75, 1],
   ]);
-  const result = await renderComposition({ entry, outPath, ...pair, layered: true, gpu: "software", workers: 1, preset: "draft" });
+  const result = await renderComposition({ entry, outPath, ...pair, vram: true, gpu: "software", workers: 1, preset: "draft" });
   assert.equal(result.frames, 18);
+  assert.equal(result.videoRoute, "camadas");
+  assert.ok(result.warnings.some((warning) => warning.includes("VRAM indisponível")));
+  assert.ok(result.warnings.some((warning) => warning.includes("Captura CEF indisponível")));
   assert.equal(result.hashes.size, 1, "a barra varia sem exigir novos PNGs do restante do HTML");
   const { stdout } = await run(pair.ffmpeg, [
     "-v", "error", "-i", outPath, "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",

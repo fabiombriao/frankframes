@@ -788,6 +788,8 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   a CPU e o render emite um aviso. O compositor desta etapa ainda recebe os frames em memória do host.
   Sem o executável CEF instalado, o caminho anterior recebe PNGs do Chrome. `hashes` corresponde aos
   PNGs esparsos desse caminho. No CEF, `hashes` é vazio e o resumo conta frames e texturas.
+  Quando VRAM é solicitada e o CEF não é selecionado, o resultado avisa que a captura das camadas
+  HTML usa o Chrome e transfere imagens pela memória do host.
   O resultado do produtor informa `videoRoute` como `cef-vulkan`, `vulkan-camadas`, `camadas`
   ou `integral`, conforme o caminho realmente usado. Na API de exportação do Studio, `vram` é um
   booleano opcional, falso quando omitido. O formulário oferece tentar VRAM e o job concluído mostra

@@ -468,6 +468,9 @@ async function renderPipeline(
     const cefExecutable = options.vram === true && codec === "av1" && gpu !== "software" && layerManifest !== undefined
       ? await resolveCefExecutable()
       : undefined;
+    if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
+      warnings.push("Captura CEF indisponível para esta combinação: as camadas HTML serão capturadas pelo Chrome e transferidas pela memória do host.");
+    }
     const manifest = layerManifest ?? prepared.manifest;
     const layersDir = join(workDir, "layers");
     if (layered !== undefined) await mkdir(layersDir);

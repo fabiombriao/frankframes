@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O render com VRAM avisa quando a captura HTML passa pelo Chrome e pela memória do host (EDT-110).
+
 - Studio: opção de tentar exportação em VRAM e indicação da rota de vídeo efetivamente usada (EDT-110).
 - O inspetor do Studio permite editar os fades de entrada e saída dos clips (EDT-136, parcial).
 
