@@ -89,3 +89,8 @@ test("legendas: a linha sob o playhead vale do início até antes do fim (EDT-97
   );
   assert.equal(activeCueIndex([], 1), -1);
 });
+
+test("fades: editar entrada e remover saída preserva valores não alterados", () => {
+  assert.deepEqual(numericChanges([field("data-fade-in", 0.123456, "0.5"), field("data-fade-out", 0.75, "")]).attributes, { "data-fade-in": "0.5", "data-fade-out": null });
+  assert.deepEqual(numericChanges([field("data-fade-in", 0.123456)]).attributes, {});
+});

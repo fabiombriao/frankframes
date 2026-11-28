@@ -73,10 +73,13 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
+
 | `data-enter` / `data-exit` / `data-emphasis` / `data-camera` / `data-transition` | movimento declarativo do clip ou de um descendente; ver §7b |
 | `data-keyframes` | JSON com pontos de volume (só no clip) e de propriedades visuais (clip ou descendente); ver §7b.7 |
 | `data-track` | inteiro. Num clip **visual**, define a camada: o compilador acrescenta `z-index:<n>` ao `style` do clip, salvo se o autor já declarou `z-index` nele. Faixa maior fica por cima. Só tem efeito em elemento posicionado (ou item de flex/grid). Não mexe em tempo. Em `<audio>` é só organização. Clip sem `data-track` segue a ordem do documento |
 | `class="clip"` | convenção de autoria. **Nunca** governa visibilidade — o runtime usa o atributo `data-start` |
+
+O inspetor do Studio permite editar ou remover os fades em segundos, preservando valores não alterados.
 
 ## 5. Sub-composições
 

@@ -46,6 +46,8 @@ import { createLayerEditor } from "/layers.js";
   const fieldDuration = document.getElementById("fieldDuration");
   const fieldOffset = document.getElementById("fieldOffset");
   const fieldVolume = document.getElementById("fieldVolume");
+  const fieldFadeIn = document.getElementById("fieldFadeIn");
+  const fieldFadeOut = document.getElementById("fieldFadeOut");
   const fieldRole = document.getElementById("fieldRole");
   const fieldRate = document.getElementById("fieldRate");
   const clipTextFields = document.getElementById("clipTextFields");
@@ -525,6 +527,8 @@ import { createLayerEditor } from "/layers.js";
     showField(fieldDuration, formatNumber(clip.duration));
     showField(fieldOffset, formatNumber(clip.offset));
     showField(fieldVolume, formatNumber(clip.volume));
+    showField(fieldFadeIn, formatNumber(clip.fadeIn));
+    showField(fieldFadeOut, formatNumber(clip.fadeOut));
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
@@ -1305,6 +1309,10 @@ import { createLayerEditor } from "/layers.js";
         return clip.offset;
       case "data-volume":
         return clip.volume;
+      case "data-fade-in":
+        return clip.fadeIn;
+      case "data-fade-out":
+        return clip.fadeOut;
       case "data-audio-role":
         return clip.role;
       case "data-playback-rate":
@@ -1324,6 +1332,8 @@ import { createLayerEditor } from "/layers.js";
       [fieldDuration, "data-duration"],
       [fieldOffset, "data-offset"],
       [fieldVolume, "data-volume"],
+      [fieldFadeIn, "data-fade-in"],
+      [fieldFadeOut, "data-fade-out"],
       [fieldRate, "data-playback-rate"],
     ];
     const changes = numericChanges(

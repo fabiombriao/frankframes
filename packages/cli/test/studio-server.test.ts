@@ -107,6 +107,27 @@ test("estúdio lê, edita, insere clips e serve a prévia", async (t) => {
   }
 });
 
+test("Studio salva fades do áudio e devolve os valores ao reler", async (t) => {
+  const dir = await tempDir(t, "ff-studio-fades-");
+  const entry = join(dir, "comp.html");
+  await writeFile(entry, HTML.replace('<div data-clip-id="a"', '<audio src="a.wav" data-clip-id="a"').replace("Primeiro</div>", "</audio>"));
+  const server = await startStudio({ entry });
+  try {
+    const response = await fetch(`${server.url}api/clips/a`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ attributes: { "data-fade-in": "0.2", "data-fade-out": "0.4" } }),
+    });
+    assert.equal(response.status, 200);
+    const saved = loadComposition(await readFile(entry, "utf8"));
+    const clip = saved.clips.find((item) => item.id === "a");
+    assert.equal(clip?.fadeIn, 0.2);
+    assert.equal(clip?.fadeOut, 0.4);
+  } finally {
+    await server.close();
+  }
+});
+
 const MIXED = `<!doctype html>
 <html lang="pt-BR">
 <head><meta charset="utf-8"><title>mix</title></head>
