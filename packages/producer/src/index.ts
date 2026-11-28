@@ -1,8 +1,8 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-export { renderComposition, prepare, RenderError, timedClips, frameCountFor } from "./render.ts";
+export { renderComposition, prepare, probeVram, RenderError, timedClips, frameCountFor } from "./render.ts";
 export { RENDER_ERROR_CODES, sanitizeMessage, toErrorPayload } from "./errors.ts";
 export type { ErrorPayload, RenderCode } from "./errors.ts";
-export type { PrepareOptions, PreparedComposition, RenderOptions, RenderResult, RenderStage } from "./render.ts";
+export type { VramPreflight, PrepareOptions, PreparedComposition, RenderOptions, RenderResult, RenderStage } from "./render.ts";
 export { GOLDEN_ERROR_CODES, GoldenSetMissingError, captureFrameAt, captureGolden, engineSignature, goldenDir, loadGoldenSet, psnr, sampleFrames } from "./goldens.ts";
 export type { GoldenBlock, GoldenFrame, GoldenManifest, GoldenSet } from "./goldens.ts";
 export { resolveFfmpeg } from "./ffmpeg.ts";

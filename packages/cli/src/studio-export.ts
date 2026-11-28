@@ -54,6 +54,7 @@ export interface ExportRequest {
   output?: unknown;
   overwrite?: unknown;
   vram?: unknown;
+  strictVram?: unknown;
 }
 
 export interface ExportDefaults {
@@ -177,6 +178,8 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (request.vram !== undefined && typeof request.vram !== "boolean") {
       fail("E_BODY_INVALID", '"vram" precisa ser booleano');
     }
+    if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
+    if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
@@ -250,6 +253,7 @@ export function createExporter(options: ExporterOptions): Exporter {
           codec: codec as VideoCodec,
           preset: preset as Preset,
           vram: request.vram === true,
+          strictVram: request.strictVram === true,
           signal: abort.signal,
           onProgress: (stage, percent, message) => {
             if (current?.id !== id) return;

@@ -27,6 +27,7 @@ import {
   mergeKeyframePoints,
   compileComposition,
   prepare,
+  probeVram,
   PreviewAudioError,
   readCaptionFile,
   renderPreviewAudio,
@@ -1419,6 +1420,17 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/media") {
         await serial(() => importMedia(url, req, res));
+        return;
+      }
+      if (pathname === "/api/export/preflight") {
+        const body = objectBody(await bodyJson(req));
+        if (!["av1", "vp9", "h264"].includes(String(body.codec)) || !["draft", "standard", "high"].includes(String(body.preset))) {
+          throw new ExportError(400, "E_BODY_INVALID", "codec ou preset inválido para sondagem");
+        }
+        const abort = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) abort.abort(); });
+        const result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal });
+        if (!abort.signal.aborted) sendJson(res, 200, result);
         return;
       }
       // Export fora de `serial()`: o pipeline lê o arquivo uma vez no `prepare`; edições depois não o afetam.

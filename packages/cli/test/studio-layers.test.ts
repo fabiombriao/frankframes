@@ -22,6 +22,118 @@ body { margin: 0; }
 </main></body></html>`;
 const BLOCK = '<!doctype html><html><body><div data-composition-id="bloco" data-duration="5"><b>Apoio</b></div></body></html>';
 
+test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclusive após desfazer e reabrir", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (chrome === null) return t.skip("Chrome indisponível");
+  await withTempDir("ff-studio-independent-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, `<!doctype html><style>
+      body { margin: 0; font-family: Arial, sans-serif; }
+      .fundo { position: absolute; left: 100px; top: 800px; width: 600px; height: 240px; background: #332233; }
+      .titulo, .mais, .custo { position: absolute; left: 130px; top: 830px; }
+      .mais { top: 900px; } .custo { left: 170px; top: 900px; }
+    </style><main data-composition-id="independente" data-width="1080" data-height="1920" data-fps="30" data-duration="5">
+      <div class="fundo" data-clip-id="fundo" data-track="2" data-start="0" data-duration="5"></div>
+      <div class="titulo" data-clip-id="titulo" data-track="3" data-start="0" data-duration="5">Folha de pagamento</div>
+      <div class="mais" data-clip-id="mais" data-track="4" data-start="0" data-duration="5">+</div>
+      <div class="custo" data-clip-id="custo" data-track="5" data-start="0" data-duration="5">custo fixo</div>
+    </main>`);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForSelector("[data-ff-scrub]");
+      await page.waitForSelector('.clip-bar[data-clip-id="fundo"]');
+      for (const id of ["fundo", "titulo", "mais", "custo"]) {
+        assert.ok(await page.$(`.clip-bar[data-clip-id="${id}"]`), id);
+      }
+      await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((option) => option.textContent === "fundo"));
+      const id = await page.$$eval("#layerPicker option", (options) => (options.find((option) => option.textContent === "fundo") as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      const boxes = () => frame.evaluate(() => Object.fromEntries(["fundo", "titulo", "mais", "custo"].map((name) => {
+        const element = document.querySelector(`[data-clip-id="${name}"]`)!;
+        const rect = element.getBoundingClientRect();
+        return [name, [rect.x, rect.y, rect.width, rect.height, element.getAttribute("data-start"), element.getAttribute("data-duration")]];
+      })));
+      const before = await boxes();
+      const overlay = await (await page.$("#layerOverlay"))!.boundingBox();
+      assert.ok(overlay);
+      const drag = async (x: number, y: number, dx: number, dy: number) => {
+        const pending = page.waitForResponse((response) => response.url().endsWith("/api/layers") && response.request().method() === "POST");
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + dx, y + dy, { steps: 4 });
+        await page.mouse.up();
+        assert.ok((await pending).ok());
+        await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
+      };
+      await drag(overlay.x + 110 * overlay.width / 1080, overlay.y + 1000 * overlay.height / 1920, 15, 10);
+      await frame.waitForFunction((left: number) => document.querySelector('[data-clip-id="fundo"]')!.getBoundingClientRect().x > left + 5, {}, Number(before.fundo![0]));
+      const moved = await boxes();
+      for (const name of ["titulo", "mais", "custo"]) assert.deepEqual(moved[name], before[name]);
+      const handle = await (await page.waitForSelector('[data-corner="se"]', { visible: true }))!.boundingBox();
+      assert.ok(handle);
+      await drag(handle.x + handle.width / 2, handle.y + handle.height / 2, 16, 10);
+      await frame.waitForFunction((width: number) => document.querySelector('[data-clip-id="fundo"]')!.getBoundingClientRect().width > width + 5, {}, Number(moved.fundo![2]));
+      const resized = await boxes();
+      for (const name of ["titulo", "mais", "custo"]) assert.deepEqual(resized[name], before[name]);
+      await page.focus("#layerPicker");
+      await page.keyboard.down("Control");
+      await page.keyboard.press("z");
+      await page.keyboard.up("Control");
+      await frame.waitForFunction((width: number) => Math.abs(document.querySelector('[data-clip-id="fundo"]')!.getBoundingClientRect().width - width) < 0.1, {}, Number(moved.fundo![2]));
+      await page.reload();
+      const reopened = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(reopened);
+      await reopened.waitForSelector('[data-clip-id="fundo"]');
+      const actual = await reopened.evaluate(() => Object.fromEntries(["fundo", "titulo", "mais", "custo"].map((name) => {
+        const element = document.querySelector(`[data-clip-id="${name}"]`)!;
+        const rect = element.getBoundingClientRect();
+        return [name, [rect.x, rect.y, rect.width, rect.height, element.getAttribute("data-start"), element.getAttribute("data-duration")]];
+      })));
+      for (const name of ["fundo", "titulo", "mais", "custo"]) assert.deepEqual(actual[name], moved[name]);
+      await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((option) => option.textContent === "fundo"));
+      const selectLayer = async (label: string) => {
+        const value = await page.$$eval("#layerPicker option", (options, text) => (options.find((option) => option.textContent === text) as HTMLOptionElement).value, label);
+        await page.select("#layerPicker", value);
+      };
+      const change = async (property: string, value: string) => {
+        await page.$eval(`[data-layer-property="${property}"]`, (element, next) => {
+          (element as HTMLInputElement).value = next;
+          element.dispatchEvent(new Event("input", { bubbles: true }));
+        }, value);
+      };
+      await selectLayer("fundo");
+      await change("background-color", "#648b24");
+      await change("opacity", "0.5");
+      await page.click("#layerApply");
+      await reopened.waitForFunction(() => {
+        const style = getComputedStyle(document.querySelector('[data-clip-id="fundo"]')!);
+        return style.opacity === "0.5" && style.backgroundColor === "rgb(100, 139, 36)";
+      });
+      await selectLayer("titulo");
+      await change("font-size", "40");
+      await page.click("#layerApply");
+      await reopened.waitForFunction(() => getComputedStyle(document.querySelector('[data-clip-id="titulo"]')!).fontSize === "40px");
+      for (const name of ["mais", "custo"]) {
+        const current: Array<number | string | null> = await reopened.$eval(`[data-clip-id="${name}"]`, (element) => {
+          const rect = element.getBoundingClientRect();
+          return [rect.x, rect.y, rect.width, rect.height, element.getAttribute("data-start"), element.getAttribute("data-duration")];
+        });
+        assert.deepEqual(current, before[name]);
+      }
+    } finally {
+      await browser.close();
+      await studio.close();
+    }
+  });
+});
+
 test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, redimensiona e salva no arquivo correto", { timeout: 45_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (chrome === null) return t.skip("Chrome indisponível");

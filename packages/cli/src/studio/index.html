@@ -241,9 +241,11 @@
           <span>Aceleração de vídeo</span>
           <select id="exportAcceleration" name="acceleration">
             <option value="vram">Tentar GPU e VRAM</option>
+            <option value="strict">Exigir CEF e Vulkan</option>
             <option value="standard">Padrão</option>
           </select>
         </label>
+        <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
         <label class="text-field">
           <span>Destino (relativo à pasta da composição ou caminho absoluto)</span>
           <input id="exportOutput" name="output" type="text" spellcheck="false" autocomplete="off">

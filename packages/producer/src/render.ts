@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, writeFile, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -326,6 +326,8 @@ export interface RenderOptions {
   layered?: boolean;
   /** Ativa camadas e tenta usar Vulkan da decodificação ao encode. */
   vram?: boolean;
+  /** Exige CEF/Vulkan, sem troca de rota. */
+  strictVram?: boolean;
   /** `false` entrega o mix sem normalizar para −14 LUFS. */
   loudness?: false;
   ffmpeg?: string;
@@ -365,6 +367,46 @@ export interface RenderResult {
   videoRoute?: "cef-vulkan" | "vulkan-camadas" | "camadas" | "integral";
 }
 
+/** Resultado preliminar: a captura compartilhada só é comprovada durante o render. */
+export interface VramPreflight {
+  available: boolean;
+  reason?: string;
+  cef: boolean;
+  proof: "pending" | "unavailable";
+}
+
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal">): Promise<VramPreflight> {
+  const signal = options.signal;
+  throwIfCanceled(signal, "probe");
+  if ((options.codec ?? "av1") !== "av1" || options.gpu === "software") {
+    return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
+  }
+  try {
+    const cef = await resolveCefExecutable();
+    throwIfCanceled(signal, "probe");
+    if (cef === undefined) return { available: false, cef: false, proof: "unavailable", reason: "executável CEF indisponível para esta plataforma" };
+    const prepared = await prepare({ entry: options.entry, layered: true,
+      ...(options.ffmpeg === undefined ? {} : { ffmpeg: options.ffmpeg }),
+      ...(options.ffprobe === undefined ? {} : { ffprobe: options.ffprobe }),
+      ...(options.vars === undefined ? {} : { vars: options.vars }),
+      ...(signal === undefined ? {} : { signal }) });
+    if (prepared.layeredSources === undefined || prepared.layeredSources.length === 0)
+      return { available: false, cef: true, proof: "unavailable", reason: "a composição não possui fontes de vídeo compatíveis com camadas" };
+    if (prepared.totalFrames > CEF_FRAME_LIMIT)
+      return { available: false, cef: true, proof: "unavailable", reason: `CEF suporta até ${CEF_FRAME_LIMIT} frames` };
+    const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
+    const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
+    try {
+      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, prepared.viewport, prepared.fps, options.preset ?? "standard", directory, signal);
+      throwIfCanceled(signal, "probe");
+      return reason === undefined ? { available: true, cef: true, proof: "pending" } : { available: false, cef: true, proof: "unavailable", reason };
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  } catch (error) {
+    throwIfCanceled(signal, "probe");
+    throw error;
+  }
+}
+
 /**
  * Pipeline completo: HTML -> MP4. Estágios fixos e progresso previsível
  * (compile 5, probe 10, extract 20, capture 25→75, audio, encode 75→90, assemble 100).
@@ -392,6 +434,11 @@ async function renderPipeline(
   options: RenderOptions,
   progress: (stage: RenderStage, percent: number, message?: string) => void,
 ): Promise<RenderResult> {
+  if (options.strictVram === true) {
+    if (options.vram !== true) throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "strictVram exige vram: true");
+    const preflight = await probeVram(options);
+    if (!preflight.available) throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", `rota CEF/Vulkan indisponível: ${preflight.reason}`);
+  }
   const codec: VideoCodec = options.codec ?? "av1";
   const preset: Preset = options.preset ?? "standard";
   const signal = options.signal;
@@ -468,6 +515,7 @@ async function renderPipeline(
     const cefExecutable = options.vram === true && codec === "av1" && gpu !== "software" && layerManifest !== undefined
       ? await resolveCefExecutable()
       : undefined;
+    if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
       warnings.push("Captura CEF indisponível para esta combinação: as camadas HTML serão capturadas pelo Chrome e transferidas pela memória do host.");
     }

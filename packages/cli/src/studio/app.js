@@ -111,6 +111,9 @@ import { createLayerEditor } from "/layers.js";
   const exportCodec = document.getElementById("exportCodec");
   const exportAcceleration = document.getElementById("exportAcceleration");
   const exportOutput = document.getElementById("exportOutput");
+  const exportCapability = document.getElementById("exportCapability");
+  let exportProbe;
+  let exportProbePending = false;
   const exportProgress = document.getElementById("exportProgress");
   const exportStages = document.getElementById("exportStages");
   const exportBar = document.getElementById("exportBar");
@@ -1027,7 +1030,7 @@ import { createLayerEditor } from "/layers.js";
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
-    exportStartButton.disabled = state.exportSubmitting;
+    exportStartButton.disabled = state.exportSubmitting || exportProbePending;
     exportCancelButton.hidden = !(showJob && job.status === "running");
     exportCancelButton.disabled = state.exportCanceling;
     exportRevealButton.hidden = !(showJob && job.status === "done");
@@ -1056,12 +1059,30 @@ import { createLayerEditor } from "/layers.js";
     renderDiagnostics(exportDiagnostics, exportJobDiagnostics(job));
   }
 
+  async function updateExportCapability() {
+    if (exportProbe) exportProbe.abort();
+    if (exportAcceleration.value === "standard") { exportProbePending = false; exportCapability.textContent = "Rota padrão selecionada."; renderExport(); return; }
+    const controller = new AbortController();
+    exportProbe = controller;
+    exportProbePending = true;
+    renderExport();
+    exportCapability.textContent = "Verificando GPU, fontes e CEF…";
+    try {
+      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value }), signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "sondagem falhou");
+      exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
+    } catch (error) { if (!controller.signal.aborted) exportCapability.textContent = "Não foi possível sondar: " + error.message; }
+    finally { if (exportProbe === controller) { exportProbePending = false; renderExport(); } }
+  }
+
   function openExportDialog() {
     if (state.exportDefaults === null) return;
     state.exportView = exportRunning() ? "job" : "setup";
     state.exportShownId = exportRunning() ? state.exportJob.id : null;
     renderDiagnostics(exportDiagnostics, []);
     fillExportForm();
+    if (!exportRunning()) updateExportCapability();
     if (!exportDialog.open) exportDialog.showModal();
     renderExport();
   }
@@ -1076,7 +1097,7 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
       }
-      const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value === "vram" };
+      const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
       if (overwrite === true) body.overwrite = true;
       const result = await mutate("POST", "/api/export", body);
       if (!result.ok) {
@@ -2675,7 +2696,10 @@ import { createLayerEditor } from "/layers.js";
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
   exportButton.addEventListener("click", () => openExportDialog());
-  exportCodec.addEventListener("change", syncExportExtension);
+  exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
+  exportPreset.addEventListener("change", updateExportCapability);
+  exportAcceleration.addEventListener("change", updateExportCapability);
+  exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });
   exportForm.addEventListener("submit", (event) => {
     event.preventDefault();
     submitExport(false);

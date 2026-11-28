@@ -794,6 +794,12 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   ou `integral`, conforme o caminho realmente usado. Na API de exportação do Studio, `vram` é um
   booleano opcional, falso quando omitido. O formulário oferece tentar VRAM e o job concluído mostra
   a rota efetiva. A tentativa continua sujeita às sondas e avisos descritos acima.
+  A API `probeVram` verifica codec, modo de GPU, presença do CEF e, quando presentes, encoder
+  Vulkan e decodificação de cada fonte. `available: true` indica somente pré-requisitos aprovados:
+  a transferência de textura CEF e a rota efetiva são comprovadas apenas no render. A sonda aceita
+  `signal` e devolve `E_CANCELED` ao cancelar. O Studio consulta a composição salva e os parâmetros
+  selecionados antes do export. A opção `strictVram: true` exige `vram: true` e interrompe o render
+  quando a rota CEF/Vulkan não está disponível; erros de captura não provocam fallback.
   Com `--keep`, `layers/` guarda os dados do compositor e os PNGs quando a captura usa Chrome.
   Se a camada HTML alternar entre PNGs RGB e RGBA, os PNGs RGB recebem alfa opaco antes do concat.
   A normalização mantém os tempos dos frames e preserva os PNGs de captura usados em `hashes`.

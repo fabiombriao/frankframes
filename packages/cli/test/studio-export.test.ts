@@ -80,6 +80,18 @@ test("export: pedido de VRAM chega ao produtor e parâmetros inválidos são rec
   });
 });
 
+test("export: rota estrita valida e repassa os parâmetros", async () => {
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: async (options) => { calls.push(options); return RESULT; } }, async (exporter) => {
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "a.mp4", strictVram: "sim" }))).code, "E_BODY_INVALID");
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "a.mp4", strictVram: true }))).code, "E_BODY_INVALID");
+    await exporter.start({ preset: "draft", output: "a.mp4", vram: true, strictVram: true });
+    await exporter.idle();
+    assert.equal(calls[0]?.strictVram, true);
+    assert.equal(calls[0]?.vram, true);
+  });
+});
+
 test("export: rota efetiva de vídeo permanece disponível no job concluído", async () => {
   await withExporter({ render: async () => ({ ...RESULT, videoRoute: "cef-vulkan" }) }, async (exporter) => {
     await exporter.start({ preset: "draft", output: "a.mp4", vram: true });
