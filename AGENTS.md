@@ -20,6 +20,14 @@ um render de teste ou a abertura do Studio, conforme o pedido. Prossiga sem exig
 um segundo "autorizado". Se houver uma exigência de permissão do ambiente, identifique a etapa
 afetada e siga a solicitação de permissão correspondente.
 
+## Jira do projeto
+
+Para consultar ou atualizar o Jira, use primeiro a integração local `node scripts/jira.ts`
+e as credenciais do ambiente ou do `.env` da raiz. Se o comando não oferecer a operação
+necessária, use a API do Jira com essas credenciais sem imprimi-las ou incluí-las em arquivos
+versionados. Recorra a outro conector somente se a integração local estiver indisponível ou
+o usuário pedir. Informe a falha real antes de pedir nova autenticação.
+
 ## Teste de regressão obrigatório
 
 Ao planejar um cartão, identifique o comportamento que ele precisa proteger, a entrada do teste e o resultado esperado.

@@ -140,6 +140,7 @@ import { createLayerEditor } from "/layers.js";
     composition: null,
     fileName: "index.html",
     selectedId: null,
+    selectedIds: new Set(),
     /* Área de transferência por referência: o id do clip copiado, não o conteúdo. */
     clipboard: null,
     /* Mudança no inspetor ainda não aplicada; o botão Exportar acompanha (só vale o que está salvo). */
@@ -356,6 +357,7 @@ import { createLayerEditor } from "/layers.js";
       contentEnd: asNumber(data.contentEnd),
     };
     state.playhead = clamp(state.playhead, 0, maxPlayhead());
+    state.selectedIds = new Set([...state.selectedIds].filter((id) => findClip(id)));
     keepKeyframeSelection();
 
     fitPlayer();
@@ -505,6 +507,7 @@ import { createLayerEditor } from "/layers.js";
 
   function clearInspector() {
     state.selectedId = null;
+    state.selectedIds.clear();
     layerEditor.sync(null);
     state.inspectorDirty = false;
     inspector.hidden = true;
@@ -900,10 +903,20 @@ import { createLayerEditor } from "/layers.js";
     }
   }
 
-  function selectClip(id) {
+  function selectClip(id, toggle = false) {
     if (!findClip(id)) return;
+    if (toggle && state.selectedIds.has(id)) {
+      state.selectedIds.delete(id);
+      if (state.selectedIds.size === 0) { clearInspector(); return; }
+      if (state.selectedId !== id) { updateSelectionStyles(); return; }
+      id = [...state.selectedIds].at(-1);
+    } else if (toggle) {
+      state.selectedIds.add(id);
+    } else {
+      state.selectedIds = new Set([id]);
+    }
     const changed = state.selectedId !== id || inspector.hidden;
-    if (!changed && state.inspectorDirty) return;
+    if (!changed && state.inspectorDirty) { updateSelectionStyles(); return; }
     if (state.selectedKeyframe !== null && state.selectedKeyframe.clipId !== id) state.selectedKeyframe = null;
     state.selectedId = id;
     layerEditor.sync(id);
@@ -915,10 +928,10 @@ import { createLayerEditor } from "/layers.js";
 
   function updateSelectionStyles() {
     for (const bar of timelineRows.querySelectorAll(".clip-bar")) {
-      bar.classList.toggle("is-selected", bar.dataset.clipId === state.selectedId);
+      bar.classList.toggle("is-selected", state.selectedIds.has(bar.dataset.clipId));
     }
     for (const strip of timelineRows.querySelectorAll(".ff-transition")) {
-      strip.classList.toggle("is-selected", strip.dataset.clipId === state.selectedId);
+      strip.classList.toggle("is-selected", state.selectedIds.has(strip.dataset.clipId));
     }
     updateToolbar();
   }
@@ -1775,7 +1788,7 @@ import { createLayerEditor } from "/layers.js";
     bar.className = "clip-bar";
     bar.dataset.clipId = clip.id;
     if (clip.start === null) bar.classList.add("is-unresolved");
-    if (clip.id === state.selectedId) bar.classList.add("is-selected");
+    if (state.selectedIds.has(clip.id)) bar.classList.add("is-selected");
     bar.dataset.start = formatNumber(clip.start);
     bar.dataset.duration = formatNumber(clip.duration);
     positionBar(bar, clip);
@@ -1841,7 +1854,7 @@ import { createLayerEditor } from "/layers.js";
     strip.type = "button";
     strip.className = "ff-transition";
     strip.dataset.clipId = clip.id;
-    if (clip.id === state.selectedId) strip.classList.add("is-selected");
+    if (state.selectedIds.has(clip.id)) strip.classList.add("is-selected");
     positionStrip(strip, clip);
     strip.addEventListener("click", () => {
       selectClip(clip.id);
@@ -1965,6 +1978,12 @@ import { createLayerEditor } from "/layers.js";
     const bar = event.currentTarget;
     const clip = findClip(bar.dataset.clipId);
     if (!clip) return;
+    if (event.ctrlKey || event.metaKey) {
+      selectClip(clip.id, true);
+      seekTimeline(event.clientX);
+      event.preventDefault();
+      return;
+    }
     selectClip(clip.id);
     if (clip.start === null || state.total <= 0) {
       seekTimeline(event.clientX);
@@ -2652,6 +2671,11 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     if (historyShortcut(event) || event.defaultPrevented || isTyping(event)) return;
+    if (event.key === "Escape" && state.selectedIds.size > 0) {
+      event.preventDefault();
+      clearInspector();
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     if (!mod && !event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();

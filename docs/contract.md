@@ -1423,3 +1423,6 @@ O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria
 ### Importação SRT no Studio
 
 O botão Importar aceita SRT UTF-8 com índices, tempos `HH:MM:SS,mmm` e texto. Cada cue vira legenda editável em subcomposição gerada por captions, com host no instante zero e tempos do arquivo preservados. SRT inválido não altera o projeto. A importação entra no histórico em um passo; desfazer remove o host, mantendo o arquivo gerado no projeto.
+
+
+No Studio, clique em um clip da timeline seleciona somente ele; Ctrl+clique (ou Command+clique) adiciona ou remove o clip da seleção e busca o quadro clicado. Escape limpa a seleção fora de campos de edição. Os clips selecionados ficam destacados; o inspetor e as operações existentes atuam somente no clip principal, sem operações em grupo. Arrastar um clip sem modificador seleciona e move somente ele. A seleção é temporária e não altera o arquivo.

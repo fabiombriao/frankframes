@@ -325,3 +325,46 @@ test("EDT-136: ganho em dB e papel são gravados pelo inspetor real", async (t) 
     } finally { await browser.close(); await server.close(); }
   });
 });
+
+test("EDT-120: seleção múltipla na timeline não exclui clips em grupo", { timeout: 60_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) { t.skip("Chrome indisponível"); return; }
+  await withTempDir("ff-studio-multiselect-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<!doctype html><html><body><main data-composition-id="teste" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="2">A</div><div data-clip-id="b" data-start="4" data-duration="2">B</div></main></body></html>');
+    const server = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="b"]');
+      const selected = () => page.$$eval('.clip-bar.is-selected', bars => bars.map(bar => (bar as HTMLElement).dataset.clipId).sort());
+      await page.click('.clip-bar[data-clip-id="a"]');
+      assert.deepEqual(await selected(), ["a"]);
+      await page.keyboard.down("Control");
+      await page.click('.clip-bar[data-clip-id="b"]');
+      await page.keyboard.up("Control");
+      assert.deepEqual(await selected(), ["a", "b"]);
+      const frame = await (await page.$("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForFunction(() => Number((document.querySelector('[data-ff-scrub]') as HTMLInputElement)?.value) >= 120);
+      await page.keyboard.down("Control");
+      await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.up("Control");
+      assert.deepEqual(await selected(), ["b"]);
+      await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control");
+      await page.click('.clip-bar[data-clip-id="b"]');
+      await page.keyboard.up("Control");
+      await page.keyboard.press("Escape");
+      assert.deepEqual(await selected(), []);
+      await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control");
+      await page.click('.clip-bar[data-clip-id="b"]');
+      await page.keyboard.up("Control");
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="b"]'));
+      assert.ok(await page.$('.clip-bar[data-clip-id="a"]'));
+    } finally { await browser.close(); await server.close(); }
+  });
+});

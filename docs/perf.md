@@ -1,5 +1,25 @@
 # Desempenho de captura (EDT-62)
 
+## A001 — três rodadas CEF em modo estrito (EDT-109)
+
+Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,
+driver 610.88, com AV1 standard, um worker e rota estrita CEF/Vulkan. A condição de cache
+existente foi mantida, sem limpeza. Os relatórios e vídeos estão em
+`out/a001/bench-edt109-20261128/`, fora do Git.
+
+| Rodada | Tempo total | Tempo CEF | Quadros | Texturas | Callbacks software |
+|---|---:|---:|---:|---:|---:|
+| 1 | 104,34 s | 74,10 s | 1357 | 1357 | 0 |
+| 2 | 104,26 s | 74,10 s | 1357 | 1357 | 0 |
+| 3 | 103,90 s | 73,87 s | 1357 | 1357 | 0 |
+
+A mediana foi 104,26 s. A terceira rodada contra `out/a001/a001-swoosh.mp4` teve PSNR
+médio 44,45 dB e mínimo 41,73 dB em 1357 quadros. Ambos os arquivos têm AV1 com 45,233333 s,
+AAC com 45,300000 s e início das duas trilhas em zero. A sincronia percebida não foi avaliada
+ouvindo o arquivo. Esta rodada tem 1357 texturas, enquanto a medição histórica abaixo tinha 555;
+não se atribui a diferença de tempo a uma única causa. Faltam ensaios de cache frio, medição de
+transferências e memória ao longo do render e conferência perceptiva do áudio.
+
 Medição antes de otimizar. Este documento registra a máquina, o método, os comandos e o **baseline**. As
 tabelas por hipótese (antes/depois) e o número final entram aqui quando as otimizações forem feitas.
 
@@ -460,3 +480,17 @@ levou 59,89 s e a execução completa levou **91,46 s**, incluindo o áudio AAC 
 A edição atual do A001 (com swoosh) foi a referência visual da comparação. O MP4 de 11.146.097 B
 atingiu **43,82 dB** de PSNR em média e **40,20 dB** no pior frame. O teste do bitstream decodificou
 todos os frames de vídeo e a trilha AAC estéreo. O caminho CEF acelerado no Linux segue pendente.
+
+## Roteiro reproduzível A001 CEF/VRAM (EDT-109)
+
+Com a máquina sem outro render ou gate, CEF e FFmpeg instalados, use a mesma edição local do A001 e um MP4 de referência existente. A entrada e suas mídias permanecem locais; não as adicione ao Git. O diretório de saída deve ser novo e seu diretório pai já existir:
+
+```powershell
+node scripts/bench-a001.ts --entry out/a001/index.html --comparison out/a001/referencia.mp4 --out out/a001/bench-quente-01 --cache "quente; condições anotadas"
+```
+
+O roteiro executa três renders AV1 standard, hardware, um worker, exigindo CEF/Vulkan, e escreve um MP4 e JSON por rodada, além de `summary.json` com mediana. Para outra condição, use outro diretório e descreva a preparação do cache; o roteiro não limpa nem aquece cache. Ele recusa diretório existente, exige 1,5 GiB livres antes de cada rodada e depende de `nvidia-smi` para registrar GPU e driver. Uma falha deixa a pasta parcial para inspeção; escolha outro nome para repetir.
+
+Cada JSON registra eventos e tempos entre a primeira ocorrência de cada estágio, tempo total, RAM livre inicial, rota retornada, quadros, resumo CEF (texturas e callbacks software), avisos e caminho da comparação. Captura e encode podem se sobrepor; os intervalos não são medições independentes. A rota estrita e o resumo CEF validam a entrega Vulkan e zero callbacks software, mas o roteiro não mede diretamente transferências completas ao host, pico de VRAM, CPU, RAM máxima, ordem dos quadros, áudio ou PSNR por cena. Compare os MP4s com a referência e verifique esses itens separadamente conforme o aceite; registrar caminho não é executar comparação. Confira os 1.357 quadros para a edição de referência e documente condições e resultados antes de concluir o cartão. O JSON contém caminhos locais e pode revelar informações privadas; revise antes de compartilhar.
+
+Teste sem GPU: `node --test packages/producer/test/bench-a001.test.ts` usa dependências simuladas e não comprova desempenho nem hardware.

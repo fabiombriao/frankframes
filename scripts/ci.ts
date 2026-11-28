@@ -28,6 +28,7 @@ const FAST_TESTS = [
   "packages/transcribe/test/resolve.test.ts",
   "packages/catalog/test/catalog.test.ts",
   "packages/catalog/test/motion-thumbs.test.ts",
+  "packages/producer/test/bench-a001.test.ts",
   "packages/producer/test/compile.test.ts",
   "packages/producer/test/face-analysis.test.ts",
   "packages/producer/test/motion-compile.test.ts",
