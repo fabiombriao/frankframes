@@ -30,7 +30,7 @@ export interface ExportJob {
   /** Só em `failed`: o mesmo payload de `render --json` (caminhos já sanitizados). */
   error: ErrorPayload | null;
   /** Só em `done`. */
-  result: { frames: number; durationSeconds: number; hasAudio: boolean } | null;
+  result: { frames: number; durationSeconds: number; hasAudio: boolean; videoRoute?: RenderResult["videoRoute"] } | null;
 }
 
 /** Erro com status HTTP e código estável; o servidor o converte em resposta. */
@@ -53,6 +53,7 @@ export interface ExportRequest {
   codec?: unknown;
   output?: unknown;
   overwrite?: unknown;
+  vram?: unknown;
 }
 
 export interface ExportDefaults {
@@ -173,6 +174,9 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (request.overwrite !== undefined && typeof request.overwrite !== "boolean") {
       fail("E_BODY_INVALID", '"overwrite" precisa ser booleano');
     }
+    if (request.vram !== undefined && typeof request.vram !== "boolean") {
+      fail("E_BODY_INVALID", '"vram" precisa ser booleano');
+    }
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
@@ -245,6 +249,7 @@ export function createExporter(options: ExporterOptions): Exporter {
           ffprobe: pair.ffprobe,
           codec: codec as VideoCodec,
           preset: preset as Preset,
+          vram: request.vram === true,
           signal: abort.signal,
           onProgress: (stage, percent, message) => {
             if (current?.id !== id) return;
@@ -257,7 +262,8 @@ export function createExporter(options: ExporterOptions): Exporter {
           percent: 100,
           message: null,
           warnings: [...startWarnings, ...result.warnings],
-          result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio },
+          result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio,
+            ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
         });
       } catch (error) {
         // O pipeline converte qualquer falha posterior ao abort em E_CANCELED; aqui basta o sinal.

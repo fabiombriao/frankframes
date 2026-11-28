@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: opção de tentar exportação em VRAM e indicação da rota de vídeo efetivamente usada (EDT-110).
+
 - `setup` e `browser install` baixam o Chrome com a dependência fixada no lockfile e só ativam
   o shell após conferir seu SHA-256.
 

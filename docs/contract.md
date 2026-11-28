@@ -785,6 +785,10 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   a CPU e o render emite um aviso. O compositor desta etapa ainda recebe os frames em memória do host.
   Sem o executável CEF instalado, o caminho anterior recebe PNGs do Chrome. `hashes` corresponde aos
   PNGs esparsos desse caminho. No CEF, `hashes` é vazio e o resumo conta frames e texturas.
+  O resultado do produtor informa `videoRoute` como `cef-vulkan`, `vulkan-camadas`, `camadas`
+  ou `integral`, conforme o caminho realmente usado. Na API de exportação do Studio, `vram` é um
+  booleano opcional, falso quando omitido. O formulário oferece tentar VRAM e o job concluído mostra
+  a rota efetiva. A tentativa continua sujeita às sondas e avisos descritos acima.
   Com `--keep`, `layers/` guarda os dados do compositor e os PNGs quando a captura usa Chrome.
   Se a camada HTML alternar entre PNGs RGB e RGBA, os PNGs RGB recebem alfa opaco antes do concat.
   A normalização mantém os tempos dos frames e preserva os PNGs de captura usados em `hashes`.

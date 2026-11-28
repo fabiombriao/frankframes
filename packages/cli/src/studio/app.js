@@ -105,6 +105,7 @@ import { createLayerEditor } from "/layers.js";
   const exportSetup = document.getElementById("exportSetup");
   const exportPreset = document.getElementById("exportPreset");
   const exportCodec = document.getElementById("exportCodec");
+  const exportAcceleration = document.getElementById("exportAcceleration");
   const exportOutput = document.getElementById("exportOutput");
   const exportProgress = document.getElementById("exportProgress");
   const exportStages = document.getElementById("exportStages");
@@ -1012,7 +1013,11 @@ import { createLayerEditor } from "/layers.js";
     );
     exportBar.value = job.status === "done" ? 100 : job.percent;
     if (job.status === "running") exportMessage.textContent = job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
-    else if (job.status === "done") exportMessage.textContent = "Exportado: " + job.output;
+    else if (job.status === "done") {
+      const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
+      const route = job.result && routes[job.result.videoRoute];
+      exportMessage.textContent = "Exportado: " + job.output + (route ? " · " + route : "");
+    }
     else if (job.status === "canceled") exportMessage.textContent = "Export cancelado; nenhum arquivo foi gravado.";
     else exportMessage.textContent = "O export falhou.";
     renderDiagnostics(exportDiagnostics, exportJobDiagnostics(job));
@@ -1038,7 +1043,7 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
       }
-      const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value };
+      const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value === "vram" };
       if (overwrite === true) body.overwrite = true;
       const result = await mutate("POST", "/api/export", body);
       if (!result.ok) {

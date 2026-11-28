@@ -362,6 +362,7 @@ export interface RenderResult {
   warnings: string[];
   hashes: Map<number, string>;
   workDir: string;
+  videoRoute?: "cef-vulkan" | "vulkan-camadas" | "camadas" | "integral";
 }
 
 /**
@@ -474,6 +475,7 @@ async function renderPipeline(
     throwIfCanceled(signal, "capture");
     progress("capture", 25, workerPlan.summary);
     let cefRendered = false;
+    let videoRoute: NonNullable<RenderResult["videoRoute"]> = layered === undefined ? "integral" : "camadas";
     if (cefExecutable !== undefined && page !== undefined && layered !== undefined && layerManifest !== undefined) {
       if (totalFrames > CEF_FRAME_LIMIT) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture",
         `a captura CEF suporta até ${CEF_FRAME_LIMIT} frames por composição`);
@@ -487,6 +489,7 @@ async function renderPipeline(
           onSummary: (message) => progress("capture", 74, message),
         });
         cefRendered = true;
+        videoRoute = "cef-vulkan";
       } catch (error) {
         if (error instanceof LayeredError) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", error.message);
         throw new RenderError("E_ENCODE", "capture", (error as Error).message);
@@ -598,6 +601,7 @@ async function renderPipeline(
             : await probeLayeredVram(ffmpeg, layered, viewport, fps, preset, layersDir, signal);
           if (reason === undefined) {
             vram = true;
+            videoRoute = "vulkan-camadas";
             progress("encode", 80, "Vulkan em VRAM da decodificação ao encode");
           } else {
             const warning = `VRAM indisponível: ${reason}. Usando o render por camadas.`;
@@ -666,6 +670,7 @@ async function renderPipeline(
       warnings,
       hashes,
       workDir,
+      videoRoute,
     };
   } finally {
     await encoding?.kill();

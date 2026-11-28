@@ -68,6 +68,26 @@ async function rejection(promise: Promise<unknown>): Promise<ExportError> {
   assert.fail("esperava rejeição");
 }
 
+test("export: pedido de VRAM chega ao produtor e parâmetros inválidos são recusados", async () => {
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: async (options) => { calls.push(options); return RESULT; } }, async (exporter) => {
+    const invalid = await rejection(exporter.start({ preset: "draft", output: "a.mp4", vram: "sim" }));
+    assert.equal(invalid.code, "E_BODY_INVALID");
+    assert.equal(calls.length, 0);
+    await exporter.start({ preset: "draft", output: "a.mp4", vram: true });
+    await exporter.idle();
+    assert.equal(calls[0]?.vram, true);
+  });
+});
+
+test("export: rota efetiva de vídeo permanece disponível no job concluído", async () => {
+  await withExporter({ render: async () => ({ ...RESULT, videoRoute: "cef-vulkan" }) }, async (exporter) => {
+    await exporter.start({ preset: "draft", output: "a.mp4", vram: true });
+    await exporter.idle();
+    assert.equal(exporter.job()?.result?.videoRoute, "cef-vulkan");
+  });
+});
+
 test("export: segundo pedido com um em andamento é E_EXPORT_BUSY", async () => {
   const seen = { calls: 0 } as { signal?: AbortSignal; calls: number };
   await withExporter({ render: holdUntilAbort(seen) }, async (exporter) => {
