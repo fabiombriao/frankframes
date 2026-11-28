@@ -1390,3 +1390,19 @@ textarea {
     --gutter: 120px;
   }
 }
+
+.panel-switcher { display: none; }
+.frame-controls { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; z-index: 5; background: var(--panel); }
+.frame-controls button, .panel-switcher button { padding: 5px 9px; }
+.player-guides:not([hidden]) { position: absolute; inset: 10%; border: 1px solid white; pointer-events: none; z-index: 3; }
+@media (max-width: 1120px) {
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  .topbar { flex-wrap: wrap; gap: 6px; max-height: 25vh; overflow: auto; }
+  .panel-switcher { display: flex; flex-wrap: wrap; }
+  .workspace { display: block; flex: 1; min-height: 0; }
+  .workspace > .panel { display: none; height: 100%; }
+  body:not([data-panel]) .player-panel, body[data-panel="player"] .player-panel, body[data-panel="inspector"] .inspector-panel, body[data-panel="blocks"] .blocks-panel { display: block; }
+  .timeline-panel { display: none; flex: 1; }
+  body[data-panel="timeline"] .workspace { display: none; }
+  body[data-panel="timeline"] .timeline-panel { display: flex; }
+}

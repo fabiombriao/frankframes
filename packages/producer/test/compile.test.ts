@@ -195,3 +195,16 @@ test("data-composition-src fora da entrada é recusado", async (t) => {
   assert.ok(merged.warnings.some((w) => w.includes("fora do diretório")));
   assert.ok(!merged.html.includes("data-composition-src"));
 });
+
+
+test("host de subcomposição não aplica offset nem taxa ao tempo dos filhos", () => {
+  const html = `<div data-composition-id="main" data-root="true" data-duration="10">
+    <div data-composition-id="card" data-start="2" data-duration="3" data-offset="1" data-playback-rate="2">
+      <div data-clip-id="cue" data-start="1" data-duration="1">texto</div>
+    </div>
+  </div>`;
+  const composition = loadComposition(html);
+  assert.equal(composition.ok, true);
+  const annotated = annotateTiming(html, composition).html;
+  assert.match(annotated, /data-clip-id="cue"[^>]*data-ff-start="3000"[^>]*data-ff-end="4000"/);
+});

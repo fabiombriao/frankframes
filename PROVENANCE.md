@@ -62,3 +62,7 @@ abertura do nosso código.
 | 2026-11-26 | sonda original em C++ para Windows x64 usa as APIs públicas de CEF, D3D11, Vulkan e FFmpeg. CEF minimal, Vulkan-Headers e FFmpeg LGPL compartilhado são SDKs externos pinados por SHA-256 em `scripts/cef-probe/README.md` (EDT-103) |
 | 2026-11-27 | o render `--vram` usa o helper CEF local no Windows x64. O grafo nativo e o shader da barra foram escritos para o FrankFrames com os mesmos SDKs da sonda (EDT-103) |
 | 2026-11-27 | o rastreio local usa a API pública do MediaPipe Tasks Vision 1.2.3 e o modelo BlazeFace Full Range, ambos Apache-2.0. O modelo é pinado por revisão e SHA-256 em `packages/producer/src/face-analysis.ts`. A associação por lado, a suavização e a geração da composição foram escritas para o FrankFrames (EDT-107) |
+
+## Efeitos sonoros originais
+
+Os WAVs em `packages/cli/src/studio/sounds/` foram sintetizados especificamente para FrankFrames por formas de onda e ruído determinístico, sem amostras ou material de terceiros. São disponibilizados para uso livre, inclusive comercial, em vídeos produzidos com FrankFrames; nenhuma atribuição é exigida. Esta permissão refere-se aos arquivos de áudio, não ao código proprietário do projeto.

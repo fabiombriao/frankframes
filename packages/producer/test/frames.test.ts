@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTimes } from "../src/frames.ts";
@@ -92,6 +92,17 @@ test("inspectFrames: preto em 0,5 s é chapado, o padrão de teste em 1,5 s não
   assert.ok(pattern!.stdLuma > 2);
   for (const frame of report.frames) assert.ok(existsSync(frame.png), `PNG ausente: ${frame.png}`);
   assert.match(black!.png, /t-500\.png$/);
+  for (const frame of report.frames) {
+    const reference = join(dir, `reference-${frame.t}.png`);
+    await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(frame.t), "-i", video, "-an", "-frames:v", "1", "-y", reference]);
+    const { stdout: gray } = await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(frame.t), "-i", video, "-an", "-frames:v", "1", "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+    assert.deepEqual(await readFile(frame.png), await readFile(reference));
+    const stats = lumaStats(gray);
+    assert.equal(frame.meanLuma, Math.round(stats.meanLuma * 10) / 10);
+    assert.equal(frame.stdLuma, Math.round(stats.stdLuma * 10) / 10);
+    assert.equal(frame.uniform, stats.stdLuma < 2);
+  }
+
 });
 
 test("inspectFrames: arquivo inexistente ou que não é vídeo dá E_FRAMES_INPUT com dica de renderizar", async (t) => {

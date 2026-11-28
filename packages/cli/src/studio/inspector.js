@@ -46,3 +46,29 @@ export function numericChanges(entries) {
   }
   return { attributes, errors };
 }
+
+/** Serializa legendas salvas em SRT, com início absoluto na composição. */
+export function captionsSrt(cues, base, duration) {
+  if (!Number.isFinite(duration) || duration < 0) throw new Error("Duração do host inválida.");
+  if (!Number.isFinite(base) || base < 0) throw new Error("Início do host inválido.");
+  const time = (seconds) => {
+    const ms = Math.round(seconds * 1000);
+    const h = Math.floor(ms / 3600000);
+    const m = Math.floor(ms / 60000) % 60;
+    const s = Math.floor(ms / 1000) % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`;
+  };
+  const entries = [];
+  for (const cue of cues) {
+    if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0 || cue.end <= cue.start || typeof cue.text !== "string" || !cue.text.trim()) throw new Error("Legenda inválida para SRT.");
+    if (cue.start >= duration) continue;
+    const start = time(base + cue.start), end = time(base + Math.min(cue.end, duration));
+    if (start === end) throw new Error("Legenda curta demais para SRT.");
+    entries.push(`${entries.length + 1}\n${start} --> ${end}\n${cue.text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ")}\n`);
+  }
+  return entries.join("\n");
+}
+
+export function captionMatches(text, query) {
+  return text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+}

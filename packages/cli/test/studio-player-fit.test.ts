@@ -89,7 +89,7 @@ test("EDT-87: com um bloco vertical o iframe tem o viewport 1080x1920 e o quadro
     await copyFile(join(blockDir, "index.html"), entry);
     const server = await startStudio({ entry });
     const chrome = await resolveChrome();
-    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
       await page.goto(server.url, { waitUntil: "domcontentloaded" });
@@ -156,7 +156,7 @@ test("Studio: clique busca o quadro, preview alterna play e texto autoral manté
       'Antes de<br><em data-clip-id="destaque">contratar alguém…</em></h1></main></body></html>';
     await writeFile(entry, original);
     const server = await startStudio({ entry });
-    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
     try {
       const page = await browser.newPage();
       await page.goto(server.url);
@@ -214,5 +214,81 @@ test("Studio: clique busca o quadro, preview alterna play e texto autoral manté
       await browser.close();
       await server.close();
     }
+  });
+});
+
+
+test("EDT-128: painéis e avanço por quadro em telas estreitas", { timeout: 60_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) { t.skip("Chrome indisponível"); return; }
+  await withTempDir("ff-responsive-", async (dir) => {
+    await runInit(dir);
+    const server = await startStudio({ entry: join(dir, "index.html") });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage();
+      for (const width of [1440, 980, 430]) {
+        await page.setViewport({ width, height: 900 });
+        await page.goto(server.url);
+        const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+        assert.ok(frame);
+        await frame.waitForSelector("[data-ff-scrub]");
+        await page.click("#frameNext");
+        await frame.waitForFunction(() => (document.querySelector("[data-ff-scrub]") as HTMLInputElement).value === "1");
+        await page.waitForFunction(() => document.getElementById("timecode")!.textContent === "00:00:00:01");
+        await page.click("#framePrev");
+        await frame.waitForFunction(() => (document.querySelector("[data-ff-scrub]") as HTMLInputElement).value === "0");
+        if (width <= 1120) {
+          for (const [panel, selector] of [["inspector", ".inspector-panel"], ["blocks", ".blocks-panel"], ["timeline", ".timeline-panel"]]) {
+            await page.click(`[data-panel="${panel}"]`);
+            assert.ok(await page.$eval(selector!, (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth && r.height > 0; }));
+          }
+
+        }
+      }
+    } finally { await browser.close(); await server.close(); }
+  });
+});
+
+
+test("EDT-128: busca exata após zoom e rolagem nas telas estreitas", { timeout: 60_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) { t.skip("Chrome indisponível"); return; }
+  await withTempDir("ff-responsive-seek-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const original = '<!doctype html><html><body><main data-composition-id="antigo" data-width="1080" data-height="1920" data-fps="30" data-duration="12"><div data-clip-id="clip" data-start="1" data-duration="4">Antigo</div></main></body></html>';
+    await writeFile(entry, original);
+    const server = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage();
+      for (const width of [980, 430]) {
+        await page.setViewport({ width, height: 900 });
+        await page.goto(server.url);
+        const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+        assert.ok(frame);
+        await frame.waitForSelector("[data-ff-scrub]");
+        await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
+        await page.click('[data-panel="timeline"]');
+        await page.waitForFunction(() => document.querySelector("#timelineScroll")!.clientWidth > 0);
+        await page.click("#zoomIn");
+        await page.click("#zoomIn");
+        const geometry = await page.$eval("#timelineScroll", (el) => {
+          el.scrollLeft = el.scrollWidth;
+          const scroll = el.scrollLeft;
+          const r = document.getElementById("ruler")!.getBoundingClientRect();
+          const viewport = el.getBoundingClientRect();
+          const x = Math.round((Math.max(r.left, viewport.left + 125) + Math.min(r.right, viewport.right)) / 2);
+          return { scroll, x, y: r.top + r.height / 2, expected: Math.round((x - r.left) * 360 / r.width) };
+        });
+        assert.ok(geometry.scroll > 0, `rolagem em ${width}px`);
+        await page.mouse.click(geometry.x, geometry.y);
+        // O iframe oculto pode limitar requestAnimationFrame; consulte por tempo, não por pintura.
+        await frame.waitForFunction((index) => (document.querySelector("[data-ff-scrub]") as HTMLInputElement).value === String(index), { timeout: 5000, polling: 50 }, geometry.expected);
+        await page.waitForFunction((index) => Math.abs(parseFloat(document.getElementById("playhead")!.style.left) - document.getElementById("ruler")!.getBoundingClientRect().width * index / 360) < 0.1, { timeout: 5000 }, geometry.expected);
+        assert.equal(await page.$eval("#timelineScroll", (el) => el.scrollLeft), geometry.scroll);
+      }
+      assert.equal(await readFile(entry, "utf8"), original);
+    } finally { await browser.close(); await server.close(); }
   });
 });

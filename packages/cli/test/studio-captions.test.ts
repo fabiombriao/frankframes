@@ -269,7 +269,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
   }
   await withStudio(async (studio) => {
     const chrome = await resolveChrome();
-    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
@@ -304,6 +304,17 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         ["0.5s – 2s", "2s – 3.5s", "3.5s – 5s"],
         "tempos da timeline: início do host mais o da legenda",
       );
+
+      // Busca filtra sem remover os cues, e rascunho impede baixar SRT desatualizado.
+      await page.type("#captionsSearch", "VÍDEO");
+      assert.equal(await page.$eval(row("cap-0"), (el) => (el as HTMLElement).hidden), true);
+      assert.equal(await page.$eval(row("cap-2"), (el) => (el as HTMLElement).hidden), false);
+      await page.click("#captionsSearch", { count: 3 });
+      await page.keyboard.press("Backspace");
+      await retype("cap-0", "rascunho");
+      await page.click("#captionsSrt");
+      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /aplique os textos/);
+      await retype("cap-0", "essa é a legneda");
 
       // 1) Corrigir uma letra e aplicar com Enter.
       await page.waitForFunction(() => !(document.getElementById("exportButton") as HTMLButtonElement).disabled, { timeout: 15_000 });
@@ -364,6 +375,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
 
       // 6) Tela de celular: campo e botões grandes, sem estourar a largura do painel.
       await page.setViewport({ width: 375, height: 812 });
+      await page.click('.panel-switcher [data-panel="inspector"]');
       const sizes = await page.evaluate(() => {
         const section = document.getElementById("captionsSection")!;
         const list = document.getElementById("captionsList")!;

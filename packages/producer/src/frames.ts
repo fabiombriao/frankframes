@@ -134,14 +134,15 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
   const frames: FrameStat[] = [];
   for (const t of times) {
     const png = join(options.outDir, `t-${ms(t)}.png`);
-    await ffmpeg(options.ffmpeg, ["-ss", String(t), "-i", options.input, "-an", "-frames:v", "1", "-y", png]);
+    const gray = await ffmpeg(options.ffmpeg, [
+      "-ss", String(t), "-i", options.input, "-an",
+      "-filter_complex", `[0:v]split=2[png][thumb];[thumb]scale=${THUMB_WIDTH}:${THUMB_HEIGHT},format=gray[gray]`,
+      "-map", "[png]", "-frames:v", "1", "-y", png,
+      "-map", "[gray]", "-frames:v", "1", "-f", "rawvideo", "pipe:1",
+    ]);
     if (!existsSync(png)) {
       throw new FramesError("E_FRAMES_TIME", `o vídeo não tem frame em t=${t} s`, "use um instante um pouco antes do fim, ex. `--at 90%`");
     }
-    const gray = await ffmpeg(options.ffmpeg, [
-      "-ss", String(t), "-i", options.input, "-an", "-frames:v", "1",
-      "-vf", `scale=${THUMB_WIDTH}:${THUMB_HEIGHT},format=gray`, "-f", "rawvideo", "pipe:1",
-    ]);
     if (gray.length !== THUMB_WIDTH * THUMB_HEIGHT) {
       throw new FramesError("E_FRAMES_INPUT", `miniatura de t=${t} s com ${gray.length} bytes (esperado ${THUMB_WIDTH * THUMB_HEIGHT})`, "renderize antes: `frankframes render … --preset draft`");
     }

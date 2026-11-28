@@ -5,3 +5,6 @@ export function captionFrame(seconds: number, fps: { num: number; den: number })
 export function activeCueIndex(cues: ReadonlyArray<{ start: number; end: number }>, local: number): number;
 export type NumericEntry = { key: string; shown: string; text: string; original: number | null };
 export function numericChanges(entries: NumericEntry[]): { attributes: Record<string, string | null>; errors: string[] };
+
+export function captionsSrt(cues: ReadonlyArray<{start: number; end: number; text: string}>, base: number, duration: number): string;
+export function captionMatches(text: string, query: string): boolean;

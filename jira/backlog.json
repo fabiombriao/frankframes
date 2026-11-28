@@ -974,6 +974,16 @@
             "Teste de regressão no Chromium e gate local."
           ],
           "jiraKey": "EDT-106"
+        },
+        {
+          "summary": "Biblioteca inicial de efeitos sonoros originais",
+          "points": 3,
+          "labels": [
+            "studio",
+            "audio"
+          ],
+          "acceptance": "Catálogo de sons originais com busca, pré-escuta e inserção no playhead pela importação. Regressão: listar sons, buscar e inserir áudio em tempo definido; validar arquivo copiado e clip. Evidência local 2026-11-28: node --test packages/cli/test/studio-sounds.test.ts, 2 testes aprovados; catálogo e importação em 1,5 s, busca e inserção pela interface com GPU desativada. npx tsc --noEmit aprovado. Gate completo da integração aprovado, 7 de 7 etapas, 1005 testes aprovados e 1 pulado. A reprodução auditiva e avaliação estética pelo titular permanecem abertas.",
+          "jiraKey": "EDT-157"
         }
       ],
       "jiraKey": "EDT-35"

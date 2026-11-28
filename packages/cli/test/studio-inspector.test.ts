@@ -2,7 +2,7 @@
 // Inspetor de clip e de composição (EDT-85): reescreve só o atributo que o usuário mudou e nunca arredonda o que veio da fonte.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeCueIndex, captionFrame, displayNumber, numericChanges } from "../src/studio/inspector.js";
+import { activeCueIndex, captionFrame, captionMatches, captionsSrt, displayNumber, numericChanges } from "../src/studio/inspector.js";
 import { compositionFields, compositionPatch } from "../src/studio/composition.js";
 
 /** Um campo como o inspetor o preenche: `shown` é o texto exibido; `text` é o que o usuário deixou no campo. */
@@ -93,4 +93,24 @@ test("legendas: a linha sob o playhead vale do início até antes do fim (EDT-97
 test("fades: editar entrada e remover saída preserva valores não alterados", () => {
   assert.deepEqual(numericChanges([field("data-fade-in", 0.123456, "0.5"), field("data-fade-out", 0.75, "")]).attributes, { "data-fade-in": "0.5", "data-fade-out": null });
   assert.deepEqual(numericChanges([field("data-fade-in", 0.123456)]).attributes, {});
+});
+
+
+test("EDT-130: SRT preserva texto e desloca tempos locais pelo início do host", () => {
+  assert.equal(captionsSrt([{ start: 0.9996, end: 2.1254, text: "Olá mundo" }, { start: 2.1254, end: 4, text: "Próxima frase" }], 3599, 10),
+    "1\n01:00:00,000 --> 01:00:01,125\nOlá mundo\n\n2\n01:00:01,125 --> 01:00:03,000\nPróxima frase\n");
+  assert.throws(() => captionsSrt([{ start: 1, end: 1, text: "inválida" }], 0, 10));
+  assert.throws(() => captionsSrt([{ start: 1, end: 2, text: "" }], 0, 10));
+  assert.throws(() => captionsSrt([{ start: 1, end: 1.0001, text: "curta" }], 0, 10));
+});
+
+test("EDT-130: busca ignora maiúsculas sem alterar o texto", () => {
+  assert.equal(captionMatches("Olá Mundo", " MUNDO "), true);
+  assert.equal(captionMatches("Olá Mundo", "outra"), false);
+  assert.equal(captionMatches("Olá Mundo", ""), true);
+});
+
+
+test("SRT limita cues à duração do host", () => {
+  assert.equal(captionsSrt([{start: 0, end: 2, text: "primeira"}, {start: 2, end: 4, text: "cortada"}, {start: 4, end: 5, text: "fora"}], 3, 3), "1\n00:00:03,000 --> 00:00:05,000\nprimeira\n\n2\n00:00:05,000 --> 00:00:06,000\ncortada\n");
 });

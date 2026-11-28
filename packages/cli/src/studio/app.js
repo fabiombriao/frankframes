@@ -1,7 +1,7 @@
 import { MAX_PX_PER_FRAME, chooseStep, clampZoom, lastFrameTime, isFrameLevel, nextTrack, peakSlice, pxSpan, roundToFrame, snap as snapTarget, snapMove, snapToFrame, tickLabel, trackGroup, trackRows, zoomAround } from "/timeline-math.js";
 import { keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection } from "/motion.js";
 import { compositionFields, compositionPatch, pastEndNotice } from "/composition.js";
-import { activeCueIndex, captionFrame, displayNumber, numericChanges } from "/inspector.js";
+import { activeCueIndex, captionFrame, captionMatches, captionsSrt, displayNumber, numericChanges } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 
@@ -75,6 +75,8 @@ import { createLayerEditor } from "/layers.js";
   const captionsStatus = document.getElementById("captionsStatus");
   const captionsDiagnostics = document.getElementById("captionsDiagnostics");
   const captionsList = document.getElementById("captionsList");
+  const captionsSearch = document.getElementById("captionsSearch");
+  const captionsSrtButton = document.getElementById("captionsSrt");
   const motionSection = document.getElementById("motionSection");
   const transitionSection = document.getElementById("transitionSection");
   const keyframeSection = document.getElementById("keyframeSection");
@@ -650,11 +652,38 @@ import { createLayerEditor } from "/layers.js";
       row.input.dataset.serverText = cue.text;
       if (captionsList.children[index] !== row.item) captionsList.insertBefore(row.item, captionsList.children[index] ?? null);
     });
+    filterCaptions();
     captionsStatus.hidden = true;
     panel.current = undefined;
     paintCurrentCaption();
     updateExportButton();
   }
+
+  function filterCaptions() {
+    if (state.captions === null) return;
+    for (const row of state.captions.rows.values()) row.item.hidden = !captionMatches(row.input.value, captionsSearch.value);
+  }
+  captionsSearch.addEventListener("input", filterCaptions);
+  captionsSrtButton.addEventListener("click", () => {
+    const panel = state.captions;
+    const host = panel && findClip(panel.hostId);
+    if (!panel || !host || host.start === null || host.duration === null || !panel.cues.length || captionsDirty()) {
+      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Carregue as legendas e aplique os textos antes de exportar SRT." }]);
+      return;
+    }
+    try {
+      const srt = captionsSrt(panel.cues, host.start, host.duration);
+      const url = URL.createObjectURL(new Blob([srt], { type: "application/x-subrip;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "legendas.srt";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      renderDiagnostics(captionsDiagnostics, []);
+    } catch (error) {
+      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: error.message }]);
+    }
+  });
 
   function createCaptionRow(panel, cueId) {
     const item = document.createElement("li");
@@ -691,7 +720,7 @@ import { createLayerEditor } from "/layers.js";
       const cue = panel.cues.find((entry) => entry.id === cueId);
       if (host !== null && host.start !== null && cue !== undefined) seekPreview(host.start + cue.start);
     });
-    input.addEventListener("input", () => updateExportButton());
+    input.addEventListener("input", () => { updateExportButton(); filterCaptions(); });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       queueCaption(panel.hostId, input, diagnostics, cueId);
@@ -2210,6 +2239,39 @@ import { createLayerEditor } from "/layers.js";
     return mutationQueue;
   }
 
+  async function loadSounds() {
+    const status = document.getElementById("soundStatus");
+    const list = document.getElementById("soundList");
+    const search = document.getElementById("soundSearch");
+    try {
+      const response = await fetch("/api/sounds");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const sounds = await response.json();
+      const render = () => {
+        list.replaceChildren();
+        const query = search.value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        for (const sound of sounds) {
+          if (!(sound.name + " " + sound.category).toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(query)) continue;
+          const item = document.createElement("li");
+          const label = document.createElement("span"); label.textContent = sound.name;
+          const audio = document.createElement("audio"); audio.controls = true; audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);
+          const button = document.createElement("button"); button.type = "button"; button.textContent = "Inserir"; button.setAttribute("aria-label", "Inserir " + sound.name + " no playhead");
+          button.addEventListener("click", async () => {
+            try {
+              const response = await fetch(audio.src);
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              const blob = await response.blob();
+              importFiles([new File([blob], sound.file, { type: "audio/wav" })]);
+            } catch (error) { status.textContent = "Falha ao carregar som: " + error.message; }
+          });
+          item.append(label, audio, button); list.append(item);
+        }
+        status.textContent = list.children.length ? "" : "Nenhum efeito encontrado.";
+      };
+      search.addEventListener("input", render); render();
+    } catch (error) { status.textContent = "Falha ao carregar efeitos: " + error.message; }
+  }
+
   /* Blocos */
 
   async function loadBlocks() {
@@ -2479,6 +2541,25 @@ import { createLayerEditor } from "/layers.js";
     range.dispatchEvent(new view.Event("input"));
   }
 
+  function stepFrame(delta) {
+    const doc = player.contentDocument;
+    const range = doc?.querySelector("[data-ff-scrub]");
+    if (!range) return;
+    seekPreview(clamp((Number(range.value) + delta) / state.fps, 0, maxPlayhead()), true);
+  }
+  document.getElementById("framePrev").addEventListener("click", () => stepFrame(-1));
+  document.getElementById("frameNext").addEventListener("click", () => stepFrame(1));
+  document.getElementById("guidesToggle").addEventListener("click", (event) => {
+    const guides = document.getElementById("playerGuides");
+    guides.hidden = !guides.hidden;
+    event.currentTarget.setAttribute("aria-pressed", String(!guides.hidden));
+  });
+  document.querySelectorAll("[data-panel]").forEach((button) => button.addEventListener("click", () => {
+    document.body.dataset.panel = button.dataset.panel;
+    document.querySelectorAll("[data-panel]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+    fitPlayer();
+  }));
+
   function seekTimeline(clientX) {
     if (state.total <= 0) return;
     const seconds = (clientX - ruler.getBoundingClientRect().left) / state.pxPerSecond;
@@ -2518,6 +2599,11 @@ import { createLayerEditor } from "/layers.js";
     }
     if (historyShortcut(event) || event.defaultPrevented || isTyping(event)) return;
     const mod = event.ctrlKey || event.metaKey;
+    if (!mod && !event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      stepFrame(event.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
     const key = event.key.toLowerCase();
     // Com um keyframe selecionado, Delete apaga o keyframe; o clip nunca some por este atalho.
     if (!mod && !event.altKey && (event.key === "Delete" || event.key === "Backspace") && state.selectedKeyframe !== null) {
@@ -2742,6 +2828,10 @@ import { createLayerEditor } from "/layers.js";
     const previous = state.playhead;
     state.playhead = state.total > 0 ? clamp(timeMs / 1000, 0, maxPlayhead()) : Math.max(0, timeMs / 1000);
     paintPlayhead();
+    const index = Math.round(state.playhead * state.fps);
+    const nominal = Math.round(state.fps);
+    const seconds = Math.floor(index / nominal);
+    document.getElementById("timecode").textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60, index % nominal].map((n) => String(n).padStart(2, "0")).join(":");
     layerEditor.paint();
     if (state.playhead !== previous) followPlayhead();
     updateToolbar();
@@ -2755,6 +2845,7 @@ import { createLayerEditor } from "/layers.js";
   refreshHistory();
   loadMotionPresets();
   loadBlocks();
+  loadSounds();
   loadExport();
   connectEvents();
 })();

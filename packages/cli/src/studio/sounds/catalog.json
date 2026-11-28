@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Sopro suave",
+    "file": "sopro-suave.wav",
+    "category": "sopro"
+  },
+  {
+    "name": "Passagem leve",
+    "file": "passagem-leve.wav",
+    "category": "sopro"
+  },
+  {
+    "name": "Transição macia",
+    "file": "transicao-macia.wav",
+    "category": "sopro"
+  },
+  {
+    "name": "Impacto discreto",
+    "file": "impacto-discreto.wav",
+    "category": "impacto"
+  },
+  {
+    "name": "Toque grave",
+    "file": "toque-grave.wav",
+    "category": "impacto"
+  },
+  {
+    "name": "Clique suave",
+    "file": "clique-suave.wav",
+    "category": "clique"
+  },
+  {
+    "name": "Clique madeira",
+    "file": "clique-madeira.wav",
+    "category": "clique"
+  },
+  {
+    "name": "Virada suave",
+    "file": "virada-suave.wav",
+    "category": "sopro"
+  }
+]

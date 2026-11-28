@@ -831,6 +831,8 @@ análise, a mesma medida do aceite) e a garantia é `true peak ≤ −1 dBTP` ne
   (`loudness: false`, mix cru sem garantia) e o WAV do preview (PCM, sem codec com perdas). O loudness integrado
   segue alvo −14 LUFS; a correção tira no máximo o excesso de pico (o `Z LUFS` do aviso mostra o valor final).
 
+**Inspeção de quadros (`frames`, EDT-112).** Para cada instante solicitado, o FFmpeg decodifica o vídeo uma vez e divide o mesmo quadro entre o PNG e a miniatura cinza de 64 × 36 usada nas estatísticas de luminância. A saída, os limites de tempo e os códigos de erro permanecem os mesmos. Essa rota não solicita aceleração de decodificação por GPU nem comprova redução de transferências ao host.
+
 ## 9. Determinismo esperado do runtime
 
 O contrato promete isto ao autor, e o engine tem que cumprir:
@@ -1103,6 +1105,7 @@ Qualquer outra falha de medição continua falhando alto.
   Ctrl+Z, Ctrl+Shift+Z e Ctrl+Y também acionam o histórico com o foco no seletor de camadas e dentro do preview.
   Os campos de texto preservam o desfazer e o refazer nativos. Clicar ou arrastar no modo Camadas leva o foco
   de volta ao Studio para os atalhos da composição.
+- **Busca e SRT no Studio (EDT-130, parcial).** No host de legendas selecionado, a busca filtra texto sem diferenciar maiúsculas e sem alterar o arquivo; o download SRT inclui todos os cues salvos, inclusive os filtrados. Os tempos são locais ao host somados ao início deste na composição e arredondados ao milissegundo; cues são limitados à duração do host e os inteiramente fora são omitidos. Offset e taxa no host não alteram o relógio da subcomposição: esses atributos governam mídia. A exportação exige início e duração resolvidos e se restringe ao host de topo atendido pela API. O SRT contém texto de frases, não tempos por palavra nem estilo. Rascunhos de texto devem ser aplicados antes do download.
 - **Legendas** (EDT-97). Em `GET /api/composition`, o host cuja `data-composition-src` aponta para um arquivo com a
   meta `frankframes:captions` (§7b.8) vem com `captions: true`. Vale para clip de topo: `<hostId>` é o id de um clip
   de topo do arquivo da entrada.
@@ -1398,3 +1401,12 @@ muda: o valor autoral fica e os atributos abaixo são inertes.
    lote, não de uma composição.
 7. **Lint.** O lint não valida `data-var`/`data-var-attr`: as variáveis só existem na hora do render, quando há `vars`
    para conferir.
+
+
+### Studio: navegação por quadro e painéis
+
+O player oferece botões e setas esquerda/direita para buscar o quadro anterior ou seguinte, respeitando os limites da composição. O timecode exibido é não drop-frame, com base na taxa nominal arredondada. Guias podem ser ativadas no preview. Até 1120 px, Player, Inspetor, Blocos e Timeline são acessíveis por abas; a timeline conserva sua rolagem própria.
+
+### Efeitos sonoros do Studio
+
+O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.

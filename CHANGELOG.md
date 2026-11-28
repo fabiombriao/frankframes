@@ -5,6 +5,10 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - O render com VRAM avisa quando a captura HTML passa pelo Chrome e pela memória do host (EDT-110).
+- Studio: busca em legendas e download SRT dos cues salvos, com tempos na composição (EDT-130, parcial).
+- `frames` reutiliza a decodificação de cada instante para o PNG e as estatísticas de luminância (EDT-112).
+- Studio: navegação por quadro, timecode, guias e acesso aos painéis em telas estreitas (EDT-128).
+- Studio: biblioteca inicial de efeitos sonoros originais, com busca, pré-escuta e inserção no playhead.
 
 - Studio: opção de tentar exportação em VRAM e indicação da rota de vídeo efetivamente usada (EDT-110).
 - O inspetor do Studio permite editar os fades de entrada e saída dos clips (EDT-136, parcial).

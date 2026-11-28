@@ -1,0 +1,56 @@
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { startStudio } from "../src/studio-server.ts";
+import { withTempDir } from "../../../scripts/test-support/temp.ts";
+
+test("catálogo de sons lista e importa o WAV no playhead", () => withTempDir("ff-sounds-", async dir => {
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<!doctype html><html><body><div data-composition-id="main" data-root="true" data-width="1920" data-height="1080" data-fps="30" data-duration="4"></div></body></html>');
+  const server = await startStudio({ entry });
+  try {
+    const response = await fetch(server.url + "api/sounds");
+    assert.equal(response.status, 200);
+    const sounds = await response.json() as Array<{name:string;file:string;category:string}>;
+    assert.ok(sounds.length >= 8);
+    const sound = sounds.find(s => s.name === "Clique suave")!;
+    assert.ok(sound);
+    const wav = await fetch(server.url + "sounds/" + sound.file);
+    assert.equal(wav.status, 200);
+    const bytes = await wav.arrayBuffer();
+    const imported = await fetch(server.url + "api/media?name=" + sound.file + "&start=1.5", { method:"POST", body:bytes });
+    const result = await imported.json() as {src:string;message?:string};
+    assert.equal(imported.status, 200, result.message ?? "falha ao importar");
+    assert.deepEqual(await readFile(join(dir, result.src)), Buffer.from(bytes));
+    assert.match(await readFile(entry, "utf8"), /data-start="1.5"/);
+  } finally { await server.close(); }
+}));
+
+test("busca e inserção pela interface do Studio", async t => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  return withTempDir("ff-sounds-ui-", async dir => {
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<!doctype html><html><body><div data-composition-id="main" data-root="true" data-width="1920" data-height="1080" data-fps="30" data-duration="4"></div></body></html>');
+  const server = await startStudio({ entry });
+  let browser;
+  try {
+    browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--disable-gpu", "--no-sandbox"] });
+    const page = await browser.newPage();
+    await page.goto(server.url);
+    await page.waitForSelector('#soundList li');
+    await page.click('.blocks-panel > details > summary');
+    await page.type('#soundSearch', 'clique suave');
+    assert.equal(await page.$$eval('#soundList li', items => items.length), 1);
+    await page.click('[aria-label="Inserir Clique suave no playhead"]');
+    await page.waitForFunction(() => document.querySelector('#toolDiagnostics')?.textContent?.includes('clique-suave.wav →')) ;
+    assert.match(await readFile(entry, 'utf8'), /clique-suave\.wav/);
+    await page.setViewport({ width: 430, height: 900 });
+    await page.click('.panel-switcher [data-panel="blocks"]');
+    assert.equal(await page.$eval("#soundSearch", (element) => element.getBoundingClientRect().width > 0), true);
+  } finally { await browser?.close(); await server.close(); }
+});
+});

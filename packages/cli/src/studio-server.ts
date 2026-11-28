@@ -1237,6 +1237,15 @@ data: ${JSON.stringify(job)}
       return;
     }
 
+    if (method === "GET" && pathname === "/api/sounds") {
+      send(res, 200, await readFile(join(STUDIO_DIR, "sounds", "catalog.json")), "application/json; charset=utf-8");
+      return;
+    }
+    if (method === "GET" && /^\/sounds\/[a-z-]+\.wav$/.test(pathname)) {
+      await serveAsset(res, join(STUDIO_DIR, "sounds"), pathname.slice("/sounds/".length));
+      return;
+    }
+
     if (method === "GET") {
       if (pathname === "/api/layers") {
         const { layers } = await loadPreview();
