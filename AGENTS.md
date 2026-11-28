@@ -20,6 +20,16 @@ um render de teste ou a abertura do Studio, conforme o pedido. Prossiga sem exig
 um segundo "autorizado". Se houver uma exigência de permissão do ambiente, identifique a etapa
 afetada e siga a solicitação de permissão correspondente.
 
+## Teste de regressão obrigatório
+
+Ao planejar um cartão, identifique o comportamento que ele precisa proteger, a entrada do teste e o resultado esperado.
+Em cada implementação, adicione ou estenda um teste automatizado e repetível que detecte a regressão pela entrada usada no produto.
+Para correções, confirme que o teste falha com o defeito e passa com a correção.
+Inclua o teste no gate local ou, quando exigir hardware ou mídia específica, na suíte de aceite correspondente.
+Antes de marcar o cartão como Feito, registre nele o teste, o comando ou roteiro reproduzível, o resultado e a evidência da execução.
+Para mudanças no caminho de vídeo acelerado, confira a rota efetiva de GPU e as transferências de quadros ao host.
+Em tarefas de descoberta, documente o cenário de regressão que a implementação deverá automatizar.
+
 ## Publicar cada atualização concluída no GitHub
 
 1. Revise `git status` e o diff. Inclua no commit apenas os arquivos da tarefa.
