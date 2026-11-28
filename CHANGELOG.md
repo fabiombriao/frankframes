@@ -4,6 +4,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: invalida seleção de camada legada quando a origem muda externamente, evitando reutilizar uma posição antiga (EDT-115, parcial).
+- Studio: avisa quando o fade ultrapassa a duração do clip (EDT-136, parcial).
+
 - Studio: seleção múltipla de clips com Ctrl+clique, limpeza com Escape e exclusão em lote reversível em um passo (EDT-120, parcial).
 
 - Studio: importação de legendas SRT editáveis com tempos explícitos (EDT-130).

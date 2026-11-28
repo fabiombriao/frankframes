@@ -52,7 +52,7 @@ function tone(seconds: number): Buffer {
 }
 
 const FULL_CLIP = `<audio data-clip-id="m" src="a.wav" data-start="0.5" data-duration="1" data-volume="0.5"
-  data-fade-in="0.2" data-audio-role="music" data-keyframes='[{"time":0,"volume":1},{"time":1,"volume":0.2}]'
+  data-fade-in="0.2" data-fade-out="0.3" data-audio-role="music" data-keyframes='[{"time":0,"volume":1},{"time":1,"volume":0.2}]'
   data-offset="1" data-playback-rate="1.5"></audio>
   <div data-clip-id="t" data-start="0" data-duration="1">texto</div>`;
 
@@ -70,6 +70,7 @@ test("audioClipsFor traz todos os campos do mix e ignora clips sem som", () => {
   assert.equal(clip?.volume, 0.5);
   assert.equal(clip?.role, "music");
   assert.equal(clip?.fadeIn, 0.2);
+  assert.equal(clip?.fadeOut, 0.3);
   assert.equal(clip?.keyframes?.length, 2);
 });
 
@@ -87,6 +88,8 @@ test("previewAudioKey: mesma entrada, mesma chave; o que entra no mix muda a cha
   const key = previewAudioKey([BASE], 2, STATS);
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.equal(previewAudioKey([{ ...BASE }], 2, { ...STATS }), key);
+  assert.notEqual(previewAudioKey([{ ...BASE, fadeIn: 0.2 }], 2, STATS), key);
+  assert.notEqual(previewAudioKey([{ ...BASE, fadeOut: 0.3 }], 2, STATS), key);
   assert.notEqual(previewAudioKey([{ ...BASE, volume: 0.5 }], 2, STATS), key, "volume");
   assert.notEqual(previewAudioKey([{ ...BASE, playbackRate: 1.5 }], 2, STATS), key, "rate");
   assert.notEqual(previewAudioKey([BASE], 3, STATS), key, "duração total");

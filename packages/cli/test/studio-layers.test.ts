@@ -22,6 +22,32 @@ body { margin: 0; }
 </main></body></html>`;
 const BLOCK = '<!doctype html><html><body><div data-composition-id="bloco" data-duration="5"><b>Apoio</b></div></body></html>';
 
+test("camada legada selecionada é invalidada quando arquivo externo muda a ordem", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (chrome === null) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-stale-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY);
+    await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5_000);
+      await page.goto(studio.url);
+      await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((e) => e.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", (options) => (options.find((e) => e.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      const altered = ENTRY.replace('<div class="card"', '<div>Novo elemento</div><div class="card"');
+      await writeFile(entry, altered);
+      await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("Selecione novamente"));
+      assert.equal(await page.$eval("#layerPicker", (el) => (el as HTMLSelectElement).value), "");
+      assert.equal(await readFile(entry, "utf8"), altered);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclusive após desfazer e reabrir", { timeout: 45_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (chrome === null) return t.skip("Chrome indisponível");

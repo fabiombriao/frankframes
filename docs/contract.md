@@ -1091,6 +1091,9 @@ Qualquer outra falha de medição continua falhando alto.
   `GET /api/layers` devolve a árvore em ordem de documento. `POST /api/layers` aplica `{id, revision, style?, text?}`
   ao elemento correspondente no arquivo de origem. Edições com revisão vencida recebem `E_HISTORY_STALE`.
   A escrita passa pelo contrato da árvore e entra no histórico. Identificadores de seleção só existem no preview.
+  Quando a origem da seleção muda ou a camada deixa de existir ao atualizar o preview, o Studio limpa a seleção
+  e pede que a pessoa selecione novamente. Isso evita reutilizar uma posição legada após alteração externa;
+  não fornece identidade persistente nem resolve mudanças em hosts de subcomposições compartilhadas.
   As propriedades são da camada HTML ou SVG. Desenhos internos de um bitmap ou de um canvas formam uma camada única.
 - **Player segue a raiz** (EDT-87). O iframe do preview tem o viewport de `data-width` × `data-height` da raiz
   (`GET /api/composition` → `width`/`height`; padrão 1920×1080 se faltar, como no render) e é escalado por **uma**
@@ -1427,4 +1430,6 @@ O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria
 O botão Importar aceita SRT UTF-8 com índices, tempos `HH:MM:SS,mmm` e texto. Cada cue vira legenda editável em subcomposição gerada por captions, com host no instante zero e tempos do arquivo preservados. SRT inválido não altera o projeto. A importação entra no histórico em um passo; desfazer remove o host, mantendo o arquivo gerado no projeto.
 
 
-No Studio, clique em um clip da timeline seleciona somente ele; Ctrl+clique (ou Command+clique) adiciona ou remove o clip da seleção e busca o quadro clicado. Escape limpa a seleção fora de campos de edição. Os clips selecionados ficam destacados; o inspetor e as operações existentes atuam somente no clip principal, sem operações em grupo. Arrastar um clip sem modificador seleciona e move somente ele. A seleção é temporária e não altera o arquivo.
+No Studio, clique em um clip da timeline seleciona somente ele; Ctrl+clique (ou Command+clique) adiciona ou remove o clip da seleção e busca o quadro clicado. Escape limpa a seleção fora de campos de edição. Os clips selecionados ficam destacados; a exclusão em lote é reversível em um passo. O inspetor e as demais operações atuam no clip principal. Arrastar um clip sem modificador seleciona e move somente ele. A seleção é temporária e não altera o arquivo.
+
+O inspetor avisa quando um fade informado supera a duração explícita do clip, sem impedir o salvamento nem alterar o valor. Preview e exportação usam os mesmos campos e o mesmo mixer.

@@ -175,6 +175,7 @@ test("pelo Studio no Chrome: bloco e .html entram, aparecem no preview e o desfa
       assert.match((await inPlayer('[data-clip-id="name"]')) ?? "", /Helena/, "o conteúdo do bloco está no preview");
 
       // 2) Desfazer remove o clip.
+      await page.waitForSelector("#undoButton:not([disabled])", { timeout: 15_000 });
       await page.click("#undoButton");
       await page.waitForFunction(async () => !(await (await fetch("/api/composition")).text()).includes("hasChildren\":true"), { timeout: 15_000 });
       assert.doesNotMatch(await readFile(entry, "utf8"), /data-composition-src/);

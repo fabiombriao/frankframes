@@ -540,6 +540,7 @@ import { createLayerEditor } from "/layers.js";
     showField(fieldGainDb, clip.volume === 0 ? "" : formatNumber(20 * Math.log10(clip.volume ?? 1)));
     showField(fieldFadeIn, formatNumber(clip.fadeIn));
     showField(fieldFadeOut, formatNumber(clip.fadeOut));
+    updateFadeWarning();
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
@@ -2857,7 +2858,14 @@ import { createLayerEditor } from "/layers.js";
   compositionButton.addEventListener("click", openComposition);
   endNoticeButton.addEventListener("click", openComposition);
 
+  function updateFadeWarning() {
+    const duration = fieldDuration.value === "" ? NaN : Number(fieldDuration.value);
+    const exceeds = [fieldFadeIn, fieldFadeOut].some((field) => field.value !== "" && Number(field.value) > duration);
+    document.getElementById("fadeWarning").hidden = !Number.isFinite(duration) || !exceeds;
+  }
+
   inspector.addEventListener("input", () => {
+    updateFadeWarning();
     state.inspectorDirty = true;
   });
 

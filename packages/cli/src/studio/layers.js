@@ -141,6 +141,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       }
       const old = selected;
       const match = old === null ? null : layers.find((layer) => layer.id === old.id && layer.sourceId === old.sourceId);
+      if (old !== null && (!match || old.revision !== match.revision)) {
+        // IDs legados são posições na árvore, que podem apontar para outro elemento após edição externa.
+        pick("");
+        showDiagnostics([{ severity: "error", message: "O arquivo da camada mudou. Selecione novamente a camada antes de editar." }]);
+        return;
+      }
       if (match && old !== null && old.style === match.style && old.text.length === match.text.length &&
         old.text.every((part, index) => part.index === match.text[index].index && part.text === match.text[index].text)) {
         // O preview também recarrega depois de uma edição em outra camada: não substitua campos em uso.

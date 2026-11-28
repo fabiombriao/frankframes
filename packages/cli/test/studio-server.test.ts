@@ -119,6 +119,12 @@ test("Studio salva fades do áudio e devolve os valores ao reler", async (t) => 
       body: JSON.stringify({ attributes: { "data-fade-in": "0.2", "data-fade-out": "0.4" } }),
     });
     assert.equal(response.status, 200);
+    const before = await readFile(entry, "utf8");
+    for (const value of ["-1", "abc"]) {
+      const invalid = await fetch(`${server.url}api/clips/a`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ attributes: { "data-fade-in": value } }) });
+      assert.equal(invalid.status, 400);
+      assert.equal(await readFile(entry, "utf8"), before);
+    }
     const saved = loadComposition(await readFile(entry, "utf8"));
     const clip = saved.clips.find((item) => item.id === "a");
     assert.equal(clip?.fadeIn, 0.2);

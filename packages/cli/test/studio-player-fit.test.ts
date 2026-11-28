@@ -374,3 +374,41 @@ test("EDT-120: exclusão múltipla preserva demais clips e Ctrl+Z restaura", { t
     } finally { await browser.close(); await server.close(); }
   });
 });
+
+
+test("EDT-136: fades no inspetor, validação, histórico e reabertura", { timeout: 60_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) { t.skip("Chrome indisponível"); return; }
+  await withTempDir("ff-fade-ui-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const original = '<!doctype html><html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="clip" src="a.wav" data-start="0" data-duration="3" data-fade-in="0.2"></audio></main></body></html>';
+    await writeFile(entry, original);
+    const server = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
+      await page.click('.clip-bar[data-clip-id="clip"]');
+      const set = async (id: string, value: string) => { await page.$eval(id, (el, v) => { const input = el as HTMLInputElement; input.value = v; input.dispatchEvent(new Event("input", { bubbles: true })); }, value); };
+      await set("#fieldFadeOut", "-1");
+      assert.equal(await page.$eval("#fieldFadeOut", el => (el as HTMLInputElement).validity.valid), false);
+      await set("#fieldFadeOut", "4");
+      assert.equal(await page.$eval("#fadeWarning", el => (el as HTMLElement).hidden), false);
+      const saved = page.waitForResponse(r => r.url().includes('/api/clips/clip') && r.request().method() === 'POST');
+      await page.click("#applyButton");
+      assert.equal((await saved).status(), 200);
+      await page.waitForFunction(() => !document.querySelector('#applyButton')?.hasAttribute('disabled'));
+      assert.match(await readFile(entry, "utf8"), /data-fade-out="4"/);
+      await page.reload();
+      await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
+      await page.click('.clip-bar[data-clip-id="clip"]');
+      assert.equal(await page.$eval("#fieldFadeOut", el => (el as HTMLInputElement).value), "4");
+      assert.equal(await page.$eval("#fadeWarning", el => (el as HTMLElement).hidden), false);
+      await page.waitForSelector("#undoButton:not([disabled])");
+      await page.click("#undoButton");
+      await page.waitForFunction(() => (document.querySelector('#fieldFadeOut') as HTMLInputElement)?.value === "");
+      assert.doesNotMatch(await readFile(entry, "utf8"), /data-fade-out=/);
+    } finally { await browser.close(); await server.close(); }
+  });
+});
