@@ -808,3 +808,13 @@ test("aparo protege todas as transições que referenciam o mesmo vizinho", () =
   assert.equal(error.code, "E_TRIM_UNSUPPORTED");
   assert.match(error.message, /sobreposição.*c/);
 });
+
+test("aparo preserva transição e automação de volume no mesmo vídeo", () => {
+  const source = `<main data-composition-id="c" data-root="true" data-duration="6"><div data-clip-id="a" data-start="0" data-duration="3"></div><video data-clip-id="b" src="a.mp4" data-has-audio="true" data-start="a - 1" data-duration="3" data-transition="dissolver" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></video></main>`;
+  const result = loadComposition(trimClipStart(source, { clipId: "b", start: 2.5 }));
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  const clip = result.clips.find(item => item.id === "b")!;
+  assert.equal(clip.transitionElapsed, 0.5);
+  assert.equal(clip.volumeElapsed, 0.5);
+  assert.deepEqual(clip.keyframes, [{ time: 0, volume: 0 }, { time: 2, volume: 1 }]);
+});
