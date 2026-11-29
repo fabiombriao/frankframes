@@ -352,7 +352,12 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         const gate = new Promise<void>(resolve => { release = resolve; });
         (window as any).releaseCaptionRead = release;
         window.fetch = async (input, init) => {
-          if (typeof input === "string" && input.startsWith("/api/captions/") && (!init?.method || init.method === "GET")) await gate;
+          if (typeof input === "string" && input.startsWith("/api/captions/") && (!init?.method || init.method === "GET")) {
+            await gate;
+            const response = await original(input, init);
+            (window as any).captionReadDone = true;
+            return response;
+          }
           return original(input, init);
         };
       });
@@ -363,6 +368,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.click("#captionsSrt");
       assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
       await page.evaluate(() => (window as any).releaseCaptionRead());
+      await page.waitForFunction(() => (window as any).captionReadDone === true);
       await page.click("#undoButton");
       await waitTime("Início", "1.5");
       await waitTime("Fim", "3");
