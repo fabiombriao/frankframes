@@ -597,3 +597,53 @@ test("EDT-130: intervalos preservam palavras, recusam cortes e exigem revisão a
     try { assert.deepEqual((await get(`${reopened.url}api/captions/legendas`)).json.cues, after.json.cues); }
     finally { await reopened.close(); }
   }));
+
+
+test("EDT-130: motion de legenda preserva palavras no histórico", () =>
+  withStudio(async (studio) => {
+    const original = buildCaptionComposition([segment(0, "essa é a legneda"), segment(1.5, "agora vem outra"), segment(3, "fim do vídeo")],
+      { width: 1080, height: 1920, fps: 10, motion: { enter: "surgir dur=0.1", exit: "apagar dur=0.1" } });
+    await writeFile(studio.captions, original);
+    const before = await get(`${studio.url}api/captions/legendas`);
+    const changed = await send(`${studio.url}api/captions/legendas/cap-1`, { revision: before.json.revision, compositionRevision: before.json.compositionRevision, start: 1.4, end: 3.1 });
+    assert.equal(changed.status, 200, JSON.stringify(changed.json));
+    const edited = await readFile(studio.captions, "utf8");
+    assert.deepEqual(readCaptionFile(edited).cues[1]!.words, readCaptionFile(original).cues[1]!.words);
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), original);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), edited);
+  }));
+
+test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const original = buildCaptionComposition([segment(0, "essa é a legneda"), segment(1.5, "agora vem outra"), segment(3, "fim do vídeo")],
+      { width: 1080, height: 1920, fps: 10, motion: { enter: "surgir dur=0.1", exit: "apagar dur=0.1" } });
+    await writeFile(studio.captions, original);
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-1"]';
+      await page.waitForSelector(row);
+      for (const [label, value] of [["Início", "1.4"], ["Fim", "3.1"]] as const) {
+        const selector = `${row} input[aria-label^="${label}"]`;
+        await page.click(selector, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(selector, value);
+      }
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-1') && r.request().method() === 'POST');
+      await page.click(`${row} button:last-child`);
+      assert.equal((await saved).status(), 200);
+      const edited = await readFile(studio.captions, "utf8");
+      assert.equal(readCaptionFile(edited).cues[1]!.start, 1.4);
+      await page.waitForSelector('#undoButton:not([disabled])');
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+      await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await readFile(studio.captions, "utf8"), original);
+      await page.waitForSelector('#redoButton:not([disabled])');
+      const redo = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
+      await page.click('#redoButton'); assert.equal((await redo).status(), 200); assert.equal(await readFile(studio.captions, "utf8"), edited);
+    } finally { await browser.close(); }
+  });
+});

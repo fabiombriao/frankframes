@@ -364,5 +364,20 @@ test("tempos preservam markup e estilo autoral, palavras e recusam cortes ou mot
   refused("E_CAPTION_WORD_OUTSIDE", () => editCaptionTiming(html, "cap-1", 2, 3.4));
   refused("E_ATTRIBUTE_INVALID", () => editCaptionTiming(html, "cap-1", 1.4001, 3.4));
   const motion = buildCaptionComposition(three(), { ...VERTICAL, motion: { enter: "subir dur=0.3" } });
-  refused("E_CAPTIONS_LEGACY", () => editCaptionTiming(motion, "cap-1", 1.4, 3.6));
+  const animated = editCaptionTiming(motion, "cap-1", 1.4, 3.6);
+  assert.deepEqual(units(animated, "cap-1").map(Number), units(motion, "cap-1").map((v) => Math.round((Number(v) + 0.1) * 1000) / 1000));
+  assert.deepEqual(lit(animated, "cap-1"), lit(motion, "cap-1"));
+  assert.deepEqual(units(editCaptionTiming(animated, "cap-1", 1.5, 3.5), "cap-1"), units(motion, "cap-1"));
+});
+
+
+test("motion e keyframes conservam declarações e recusam saída sem espaço", () => {
+  const original = buildCaptionComposition(three(), { ...VERTICAL, motion: { enter: "surgir dur=0.1", exit: "apagar dur=0.1" } })
+    .replace('data-clip-id="cap-1"', `data-clip-id="cap-1" data-keyframes='[{"time":0,"x":0},{"time":0.5,"x":10}]' data-author="custom"`);
+  const edited = editCaptionTiming(original, "cap-1", 1.4, 3.6);
+  assert.match(edited, /data-keyframes='\[\{"time":0,"x":0\},\{"time":0.5,"x":10\}\]'/);
+  assert.match(edited, /data-author="custom"/);
+  assert.deepEqual(lit(edited, "cap-1"), lit(original, "cap-1"));
+  const impossible = original.replace('data-exit="apagar dur=0.1"', 'data-exit="apagar dur=2"');
+  refused("E_ATTRIBUTE_INVALID", () => editCaptionTiming(impossible, "cap-1", 1.4, 3.6));
 });

@@ -14,6 +14,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: identifica os fades de entrada e saída como efeitos de áudio e explica como desativá-los (EDT-136).
 
 - Studio: ao encerrar, aguarda requisições e leituras de mídia iniciadas, mesmo após a desconexão do navegador.
+- Studio: edição de tempos de legendas com motion declarativo preserva âncoras absolutas e valida o intervalo.
 - Studio: edição de início e fim das legendas com revisão e preservação dos tempos de karaokê (EDT-130).
 
 - Studio: relink de clips de mídia pela biblioteca, com revisão e histórico; vídeo e áudio exigem duração suficiente para offset e velocidade.

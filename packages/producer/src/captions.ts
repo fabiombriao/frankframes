@@ -752,8 +752,7 @@ export function editCaptionTiming(html: string, cueId: string, start: number, en
   // Só altera atributos inequívocos da tag de abertura; animações exigem validação própria.
   const tagEnd = element.indexOf(">");
   const tag = element.slice(0, tagEnd + 1);
-  if (tagEnd < 0 || /\bdata-(?:split|enter|exit)\s*=/i.test(tag) || /\bdata-unit\s*=/i.test(element))
-    throw new EditError("E_CAPTIONS_LEGACY", "Tempo de legenda animada não suportado", "remova a animação ou edite o HTML manualmente");
+  if (tagEnd < 0) throw unreadable(`legenda ${cueId}: tag incompleta`);
   const replaceTime = (source: string, name: string, value: string): string => {
     const pattern = new RegExp(`(\\s${name}\\s*=\\s*)(["'])([^"']*)\\2`, "gi");
     const matches = [...source.matchAll(pattern)];
@@ -762,5 +761,22 @@ export function editCaptionTiming(html: string, cueId: string, start: number, en
   };
   const updated = replaceTime(replaceTime(tag, "data-start", String(start)), "data-duration", String(duration));
   element = updated + element.slice(tagEnd + 1);
-  return html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
+  if (/\bdata-unit\s*=/i.test(element)) {
+    if (!cue.words || cue.words.some((word) => word.unit === undefined))
+      throw new EditError("E_CAPTIONS_LEGACY", "Âncoras de motion incompatíveis com as palavras", "use unidades numéricas em todas as palavras");
+    const deltaMs = Math.round(Number(cue.start) * 1000) - Math.round(start * 1000);
+    let index = 0;
+    element = element.replace(/(\sdata-unit\s*=\s*)(["'])([^"']*)\2/gi, (_all, prefix: string, quote: string) => {
+      const word = cue.words![index++];
+      if (!word || word.unit === undefined) throw unreadable(`legenda ${cueId}: unidades incompatíveis`);
+      const value = Math.round(word.unit * 1000) + deltaMs;
+      if (value < 0) throw new EditError("E_ATTRIBUTE_INVALID", "A entrada de uma palavra ficaria antes da legenda", "antecipe o início da legenda");
+      return `${prefix}${quote}${(value / 1000).toFixed(3)}${quote}`;
+    });
+    if (index !== cue.words.length) throw unreadable(`legenda ${cueId}: unidades incompatíveis`);
+  }
+  const result = html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
+  const errors = loadComposition(result).diagnostics.filter((diagnostic) => diagnostic.severity === "error");
+  if (errors.length) throw new EditError("E_ATTRIBUTE_INVALID", `Intervalo incompatível: ${errors.map((d) => `${d.code}: ${d.message}`).join("; ")}`, errors[0]!.hint ?? "ajuste o intervalo ou o motion");
+  return result;
 }

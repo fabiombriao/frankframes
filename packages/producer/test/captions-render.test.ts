@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { openSession, openSessionFor, resolveChrome, startServer } from "@frankframes/engine";
 import { prepare } from "../src/render.ts";
-import { buildCaptionComposition, editCaptionText, readCaptionFile } from "../src/captions.ts";
+import { buildCaptionComposition, editCaptionText, editCaptionTiming, readCaptionFile } from "../src/captions.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
 const LONG_TEXT = "essa legenda é bem longa e precisa ocupar toda a largura permitida do quadro sem ficar presa na metade da tela";
@@ -330,4 +330,41 @@ test("modelos de legenda mantêm estilo, posição, edição e seek em software"
     }
   }
   assert.throws(() => buildCaptionComposition(segments, { style: "invalid" as never }), /E_CAPTIONS/);
+});
+
+
+test("edição de tempos preserva quadros equivalentes de motion e karaokê (EDT-130)", { timeout: 300_000 }, async (t) => {
+  try { await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
+  const dir = await tempDir(t, "ff-caption-retime-visual-");
+  const entry = join(dir, "index.html");
+  const original = buildCaptionComposition([{ start: 1, end: 3, text: "um dois", words: [
+    { start: 1.7, end: 1.8, word: "um" }, { start: 2, end: 2.6, word: "dois" },
+  ] }], { width: 640, height: 360, fontSize: 40, motion: { enter: "surgir dur=0.2", exit: "apagar dur=0.2" } })
+    .replace('data-clip-id="cap-0"', `data-clip-id="cap-0" data-keyframes='[{"time":0,"x":0},{"time":0.5,"x":20}]'`);
+  const edited = editCaptionTiming(original, "cap-0", 0.8, 3.2);
+  const samples = [
+    ["início", 1000, 800], ["entrada e alpha", 1100, 900],
+    ["keyframe", 1250, 1050], ["keyframe final", 1500, 1300],
+    ["palavra ativa", 2200, 2200],
+  ] as const;
+  const capture = async (html: string, times: number[]) => {
+    await writeFile(entry, html);
+    const prepared = await prepare({ entry });
+    const server = await startServer(prepared.entryDir, { page: { path: basename(prepared.entry), html: prepared.compiledHtml } });
+    const session = await openSessionFor(server, { url: `${server.url}${basename(entry)}`, viewport: prepared.viewport, gpu: "software" });
+    try {
+      const frames = [];
+      for (const ms of times) { await session.seekFrame(ms, MILLISECONDS); frames.push(await session.capture()); }
+      assert.deepEqual(session.pageErrors(), []);
+      return frames;
+    } finally { await session.close(); await server.close(); }
+  };
+  const before = await capture(original, samples.map((s) => s[1]));
+  const after = await capture(edited, samples.map((s) => s[2]));
+  samples.forEach(([name], i) => assert.equal(after[i]!.sha256, before[i]!.sha256, `${name}: PNG divergente`));
+  // A última palavra apaga no tempo absoluto original; neutraliza a cor para isolar a saída.
+  const neutral = (html: string) => html.replaceAll("#ffd400", "#ffffff");
+  const exitBefore = await capture(neutral(original), [2900]);
+  const exitAfter = await capture(neutral(edited), [3100]);
+  assert.equal(exitAfter[0]!.sha256, exitBefore[0]!.sha256, "saída e alpha: PNG divergente");
 });
