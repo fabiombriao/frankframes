@@ -78,7 +78,7 @@ test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclu
     const entry = join(dir, "index.html");
     await writeFile(entry, `<!doctype html><style>
       body { margin: 0; font-family: Arial, sans-serif; }
-      .fundo { position: absolute; left: 100px; top: 800px; width: 600px; height: 240px; background: #332233; }
+      .fundo { position: absolute; left: 100px; top: 800px; width: 600px; height: 240px; box-sizing: border-box; border: 1.5px solid rgba(242,198,110,.34); border-radius: 32px; background: rgba(15,27,45,.80); backdrop-filter: blur(20px); box-shadow: 0 24px 60px rgba(15,27,45,.48), inset 0 1px 0 rgba(246,244,239,.14); }
       .titulo, .mais, .custo { position: absolute; left: 130px; top: 830px; }
       .mais { top: 900px; } .custo { left: 170px; top: 900px; }
     </style><main data-composition-id="independente" data-width="1080" data-height="1920" data-fps="30" data-duration="5">
@@ -135,6 +135,12 @@ test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclu
       await page.keyboard.press("z");
       await page.keyboard.up("Control");
       await frame.waitForFunction((width: number) => Math.abs(document.querySelector('[data-clip-id="fundo"]')!.getBoundingClientRect().width - width) < 0.1, {}, Number(moved.fundo![2]));
+      await page.keyboard.down("Control");
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("z");
+      await page.keyboard.up("Shift");
+      await page.keyboard.up("Control");
+      await frame.waitForFunction((width: number) => Math.abs(document.querySelector('[data-clip-id="fundo"]')!.getBoundingClientRect().width - width) < 0.1, {}, Number(resized.fundo![2]));
       await page.reload();
       const reopened = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(reopened);
@@ -144,7 +150,7 @@ test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclu
         const rect = element.getBoundingClientRect();
         return [name, [rect.x, rect.y, rect.width, rect.height, element.getAttribute("data-start"), element.getAttribute("data-duration")]];
       })));
-      for (const name of ["fundo", "titulo", "mais", "custo"]) assert.deepEqual(actual[name], moved[name]);
+      for (const name of ["fundo", "titulo", "mais", "custo"]) assert.deepEqual(actual[name], resized[name]);
       await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((option) => option.textContent === "fundo"));
       const selectLayer = async (label: string) => {
@@ -169,8 +175,16 @@ test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclu
       await change("font-size", "40");
       await page.click("#layerApply");
       await reopened.waitForFunction(() => getComputedStyle(document.querySelector('[data-clip-id="titulo"]')!).fontSize === "40px");
+      await page.reload();
+      const finalFrame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(finalFrame);
+      await finalFrame.waitForFunction(() => {
+        const background = getComputedStyle(document.querySelector('[data-clip-id="fundo"]')!);
+        const title = getComputedStyle(document.querySelector('[data-clip-id="titulo"]')!);
+        return background.opacity === "0.5" && background.backgroundColor === "rgb(100, 139, 36)" && title.fontSize === "40px";
+      });
       for (const name of ["mais", "custo"]) {
-        const current: Array<number | string | null> = await reopened.$eval(`[data-clip-id="${name}"]`, (element) => {
+        const current: Array<number | string | null> = await finalFrame.$eval(`[data-clip-id="${name}"]`, (element) => {
           const rect = element.getBoundingClientRect();
           return [rect.x, rect.y, rect.width, rect.height, element.getAttribute("data-start"), element.getAttribute("data-duration")];
         });
