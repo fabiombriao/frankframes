@@ -65,3 +65,71 @@ test("janela persistida limita destinos de volume sem tocar arquivo ou históric
     assert.equal((await post("api/clips/a/keyframes", {op:"remove",time:1,track:"volume"})).status, 200);
   } finally { await studio.close(); }
 });
+
+
+test("duração pela API preserva janela e histórico após reabertura", async t => {
+  const dir = await tempDir(t, "ff-end-window-");
+  const entry = join(dir, "index.html");
+  const points = Array.from({length:40}, (_, i) => ({time:i / 10, volume:0.5 + 0.3 * Math.sin(i / 5)}));
+  const source = `<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="6"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="4" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  await writeFile(entry, source);
+  let studio = await startStudio({entry});
+  const post = (path: string, body: unknown) => fetch(studio.url + path, {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)});
+  try {
+    const response = await post("api/clips/a", {attributes:{"data-duration":"2"}});
+    assert.equal(response.status, 200, await response.clone().text());
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-volume-window-start="0"/);
+    assert.match(saved, /data-volume-window-duration="4"/);
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    await studio.close();
+    studio = await startStudio({entry});
+    assert.equal((await post("api/clips/a", {attributes:{"data-duration":"5"}})).status, 200);
+    assert.match(await readFile(entry, "utf8"), /data-volume-window-duration="4"/);
+  } finally { await studio.close(); }
+});
+
+
+test("duração com referência não resolvida não altera arquivo ou histórico", async t => {
+  const dir = await tempDir(t, "ff-end-reference-");
+  const entry = join(dir, "index.html");
+  const source = `<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="6"><audio data-clip-id="a" src="a.wav" data-start="ausente" data-duration="4" data-volume-keyframes='[{"time":0,"volume":0.5}]'></audio></main>`;
+  await writeFile(entry, source);
+  const studio = await startStudio({entry});
+  try {
+    const response = await fetch(studio.url + "api/clips/a", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({attributes:{"data-duration":"2"}})});
+    assert.equal(response.status, 400, await response.clone().text());
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await (await fetch(studio.url + "api/history")).json() as {canUndo:boolean}).canUndo, false);
+  } finally { await studio.close(); }
+});
+
+
+test("duração visual e patch combinado preservam arquivo e sincronização", async t => {
+  const dir = await tempDir(t, "ff-visual-duration-");
+  const entry = join(dir, "index.html");
+  const points = '[{"time":0,"opacity":0},{"time":2,"opacity":1},{"time":4,"opacity":0}]';
+  const source = `<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="4" data-keyframes='${points}'></div></main>`;
+  await writeFile(entry, source);
+  const studio = await startStudio({entry});
+  const post = (attributes: Record<string,string>) => fetch(studio.url + "api/clips/a", {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({attributes})});
+  try {
+    for (const attributes of [{"data-duration":"5"}, {"data-start":"2", "data-duration":"3"}] as Record<string,string>[]) {
+      const response = await post(attributes);
+      assert.equal(response.status, 400, await response.clone().text());
+      assert.equal((await response.json() as {code:string}).code, "E_TRIM_UNSUPPORTED");
+      assert.equal(await readFile(entry, "utf8"), source);
+      assert.equal((await (await fetch(studio.url + "api/history")).json() as {canUndo:boolean}).canUndo, false);
+    }
+    assert.equal((await post({"data-duration":"3"})).status, 200);
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-animation-duration="4"/);
+    assert.ok(saved.includes(points));
+    const response = await post({"data-duration":"5"});
+    assert.equal(response.status, 400);
+    assert.equal(await readFile(entry, "utf8"), saved);
+  } finally { await studio.close(); }
+});

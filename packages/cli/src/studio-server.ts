@@ -33,7 +33,7 @@ import {
   changeCaptionBackground,
   changeCaptionStroke,
   CAPTION_STYLES,
-  applyPatches,
+  applyStudioClipPatch, applyPatches,
   applyTransition,
   annotateStudioLayers,
   duplicateStudioLayer,
@@ -1138,14 +1138,17 @@ data: ${JSON.stringify(job)}
 
     const source = await readLocked(entryPath, "utf8");
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-link-group")) throw new ReplyError(400, "E_ATTRIBUTE_INVALID", "Use a API de vínculos.");
-    if (patch.attributes && ["data-start", "data-duration", "data-end", "data-offset"].some((key) => Object.hasOwn(patch.attributes!, key))) refuseLinkedTiming(source, [clipId]);
+    if (patch.attributes && ["data-start", "data-duration", "data-end", "data-offset"].some((key) => Object.hasOwn(patch.attributes!, key))) {
+      try { refuseLinkedTiming(source, [clipId]); }
+      catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+    }
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-label")) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
       if (!explicitClipIds(source).has(clipId) || !loadComposition(source).clips.some((clip) => clip.id === clipId)) throw new ReplyError(400, "E_CLIP_NOT_FOUND", "nome editável apenas em clip de topo com ID explícito");
     }
     let next: string;
     try {
-      next = applyPatches(source, [patch]);
+      next = applyStudioClipPatch(source, patch);
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;

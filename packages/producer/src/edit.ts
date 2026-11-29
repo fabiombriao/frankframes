@@ -469,6 +469,37 @@ export function applyPatches(source: string, patches: ClipPatch[]): string {
   return applyReplacements(source, replacements);
 }
 
+/** Preserva os relógios autorais quando uma edição altera a borda final. */
+export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
+  const attrs = patch.attributes;
+  if (!attrs || !Object.hasOwn(attrs, "data-duration")) return applyPatches(source, [patch]);
+  const composition = loadComposition(source);
+  const all = flatten(composition.clips);
+  const clip = all.find(item => item.id === patch.clipId);
+  if (!clip) return applyPatches(source, [patch]);
+  const nextDuration = attrs["data-duration"];
+  const oldDuration = clip.start !== undefined && clip.end !== undefined ? clip.end - clip.start : undefined;
+  if (nextDuration !== null && nextDuration !== undefined && oldDuration !== undefined && Number(nextDuration) === oldDuration) return applyPatches(source, [patch]);
+  const hasMotion = (composition.motion[clip.id] ?? []).length > 0;
+  const hasVolume = clip.keyframes?.some(point => point.volume !== undefined) === true;
+  if ((hasMotion || hasVolume) && Object.hasOwn(attrs, "data-start")) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": altere início e duração separadamente para preservar a sincronização da automação`);
+  }
+  if ((hasMotion || hasVolume) && (!composition.ok || oldDuration === undefined || !Number.isFinite(oldDuration) || oldDuration <= 0)) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": duração ou referências não resolvidas para preservar automação`);
+  }
+  if (hasMotion && nextDuration !== null && nextDuration !== undefined && Number(nextDuration) + (clip.animationElapsed ?? 0) > (clip.animationDuration ?? oldDuration!) + 1e-9) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": não é possível estender a animação visual além da duração original; ajuste os keyframes ou a duração original no arquivo`);
+  }
+  const preserved = { ...attrs };
+  if (hasVolume && clip.volumeWindowStart === undefined && clip.volumeWindowDuration === undefined) {
+    preserved["data-volume-window-start"] = seconds(clip.volumeElapsed ?? 0);
+    preserved["data-volume-window-duration"] = seconds(oldDuration!);
+  }
+  if (hasMotion) preserved["data-animation-duration"] = seconds(clip.animationDuration ?? oldDuration!);
+  return applyPatches(source, [{ ...patch, attributes: preserved }]);
+}
+
 /** Menor pedaço que um split pode deixar de cada lado, em segundos. */
 const MIN_SPLIT_PIECE = 0.001;
 

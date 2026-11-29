@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
-import { trimClipStart, splitClip } from "../src/edit.ts";
+import { trimClipStart, splitClip, applyStudioClipPatch } from "../src/edit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
@@ -806,5 +806,29 @@ test("atraso fracionário usa amostras da taxa de saída e preserva trecho", { t
     let first = 0; while (first < pcm.length / 4 && Math.abs(pcm.readInt16LE(first * 4)) < 100) first++;
     assert.equal(first, 1234);
     assert.ok(slice.equals(pcm.subarray(1000 * 4, 1000 * 4 + slice.length)));
+  }
+});
+
+
+test("PCM: borda final preserva curva densa no trecho comum", { timeout: 120_000 }, async t => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-end-pcm-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=6", "-y", file]);
+  const points = Array.from({length:40}, (_, i) => ({time:i / 10, volume:0.5 + 0.3 * Math.sin(i * 2)}));
+  const original = `<main data-composition-id="c" data-duration="6"><audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  const cut = applyStudioClipPatch(original, {clipId:"a", attributes:{"data-duration":"2"}});
+  const extended = applyStudioClipPatch(cut, {clipId:"a", attributes:{"data-duration":"5"}});
+  const buffers: Buffer[] = [];
+  for (const [i, text] of [original, cut, extended].entries()) {
+    const c = loadComposition(text).clips[0]!;
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[clip({clipId:c.id, file, start:0, duration:c.end! - c.start!, offset:c.offset, keyframes:c.keyframes, volumeElapsed:c.volumeElapsed, volumeWindowStart:c.volumeWindowStart, volumeWindowDuration:c.volumeWindowDuration})], totalSeconds:c.end! - c.start!, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  for (let i = 1; i < 39; i++) {
+    const at = Math.floor(i * 0.05 * 48000) * 2;
+    for (const buffer of buffers.slice(1)) assert.ok(Math.abs(buffers[0]!.readInt16LE(at) - buffer.readInt16LE(at)) < 500, `amostra ${i}`);
   }
 });

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio preserva a janela de automação ao alterar a duração pela borda final ou inspetor e diagnostica extensões não suportadas.
+
 - Studio: mantém acessíveis a alça final e o keyframe posicionado na borda do clip.
 
 - Divisão e aparo preservam a janela de mixagem de curvas de volume, inclusive curvas densas; edições de volume fora da janela original são recusadas.
