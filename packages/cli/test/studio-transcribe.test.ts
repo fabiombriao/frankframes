@@ -113,7 +113,11 @@ test("EDT-130 aplica palavras no tempo do clip e rejeita revisão antiga", async
   const html = `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div></body></html>`;
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "audio");
   let empty = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "olá", segments: [], words: empty ? [] : [{ word: "olá", start: 2, end: 3 }] }) }) });
+  const studio = await startStudio({ entry, transcribeProvider: async (config) => {
+    assert.equal(config?.provider, "local");
+    assert.ok(config.ffmpeg, "o Studio informa o FFmpeg para preparar o áudio local");
+    return { name: "fake", transcribe: async () => ({ provider: "fake", text: "olá", segments: [], words: empty ? [] : [{ word: "olá", start: 2, end: 3 }] }) };
+  } });
   const post = async (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   try {
     const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
