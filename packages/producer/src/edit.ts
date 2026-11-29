@@ -995,3 +995,74 @@ export function applyTransition(source: string, request: TransitionRequest): str
     { clipId, attributes: { "data-start": `${reference}${refSuffix(-request.dur!)}`, "data-transition": value! } },
   ]);
 }
+
+const LINK_GROUP_ATTR = "data-ff-link-group";
+const LINK_ID = /^[A-Za-z0-9_.:-]+$/;
+
+/** Indexa os vínculos autorais, recusando escopos e IDs que não podem ser interpretados sem ambiguidade. */
+function clipLinkIndex(source: string): Map<string, { id: string; node: P5Node }> {
+  let duplicate = false;
+  const doc = parse(source, { sourceCodeLocationInfo: true, onParseError: (error) => {
+    if (error.code === "duplicate-attribute") duplicate = true;
+  } }) as unknown as P5Node;
+  if (duplicate) throw new EditError("E_AMBIGUOUS_CLIP", "atributo HTML duplicado");
+  const composition = loadComposition(source);
+  if (!composition.ok) throw new EditError("E_ATTRIBUTE_INVALID", "composição inválida; corrija o contrato antes de editar vínculos");
+  const nodes = [...walk(doc.childNodes)];
+  const index = new Map<string, { id: string; node: P5Node }>();
+  for (const node of nodes) {
+    const group = attr(node, LINK_GROUP_ATTR);
+    if (group === undefined) continue;
+    const id = attr(node, "data-clip-id");
+    if (!LINK_ID.test(group) || !id || !LINK_ID.test(id)) throw new EditError("E_ATTRIBUTE_INVALID", "ID de grupo ou clip inválido");
+    const clip = topLevelClip(composition, id, "E_ATTRIBUTE_INVALID");
+    if (clip.isSubComposition || findClips(doc, id).length !== 1 || index.has(id)) throw new EditError("E_AMBIGUOUS_CLIP", `vínculo ambíguo ou em subcomposição: ${id}`);
+    index.set(id, { id: group, node });
+  }
+  return index;
+}
+
+function selectedLinkNodes(source: string, ids: string[]): P5Node[] {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !LINK_ID.test(id)) || new Set(ids).size !== ids.length) throw new EditError("E_ATTRIBUTE_INVALID", "seleção de IDs inválida ou duplicada");
+  const doc = parseSource(source);
+  const composition = loadComposition(source);
+  return ids.map((id) => {
+    const matches = findClips(doc, id);
+    if (matches.length !== 1 || attr(matches[0]!, "data-clip-id") !== id) throw new EditError("E_AMBIGUOUS_CLIP", `clip ausente, sem ID explícito ou ambíguo: ${id}`);
+    const clip = topLevelClip(composition, id, "E_ATTRIBUTE_INVALID");
+    if (clip.isSubComposition) throw new EditError("E_ATTRIBUTE_INVALID", `subcomposição não suportada: ${id}`);
+    return matches[0]!;
+  });
+}
+
+/** Retorna IDs dos membros na ordem do documento. */
+export function linkedClipMembers(source: string, groupId: string): string[] {
+  if (typeof groupId !== "string" || !LINK_ID.test(groupId)) throw new EditError("E_ATTRIBUTE_INVALID", "ID de grupo inválido");
+  return [...clipLinkIndex(source)].filter(([, entry]) => entry.id === groupId).map(([id]) => id);
+}
+
+/** Acrescenta clips a um grupo explícito; não transfere membros de outro grupo. */
+export function linkClips(source: string, ids: string[], groupId: string): string {
+  if (typeof groupId !== "string" || !LINK_ID.test(groupId) || !Array.isArray(ids) || ids.length < 2) throw new EditError("E_ATTRIBUTE_INVALID", "grupo válido e ao menos dois clips são necessários");
+  const index = clipLinkIndex(source);
+  const nodes = selectedLinkNodes(source, ids);
+  const replacements: Replacement[] = [];
+  nodes.forEach((node, i) => {
+    const current = index.get(ids[i]!)?.id;
+    if (current !== undefined && current !== groupId) throw new EditError("E_ATTRIBUTE_INVALID", `clip "${ids[i]}" já pertence a outro grupo`);
+    if (current === undefined) replacements.push(...attributeReplacements(source, node.sourceCodeLocation!.startTag!, node.sourceCodeLocation!.attrs, { clipId: ids[i]!, attributes: { [LINK_GROUP_ATTR]: groupId } }));
+  });
+  return applyReplacements(source, replacements);
+}
+
+/** Remove o vínculo apenas dos clips selecionados. */
+export function unlinkClips(source: string, ids: string[]): string {
+  clipLinkIndex(source);
+  const nodes = selectedLinkNodes(source, ids);
+  const replacements: Replacement[] = [];
+  for (const node of nodes) {
+    const range = node.sourceCodeLocation?.attrs?.[LINK_GROUP_ATTR];
+    if (range) replacements.push({ start: range.startOffset, end: range.endOffset, text: "" });
+  }
+  return applyReplacements(source, replacements);
+}
