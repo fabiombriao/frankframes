@@ -49,6 +49,7 @@ import {
   deleteClip,
   duplicateClip,
   editComposition,
+  readCompositionFrameRange,
   readCompositionMarkers,
   trimClipStart,
 } from "@frankframes/producer";
@@ -839,6 +840,7 @@ data: ${JSON.stringify(job)}
     return {
       entry: entryPath,
       markers: readCompositionMarkers(source),
+      frameRange: readCompositionFrameRange(source),
       audioMixer: composition.audioMixer ?? [],
       audioNormalization: composition.audioNormalization !== false,
       revision: sourceRevision(source),
@@ -1019,6 +1021,12 @@ data: ${JSON.stringify(job)}
       if (!Array.isArray(body.markers) || body.markers.some((n: unknown) => typeof n !== "number" || !Number.isFinite(n) || n < 0)) throw new ReplyError(400, "E_BODY_INVALID", "marcadores inválidos");
       patch.markers = body.markers as number[];
     }
+    if (body.frameRange !== undefined) {
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+      const r: any = body.frameRange;
+      if (r !== null && (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).sort().join(",") !== "in,out" || [r.in, r.out].some((n: unknown) => n !== null && (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)) || (r.in !== null && r.out !== null && r.in > r.out))) throw new ReplyError(400, "E_BODY_INVALID", "intervalo de quadros inválido");
+      patch.frameRange = r;
+    }
     let next: string;
     try {
       next = editComposition(source, patch);
@@ -1027,6 +1035,14 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     const composition = validated(next, "a edição da composição deixaria o contrato inválido");
+    const range = readCompositionFrameRange(next);
+    if (range) {
+      const duration = durationOf(composition);
+      const fps = composition.fps;
+      const frames = duration === null || !fps ? 0 : Math.ceil(duration * fps.num / fps.den);
+      if ([range.in, range.out].some(n => n !== null && n >= frames)) throw new ReplyError(400, "E_BODY_INVALID", "intervalo fora da composição");
+    }
+    if (body.frameRange !== undefined && await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     if (next !== source) await commit("editar composição", source, next);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };

@@ -438,6 +438,7 @@ export interface CompositionPatch {
   /** `"30"` ou racional exato `"30000/1001"`; o contrato valida. */
   fps?: string;
   markers?: number[];
+  frameRange?: { in: number | null; out: number | null } | null;
   audioMixer?: unknown;
   audioNormalization?: boolean;
 }
@@ -471,6 +472,11 @@ export function editComposition(source: string, patch: CompositionPatch): string
     if (!Array.isArray(patch.markers) || patch.markers.some((n) => !Number.isFinite(n) || n < 0)) throw new EditError("E_ATTRIBUTE_INVALID", "marcadores inválidos");
     attributes["data-ff-markers"] = patch.markers.length ? patch.markers.join(",") : null;
   }
+  if (patch.frameRange !== undefined) {
+    const range = patch.frameRange;
+    if (range !== null && (!range || [range.in, range.out].some(n => n !== null && (!Number.isSafeInteger(n) || n < 0)) || (range.in !== null && range.out !== null && range.in > range.out))) throw new EditError("E_ATTRIBUTE_INVALID", "intervalo de quadros inválido");
+    attributes["data-ff-frame-range"] = range === null ? null : JSON.stringify(range);
+  }
   if (patch.audioMixer !== undefined) attributes["data-audio-mixer"] = JSON.stringify(patch.audioMixer);
   if (patch.audioNormalization !== undefined) attributes["data-audio-normalization"] = String(patch.audioNormalization);
   if (Object.keys(attributes).length === 0) {
@@ -493,6 +499,16 @@ export function readCompositionMarkers(source: string): number[] {
   const parts = value.split(",");
   if (parts.some((part) => !/^(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(part) || !Number.isFinite(Number(part)))) throw new EditError("E_ATTRIBUTE_INVALID", "marcadores inválidos na composição");
   return parts.map(Number);
+}
+
+export function readCompositionFrameRange(source: string): { in: number | null; out: number | null } | null {
+  const root = findRoot(parseSource(source) as unknown as Parameters<typeof findRoot>[0]) as unknown as P5Node | undefined;
+  const value = root && attr(root, "data-ff-frame-range");
+  if (value === undefined) return null;
+  let range: any;
+  try { range = JSON.parse(value); } catch { throw new EditError("E_ATTRIBUTE_INVALID", "intervalo de quadros inválido"); }
+  if (!range || Array.isArray(range) || Object.keys(range).sort().join(",") !== "in,out" || [range.in, range.out].some((n: unknown) => n !== null && (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)) || (range.in !== null && range.out !== null && range.in > range.out)) throw new EditError("E_ATTRIBUTE_INVALID", "intervalo de quadros inválido");
+  return range;
 }
 
 export interface ClipLocation {

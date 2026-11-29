@@ -374,6 +374,8 @@ import { createLayerEditor } from "/layers.js";
     state.fileName = baseName(data.entry ?? data.file ?? data.fileName ?? data.id);
     state.fps = normalizeFps(data.fps);
     state.markers = Array.isArray(data.markers) ? data.markers : [];
+    state.rangeIn = data.frameRange?.in ?? null;
+    state.rangeOut = data.frameRange?.out ?? null;
     state.audioMixer = Array.isArray(data.audioMixer) ? data.audioMixer : [];
     state.audioNormalization = data.audioNormalization !== false;
     state.markerRevision = data.revision;
@@ -1873,7 +1875,7 @@ import { createLayerEditor } from "/layers.js";
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
     const status = document.getElementById("rangeStatus");
-    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros; seleção temporária, disponível na exportação)";
+    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros; disponível na exportação)";
     if (state.rangeIn !== null && state.rangeOut !== null) {
       const band = document.createElement("div");
       band.className = "range-band";
@@ -3212,21 +3214,25 @@ import { createLayerEditor } from "/layers.js";
     const selected = state.selectedMarker;
     if (selected !== null) saveMarkers((markers) => markers.filter((time) => time !== selected));
   });
+  function saveRange(range) {
+    return runTool(async () => {
+      const result = await mutate("POST", "/api/composition", { frameRange: range, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+    });
+  }
   function setRangePoint(point) {
     if (state.total <= 0) return;
     const frame = Math.round(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()) * state.fps);
-    if (point === "in") {
-      state.rangeIn = frame;
-      if (state.rangeOut !== null && state.rangeOut < frame) state.rangeOut = frame;
-    } else {
-      state.rangeOut = frame;
-      if (state.rangeIn !== null && state.rangeIn > frame) state.rangeIn = frame;
-    }
-    paintRuler();
+    let input = state.rangeIn, output = state.rangeOut;
+    if (point === "in") { input = frame; if (output !== null && output < frame) output = frame; }
+    else { output = frame; if (input !== null && input > frame) input = frame; }
+    saveRange({ in: input, out: output });
   }
   document.getElementById("rangeIn").addEventListener("click", () => setRangePoint("in"));
   document.getElementById("rangeOut").addEventListener("click", () => setRangePoint("out"));
-  document.getElementById("rangeClear").addEventListener("click", () => { state.rangeIn = null; state.rangeOut = null; paintRuler(); });
+  document.getElementById("rangeClear").addEventListener("click", () => saveRange(null));
   document.getElementById("addMarker").addEventListener("click", () => {
     if (state.total <= 0) return;
     const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);
