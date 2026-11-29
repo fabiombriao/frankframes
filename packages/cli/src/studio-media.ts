@@ -1,5 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileSha256, probeDuration, probeVideo } from "@frankframes/engine";
@@ -159,7 +161,12 @@ export interface MeasuredMedia {
  */
 export async function measureMedia(ffprobe: string, file: string, kind: MediaKind): Promise<MeasuredMedia> {
   if (kind === "img") return { duration: IMAGE_SECONDS };
-  if (kind === "audio") return { duration: await probeDuration(ffprobe, file) };
+  if (kind === "audio") {
+    const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file]);
+    const result = JSON.parse(stdout) as { streams?: unknown[] };
+    if (!Array.isArray(result.streams) || result.streams.length === 0) throw new Error("arquivo não contém faixa de áudio; escolha uma fonte de áudio válida");
+    return { duration: await probeDuration(ffprobe, file) };
+  }
   const { duration, rotation, mirrored, displayWidth, displayHeight } = await probeVideo(ffprobe, file);
   return { duration, orientation: { rotation, mirrored, displayWidth, displayHeight } };
 }

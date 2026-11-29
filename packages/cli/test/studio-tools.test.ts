@@ -1011,3 +1011,22 @@ test("separação de áudio respeita revisão e histórico", () => withStudio(as
   assert.equal((await post(`${server.url}api/clips/b/extract-audio`, { revision: fresh.revision })).status, 400);
   assert.equal(await readFile(entry, "utf8"), saved);
 }));
+
+test("relink rejeita contêiner sem faixa de áudio", {timeout: 60000}, async t => {
+  const { execFileSync } = await import("node:child_process");
+  let pair;
+  try { pair = await resolveFfmpeg(); } catch { t.skip("FFmpeg indisponível"); return; }
+  await withStudio(async (server, dir, entry) => {
+    await mkdir(join(dir, "assets"));
+    const file = join(dir, "assets", "sem-audio.mp3");
+    execFileSync(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=10:d=2", "-an", "-c:v", "mpeg4", "-f", "mp4", "-y", file]);
+    const original = HTML.replace('</div>\n</body>', '<audio data-clip-id="som" src="assets/ausente.mp3" data-start="0" data-duration="1"></audio></div>\n</body>');
+    await writeFile(entry, original);
+    const revision = ((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+    const result = await post(`${server.url}api/library/relink`, {clipId:"som", src:"assets/sem-audio.mp3", revision});
+    assert.equal(result.json.code, "E_MEDIA_PROBE");
+    assert.match(String(result.json.message), /áudio/i);
+    assert.equal(await readFile(entry, "utf8"), original);
+    assert.equal((await (await fetch(`${server.url}api/history`)).json() as {canUndo:boolean}).canUndo, false);
+  });
+});
