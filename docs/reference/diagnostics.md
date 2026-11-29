@@ -5,6 +5,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | Código | Severidade | Origem |
 |---|---|---|
 | `E_AMBIGUOUS_CLIP` | erro | edição |
+| `E_ANIMATION_ANCHOR_INVALID` | erro | contrato |
 | `E_ATTRIBUTE_INVALID` | erro | edição |
 | `E_AUDIO_MIXER_INVALID` | erro | contrato |
 | `E_AUDIO_TRUE_PEAK` | erro | render |
