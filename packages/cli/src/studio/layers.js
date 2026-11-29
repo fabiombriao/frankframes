@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 const MARKER = "data-ff-studio-layer";
 const PROPERTIES = [
+  ["text-align", "Alinhamento do texto"],
   ["font-size", "Tamanho da fonte", "px"],
   ["color", "Cor do texto"],
   ["background-color", "Cor de fundo"],
@@ -19,6 +20,31 @@ function declarations(value) {
   const element = document.createElement("span");
   element.style.cssText = value;
   return element.style;
+}
+
+// Preserva declarações que o navegador atual não reconhece.
+function patchDeclaration(source, property, value, priority) {
+  let start = 0, depth = 0, quote = "", comment = false;
+  const parts = [];
+  for (let i = 0; i <= source.length; i++) {
+    const c = source[i], next = source[i + 1];
+    if (i === source.length && (comment || quote || depth !== 0)) { parts.push(source.slice(start)); break; }
+    if (comment) { if (c === "*" && next === "/") { comment = false; i++; } continue; }
+    if (quote) { if (c === "\\") i++; else if (c === quote) quote = ""; continue; }
+    if (c === "/" && next === "*") { comment = true; i++; continue; }
+    if (c === "\"" || c === "'") { quote = c; continue; }
+    if (c === "(" || c === "[" || c === "{") depth++;
+    if (c === ")" || c === "]" || c === "}") depth--;
+    if ((c === ";" && depth === 0) || i === source.length) {
+      const part = source.slice(start, i);
+      const name = part.replace(/\/\*[\s\S]*?\*\//g, "").split(":", 1)[0].trim().toLowerCase();
+      if (name !== property.toLowerCase()) parts.push(part + (c === ";" ? ";" : ""));
+      start = i + 1;
+    }
+  }
+  let result = parts.join("");
+  if (value) result += (result.trim() && !result.trimEnd().endsWith(";") ? ";" : "") + `${result.trim() ? " " : ""}${property}: ${value}${priority ? " !important" : ""};`;
+  return result;
 }
 
 function px(value) {
@@ -56,11 +82,13 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   for (const [property, title, unit] of PROPERTIES) {
     const label = document.createElement("label");
     label.textContent = title;
-    const input = document.createElement(property === "visibility" ? "select" : "input");
+    const input = document.createElement(property === "visibility" || property === "text-align" ? "select" : "input");
     if (property === "visibility") {
       input.add(new Option("Usar estilo da composição", ""));
       input.add(new Option("Visível", "visible"));
       input.add(new Option("Oculta", "hidden"));
+    } else if (property === "text-align") {
+      for (const [label, value] of [["Usar estilo da composição", ""], ["Esquerda", "left"], ["Centro", "center"], ["Direita", "right"], ["Justificado", "justify"], ["Início", "start"], ["Fim", "end"]]) input.add(new Option(label, value));
     } else input.type = "text";
     input.spellcheck = false;
     input.dataset.layerProperty = property;
@@ -102,6 +130,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
 
   function renderFields() {
     const element = elementFor(selected);
+    if (element) {
+      const original = declarations(selected.style);
+      const value = original.getPropertyValue("text-align");
+      if (value) element.style.setProperty("text-align", value, original.getPropertyPriority("text-align"));
+      else element.style.removeProperty("text-align");
+    }
     const style = declarations(selected?.style ?? "");
     positionLock.disabled = selected === null || previewPending;
     positionLock.checked = selected !== null && locked.has(selected.id);
@@ -122,7 +156,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }));
     for (const [property, { input }] of inputs) {
       const current = style.getPropertyValue(styleProperty(property, element));
-      if (property === "visibility") {
+      if (property === "visibility" || property === "text-align") {
         input.querySelector("[data-custom]")?.remove();
         if (current && ![...input.options].some((option) => option.value === current)) {
           const option = new Option("Valor existente: " + current, current);
@@ -269,6 +303,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     if (!dirty || !selected) return;
     const rawChanged = raw.value !== raw.defaultValue;
     const style = declarations(raw.value);
+    let styleText = raw.value;
     const element = elementFor(selected);
     const invalid = [];
     let editedStyle = false;
@@ -285,6 +320,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       const priority = style.getPropertyPriority(name);
       style.removeProperty(name);
       if (value !== "") style.setProperty(name, value, priority);
+      styleText = patchDeclaration(styleText, name, value, priority);
       editedStyle = true;
     }
     if (invalid.length) {
@@ -299,7 +335,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       if (previewPending) refresh();
       return;
     }
-    persist(editedStyle ? style.cssText : rawChanged ? raw.value : undefined, text, layerName);
+    persist(editedStyle ? styleText : rawChanged ? raw.value : undefined, text, layerName);
   }
 
   function pointerDown(event) {
@@ -387,8 +423,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     };
     if (event.type === "pointerup" && saved.size > 0 && selected !== null) {
       const style = declarations(selected.style);
-      for (const [name, value] of Object.entries(changes)) style.setProperty(name, value, style.getPropertyPriority(name));
-      persist(style.cssText).then((ok) => { if (!ok) restore(); });
+      let styleText = selected.style;
+      for (const [name, value] of Object.entries(changes)) styleText = patchDeclaration(styleText, name, value, style.getPropertyPriority(name));
+      persist(styleText).then((ok) => { if (!ok) restore(); });
     } else restore();
   }
 
@@ -418,6 +455,15 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     else locked.delete(selected.id);
   });
   panel.addEventListener("input", (event) => {
+    if (event.target.dataset.layerProperty === "text-align") {
+      const element = elementFor(selected);
+      if (element) {
+        const original = declarations(selected.style);
+        const value = event.target.value;
+        if (value) element.style.setProperty("text-align", value, original.getPropertyPriority("text-align"));
+        else element.style.removeProperty("text-align");
+      }
+    }
     if (event.target.matches("input, textarea, select[data-layer-property]") && event.target.id !== "layerAspectLock" && event.target.id !== "layerPositionLock") setDirty(true);
   });
   panel.addEventListener("submit", submit);

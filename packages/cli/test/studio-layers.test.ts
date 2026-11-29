@@ -678,3 +678,38 @@ test("visibilidade de camada legada persiste com undo, redo e reabertura", { tim
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+
+test("alinhamento de camada legada tem prévia, histórico e preserva CSS desconhecido", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-align-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const original = ENTRY.replace('<small>Folha', '<small style="future-property: fancy(1; 2); text-align: left !important; --custom: yes">Folha');
+    await writeFile(entry, original); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 }); page.setDefaultTimeout(5000); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      await page.select('[data-layer-property="text-align"]', "center");
+      const frame = page.frames().find(f => f !== page.mainFrame())!;
+      assert.equal(await frame.$eval(`[data-ff-studio-layer="${id}"]`, el => getComputedStyle(el).textAlign), "center");
+      assert.equal(await readFile(entry, "utf8"), original);
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.locator("#layerApply").click(); assert.equal((await saved).status(), 200);
+      const result = await readFile(entry, "utf8");
+      assert.match(result, /future-property: fancy\(1; 2\)/); assert.match(result, /--custom: yes/); assert.match(result, /text-align: center !important/);
+      for (const [action, expected] of [["undo", "left"], ["redo", "center"]] as const) {
+        assert.equal((await fetch(`${studio.url}api/${action}`, { method: "POST" })).status, 200);
+        assert.match(await readFile(entry, "utf8"), new RegExp(`text-align: ${expected} !important`));
+      }
+      await page.reload(); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      await page.select("#layerPicker", id);
+      assert.equal(await page.$eval('[data-layer-property="text-align"]', el => (el as HTMLSelectElement).value), "center");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

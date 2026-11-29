@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: alinhamento de texto de camadas com prévia e histórico, preservando CSS desconhecido.
+
 - Studio: controle de visibilidade de camadas com desfazer e refazer.
 
 - Studio: preserva como rascunho as alterações de campos feitas durante a aplicação de uma camada.
