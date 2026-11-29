@@ -54,6 +54,26 @@ async function upload(server: { url: string }, name: string, content: string, st
   return { status: response.status, json: (await response.json()) as Record<string, any> };
 }
 
+test("divisão com transição e automação persiste no histórico e na reabertura", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = `<!doctype html><main data-composition-id="main" data-duration="10"><div data-clip-id="a" data-start="0" data-duration="3"></div><video data-clip-id="b" src="v.mp4" data-start="a - 1" data-duration="5" data-transition="dissolver" data-keyframes='[{"time":0,"x":0,"volume":0.2},{"time":5,"x":100,"volume":1}]'></video><div data-clip-id="c" data-start="b - 1" data-duration="3" data-transition="dissolver"></div></main>`;
+    await writeFile(entry, source, "utf8");
+    const cut = await post(`${server.url}api/clips/b/split`, {at:4.5});
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-volume-window-duration="5"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    const reopened = await startStudio({entry});
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as {clips: Array<{id:string}>};
+      assert.ok(data.clips.some(c => c.id === cut.json.id));
+      assert.equal(await readFile(entry, "utf8"), saved);
+    } finally { await reopened.close(); }
+  }));
+
 test("aparo de volume no Studio persiste, desfaz e reabre", () =>
   withStudio(async (server, _dir, entry) => {
     const source = ENTRY.replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></div>\n</body>`);

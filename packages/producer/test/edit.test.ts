@@ -69,6 +69,24 @@ const SPLIT_SOURCE = `<!doctype html>
   </div>
 </body></html>`;
 
+test("split fora de transições preserva amostras e vizinhos", () => {
+  const source = `<main data-composition-id="main" data-duration="12"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 1" data-duration="5" data-transition="empurrar"></div><div data-clip-id="c" data-start="b - 1" data-duration="3" data-transition="empurrar"></div><div data-clip-id="d" data-start="b + 2" data-duration="1"></div></main>`;
+  const before = loadComposition(source);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  const result = splitClip(source, { clipId: "b", at: 4.5, newId: "b2" });
+  const after = loadComposition(result);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const [oldId, newId, times] of [["a", "a", [2.1, 2.5, 2.9]], ["b", "b", [2.1, 2.5, 2.9]], ["b", "b2", [6.1, 6.5, 6.9]], ["c", "c", [6.1, 6.5, 6.9]]] as const) {
+    const oldClip = before.clips.find(c => c.id === oldId)!;
+    const newClip = after.clips.find(c => c.id === newId)!;
+    for (const t of times) assert.deepEqual(sampleTracks(after.motion[newId]![0]!, t - newClip.start! + (newClip.animationElapsed ?? 0)), sampleTracks(before.motion[oldId]![0]!, t - oldClip.start! + (oldClip.animationElapsed ?? 0)));
+  }
+  for (const id of ["a", "c", "d"]) assert.equal(after.clips.find(c => c.id === id)!.start, before.clips.find(c => c.id === id)!.start);
+  assert.match(result, /data-start="b2 - 1"/);
+  for (const at of [3, 6]) assert.doesNotThrow(() => splitClip(source, {clipId:"b", at, newId:"b2"}));
+  for (const at of [2.5, 6.5]) assert.throws(() => splitClip(source, {clipId:"b", at, newId:"b2"}), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED");
+});
+
 test("split divide o clip, ajusta offset de mídia e mantém o resto da timeline", () => {
   const out = splitClip(SPLIT_SOURCE, { clipId: "v", at: 2.5, newId: "v-2" });
   const composition = loadComposition(out);
@@ -880,7 +898,7 @@ test("edição de transição descarta referências de janela anterior", () => {
 });
 
 test("aparo protege todas as transições que referenciam o mesmo vizinho", () => {
-  const source = `<div data-composition-id="main" data-root="true" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="4"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="2" data-transition="dissolver"></div><div data-clip-id="c" data-start="a - 1" data-duration="2" data-transition="dissolver"></div></div>`;
+  const source = `<div data-composition-id="main" data-root="true" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="4"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="2" data-transition="empurrar"></div><div data-clip-id="c" data-start="a - 1" data-duration="2" data-transition="dissolver"></div></div>`;
   assert.equal(loadComposition(source).ok, true);
   const error = trimError(source, "a", 3.25);
   assert.equal(error.code, "E_TRIM_UNSUPPORTED");

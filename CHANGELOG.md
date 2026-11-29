@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Divisão individual preserva transições de entrada e saída quando o corte fica fora da sobreposição.
+
 - Studio preserva a janela de automação ao alterar a duração pela borda final ou inspetor e diagnostica extensões não suportadas.
 
 - Studio: mantém acessíveis a alça final e o keyframe posicionado na borda do clip.

@@ -770,18 +770,22 @@ export function splitClip(source: string, request: SplitRequest): string {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
   const originalNode = locateClip(source, clipId).node;
-  const motionNames = ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-transition", "data-split", "data-unit"];
+  const motionNames = ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-split", "data-unit"];
   if (Array.from(walk([originalNode])).some(node => motionNames.some(name => attr(node, name) !== undefined) ||
-      (node !== originalNode && attr(node, "data-keyframes") !== undefined))) {
+      (node !== originalNode && (attr(node, "data-keyframes") !== undefined || attr(node, "data-transition") !== undefined)))) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem motion ou keyframes em descendentes; divisão não comprovada`);
   }
-  // A transição de saída pertence ao parceiro e não pode ser deslocada para o corte.
-  if (composition.clips.some(other => other.startExpr.kind === "reference" && other.startExpr.refId === clipId &&
-      explicitClipIds(source).has(other.id) && attr(locateClip(source, other.id).node, "data-transition") !== undefined)) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" participa de transição; divisão não comprovada`);
-  }
+  const incoming = attr(originalNode, "data-transition") !== undefined;
+  const outgoing = composition.clips.filter(other => other.startExpr.kind === "reference" && other.startExpr.refId === clipId &&
+    ((explicitClipIds(source).has(other.id) && attr(locateClip(source, other.id).node, "data-transition") !== undefined) ||
+      (other.startExpr.offset < 0 && (composition.motion[other.id] ?? []).some(target => target.layer === true))));
   if (clip.start === undefined || clip.end === undefined) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" não tem início e fim resolvidos`);
+  }
+  const partnerId = incoming && clip.startExpr.kind === "reference" ? clip.startExpr.refId : undefined;
+  const partner = partnerId === undefined ? undefined : all.find(c => c.id === partnerId);
+  if ((incoming && (partner?.end === undefined || at < partner.end)) || outgoing.some(c => c.start === undefined || at > c.start)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de transição ou parceiro não resolvido`);
   }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
     throw new EditError(
@@ -805,6 +809,9 @@ export function splitClip(source: string, request: SplitRequest): string {
     "data-start": clipId,
     "data-duration": seconds(clip.end - at),
     "data-fade-in": null,
+    "data-transition": null,
+    "data-transition-duration": null,
+    "data-transition-elapsed": null,
   };
   if (composition.motion[clipId] !== undefined) {
     copyAttributes["data-animation-elapsed"] = seconds((clip.animationElapsed ?? 0) + first);
