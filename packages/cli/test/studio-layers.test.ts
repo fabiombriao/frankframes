@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, link } from "node:fs/promises";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
@@ -931,6 +931,33 @@ test("arraste recusa pai girado sem gravar projeto", {timeout: 45000}, async (t)
       await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+20,y); await page.mouse.up();
       await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("não preserva"));
       assert.equal(await readFile(entry,"utf8"), original);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+
+test("Studio recusa ocultar camada em arquivo compartilhado", { timeout: 45_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-shared-", async dir => {
+    const entry = join(dir, "index.html");
+    const block = join(dir, "bloco.html");
+    await writeFile(entry, ENTRY); await writeFile(block, BLOCK);
+    await link(block, join(dir, "alias.html"));
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 });
+      await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Apoio")));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Apoio")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id); await page.select('[data-layer-property="visibility"]', "hidden");
+      const response = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.click("#layerApply");
+      const result = await response; assert.equal(result.status(), 400);
+      assert.equal((await result.json()).code, "E_LAYER_SHARED");
+      assert.equal(await readFile(entry, "utf8"), ENTRY); assert.equal(await readFile(block, "utf8"), BLOCK);
+      await page.reload(); assert.equal(await readFile(block, "utf8"), BLOCK);
     } finally { await browser.close(); await studio.close(); }
   });
 });

@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: abre o arquivo exportado no aplicativo associado para revisão (EDT-148).
+- Studio: recusa editar camadas em subcomposições cuja exclusividade não possa ser comprovada (EDT-115).
 
 - Studio: navega entre keyframes de foco no inspetor para revisar os pontos da trajetória.
 

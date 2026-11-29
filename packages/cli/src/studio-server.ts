@@ -713,8 +713,9 @@ data: ${JSON.stringify(job)}
   };
 
   /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
-  const exclusiveCaption = async (entry: string, target: string): Promise<void> => {
-    const deny = (): never => { throw hintedError(400, "E_CAPTIONS_SHARED", "Não foi possível provar exclusividade da legenda.", "remova referências compartilhadas ou inseguras e recarregue"); };
+  const exclusiveCaption = async (entry: string, target: string, kind: "caption" | "layer" = "caption"): Promise<void> => {
+    const code = kind === "caption" ? "E_CAPTIONS_SHARED" : "E_LAYER_SHARED";
+    const deny = (): never => { throw hintedError(400, code, kind === "caption" ? "Não foi possível provar exclusividade da legenda." : "Não foi possível provar exclusividade da camada.", "remova referências compartilhadas ou inseguras e recarregue"); };
     const targetReal = await realpath(target);
     if ((await stat(target)).nlink !== 1) deny();
     let references = 0;
@@ -738,7 +739,7 @@ data: ${JSON.stringify(job)}
           const child = await readFile(file, "utf8");
           await walk(child, new Set([...ancestors, actual]));
         } catch (error) {
-          if (error instanceof ReplyError && error.code === "E_CAPTIONS_SHARED") throw error;
+          if (error instanceof ReplyError && error.code === code) throw error;
           return deny();
         }
       }
@@ -1227,6 +1228,7 @@ data: ${JSON.stringify(job)}
     if (isAbsolute(fileFromRoot) || fileFromRoot === ".." || fileFromRoot.startsWith(".." + sep)) {
       throw new ReplyError(403, "E_BODY_INVALID", "arquivo da camada fora da composição");
     }
+    if (layer.file !== entryPath) await exclusiveCaption(await readFile(entryPath, "utf8"), layer.file, "layer");
     const source = await readFile(layer.file, "utf8");
     if (expected !== sourceRevision(source) || expected !== layer.data.revision) {
       throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou desde que esta camada foi aberta");
