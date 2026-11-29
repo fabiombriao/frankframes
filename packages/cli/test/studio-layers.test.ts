@@ -231,9 +231,22 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         (element as HTMLInputElement).value = next;
         element.dispatchEvent(new Event("input", { bubbles: true }));
       }, value);
+      // A prévia de CSS aparece antes da gravação e da recarga do iframe.
+      await page.$eval("#player", (player) => {
+        (window as any).__layerLoads = 0;
+        player.addEventListener("load", () => { (window as any).__layerLoads++; });
+      });
+      const loadCount = () => page.evaluate(() => (window as any).__layerLoads as number);
+      const waitForReload = async (previous: number) => {
+        await page.waitForFunction((count) => (window as any).__layerLoads > count &&
+          !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled &&
+          !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"), {}, previous);
+      };
+      const beforeFontLoad = await loadCount();
       await change("font-size", "50");
       await page.locator("#layerApply").click();
       await frame.waitForFunction(() => getComputedStyle(document.querySelector(".card small")!).fontSize === "50px");
+      await waitForReload(beforeFontLoad);
       assert.match(await readFile(entry, "utf8"), /<small style="font-size: 50px;">Folha de pagamento<\/small>/);
 
       const background = onCanvas(600, 1000);
@@ -241,6 +254,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await page.mouse.click(background.x, background.y);
       assert.equal(await pickerLabel(), "folha");
       const dragLayer = async (x: number, y: number, dx: number, dy: number) => {
+        const previousLoad = await loadCount();
         const written = page.waitForResponse((response) => response.url().endsWith("/api/layers") && response.request().method() === "POST");
         await page.mouse.move(x, y);
         await page.mouse.down();
@@ -248,7 +262,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         await page.mouse.up();
         const response = await written;
         assert.ok(response.ok(), await response.text());
-        await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
+        await waitForReload(previousLoad);
       };
       const initialCard = await frame.$eval(".card", el => { const r = el.getBoundingClientRect(); return [r.x, r.y] as [number, number]; });
       await dragLayer(background.x, background.y, 14, 9);
