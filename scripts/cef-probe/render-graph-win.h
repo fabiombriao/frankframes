@@ -245,6 +245,10 @@ class RenderGraph {
     }
     Drain();
     Require(encoded_ == expected, "contagem de quadros do MP4 Vulkan diferente da composição");
+    if (encoded_ > 1 && encoded_ % 30 != 0) {
+      std::printf("encode-frame=%lld\n", static_cast<long long>(encoded_));
+      std::fflush(stdout);
+    }
     CheckAv(avcodec_send_frame(encoder_, nullptr), "drenagem do encoder Vulkan");
     WritePackets();
     CheckAv(av_write_trailer(mux_), "trailer do MP4 Vulkan");
@@ -380,8 +384,10 @@ class RenderGraph {
       av_frame_unref(frame_);
       ++encoded_;
       WritePackets();
-      std::printf("encode-frame=%lld\n", static_cast<long long>(encoded_));
-      std::fflush(stdout);
+      if (encoded_ == 1 || encoded_ % 30 == 0) {
+        std::printf("encode-frame=%lld\n", static_cast<long long>(encoded_));
+        std::fflush(stdout);
+      }
     }
   }
 

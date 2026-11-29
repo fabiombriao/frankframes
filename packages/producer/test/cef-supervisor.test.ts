@@ -115,7 +115,7 @@ test("progresso incremental preserva linhas fragmentadas, ordem e stdout", async
     const encoded: number[] = [];
     const line = cefProgressLines("encode", 3, (_, count) => encoded.push(count));
     for (const value of ["encode-frame=1", "encode-frame=1", "encode-frame=3", "encode-frame=2", "encode-frame=3", "encode-frame=4"]) line(value);
-    assert.deepEqual(encoded, [1, 2, 3]);
+    assert.deepEqual(encoded, [1, 3]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

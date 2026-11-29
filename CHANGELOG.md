@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O progresso do encoder CEF reduz mensagens repetitivas em projetos longos, mantendo a contagem final verificada.
+
 - Cortes sucessivos em mídias vinculadas preservam fades comprovados e a janela original de áudio.
 
 - A divisão conjunta de clipes de mídia vinculados preserva keyframes visuais e automação de volume, com histórico do Studio.

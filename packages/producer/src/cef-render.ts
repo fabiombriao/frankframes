@@ -185,7 +185,7 @@ export function cefProgressLines(phase: "scan" | "encode", total: number, report
     const match = phase === "scan" ? /^meta (\d+) /.exec(line) : /^encode-frame=(\d+)$/.exec(line);
     if (!match) return;
     const count = Number(match[1]) + (phase === "scan" ? 1 : 0);
-    if (count !== confirmed + 1 || count > total) return;
+    if (count > total || (phase === "scan" ? count !== confirmed + 1 : count <= confirmed)) return;
     confirmed = count;
     report?.(phase, count);
   };
