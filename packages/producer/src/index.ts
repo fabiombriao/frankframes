@@ -44,3 +44,5 @@ export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edi
 export { splitLinkedClips } from "./edit.ts";
 
 export { resolveCefExecutable, CefInstallationError } from "./cef-render.ts";
+export { detectVulkanScenes, parseVulkanSceneMetadata, vulkanSceneArgs } from "./video-scdet-vulkan.ts";
+export type { VulkanSceneOptions, VulkanSceneCut } from "./video-scdet-vulkan.ts";

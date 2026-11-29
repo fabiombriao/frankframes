@@ -1,3 +1,4 @@
+import { detectVulkanScenes } from "@frankframes/producer";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, watch } from "node:fs";
@@ -2149,6 +2150,29 @@ data: ${JSON.stringify(job)}
     if (!file) throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "A fonte precisa estar dentro da pasta da composição.");
     const { ffmpeg } = await ffmpegPair();
     const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
+    // A sondagem não depende do codec da mídia: uma falha posterior nunca vira CPU.
+    let probeLog = "";
+    let noGpu = false;
+    try {
+      const probe = await promisify(execFile)(ffmpeg, ["-hide_banner", "-loglevel", "verbose", "-init_hw_device", "vulkan=vk:NVIDIA", "-f", "lavfi", "-i", "color=s=64x64", "-frames:v", "1", "-f", "null", "-"], { maxBuffer: 4 * 1024 * 1024 });
+      probeLog = probe.stderr;
+    } catch (error) {
+      const log = String((error as { stderr?: string }).stderr ?? "");
+      if (/Unable to find device.*NVIDIA|No device found.*NVIDIA/i.test(log)) noGpu = true;
+      else
+        throw new ReplyError(500, "E_SCENES_GPU_PROBE", "Não foi possível verificar a GPU Vulkan. Confira o driver NVIDIA e o FFmpeg instalado.");
+    }
+    if (!noGpu && !/Device \d+ selected:.*NVIDIA/i.test(probeLog)) throw new ReplyError(500, "E_SCENES_GPU_PROBE", "A GPU Vulkan não pôde ser identificada. Confira o driver NVIDIA e o FFmpeg instalado.");
+    if (!noGpu) {
+      try {
+        const cuts = await detectVulkanScenes(ffmpeg, { path: file, offset: clip.offset, duration: end - clip.offset });
+        const times = cuts.map((cut) => clip.start! + cut.time / clip.playbackRate).filter((time) => time > clip.start! && time < clip.end!);
+        sendJson(res, 200, { times, route: "NVIDIA Vulkan: decodificação e análise na GPU; metadados de cortes retornam ao host" });
+        return;
+      } catch (error) {
+        throw new ReplyError(422, "E_SCENES_VULKAN", `Falha na análise Vulkan. Confira se o codec é compatível com o driver e FFmpeg, ou converta a mídia para H.264: ${(error as Error).message}`);
+      }
+    }
     let stderr: string;
     try {
       ({ stderr } = await promisify(execFile)(ffmpeg, ["-hide_banner", "-nostdin", "-i", file, "-an", "-vf", `trim=start=${clip.offset}:end=${end},setpts=PTS-STARTPTS,scale=160:90,select='gt(scene,0.3)',showinfo`, "-fps_mode", "passthrough", "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));

@@ -1749,3 +1749,9 @@ O painel de legendas exibe campos individuais para palavras temporizadas. Salvar
 **Edição de geometria de camada animada.** Para camada absoluta com animação de transformação e geometria compatível, o Studio permite arrastar e redimensionar sem substituir a animação. O cálculo do resize considera a geometria visual no playhead, incluindo escala e origem; o gesto é recusado quando a geometria não puder ser preservada. A edição usa o histórico e persiste na reabertura.
 
 No caminho Vulkan por camadas, duas imagens de vídeo diretamente na raiz e ocupando todo o quadro podem ser compostas na ordem dos elementos, com a primeira opaca e a segunda usando sua opacidade inspecionada. Elas podem estar presentes apenas em parte da composição, desde que haja um vídeo opaco em cada quadro; combinações com retrato empilhado ou sem Vulkan são recusadas. A opacidade CSS animada do vídeo acompanha cada seek na imagem substituta.
+
+### Análise experimental de cortes Vulkan
+
+`detectVulkanScenes` exige dispositivo NVIDIA Vulkan e decodificação Vulkan comprovada; falhas de dispositivo, codec ou metadados interrompem a análise. A escala é 320×180 e somente cortes acima do limiar produzem metadados. Offset e duração são em segundos; os tempos retornados são relativos ao offset solicitado. O primeiro quadro do intervalo não possui quadro anterior para comparação. Nenhum fallback para CPU é permitido.
+
+A detecção de cenas no Studio prefere NVIDIA Vulkan quando disponível; falhas de codec ou processamento são exibidas e não acionam CPU. Sem GPU NVIDIA Vulkan, usa CPU. Na rota Vulkan a decodificação e os filtros operam na GPU e os metadados de cortes retornam ao host; na rota CPU os quadros são decodificados e analisados na memória do host. Os marcadores são salvos com a revisão capturada antes da análise, em uma operação desfazível.

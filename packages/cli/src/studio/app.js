@@ -4118,7 +4118,7 @@ import { createLayerEditor } from "/layers.js";
     if (!clip) return;
     const revision = state.markerRevision;
     runTool(async () => {
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Analisando cenas em CPU…" }]);
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Analisando cenas…" }]);
       const response = await fetch("/api/scenes/" + encodeURIComponent(clip.id), { cache: "no-store" });
       const payload = await readJson(response);
       if (!response.ok) { renderDiagnostics(toolDiagnostics, [{ severity: "error", message: payload.message || "Falha na detecção." }]); return; }
