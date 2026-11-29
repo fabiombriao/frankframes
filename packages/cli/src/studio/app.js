@@ -1156,7 +1156,13 @@ import { createLayerEditor } from "/layers.js";
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), body);
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
+        const cue = panel.cues.find(entry => entry.id === cueId);
+        if (cue) { cue.start = body.start; cue.end = body.end; }
         start.dataset.saved = String(body.start); end.dataset.saved = String(body.end);
+        const host = findClip(panel.hostId);
+        if (host && host.start !== null) time.textContent = formatSeconds(host.start + body.start) + " – " + formatSeconds(host.start + body.end);
+        panel.revision = result.payload.revision; panel.compositionRevision = result.payload.compositionRevision;
+        if (state.captions === panel) { panel.current = undefined; paintCurrentCaption(); updateExportButton(); }
         renderDiagnostics(diagnostics, []); await refreshComposition(); reloadPreview();
       }).catch((error) => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]));
     });

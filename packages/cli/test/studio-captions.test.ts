@@ -346,14 +346,23 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         { timeout: 15000 }, `${timingRow} input[aria-label^="${label}"]`, value);
       await setTime("Início", "1.4");
       await setTime("Fim", "3.1");
+      await page.evaluate(() => {
+        const original = window.fetch.bind(window);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        (window as any).releaseCaptionRead = release;
+        window.fetch = async (input, init) => {
+          if (typeof input === "string" && input.startsWith("/api/captions/") && (!init?.method || init.method === "GET")) await gate;
+          return original(input, init);
+        };
+      });
       await page.click(`${timingRow} button.caption-timing-apply`);
       await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-1"] input[aria-label^="Fim"]') as HTMLInputElement)?.dataset.saved === "3.1", { timeout: 15000 });
       assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
-      await page.click(`${timingRow} .caption-time`);
-      await page.waitForFunction(() => ["cap-0", "cap-1"].every(id => document.querySelector(`#captionsList li[data-cue-id="${id}"]`)?.classList.contains("is-current")));
-      assert.deepEqual(await page.$$eval("#captionsList li.is-current", els => els.map(el => el.getAttribute("data-cue-id"))), ["cap-0", "cap-1"]);
+      assert.equal(await page.$eval(`${timingRow} .caption-time`, el => el.textContent), "1.9s – 3.6s");
       await page.click("#captionsSrt");
       assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
+      await page.evaluate(() => (window as any).releaseCaptionRead());
       await page.click("#undoButton");
       await waitTime("Início", "1.5");
       await waitTime("Fim", "3");

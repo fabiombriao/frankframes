@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: atualiza os tempos de legenda confirmados antes de permitir navegação ou exportação com dados antigos.
+
 - Studio: orienta como configurar o executável local do Whisper quando ele está ausente.
 
 - Studio: destaca todas as legendas simultâneas no inspetor; a importação SRT sobreposta continua bloqueada por risco de caixas encobrirem texto.
