@@ -939,6 +939,27 @@ test("relink persiste após reabrir e recusa destino por junction externo", () =
 }));
 
 
+test("relink encontra fonte em projeto movido", () => withStudio(async (_server, dir, entry) => {
+  await mkdir(join(dir, "assets"));
+  await writeFile(join(dir, "assets", "nova.png"), PNG);
+  const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/ausente.png" data-start="0" data-duration="1"></div>\n</body>');
+  await writeFile(entry, original);
+  await withTempDir("ff-moved-", async moved => {
+    const { cp } = await import("node:fs/promises");
+    await cp(dir, moved, { recursive: true });
+    // O nome da composição é fornecido pelo fixture, não presumido.
+    const { basename } = await import("node:path");
+    const target = join(moved, basename(entry));
+    const studio = await startStudio({ entry: target });
+    try {
+      const revision = (await (await fetch(`${studio.url}api/composition`)).json() as { revision: string }).revision;
+      assert.equal((await post(`${studio.url}api/library/relink`, { clipId: "foto", src: "assets/nova.png", revision })).status, 200);
+      assert.match(await readFile(target, "utf8"), /src="assets\/nova.png"/);
+      assert.equal(await readFile(entry, "utf8"), original);
+    } finally { await studio.close(); }
+  });
+}));
+
 test("relink mede cobertura e protege revisão durante a medição", async () => {
   await withTempDir("ff-relink-duration-", async dir => {
     const entry = join(dir, "comp.html");
