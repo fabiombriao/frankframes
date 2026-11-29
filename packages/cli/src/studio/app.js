@@ -1336,8 +1336,10 @@ import { createLayerEditor } from "/layers.js";
     if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
   }
 
+  let historyVersion = 0;
   function applyHistory(value) {
     if (!value || typeof value !== "object") return;
+    historyVersion += 1;
     state.history = {
       canUndo: value.canUndo === true,
       canRedo: value.canRedo === true,
@@ -1348,11 +1350,12 @@ import { createLayerEditor } from "/layers.js";
   }
 
   async function refreshHistory() {
+    const version = historyVersion;
     try {
       const response = await fetch("/api/history", { cache: "no-store", headers: { accept: "application/json" } });
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.message || "HTTP " + response.status);
-      applyHistory(payload);
+      if (version === historyVersion) applyHistory(payload);
     } catch (error) {
       renderDiagnostics(toolDiagnostics, [
         { severity: "error", message: "Não foi possível ler o histórico: " + error.message },
