@@ -124,6 +124,11 @@ test("cópia do caminho concluído informa sucesso e falhas sem manter estado an
       await page.select('#exportAcceleration', 'standard');
       await page.click('#exportStart');
       await page.waitForFunction(() => !(document.querySelector('#exportCopy') as HTMLElement).hidden);
+      await page.click('#exportClose');
+      await page.click('#exportButton');
+      await page.click('#exportLast');
+      assert.equal(await page.$eval('#exportCopy', el => (el as HTMLElement).hidden), false);
+      assert.match(await page.$eval('#exportMessage', el => el.textContent || ''), /final\.mp4/);
       await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { (window as any).copiedPath = value; } } }));
       await page.click('#exportCopy');
       await page.waitForFunction(() => document.querySelector('#exportCopyStatus')?.textContent?.includes('copiado'));
@@ -162,6 +167,42 @@ test("interface exibe erro CEF e diretório preservado", { timeout: 60000 }, asy
       await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('E_CEF_TERMINATION'));
       const text = await page.$eval('#exportDiagnostics', el => el.textContent || '');
       assert.match(text, /encerramento não confirmado/); assert.ok(text.includes(workDir));
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("último relatório pode ser reaberto após fechar, inclusive em falha", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-review-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      let started = false;
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export") && request.method() === "POST") {
+          started = true;
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "test" }) });
+        } else if (started && request.url().endsWith("/api/export") && request.method() === "GET") {
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ defaults: { presets: ["draft"], codecs: ["av1"], output: "x.mp4" }, job: { id: "test", status: "failed", stage: "encode", percent: 50, output: "x.mp4", warnings: [], error: { code: "E_TEST", message: "falha de teste" }, result: null } }) });
+        } else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton');
+      assert.equal(await page.$eval('#exportLast', el => (el as HTMLElement).hidden), true);
+      await page.select('#exportAcceleration', 'standard'); await page.click('#exportStart');
+      await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('falha de teste'));
+      await page.click('#exportClose'); await page.click('#exportButton');
+      assert.equal(await page.$eval('#exportSetup', el => (el as HTMLElement).hidden), false);
+      await page.click('#exportLast');
+      await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('falha de teste'));
+      await page.click('#exportAgain');
+      assert.equal(await page.$eval('#exportSetup', el => (el as HTMLElement).hidden), false);
     } finally { await browser.close(); await studio.close(); }
   });
 });

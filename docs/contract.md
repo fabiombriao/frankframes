@@ -1572,6 +1572,8 @@ O mixer permite aplicar os mesmos fades de entrada e saída a todos os clips de 
 
 **Cópia do caminho (etapa 7).** No relatório de exportação concluída, o Studio permite copiar o caminho informado pelo job. O resultado é anunciado em região acessível; indisponibilidade ou recusa da área de transferência é informada sem anunciar sucesso. A ação e seu feedback desaparecem ao iniciar outro export.
 
+**Último relatório de exportação (etapa 7).** O formulário permite reabrir o último job concluído, cancelado ou falho enquanto o servidor do Studio estiver aberto. O relatório conserva diagnósticos e, se concluído, as ações de localizar e copiar o caminho. Um novo job substitui o anterior; o histórico não persiste após fechar o Studio.
+
 **Guias do player.** O botão acessível ativa ou oculta, apenas na sessão do Studio, as margens proporcionais de 5% para ação e 10% para texto em cada borda do quadro. São referências genéricas, não garantias para plataformas específicas. As guias ficam fora do iframe da composição, não modificam o projeto ou a mídia e não integram a exportação.
 
 **Zoom do preview.** O Studio oferece Ajustar e escalas de 50%, 100% e 200% dos pixels da composição, com rolagem quando necessário. O quadro mantém a proporção e as guias e seleção acompanham a escala. A escolha vale somente na sessão e não altera projeto, mídia ou exportação.

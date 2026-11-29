@@ -175,6 +175,7 @@ import { createLayerEditor } from "/layers.js";
   const exportCopyButton = document.getElementById("exportCopy");
   const exportCopyStatus = document.getElementById("exportCopyStatus");
   const exportAgainButton = document.getElementById("exportAgain");
+  const exportLastButton = document.getElementById("exportLast");
   const exportStartButton = document.getElementById("exportStart");
   /* Estágios do pipeline, na ordem em que aparecem no progresso. */
   const EXPORT_STAGES = ["compile", "probe", "extract", "capture", "audio", "encode", "assemble"];
@@ -1574,6 +1575,7 @@ import { createLayerEditor } from "/layers.js";
     exportCopyButton.hidden = !(showJob && job.status === "done");
     if (exportCopyButton.hidden) exportCopyStatus.textContent = "";
     exportAgainButton.hidden = !(showJob && job.status !== "running");
+    exportLastButton.hidden = showJob || job === null || job.status === "running";
     if (!showJob) return;
 
     const current = job.stage === null ? -1 : EXPORT_STAGES.indexOf(job.stage);
@@ -3944,6 +3946,12 @@ import { createLayerEditor } from "/layers.js";
     submitExport(false);
   });
   exportCloseButton.addEventListener("click", () => exportDialog.close());
+  exportLastButton.addEventListener("click", () => {
+    if (!state.exportJob || state.exportJob.status === "running") return;
+    state.exportShownId = state.exportJob.id;
+    state.exportView = "job";
+    renderExport();
+  });
   exportCancelButton.addEventListener("click", () => cancelExport());
   exportRevealButton.addEventListener("click", () => revealExport());
   exportCopyButton.addEventListener("click", () => copyExportPath());
