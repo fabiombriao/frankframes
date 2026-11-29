@@ -1,0 +1,72 @@
+// Aceite GPU opt-in: $env:FRANKFRAMES_IPHONE_MASTER = 'C:\caminho\master-av1.mp4'
+// Execute: node --test packages/cli/test/studio-iphone-acceptance.test.ts
+// O master deve conter vídeo AV1 e áudio; requer NVIDIA e FFmpeg LGPL com CUDA/NVENC.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { assertDistributionSafe, detectFfmpeg } from "@frankframes/encode";
+import { resolveFfmpeg } from "@frankframes/producer";
+import { startStudio } from "../src/studio-server.ts";
+import { withTempDir } from "../../../scripts/test-support/temp.ts";
+
+const run = promisify(execFile);
+async function hash(file: string): Promise<string> {
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(file)) digest.update(chunk as Buffer);
+  return digest.digest("hex");
+}
+async function streams(ffprobe: string, file: string): Promise<{ codec_type: string; codec_name: string }[]> {
+  const { stdout } = await run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", file], { windowsHide: true });
+  return (JSON.parse(stdout) as { streams: { codec_type: string; codec_name: string }[] }).streams;
+}
+
+test("aceite opt-in: revisão iPhone real pelo Studio", { timeout: 900_000, skip: !process.env.FRANKFRAMES_IPHONE_MASTER && "defina FRANKFRAMES_IPHONE_MASTER para executar o aceite GPU" }, async () => {
+  const master = resolve(process.env.FRANKFRAMES_IPHONE_MASTER!);
+  const pair = await resolveFfmpeg();
+  assertDistributionSafe(await detectFfmpeg(pair.ffmpeg));
+  const inputStreams = await streams(pair.ffprobe, master);
+  assert.ok(inputStreams.some(s => s.codec_type === "video" && s.codec_name === "av1"), "master deve ser AV1");
+  assert.ok(inputStreams.some(s => s.codec_type === "audio"), "master deve ter áudio para verificar AAC");
+  const before = await hash(master);
+  const chrome = await resolveChrome();
+  await withTempDir("ff-iphone-acceptance-", async dir => {
+    const entry = join(dir, "index.html"), output = join(dir, "revisao.mp4");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry });
+    try {
+      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+      try {
+        const page = await browser.newPage();
+        await page.goto(studio.url);
+        await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+        await page.click('#exportButton');
+        await page.select('#exportKind', 'review');
+        assert.match(await page.$eval('#reviewFields', e => e.textContent || ''), /patentes/i);
+        await page.type('#reviewInput', master);
+        await page.$eval('#exportOutput', (e, value) => { (e as HTMLInputElement).value = value; }, output);
+        await page.click('#reviewConsent');
+        const response = page.waitForResponse(r => r.url().endsWith('/api/export/iphone-review') && r.request().method() === 'POST');
+        await page.click('#exportStart');
+        assert.equal((await response).status(), 202);
+        await page.waitForFunction(() => /Exportado:|O export falhou|limpeza falhou|Export cancelado/.test(document.querySelector('#exportMessage')?.textContent || ''), { timeout: 840_000 });
+        const message = await page.$eval('#exportMessage', e => e.textContent || '');
+        const diagnostics = await page.$eval('#exportDiagnostics', e => e.textContent || '');
+        assert.match(message, /Exportado:/, diagnostics);
+        assert.ok(message.includes(output), message);
+        const outputStreams = await streams(pair.ffprobe, output);
+        assert.ok(outputStreams.some(s => s.codec_type === 'video' && s.codec_name === 'h264'));
+        assert.ok(outputStreams.some(s => s.codec_type === 'audio' && s.codec_name === 'aac'));
+      } finally { await browser.close(); }
+    } finally {
+      await studio.close();
+      assert.equal(await hash(master), before, 'master deve permanecer intacto');
+    }
+  });
+});
