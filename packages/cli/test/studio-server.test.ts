@@ -399,11 +399,13 @@ test("colisão no temporário preserva arquivo e histórico (EDT-125)", async (t
   const entry = join(dir, "comp.html");
   await writeFile(entry, HTML);
   const server = await startStudio({ entry });
+  const uuid = "00000000-0000-4000-8000-000000000125";
+  t.mock.method(crypto, "randomUUID", () => uuid);
   const post = (path: string, body: object = {}) => fetch(`${server.url}api/${path}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const edit = () => post("clips/a", { attributes: { "data-duration": "0.5" } });
-  const tmp = join(dir, `.comp.html.${process.pid}.1.tmp`);
+  const tmp = join(dir, `.comp.html.${uuid}.tmp`);
   try {
     await link(entry, tmp);
     assert.equal((await edit()).status, 500);
@@ -414,10 +416,11 @@ test("colisão no temporário preserva arquivo e histórico (EDT-125)", async (t
     assert.equal((await edit()).status, 200);
     const changed = await readFile(entry, "utf8");
     assert.notEqual(changed, HTML);
-    const undoTmp = join(dir, `.comp.html.${process.pid}.3.tmp`);
+    const undoTmp = tmp;
     await link(entry, undoTmp);
     assert.equal((await post("undo")).status, 500);
     assert.equal(await readFile(entry, "utf8"), changed);
+    assert.equal(await readFile(undoTmp, "utf8"), changed);
     assert.equal((await (await fetch(`${server.url}api/history`)).json() as { canUndo: boolean }).canUndo, true);
     await unlink(undoTmp);
     assert.equal((await post("undo")).status, 200);
