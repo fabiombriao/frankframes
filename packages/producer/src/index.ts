@@ -40,3 +40,4 @@ export type { FrameStat, FramesCode, FramesReport, InspectFramesOptions } from "
 export { analyzeFaces } from "./face-analysis.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
 export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";
+export { splitLinkedClips } from "./edit.ts";

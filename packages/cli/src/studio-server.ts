@@ -17,7 +17,7 @@ import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contra
 import { MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
-  clipLinkGroups, linkClips, unlinkClips,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips,
   buildCaptionComposition,
   changeCaptionPreset,
   CAPTION_STYLES,
@@ -1466,18 +1466,29 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
     const source = await readFile(entryPath, "utf8");
-    refuseLinkedTiming(source, [clipId]);
-    const newId = nextClipId(source);
+    const group = clipLinkGroups(source).get(clipId);
+    if (group && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
+    let newId = nextClipId(source);
     let next: string;
     try {
-      next = splitClip(source, { clipId, at, newId });
+      if (group) {
+        const members = linkedClipMembers(source, group);
+        let reserved = source;
+        const newIds: Record<string, string> = {};
+        for (const id of members) { const fresh = nextClipId(reserved); newIds[id] = fresh; reserved += ` data-clip-id="${fresh}"`; }
+        newId = newIds[clipId]!;
+        let newGroupId = `group-${crypto.randomUUID()}`;
+        while (linkedClipMembers(source, newGroupId).length) newGroupId = `group-${crypto.randomUUID()}`;
+        next = splitLinkedClips(source, { groupId: group, at, newGroupId, newIds });
+      } else next = splitClip(source, { clipId, at, newId });
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
-    preserveLinkedTiming(source, next);
+    if (!group) preserveLinkedTiming(source, next);
     const composition = validated(next, "o corte deixaria o contrato inválido");
-    await commit(`dividir ${clipId}`, source, next);
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    await commit(`dividir ${clipId}`, source, next, entryPath, !!group);
     sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), history: history.state() });
   };
 
@@ -1543,9 +1554,13 @@ data: ${JSON.stringify(job)}
     const delta = numeric(body, "delta");
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
-    refuseLinkedTiming(source, ids as string[]);
-    const composition = loadComposition(source);
+    const groups = clipLinkGroups(source);
     const selected = new Set<string>(ids);
+    for (const id of selected) {
+      const group = groups.get(id);
+      if (group && linkedClipMembers(source, group).some(member => !selected.has(member))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "Selecione todos os membros do vínculo.");
+    }
+    const composition = loadComposition(source);
     const explicit = explicitClipIds(source);
     for (const id of selected) {
       const clip = composition.clips.find((item) => item.id === id);
@@ -1584,8 +1599,13 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
-    preserveLinkedTiming(source, next);
     const result = validated(next, "o movimento deixaria o contrato inválido");
+    const afterGroups = clipLinkGroups(next);
+    if (groups.size !== afterGroups.size || [...groups].some(([id, group]) => afterGroups.get(id) !== group)) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O movimento alteraria vínculos.");
+    for (const [id] of groups) {
+      const before = composition.clips.find(c => c.id === id), after = result.clips.find(c => c.id === id);
+      if (!before || !after || before.offset !== after.offset || before.playbackRate !== after.playbackRate || (before.end === undefined || after.end === undefined || Math.abs(after.end - (before.end + (selected.has(id) ? delta : 0))) > 8 * Number.EPSILON * Math.max(1, Math.abs(after.end)))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O movimento alteraria mídia vinculada.");
+    }
     const resultClips = flatten(result.clips);
     for (const clip of allClips) {
       const actual = resultClips.find((item) => item.id === clip.id)?.start;
@@ -1595,7 +1615,7 @@ data: ${JSON.stringify(job)}
       }
     }
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
-    if (next !== source) await commit(`mover ${ids.length} clips`, source, next);
+    if (next !== source) await commit(`mover ${ids.length} clips`, source, next, entryPath, true);
     sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
   };
 

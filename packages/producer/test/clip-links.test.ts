@@ -34,3 +34,35 @@ test("recusa IDs inválidos, conflitos, ambiguidades e subcomposições", () => 
     () => linkClips(source.replace('data-clip-id="v"', 'data-clip-id="v" data-composition-src="child.html"'), ["v", "a"], "g"),
   ]) assert.throws(run);
 });
+
+import { splitLinkedClips } from "../src/edit.ts";
+import { audioClipsFor } from "../src/preview-audio.ts";
+import { buildAudioGraph } from "../src/audio.ts";
+
+test("corte conjunto mantém quadros adjacentes e trechos do grafo de áudio", () => {
+  const input = linkClips(`<main data-composition-id="main" data-duration="10"><video data-clip-id="v" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="5" data-offset="1" data-playback-rate="2"></audio></main>`, ["v", "a"], "g");
+  const output = splitLinkedClips(input, { groupId: "g", at: 3, newGroupId: "g2", newIds: { v: "v2", a: "a2" } });
+  assert.deepEqual(linkedClipMembers(output, "g"), ["v", "a"]);
+  assert.deepEqual(linkedClipMembers(output, "g2"), ["v2", "a2"]);
+  const before = loadComposition(input), after = loadComposition(output);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const t of [3 - 1 / 30, 3, 3 + 1 / 30]) {
+    for (const id of ["v", "a"]) {
+      const original = before.clips.find(c => c.id === id)!;
+      const part = after.clips.find(c => (c.id === id || c.id === id + "2") && c.start! <= t && t < c.end!)!;
+      assert.equal(part.offset + (t - part.start!) * part.playbackRate, original.offset + (t - original.start!) * original.playbackRate);
+    }
+  }
+  const audio = audioClipsFor({ composition: after, entryDir: ".", seconds: 10 });
+  assert.deepEqual(audio.map(c => [c.start, c.duration, c.offset, c.playbackRate]), [[0, 3, 1, 2], [3, 2, 7, 2]]);
+  const graph = buildAudioGraph(audio, 10).filter;
+  assert.match(graph, /atempo=2/); assert.match(graph, /adelay=3000/);
+});
+
+test("corte conjunto recusa casos sem equivalência comprovada", () => {
+  const base = linkClips(`<main data-composition-id="main" data-duration="10"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="5"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="5"></audio></main>`, ["v", "a"], "g");
+  const req = { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } };
+  for (const input of [base.replace('</video>', '<source src="x"></video>'), base.replace('data-clip-id="v"', 'id="visual" data-clip-id="v"'), base.replace('data-clip-id="a"', 'data-fade-in="1" data-clip-id="a"'), base.replace('src="a.wav" data-start="0"', 'src="a.wav" data-start="v"')]) assert.throws(() => splitLinkedClips(input, req));
+  assert.throws(() => splitLinkedClips(base, { ...req, at: 0 }));
+  assert.throws(() => splitLinkedClips(base, { ...req, newIds: { v: "v2", a: "v2" } }));
+});

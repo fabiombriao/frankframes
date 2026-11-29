@@ -1071,3 +1071,30 @@ export function unlinkClips(source: string, ids: string[]): string {
   }
   return applyReplacements(source, replacements);
 }
+
+/** Divide todos os membros de um grupo no mesmo instante absoluto. */
+export function splitLinkedClips(source: string, request: { groupId: string; at: number; newGroupId: string; newIds: Record<string, string> }): string {
+  const members = linkedClipMembers(source, request.groupId);
+  const fail = (message: string): never => { throw new EditError("E_SPLIT_UNSUPPORTED", message); };
+  if (members.length < 2) return fail("grupo precisa ter ao menos dois membros");
+  if (!LINK_ID.test(request.newGroupId) || request.newGroupId === request.groupId || linkedClipMembers(source, request.newGroupId).length) return fail("novo grupo inválido ou já existente");
+  if (!request.newIds || Object.keys(request.newIds).length !== members.length || members.some(id => !Object.hasOwn(request.newIds, id))) return fail("informe um novo ID para cada membro");
+  const ids = members.map(id => request.newIds[id]!);
+  if (ids.some(id => typeof id !== "string" || !LINK_ID.test(id)) || new Set(ids).size !== ids.length) return fail("novos IDs inválidos ou duplicados");
+  const composition = loadComposition(source);
+  const all = flatten(composition.clips);
+  const selected = new Set(members);
+  if (ids.some(id => all.some(c => c.id === id) || explicitClipIds(source).has(id))) return fail("novo ID já existe");
+  if (all.some(c => c.startExpr.kind === "reference" && selected.has(c.startExpr.refId))) return fail("referências ao grupo não são suportadas");
+  for (const id of members) {
+    const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
+    const node = locateClip(source, id).node;
+    if ((clip.tag !== "audio" && clip.tag !== "video") || clip.isSubComposition || clip.children.length || (node.childNodes ?? []).some(child => child.nodeName !== "#text" || (child.value ?? "").trim())) return fail(`clip "${id}" não é mídia simples`);
+    if (clip.startExpr.kind === "reference" || clip.keyframes !== undefined || composition.motion[id] !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined || attr(node, "data-transition") !== undefined) return fail(`clip "${id}" usa referência, automação ou atributo não comprovado`);
+  }
+  let result = source;
+  for (const id of members) result = splitClip(result, { clipId: id, at: request.at, newId: request.newIds[id]! });
+  result = applyPatches(result, ids.map(clipId => ({ clipId, attributes: { [LINK_GROUP_ATTR]: request.newGroupId } })));
+  if (!loadComposition(result).ok) return fail("corte resultaria em composição inválida");
+  return result;
+}

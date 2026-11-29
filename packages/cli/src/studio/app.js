@@ -1434,7 +1434,7 @@ import { createLayerEditor } from "/layers.js";
       return mutationQueue;
     }
     return runTool(async () => {
-      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(target.clip.id) + "/split", { at: target.at });
+      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(target.clip.id) + "/split", { at: target.at, revision: state.markerRevision });
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
         renderDiagnostics(toolDiagnostics, result.diagnostics);
@@ -2154,7 +2154,7 @@ import { createLayerEditor } from "/layers.js";
     const title = document.createElement("span");
     title.className = "bar-name";
     title.textContent = (clip.label || clip.id) + (clip.linkGroup ? " 🔗" : "");
-    if (clip.linkGroup) bar.title = "Vínculo: " + clip.linkGroup + " — desvincule para cortar ou mover";
+    if (clip.linkGroup) bar.title = "Vínculo: " + clip.linkGroup + " — arraste ou corte o grupo";
     bar.append(title);
     if (state.layerWarnings.has(clip.id)) {
       const warn = document.createElement("span");
@@ -2380,7 +2380,7 @@ import { createLayerEditor } from "/layers.js";
     drag = {
       bar,
       clip,
-      group: !handle && clip.editable && state.selectedIds.size > 1 ? state.clips.filter((item) => state.selectedIds.has(item.id) && item.editable && item.parentId === null && item.start !== null).map((item) => ({ clip: item, start: item.start, end: item.end })) : [],
+      group: !handle && clip.editable && (state.selectedIds.size > 1 || clip.linkGroup) ? state.clips.filter((item) => (state.selectedIds.has(item.id) || (clip.linkGroup && item.linkGroup === clip.linkGroup)) && item.editable && item.parentId === null && item.start !== null).map((item) => ({ clip: item, start: item.start, end: item.end })) : [],
       revision: state.markerRevision,
       mode: startHandle ? "trim-start" : handle ? "resize" : "move",
       originOffset: clip.offset,
@@ -3363,7 +3363,7 @@ import { createLayerEditor } from "/layers.js";
       if (result.payload?.history) applyHistory(result.payload.history);
       if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
       await refreshComposition();
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: mode === "link" ? "Clips vinculados. Desvincule antes de cortar ou mover." : "Clips desvinculados." }]);
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: mode === "link" ? "Clips vinculados." : "Clips desvinculados." }]);
     });
   }
   linkButton.addEventListener("click", () => changeLinks("link"));

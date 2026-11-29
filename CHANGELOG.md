@@ -7,6 +7,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: gera legendas por segmentos temporizados quando não há tempos por palavra, com aviso para karaokê.
 
 - Transcrição local: não trata frases inteiras como palavras com tempo individual (EDT-130).
+- Studio: corte e arrasto sincronizados de grupos de mídia vinculada, com revisão, histórico e validação dos vizinhos (EDT-120).
+
 - Studio: a amostra de karaokê mostra o destaque por palavra na escolha de legendas (EDT-130).
 - Studio: protege membros vinculados contra alteração indireta de tempo, velocidade, exclusão e cópias acidentais (EDT-120).
 - Studio: vínculos persistentes entre clips de raiz, com histórico e proteção contra cortes e movimentos não sincronizados (EDT-120).

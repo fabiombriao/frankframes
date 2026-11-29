@@ -22,7 +22,7 @@ test("EDT-120 vínculos persistem, recusam edição temporal e respeitam revisã
     assert.equal(await readFile(entry, "utf8"), linked);
     const current = await info();
     assert.deepEqual(current.clips.map(c => c.linkGroup), ["g", "g"]);
-    for (const [path, body] of [["api/clips/a/split", { at: 2 }], ["api/clips/a/trim", { start: 1.2 }], ["api/clips/a", { attributes: { "data-start": "2" } }], ["api/clips/move-batch", { ids: ["a", "b"], delta: 1, revision: current.revision }]] as const) {
+    for (const [path, body] of [["api/clips/a/trim", { start: 1.2 }], ["api/clips/a", { attributes: { "data-start": "2" } }], ["api/clips/move-batch", { ids: ["a"], delta: 1, revision: current.revision }]] as const) {
       const response = await post(path, body);
       assert.equal(response.status, 400);
       assert.equal((await response.json() as {code: string}).code, "E_LINKED_TIMING_UNSUPPORTED");
@@ -75,5 +75,41 @@ test("EDT-120 recusa alteração indireta de tempo por referência", async t => 
     assert.equal(response.status, 400);
     assert.equal((await response.json() as { code: string }).code, "E_LINKED_TIMING_UNSUPPORTED");
     assert.equal(await readFile(entry, "utf8"), source);
+  } finally { await studio.close(); }
+});
+
+test("EDT-120 corte e movimento vinculados são atômicos e preservam vizinhos", async t => {
+  const dir = await tempDir(t, "ff-linked-edit-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-playback-rate="2"></audio><div data-clip-id="neighbor" data-start="8" data-duration="1"></div></main>';
+  await writeFile(entry, source);
+  let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; linkGroup: string | null; start: number; offset: number}[]};
+    const initial = await info();
+    assert.equal((await post("api/clips/v/split", {at: 3, revision: "stale"})).status, 409);
+    const cut = await post("api/clips/v/split", {at: 3, revision: initial.revision});
+    assert.equal(cut.status, 200, await cut.clone().text());
+    const split = await info();
+    assert.equal(split.clips.length, 5);
+    assert.equal(split.clips.find(c => c.id === "neighbor")!.start, 8);
+    const right = split.clips.filter(c => c.linkGroup && c.linkGroup !== "g");
+    assert.equal(right.length, 2);
+    assert.deepEqual(right.map(c => c.offset).sort(), [5, 6]);
+    const cutSource = await readFile(entry, "utf8");
+    assert.equal((await post("api/clips/move-batch", {ids: ["v"], delta: 1, revision: split.revision})).status, 400);
+    const move = await post("api/clips/move-batch", {ids: ["v", "a"], delta: 1, revision: split.revision});
+    assert.equal(move.status, 200, await move.clone().text());
+    const moved = await info();
+    assert.equal(moved.clips.find(c => c.id === "neighbor")!.start, 8);
+    assert.deepEqual(right.map(c => moved.clips.find(x => x.id === c.id)!.start), [3, 3]);
+    const movedSource = await readFile(entry, "utf8");
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), cutSource);
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), cutSource);
+    assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), movedSource);
+    await studio.close(); studio = await startStudio({ entry });
+    assert.equal(await readFile(entry, "utf8"), movedSource);
   } finally { await studio.close(); }
 });
