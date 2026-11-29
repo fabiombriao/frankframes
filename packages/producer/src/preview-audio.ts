@@ -58,9 +58,9 @@ export interface FileStat {
 }
 
 /** Chave do mix: só o que entra no grafo. Editar texto ou layout não a muda. */
-export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>): string {
+export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>, normalization = true): string {
   return createHash("sha256")
-    .update(JSON.stringify({ v: 2, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: DELIVERY_LOUDNESS }))
+    .update(JSON.stringify({ v: 2, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false }))
     .digest("hex");
 }
 
@@ -146,7 +146,7 @@ export async function renderPreviewAudio(
     stats[clip.file] = info;
   }
 
-  const key = previewAudioKey(clips, options.prepared.seconds, stats);
+  const key = previewAudioKey(clips, options.prepared.seconds, stats, options.prepared.composition.audioNormalization !== false);
   const file = join(options.cacheDir, `${key}.wav`);
   await mkdir(options.cacheDir, { recursive: true });
   if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
@@ -161,6 +161,7 @@ export async function renderPreviewAudio(
       totalSeconds: options.prepared.seconds,
       outPath: partial,
       format: "wav",
+      ...(options.prepared.composition.audioNormalization === false ? { loudness: false as const } : {}),
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     if (options.signal?.aborted) throw new Error("mix cancelado");

@@ -165,6 +165,7 @@ export interface AudioMixerTrack { group: "visual" | "audio"; track: number; gai
 
 export interface RawComposition {
   audioMixer?: AudioMixerTrack[];
+  audioNormalization?: boolean;
   id: string;
   width?: number;
   height?: number;
@@ -196,6 +197,7 @@ export type DurationResolution =
 
 export interface Composition {
   audioMixer?: AudioMixerTrack[];
+  audioNormalization?: boolean;
   id: string;
   width?: number;
   height?: number;

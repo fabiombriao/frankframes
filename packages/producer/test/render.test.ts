@@ -375,3 +375,26 @@ test("--keep guarda a pasta de trabalho também depois que o processo sai (o han
     await rm(workDir, { recursive: true, force: false });
   }
 });
+
+
+test("normalização do projeto controla áudio integral e seleção EDT-146", { timeout: 300_000 }, async (t) => {
+  if (!(await ffmpegAvailable())) return t.skip("ffmpeg/ffprobe não encontrados");
+  const dir = await tempDir(t, "ff-normalizacao-render-");
+  const entry = join(dir, "index.html");
+  const html = `<html><body><main data-composition-id="c" data-width="64" data-height="64" data-fps="10" data-duration="2"><audio data-clip-id="a" src="tone.wav" data-duration="2"></audio></main></body></html>`;
+  await run(FFMPEG, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-y", join(dir, "tone.wav")]);
+  const render = async (name: string, frameRange?: {startFrame: number; endFrame: number}) => {
+    const outPath = join(dir, name + ".mp4");
+    await renderComposition({ entry, outPath, ffmpeg: FFMPEG, ffprobe: FFPROBE, codec: "av1", preset: "draft", workers: 1, ...(frameRange ? { frameRange } : {}) });
+    const measured = await measureLoudness(FFMPEG, outPath);
+    assert.ok(measured);
+    return Number(measured.i);
+  };
+  await writeFile(entry, html);
+  const normalized = await render("normalized");
+  await writeFile(entry, html.replace('data-composition-id="c"', 'data-composition-id="c" data-audio-normalization="false"'));
+  const raw = await render("raw");
+  const range = await render("range", { startFrame: 5, endFrame: 15 });
+  assert.ok(normalized > raw + 3, `${normalized} vs ${raw}`);
+  assert.ok(Math.abs(raw - range) < 1, `${raw} vs ${range}`);
+});

@@ -1439,7 +1439,7 @@ O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria
 
 O ducking considera janelas de clips com papel `voice` e ganho efetivo maior que zero. Ganho zero no clip ou mute/ganho zero da faixa elimina sua janela; o conteúdo silencioso de um clip com ganho positivo continua contando como voz. A mesma regra vale no preview e no arquivo exportado.
 
-**Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo e o Studio informa os valores da normalização padrão; não altera as opções do render ou do preview.
+**Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo. O mixer oferece normalização de entrega na raiz via `data-audio-normalization="true"` ou `"false"`; ausência equivale a `true`, e outros valores bloqueiam o contrato. A opção integra o histórico e a revisão do projeto, a chave do cache de prévia e o mix da exportação, inclusive intervalos EDT-146. `--no-loudness` continua prevalecendo sobre a opção do projeto. Desligada, não há garantia de LUFS ou true peak.
 
 ### Importação SRT no Studio
 

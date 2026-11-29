@@ -433,6 +433,7 @@ export interface CompositionPatch {
   fps?: string;
   markers?: number[];
   audioMixer?: unknown;
+  audioNormalization?: boolean;
 }
 
 /**
@@ -465,6 +466,7 @@ export function editComposition(source: string, patch: CompositionPatch): string
     attributes["data-ff-markers"] = patch.markers.length ? patch.markers.join(",") : null;
   }
   if (patch.audioMixer !== undefined) attributes["data-audio-mixer"] = JSON.stringify(patch.audioMixer);
+  if (patch.audioNormalization !== undefined) attributes["data-audio-normalization"] = String(patch.audioNormalization);
   if (Object.keys(attributes).length === 0) {
     throw new EditError("E_ATTRIBUTE_INVALID", "nenhum campo da composição para editar (duration, width, height, fps)");
   }

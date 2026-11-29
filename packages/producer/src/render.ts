@@ -643,7 +643,7 @@ async function renderPipeline(
           ...(range === undefined ? {} : { fullSeconds: seconds }),
           outPath: audioPath,
           format: container === "webm" ? "opus" : "aac",
-          ...(options.loudness === false ? { loudness: false } : {}),
+          ...(options.loudness === false || composition.audioNormalization === false ? { loudness: false } : {}),
           ...signalOption,
         });
         warnings.push(...mixed.warnings);

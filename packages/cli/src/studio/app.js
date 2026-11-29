@@ -374,6 +374,7 @@ import { createLayerEditor } from "/layers.js";
     state.fps = normalizeFps(data.fps);
     state.markers = Array.isArray(data.markers) ? data.markers : [];
     state.audioMixer = Array.isArray(data.audioMixer) ? data.audioMixer : [];
+    state.audioNormalization = data.audioNormalization !== false;
     state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
 
@@ -2053,8 +2054,22 @@ import { createLayerEditor } from "/layers.js";
   function renderMixer(rows) {
     const container = document.getElementById("mixerTracks");
     container.replaceChildren();
+    const normalizationLabel = document.createElement("label");
+    const normalization = document.createElement("input"); normalization.type = "checkbox"; normalization.id = "audioNormalization"; normalization.checked = state.audioNormalization;
+    normalizationLabel.append(normalization, " Normalizar áudio de entrega (−14 LUFS, −1 dBTP)");
+    normalization.addEventListener("change", () => {
+      const enabled = normalization.checked;
+      runTool(async () => {
+        const result = await mutate("POST", "/api/composition", { audioNormalization: enabled, revision: state.markerRevision });
+        if (result.payload?.history) applyHistory(result.payload.history);
+        renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
+        await refreshComposition();
+        if (result.ok) reloadPreview();
+      });
+    });
+    container.append(normalizationLabel);
     const audible = rows.filter(row => row.clips.some(clip => clip.hasAudio));
-    if (!audible.length) container.textContent = "Nenhuma faixa com áudio conhecido.";
+    if (!audible.length) container.append(document.createTextNode("Nenhuma faixa com áudio conhecido."));
     for (const row of audible) {
       const current = state.audioMixer.find(item => item.group === row.group && item.track === row.track) || { group: row.group, track: row.track, gain: 1, mute: false };
       const field = document.createElement("fieldset");

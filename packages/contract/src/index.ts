@@ -88,6 +88,7 @@ export function loadComposition(html: string, options: LoadOptions = {}): Compos
 
   return {
     ...(raw.audioMixer !== undefined ? { audioMixer: raw.audioMixer } : {}),
+    ...(raw.audioNormalization !== undefined ? { audioNormalization: raw.audioNormalization } : {}),
     id: raw.id,
     ...(raw.width !== undefined ? { width: raw.width } : {}),
     ...(raw.height !== undefined ? { height: raw.height } : {}),

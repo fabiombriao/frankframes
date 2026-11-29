@@ -818,6 +818,7 @@ data: ${JSON.stringify(job)}
       entry: entryPath,
       markers: readCompositionMarkers(source),
       audioMixer: composition.audioMixer ?? [],
+      audioNormalization: composition.audioNormalization !== false,
       revision: sourceRevision(source),
       id: composition.id,
       fps: composition.fps,
@@ -980,6 +981,11 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (body.audioNormalization !== undefined) {
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+      if (typeof body.audioNormalization !== "boolean") throw new ReplyError(400, "E_BODY_INVALID", "normalização precisa ser booleana");
+      patch.audioNormalization = body.audioNormalization;
+    }
     if (body.audioMixer !== undefined) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição antes de editar o mixer");
       if (!Array.isArray(body.audioMixer)) throw new ReplyError(400, "E_BODY_INVALID", "mixer precisa ser uma lista");

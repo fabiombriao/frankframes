@@ -445,6 +445,11 @@ export function parseComposition(html: string): RawComposition {
   checkDuplicates(clips);
 
   const composition: RawComposition = { id, fps, clips, motion: state.motion, diagnostics };
+  const normalization = attr(root, "data-audio-normalization");
+  if (normalization !== undefined) {
+    if (normalization === "true" || normalization === "false") composition.audioNormalization = normalization === "true";
+    else diagnostics.push(diag(CODES.AUDIO_MIXER_INVALID, "error", "data-audio-normalization deve ser true ou false", { hint: "use true ou false na raiz" }));
+  }
   const mixer = attr(root, "data-audio-mixer");
   const descendants = [...includingTemplates(root.childNodes)];
   if (descendants.some((node) => has(node, "data-audio-mixer")) ||

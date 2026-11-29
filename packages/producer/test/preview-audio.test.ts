@@ -87,6 +87,7 @@ const STATS = { "C:/x/a.wav": { size: 10, mtimeMs: 1000 } };
 test("previewAudioKey: mesma entrada, mesma chave; o que entra no mix muda a chave", () => {
   const key = previewAudioKey([BASE], 2, STATS);
   assert.match(key, /^[0-9a-f]{64}$/);
+  assert.notEqual(previewAudioKey([BASE], 2, STATS, false), key);
   assert.equal(previewAudioKey([{ ...BASE }], 2, { ...STATS }), key);
   assert.notEqual(previewAudioKey([{ ...BASE, fadeIn: 0.2 }], 2, STATS), key);
   assert.notEqual(previewAudioKey([{ ...BASE, fadeOut: 0.3 }], 2, STATS), key);
@@ -333,4 +334,13 @@ test("EDT-136: fades no preview e no mix de exportação preservam curva e silê
   }
   await check("tone.wav");
   await check("silent.wav");
+});
+
+
+test("normalização na raiz aceita booleanos explícitos e rejeita valores inválidos", () => {
+  const html = (attribute: string) => `<main data-composition-id="c" data-duration="1" ${attribute}></main>`;
+  assert.equal(loadComposition(html("")).audioNormalization, undefined);
+  assert.equal(loadComposition(html('data-audio-normalization="false"')).audioNormalization, false);
+  assert.equal(loadComposition(html('data-audio-normalization="true"')).audioNormalization, true);
+  assert.equal(loadComposition(html('data-audio-normalization="0"')).ok, false);
 });
