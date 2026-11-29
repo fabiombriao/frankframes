@@ -2,6 +2,8 @@
 import { parse } from "parse5";
 import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { FSWatcher } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
@@ -39,6 +41,7 @@ import {
   readCaptionFile,
   renderPreviewAudio,
   resolveFfmpeg,
+  extractClipAudio,
   splitClip,
   deleteClip,
   duplicateClip,
@@ -1367,6 +1370,47 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, id, duration, history: history.state() });
   };
 
+  const extractAudio = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const source = await readFile(entryPath, "utf8");
+    if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
+    const id = nextClipId(source);
+    let next: string;
+    try { next = extractClipAudio(source, { clipId, newId: id }); }
+    catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    const clip = loadComposition(source).clips.find((item) => item.id === clipId);
+    const src = clip?.mediaSrc;
+    if (!src || isAbsolute(src) || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.split(/[\\/]/).some((part) => part.startsWith("."))) throw new ReplyError(400, "E_EXTRACT_AUDIO_SOURCE", "Selecione um vídeo local dentro do projeto.");
+    const file = inside(entryDir, src);
+    let realFile: string;
+    try {
+      if (!file) throw new Error("fora do projeto");
+      const root = await realpath(entryDir);
+      realFile = await realpath(file);
+      if (!inside(root, relative(root, realFile)) || !(await stat(realFile)).isFile()) throw new Error("fora do projeto");
+    } catch {
+      throw new ReplyError(400, "E_EXTRACT_AUDIO_SOURCE", "Arquivo de mídia inacessível ou fora do projeto.");
+    }
+    const mediaHash = await hashMedia(realFile);
+    let streams: unknown;
+    try {
+      const { stdout } = await promisify(execFile)(await ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", realFile]);
+      streams = (JSON.parse(stdout) as { streams?: unknown }).streams;
+      if (!Array.isArray(streams)) throw new Error("resposta inválida");
+    } catch {
+      throw new ReplyError(400, "E_EXTRACT_AUDIO_PROBE", "Não foi possível verificar o áudio da mídia com ffprobe.");
+    }
+    if (streams.length === 0) throw new ReplyError(400, "E_EXTRACT_AUDIO_NO_STREAM", "O vídeo não contém faixa de áudio.");
+    if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante a edição; recarregue.");
+    const composition = validated(next, "a separação deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; recarregue");
+    await commit(`separar áudio ${clipId}`, source, next);
+    sendJson(res, 200, { ok: true, id, revision: sourceRevision(next), duration: durationOf(composition), history: history.state() });
+  };
+
   const split = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
@@ -1937,6 +1981,11 @@ data: ${JSON.stringify(job)}
       }
       if (pathname.startsWith("/api/clips/")) {
         const rest = pathname.slice("/api/clips/".length);
+        const extractMatch = /^([^/]+)\/extract-audio$/.exec(rest);
+        if (extractMatch !== null) {
+          await serial(() => extractAudio(extractMatch[1]!, req, res));
+          return;
+        }
         const splitMatch = /^([^/]+)\/split$/.exec(rest);
         if (splitMatch !== null) {
           await serial(() => split(splitMatch[1]!, req, res));

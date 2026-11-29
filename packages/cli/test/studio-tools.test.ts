@@ -5,6 +5,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { resolveFfmpeg } from "@frankframes/producer";
+import { audioClipsFor } from "../../producer/src/preview-audio.ts";
+import { mixAudio } from "../../producer/src/audio.ts";
 import { startStudio } from "../src/studio-server.ts";
 import type { StudioServer } from "../src/studio-server.ts";
 import { tempDir, withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -963,3 +965,49 @@ test("biblioteca insere trecho de áudio e valida limites", async () => {
     const reopened = await startStudio({entry}); try { assert.match(await readFile(entry, "utf8"), /data-offset="0.5"/); } finally { await reopened.close(); }
   });
 });
+
+
+test("separação de áudio respeita revisão e histórico", () => withStudio(async (server, dir, entry) => {
+  const pair = await resolveFfmpeg();
+  execFileSync(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=size=32x32:rate=10:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=2[s0];sine=frequency=880:duration=2[s1];[s0][s1]concat=n=2:v=0:a=1", "-c:v", "ffv1", "-c:a", "pcm_s16le", "-y", join(dir, "video.mkv")]);
+  execFileSync(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=size=32x32:rate=10:duration=4", "-c:v", "ffv1", "-y", join(dir, "silent.mkv")]);
+  const mediaBefore = await readFile(join(dir, "video.mkv"));
+  const original = HTML.replace('<div data-clip-id="b" data-start="1" data-duration="1" class="clip">Segundo</div>', '<video data-clip-id="b" src="video.mkv" data-start="1" data-duration="1" data-offset="2"></video>');
+  await writeFile(entry, original);
+  const info = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+  const bad = await post(`${server.url}api/clips/b/extract-audio`, { revision: "velha" });
+  assert.equal(bad.status, 409); assert.equal(await readFile(entry, "utf8"), original);
+  const silent = original.replace("video.mkv", "silent.mkv");
+  await writeFile(entry, silent);
+  const silentInfo = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+  const noAudio = await post(`${server.url}api/clips/b/extract-audio`, { revision: silentInfo.revision });
+  assert.equal(noAudio.status, 400); assert.equal(noAudio.json.code, "E_EXTRACT_AUDIO_NO_STREAM");
+  assert.equal(await readFile(entry, "utf8"), silent);
+  await writeFile(entry, original);
+  const result = await post(`${server.url}api/clips/b/extract-audio`, { revision: info.revision });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  const saved = await readFile(entry, "utf8");
+  assert.deepEqual(await readFile(join(dir, "video.mkv")), mediaBefore);
+  const renderMix = async (html: string, name: string) => {
+    const composition = loadComposition(html);
+    const tracks = audioClipsFor({ composition, entryDir: dir, seconds: 2 });
+    assert.equal(tracks.length, 1);
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: tracks, totalSeconds: 2, outPath, format: "wav", loudness: false });
+    return readFile(outPath);
+  };
+  const before = await renderMix(original, "before.wav");
+  const after = await renderMix(saved, "after.wav");
+  assert.deepEqual(after, before, "PCM igual, sem duplicar o áudio");
+  assert.notDeepEqual(before, await renderMix(original.replace('data-offset="2"', 'data-offset="0"'), "zero.wav"), "offset altera o áudio ouvido");
+  const clips = loadComposition(saved).clips;
+  assert.equal(clips.find(c => c.id === "b")?.hasAudio, false);
+  assert.equal(clips.find(c => c.id === result.json.id)?.offset, 2);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), original);
+  assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), saved);
+  const fresh = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+  assert.equal((await post(`${server.url}api/clips/b/extract-audio`, { revision: fresh.revision })).status, 400);
+  assert.equal(await readFile(entry, "utf8"), saved);
+}));

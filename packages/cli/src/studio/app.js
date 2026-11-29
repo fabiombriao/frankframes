@@ -120,6 +120,7 @@ import { createLayerEditor } from "/layers.js";
   const importInput = document.getElementById("importInput");
   const insertRectangleButton = document.getElementById("insertRectangleButton");
   const insertTextButton = document.getElementById("insertTextButton");
+  const extractAudioButton = document.getElementById("extractAudioButton");
   const splitButton = document.getElementById("splitButton");
   const deleteButton = document.getElementById("deleteButton");
   const undoButton = document.getElementById("undoButton");
@@ -1133,6 +1134,8 @@ import { createLayerEditor } from "/layers.js";
     redoButton.disabled = state.busy || !history.canRedo;
     undoButton.title = history.undo ? "Desfazer: " + history.undo + " (Ctrl+Z)" : "Nada para desfazer (Ctrl+Z)";
     redoButton.title = history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
+    const selected = state.selectedId === null ? null : findClip(state.selectedId);
+    extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
     importButton.disabled = state.busy;
@@ -1389,6 +1392,22 @@ import { createLayerEditor } from "/layers.js";
       state.inspectorDirty = false;
       await refreshComposition();
       reloadPreview();
+    });
+  }
+
+  function extractSelectedAudio() {
+    const clip = state.selectedId === null ? null : findClip(state.selectedId);
+    if (!clip) return mutationQueue;
+    const revision = state.markerRevision;
+    return runTool(async () => {
+      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/extract-audio", { revision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      state.inspectorDirty = false;
+      await refreshComposition();
+      reloadPreview();
+      if (typeof result.payload.id === "string" && findClip(result.payload.id)) selectClip(result.payload.id);
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Áudio separado. Vídeo e áudio podem ser movidos independentemente." }]);
     });
   }
 
@@ -3318,6 +3337,7 @@ import { createLayerEditor } from "/layers.js";
   });
   insertTextButton.addEventListener("click", () => insertText());
   insertRectangleButton.addEventListener("click", () => insertRectangle());
+  extractAudioButton.addEventListener("click", extractSelectedAudio);
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
   document.getElementById("swapFaces").addEventListener("click", () => runTool(async () => {

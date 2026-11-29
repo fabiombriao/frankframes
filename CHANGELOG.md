@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: separação de áudio de vídeo com revisão e histórico.
+
 - Produtor: função pura para separar o áudio de vídeo da raiz, preservando a mídia e o mix no subconjunto suportado (EDT-137).
 
 - Studio: marcação de entrada e saída na prévia da biblioteca e inserção do trecho (EDT-126).
