@@ -2995,11 +2995,23 @@ import { createLayerEditor } from "/layers.js";
     timecode.removeAttribute("aria-invalid");
     return true;
   }
+  let skipTimecodeBlur = false;
   timecode.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); if (commitTimecode()) timecode.blur(); }
-    if (event.key === "Escape") { event.preventDefault(); restoreTimecode(); timecode.blur(); }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (commitTimecode()) { skipTimecodeBlur = true; timecode.blur(); }
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      restoreTimecode();
+      skipTimecodeBlur = true;
+      timecode.blur();
+    }
   });
-  timecode.addEventListener("blur", () => { if (!commitTimecode()) restoreTimecode(); });
+  timecode.addEventListener("blur", () => {
+    if (skipTimecodeBlur) { skipTimecodeBlur = false; return; }
+    if (!commitTimecode()) restoreTimecode();
+  });
   document.getElementById("framePrev").addEventListener("click", () => stepFrame(-1));
   document.getElementById("frameNext").addEventListener("click", () => stepFrame(1));
   document.getElementById("guidesToggle").addEventListener("click", (event) => {

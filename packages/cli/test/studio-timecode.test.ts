@@ -23,6 +23,11 @@ for (const [fps, last] of [["24", 47], ["30000/1001", 59]] as const) {
         const frame = await (await page.waitForSelector("#player"))!.contentFrame();
         assert.ok(frame);
         await frame.waitForSelector("[data-ff-scrub]");
+        await frame.$eval("[data-ff-scrub]", el => {
+          (window as unknown as { seeks: number }).seeks = 0;
+          el.addEventListener("input", () => (window as unknown as { seeks: number }).seeks++);
+        });
+        const seeks = () => frame.evaluate(() => (window as unknown as { seeks: number }).seeks);
         const value = () => frame.$eval("[data-ff-scrub]", el => (el as HTMLInputElement).value);
         const edit = async (text: string) => { await page.focus("#timecode"); await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control"); await page.keyboard.type(text); };
         await page.click("#framePrev");
@@ -34,12 +39,16 @@ for (const [fps, last] of [["24", 47], ["30000/1001", 59]] as const) {
         assert.equal(await page.$eval("#timecode", el => (el as HTMLInputElement).value), "00:00:01:00");
         await page.keyboard.press("ArrowLeft");
         assert.equal(await value(), "1");
+        const beforeEnter = await seeks();
         await page.keyboard.press("Enter");
+        assert.equal(await seeks(), beforeEnter + 1);
         await frame.waitForFunction((expected) => (document.querySelector('[data-ff-scrub]') as HTMLInputElement).value === String(expected), {}, fps === "24" ? 24 : 30);
         await edit("00:99:00:00");
         await page.keyboard.press("Enter");
         assert.equal(await page.$eval("#timecode", el => el.getAttribute("aria-invalid")), "true");
+        const beforeEscape = await seeks();
         await page.keyboard.press("Escape");
+        assert.equal(await seeks(), beforeEscape);
         assert.equal(await value(), fps === "24" ? "24" : "30");
         await edit("99:00:00:00");
         await page.keyboard.press("Enter");
