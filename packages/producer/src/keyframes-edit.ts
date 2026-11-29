@@ -179,6 +179,13 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
   const points = readRaw(raw, clipId);
   const time = inClip(request.time, "time");
 
+  if ((clip.animationElapsed ?? 0) > 0) {
+    const point = findAt(points, time);
+    const changesVolume = ("prop" in request && request.prop === "volume") ||
+      ((request.op === "move" || (request.op === "remove" && request.prop === undefined)) && point?.["volume"] !== undefined);
+    if (changesVolume) throw new EditError("E_KEYFRAME_PROP", `clip "${clipId}": edição de volume indisponível com âncora de animação deslocada`);
+  }
+
   switch (request.op) {
     case "add": {
       const prop = checkProp(request.prop);

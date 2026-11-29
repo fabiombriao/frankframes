@@ -1001,8 +1001,8 @@ data: ${JSON.stringify(job)}
         ),
         // Um ponto por tempo, volume e propriedades visuais juntos (docs/contract.md §9d); o que a rota
         // `/keyframes` edita. Os descendentes só aparecem como tempos, sem edição.
-        keyframes: mergeKeyframePoints(clip.keyframes ?? [], ownMotion.get(clip.id)?.keyframes ?? [])
-          .map(point => ({ ...point, time: Math.round((point.time - (clip.animationElapsed ?? 0)) * 1000) / 1000 }))
+        keyframes: mergeKeyframePoints(clip.keyframes ?? [], (ownMotion.get(clip.id)?.keyframes ?? [])
+          .map(point => ({ ...point, time: Math.round((point.time - (clip.animationElapsed ?? 0)) * 1000) / 1000 })))
           .filter(point => point.time >= 0 && point.time <= (clipDuration(clip) ?? Infinity)),
         descendantKeyframeTimes: [...(descendantTimes.get(clip.id) ?? [])]
           .map(time => Math.round((time - (clip.animationElapsed ?? 0)) * 1000) / 1000)

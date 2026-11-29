@@ -1250,7 +1250,7 @@ Qualquer outra falha de medição continua falhando alto.
 
 - **Keyframes** (`POST /api/clips/<id>/keyframes`, corpo `{op, time, ...}`). Edita o `data-keyframes` (§7b)
   do próprio clip, nunca o de filhos. `time` é local ao clip (0 = início do clip), em segundos, arredondado
-  a milissegundos; dois pontos a menos de 0,0005 s são o mesmo ponto. Após aparo, o tempo é relativo ao início visível: o servidor soma `data-animation-elapsed` para editar a âncora original e preserva os pontos fora do trecho. Na listagem, somente pontos dentro do trecho são projetados em tempo visível. Operações:
+  a milissegundos; dois pontos a menos de 0,0005 s são o mesmo ponto. Após aparo, a edição de volume é recusada com `E_KEYFRAME_PROP` enquanto a âncora estiver deslocada; mover ou remover um ponto com volume também é recusado. O tempo visual é relativo ao início visível: o servidor soma `data-animation-elapsed` para editar a âncora original e preserva os pontos fora do trecho. Na listagem, somente pontos dentro do trecho são projetados em tempo visível. Operações:
   - `add` `{time, prop, value?, curve?}`: cria o ponto (ou acrescenta a propriedade a um ponto que já existe
     naquele tempo). Sem `value`, o valor é o que a animação já produz naquele instante
     (`sampleTracks`; volume: interpolação linear dos pontos de volume, senão o `data-volume` do clip, senão 1;
@@ -1309,7 +1309,7 @@ Qualquer outra falha de medição continua falhando alto.
   continua sob ele; `data-fade-in` não muda). Como o fim não muda, quem começa no fim do clip
   (`data-start="<id>"`) não se move. Motion preserva duração e fase por meio da âncora de animação; extensão
   anterior ao início original, automação de volume e transições são recusados quando não há equivalência segura.
-  Keyframes visuais próprios e de descendentes mantêm os pontos e a âncora original, inclusive em aparos sucessivos. Enquanto a âncora estiver deslocada, sua edição é recusada e os pontos ficam ocultos na timeline, pois a interface ainda não converte os tempos.
+  Keyframes visuais próprios e de descendentes mantêm os pontos e a âncora original, inclusive em aparos sucessivos. A edição visual e os pontos visíveis usam a conversão da âncora; o volume usa tempo local do áudio.
   Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
   `start > fim - 1/60 s` ou o `data-offset` resultante ficaria negativo (a mídia não tem material antes do
   começo da fonte; a mensagem diz o início mais cedo possível); `E_TRIM_UNSUPPORTED` para clip dentro de

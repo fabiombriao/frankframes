@@ -555,11 +555,13 @@ export function renderKeyframeSection(container, clip, options) {
   container.dataset.clipId = clip.id;
   container.replaceChildren(element("h3", "motion-heading", "Keyframes"));
   const locked = clip.editable !== true;
-  const props = keyframePropsFor(clip);
+  const volumeLocked = (clip.animationElapsed ?? 0) > 0;
+  const props = keyframePropsFor(clip).filter((item) => !volumeLocked || item.prop !== "volume");
   const chosen = props.some((item) => item.prop === options.prop) ? options.prop : props[0].prop;
   const local = options.playhead - clip.start;
   const inside = clip.duration !== null && local >= -SAME_TIME && local <= clip.duration + SAME_TIME;
 
+  if (volumeLocked) container.append(element("p", "motion-note", "Edição de volume indisponível com âncora de animação deslocada."));
   const row = element("div", "kf-add");
   const select = element("select", "kf-prop");
   select.setAttribute("aria-label", "Propriedade do keyframe");
@@ -622,7 +624,7 @@ export function renderKeyframeSection(container, clip, options) {
     for (const key of Object.keys(detailPoint)) {
       if (POINT_META.has(key) || detailPoint[key] === undefined) continue;
       fields.append(
-        textField(propLabel(key), String(detailPoint[key]), "", locked, (text) => {
+        textField(propLabel(key), String(detailPoint[key]), "", locked || (volumeLocked && key === "volume"), (text) => {
           const value = parseKeyframeValue(key, text);
           if (value !== null) options.onEdit({ time: point.time, prop: key, value });
         }),
@@ -641,7 +643,7 @@ export function renderKeyframeSection(container, clip, options) {
     }
     const remove = element("button", "kf-remove-button", "Remover keyframe");
     remove.type = "button";
-    remove.disabled = locked;
+    remove.disabled = locked || (volumeLocked && point.volume !== undefined);
     remove.title = "Atalho: Delete";
     remove.addEventListener("click", () => options.onRemove(point.time));
     detail.append(fields, curves, remove);

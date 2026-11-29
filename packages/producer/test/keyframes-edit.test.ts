@@ -215,3 +215,20 @@ test("edição após aparo usa âncora original e preserva pontos externos", () 
   assert.equal(points[1].x, 20);
   assert.equal(keyframesAttr(editKeyframes(edited, { clipId: "t", op: "remove", time: 0.75 }), "t"), keyframesAttr(source, "t"));
 });
+
+test("âncora deslocada preserva automação de áudio e recusa alterações de volume", () => {
+  const source = page(`<video data-clip-id="v" data-start="1" data-duration="2" data-animation-elapsed="1" data-animation-duration="4" src="a.mp4" data-keyframes='[{"time":1,"volume":0.2,"opacity":0.5},{"time":2,"volume":0.8,"opacity":1}]'></video>`);
+  const original = loadComposition(source).clips.find(c => c.id === "v")!.keyframes;
+  for (const request of [
+    { op: "add", time: 0.5, prop: "volume", value: 0.5 },
+    { op: "edit", time: 1, prop: "volume", value: 0.4 },
+    { op: "remove", time: 1, prop: "volume" },
+    { op: "remove", time: 1 },
+    { op: "move", time: 1, to: 0.5 },
+  ] as const) assert.equal(codeOf(() => editKeyframes(source, { clipId: "v", ...request })), "E_KEYFRAME_PROP");
+  const edited = editKeyframes(source, { clipId: "v", op: "edit", time: 1, prop: "opacity", value: 0.7 });
+  const after = loadComposition(edited).clips.find(c => c.id === "v")!.keyframes;
+  assert.deepEqual(after, original);
+  assert.deepEqual(keyframeExpression(after!, 2), keyframeExpression(original!, 2));
+  assert.match(keyframesAttr(edited, "v")!, /"time":2,"volume":0.8,"opacity":0.7/);
+});

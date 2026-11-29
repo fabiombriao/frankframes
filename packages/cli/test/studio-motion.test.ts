@@ -325,3 +325,40 @@ test("timeline e frame preservados após aparos e reabertura", { timeout: 60000 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("Studio projeta volume local e recusa edição com âncora deslocada", async () => {
+  await withStudio(async (server, entry) => {
+    const source = HTML.replace('<div data-clip-id="a" data-start="0" data-duration="1" class="clip">Primeiro</div>', `<video data-clip-id="a" data-start="0" data-duration="1" data-animation-elapsed="1" data-animation-duration="2" src="a.mp4" data-keyframes='[{"time":0.5,"volume":0.3},{"time":1.5,"opacity":0.7}]'></video>`);
+    await writeFile(entry, source, "utf8");
+    assert.deepEqual((await keyframesOf(server, "a")).keyframes, [{ time: 0.5, volume: 0.3, opacity: 0.7 }]);
+    const response = await post(server, "api/clips/a/keyframes", { op: "add", time: 0.5, prop: "volume", value: 0.6 });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /E_KEYFRAME_PROP/);
+    assert.equal(await readFile(entry, "utf8"), source);
+  });
+});
+
+test("interface informa bloqueio de volume sem bloquear propriedade visual", { timeout: 60000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withStudio(async (server) => {
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url);
+      const result = await page.evaluate(async () => {
+        const path = "/motion.js";
+        const { renderKeyframeSection } = await import(path);
+        const container = document.createElement("div");
+        document.body.append(container);
+        renderKeyframeSection(container, { id: "a", tag: "video", hasAudio: true, start: 0, duration: 1, editable: true, animationElapsed: 1, keyframes: [{ time: 0.5, volume: 0.3, opacity: 0.7 }] }, { playhead: 0.5, selected: 0.5, prop: "opacity", onProp() {}, onAdd() {}, onSelect() {}, onRemove() {}, onEdit() {} });
+        const labels = Array.from(container.querySelectorAll("label"));
+        return { text: container.textContent, volumeOption: !!container.querySelector('option[value="volume"]'), volumeDisabled: labels.find(l => l.textContent?.includes("Volume"))?.querySelector("input")?.disabled, opacityDisabled: labels.find(l => l.textContent?.includes("Opacidade"))?.querySelector("input")?.disabled };
+      });
+      assert.match(result.text ?? "", /Edição de volume indisponível/);
+      assert.equal(result.volumeOption, false);
+      assert.equal(result.volumeDisabled, true);
+      assert.equal(result.opacityDisabled, false);
+    } finally { await browser.close(); }
+  });
+});
