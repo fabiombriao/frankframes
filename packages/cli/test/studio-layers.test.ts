@@ -893,7 +893,7 @@ test("arrastar camada sob escala do pai preserva deslocamento visual e históric
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
       const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
-      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(o => o.textContent?.trim() === "— child"));
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
       const frame = (await (await page.$("#player"))!.contentFrame())!;
@@ -922,7 +922,7 @@ test("arraste recusa pai girado sem gravar projeto", {timeout: 45000}, async (t)
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:1000}});
     try {
       const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
-      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(o => o.textContent?.trim() === "— child"));
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value); await page.select("#layerPicker", id);
       const frame = (await (await page.$("#player"))!.contentFrame())!;
       const rect = await frame.$eval(".child", e => { const r = e.getBoundingClientRect(); return {x:r.x + r.width / 2,y:r.y + r.height / 2}; });
