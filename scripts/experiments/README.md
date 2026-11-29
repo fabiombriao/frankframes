@@ -88,3 +88,17 @@ Remove-Item -LiteralPath $shaderPath
 No checkout `7727b1e`, com RTX 4060 e driver 610.88, um recorte dos quadros 0–29 do A001 foi renderizado com VRAM estrita, GPU de hardware, um worker e AV1. Uma execução levou 16,295 s no total; o resumo CEF indicou 3,427 s, 30 texturas, 30 quadros e zero callbacks de software. O resultado informou `cef-vulkan`. É uma única linha de base, sem comparação visual nem medição posterior; os indicadores não excluem cópias internas do driver.
 
 A cópia D3D11, o keyed mutex, o `Flush` e a leitura de marcadores precedem a aceitação do quadro. Os marcadores detectam pintura atrasada e alfa incorreto. Não foi comprovado que alterar essas operações preserve sincronização e pixels. Antes de otimizar, testar quadros atrasados, alfa e equivalência visual e comparar execuções sequenciais com a mesma entrada e rota estrita.
+
+### Repetição e verificação de uploads (EDT-111)
+
+Em 29/11/2026, na RTX 4060 com driver 610.88 e FFmpeg fixado SHA-256
+`B70E75DE18CE17C53D228BCE738C661E1B351145C49847401F5D8D3DD2D26087`,
+`node --test scripts/experiments/vulkan-two-sources.test.mjs` passou em 25,61 s
+com os controles negativos. A execução principal registrou erros RGB 1,76 no início,
+3,40 na mistura e 3,21, 3,46, 3,23 e 2,51 nos quatro quadros da sequência.
+O teste agora rejeita também `hwupload` explícito no log do grafo de composição,
+além de `hwdownload` e `auto_scale`. A verificação de pixels continua baixando
+amostras reduzidas; os logs não medem cópias internas nem quantificam transferências.
+A medição inclui fontes sintéticas, verificações e controles, não é benchmark de
+render nem demonstra melhoria de tempo ou fidelidade em produção. O cenário de
+regressão do cursor CEF de EDT-111 ainda precisa de teste na rota real.

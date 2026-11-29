@@ -28,7 +28,7 @@ try {
     ? `[0:v]null[base];[1:v]setpts=PTS+${delay}/TB[top];` + blend.graph + ';[out]libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]'
     : '[1:v]setpts=PTS+0.5/TB,libplacebo=format=rgba:custom_shader_path=opacity.hook:disable_linear=1,format=vulkan[b];[0:v][b]libplacebo=inputs=2:w=256:h=256:format=nv12:disable_linear=1,format=vulkan[v]';
   const log = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', graph, '-map', '[v]', '-frames:v', '8', '-c:v', 'av1_vulkan', '-bf', '0', 'result.mp4']);
-  assert.doesNotMatch(log, /hwdownload|auto_scale/i);
+  assert.doesNotMatch(log, /hwdownload|hwupload|auto_scale/i);
   console.log(log.split(/\r?\n/).filter(line => /Stream #| -> |fmt:|vulkan.*frame/i.test(line)).join('\n'));
   assert.equal((log.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);
   assert.match(log, /Using input frames context \(format vulkan\) with av1_vulkan encoder/i);
@@ -117,5 +117,5 @@ try {
     assert.ok(!sequenceError, 'sequência quadro: erro RGB acima do limite');
   }
   assert.notDeepEqual(out.subarray(0, size), out.subarray(3 * size, 4 * size));
-  console.log(`Vulkan: 8 quadros; erro RGB inicial=${early.toFixed(2)}, mistura=${late.toFixed(2)}, sem mistura=${wrong.toFixed(2)}; sem hwdownload no grafo`);
+  console.log(`Vulkan: 8 quadros; erro RGB inicial=${early.toFixed(2)}, mistura=${late.toFixed(2)}, sem mistura=${wrong.toFixed(2)}; sem hwdownload, hwupload ou auto_scale no log do grafo`);
 } finally { rmSync(dir, { recursive: true, force: true }); }
