@@ -78,3 +78,38 @@ test("busca e inserção pela interface do Studio", async t => {
   } finally { await browser?.close(); await server.close(); }
 });
 });
+
+test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  return withTempDir("ff-sounds-preview-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<!doctype html><html><body><div data-composition-id="main" data-root="true" data-width="1920" data-height="1080" data-fps="30" data-duration="4"></div></body></html>');
+    const server = await startStudio({ entry });
+    let browser;
+    try {
+      browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+      const page = await browser.newPage();
+      const wav = Buffer.alloc(44 + 8000 * 2 * 5);
+      wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+      for (let i = 0; i < 40000; i++) wav.writeInt16LE(Math.round(10000 * Math.sin(i * 0.2)), 44 + i * 2);
+      await page.setRequestInterception(true);
+      page.on('request', request => {
+        if (request.url().includes('/api/sounds')) void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify([{ name: 'Primeiro', category: 'teste', file: 'primeiro.wav' }, { name: 'Segundo', category: 'teste', file: 'segundo.wav' }]) });
+        else if (request.url().includes('/sounds/')) void request.respond({ status: 200, contentType: 'audio/wav', body: wav });
+        else void request.continue();
+      });
+      await page.goto(server.url);
+      await page.waitForSelector('#soundList audio');
+      const result = await page.evaluate(async () => {
+        const [first, second] = Array.from(document.querySelectorAll<HTMLAudioElement>('#soundList audio'));
+        await first.play(); await second.play();
+        const exclusive = first.paused && !second.paused;
+        const search = document.querySelector<HTMLInputElement>('#soundSearch')!;
+        search.value = 'Primeiro'; search.dispatchEvent(new Event('input'));
+        return { exclusive, stopped: second.paused };
+      });
+      assert.deepEqual(result, { exclusive: true, stopped: true });
+    } finally { await browser?.close(); await server.close(); }
+  });
+});

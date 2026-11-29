@@ -3133,6 +3133,7 @@ import { createLayerEditor } from "/layers.js";
         const option = document.createElement("option"); option.value = name; option.textContent = name; category.append(option);
       }
       const render = () => {
+        for (const audio of list.querySelectorAll("audio")) audio.pause();
         list.replaceChildren();
         const terms = search.value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().split(/\s+/).filter(Boolean);
         for (const sound of sounds) {
@@ -3142,6 +3143,9 @@ import { createLayerEditor } from "/layers.js";
           const item = document.createElement("li");
           const label = document.createElement("span"); label.textContent = sound.name;
           const audio = document.createElement("audio"); audio.controls = true; audio.volume = Number(volume.value); audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);
+          audio.addEventListener("play", () => {
+            for (const other of list.querySelectorAll("audio")) if (other !== audio) other.pause();
+          });
           const button = document.createElement("button"); button.type = "button"; button.textContent = "Inserir"; button.setAttribute("aria-label", "Inserir " + sound.name + " no playhead");
           button.addEventListener("click", async () => {
             try {

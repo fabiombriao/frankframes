@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: pré-escutas de efeitos são exclusivas e param ao filtrar o catálogo.
+
 - Inspeção experimental opt-in de ordem, opacidade e quadros de até dois vídeos no navegador (EDT-140); não habilita composição GPU.
 
 - Studio: exibe orientações seguras em falhas de transcrição e informa que o progresso detalhado não está disponível (EDT-130).
