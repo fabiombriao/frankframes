@@ -10,7 +10,7 @@ import { loadComposition } from "@frankframes/contract";
 import type { Composition, Diagnostic, RawClip, ResolvedClip } from "@frankframes/contract";
 import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, extractFramesCached, planWorkers, probeDuration, probeVideo, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
+import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
 import type { ClassifiedFailure, LayeredMediaManifest, MediaManifest, VideoProbe } from "@frankframes/engine";
 import { annotateCompiled, layeredPage, materializeClipIds, mergeSubCompositions } from "./compile.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
@@ -138,6 +138,7 @@ export interface PrepareOptions {
   layered?: boolean;
   annotateSource?: NonNullable<Parameters<typeof mergeSubCompositions>[4]>;
   readSource?: (file: string) => Promise<string>;
+  probeVideoWithAudio?: typeof probeVideoWithAudio;
 }
 
 export interface PreparedComposition {
@@ -215,6 +216,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   // Todo `<video>` é sondado, com ou sem `data-duration`: a orientação de exibição (EDT-86) vale para a extração.
   const videoProbes = new Map<string, VideoProbe>();
   const videoAudio = new Map<string, boolean>();
+  const videoSources = new Map<string, Awaited<ReturnType<typeof probeVideoWithAudio>>>();
   for (const clip of flat) {
     if (clip.mediaSrc === undefined) continue;
     if (clip.tag !== "video" && clip.tag !== "audio") continue;
@@ -223,14 +225,14 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     throwIfCanceled(signal, "probe");
     try {
       if (clip.tag === "video") {
-        const info = await probeVideo(ffprobe, file, signal);
-        videoProbes.set(clip.id, info);
-        if (clip.hasAudio === true) {
-          const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file], signal !== undefined ? { signal } : {});
-          const streams: unknown = (JSON.parse(stdout) as { streams?: unknown }).streams;
-          if (!Array.isArray(streams)) throw new Error("resposta de streams de áudio inválida");
-          videoAudio.set(clip.id, streams.length > 0);
+        let result = videoSources.get(file);
+        if (result === undefined) {
+          result = await (options.probeVideoWithAudio ?? probeVideoWithAudio)(ffprobe, file, signal);
+          videoSources.set(file, result);
         }
+        const info = result.video;
+        videoProbes.set(clip.id, info);
+        if (clip.hasAudio === true) videoAudio.set(clip.id, result.hasAudio);
         if (clip.authoredDuration === undefined) mediaDurations[clip.id] = info.duration;
       } else {
         mediaDurations[clip.id] = await probeDuration(ffprobe, file, signal);

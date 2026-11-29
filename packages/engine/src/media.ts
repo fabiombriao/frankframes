@@ -191,6 +191,30 @@ export async function probeVideo(ffprobe: string, file: string, signal?: AbortSi
   return parseVideoProbe(stdout, file);
 }
 
+/** Sonda vídeo e presença de áudio em uma única execução, preservando o parser público. */
+export async function probeVideoWithAudio(ffprobe: string, file: string, signal?: AbortSignal): Promise<{ video: VideoProbe; hasAudio: boolean }> {
+  const { stdout } = await run(ffprobe, [
+    "-v", "error", "-show_entries",
+    "stream=codec_type,width,height:stream_side_data=side_data_type,displaymatrix:format=duration",
+    "-of", "json", "--", file,
+  ], signal !== undefined ? { signal } : {});
+  let raw: { streams?: unknown; format?: unknown };
+  try {
+    raw = JSON.parse(stdout) as typeof raw;
+  } catch {
+    throw new Error(`saída do ffprobe não é JSON em ${file}`);
+  }
+  if (!raw || !Array.isArray(raw.streams) || raw.streams.some((stream: unknown) =>
+    !stream || typeof stream !== "object" || typeof (stream as { codec_type?: unknown }).codec_type !== "string")) {
+    throw new Error("resposta de streams inválida");
+  }
+  const video = raw.streams.find((stream: { codec_type: string }) => stream.codec_type === "video");
+  return {
+    video: parseVideoProbe(JSON.stringify({ streams: video === undefined ? [] : [video], format: raw.format }), file),
+    hasAudio: raw.streams.some((stream: { codec_type: string }) => stream.codec_type === "audio"),
+  };
+}
+
 /** Tamanho de um JPEG pelo marcador SOF; falha alto se o arquivo não for JPEG legível. */
 export function jpegSize(data: Buffer): { width: number; height: number } {
   if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) throw new Error("não é um JPEG");
