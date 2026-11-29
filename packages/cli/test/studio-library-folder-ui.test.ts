@@ -30,6 +30,11 @@ test("biblioteca filtra pastas e subpastas junto com nome e tipo sem alterar o p
       await page.click("#libraryRefresh"); await refreshed;
       await page.waitForFunction(() => (document.querySelector('#libraryFolder') as HTMLSelectElement).value === 'assets/viagem' && document.querySelectorAll('#librarySelect option').length === 1);
       assert.deepEqual(await options(), ["assets/viagem/praia/mar.png"]);
+      await page.focus("#libraryClearFilters"); await page.keyboard.press("Enter");
+      assert.deepEqual(await page.$eval("#librarySearch", el => (el as HTMLInputElement).value), "");
+      assert.equal(await page.$eval("#libraryFolder", el => (el as HTMLSelectElement).value), "");
+      assert.equal(await page.$eval("#libraryType", el => (el as HTMLSelectElement).value), "");
+      assert.equal((await options()).length, 4);
       assert.equal(await readFile(entry, "utf8"), original);
     } finally { await browser.close(); await studio.close(); }
   });

@@ -3427,6 +3427,10 @@ import { createLayerEditor } from "/layers.js";
   document.getElementById("librarySearch").addEventListener("input", filterLibrary);
   document.getElementById("libraryType").addEventListener("change", filterLibrary);
   document.getElementById("libraryFolder").addEventListener("change", filterLibrary);
+  document.getElementById("libraryClearFilters").addEventListener("click", () => {
+    for (const id of ["librarySearch", "libraryFolder", "libraryType"]) document.getElementById(id).value = "";
+    filterLibrary();
+  });
   librarySelect.addEventListener("change", showLibrarySource);
   document.getElementById("libraryRelink").addEventListener("click", () => {
     const clip = findClip(state.selectedId);

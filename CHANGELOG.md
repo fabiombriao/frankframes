@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: botão acessível para limpar os filtros de nome, pasta e tipo da biblioteca.
+
 - Studio: Home e End navegam ao primeiro e ao último quadro do player.
 
 - Studio: ajuste de ganho em dB por faixa no mixer, com histórico e persistência.
