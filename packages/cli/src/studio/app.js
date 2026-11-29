@@ -3599,6 +3599,22 @@ import { createLayerEditor } from "/layers.js";
     return true;
   }
 
+  function previewNavigationShortcut(event) {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.target;
+    if (target?.isContentEditable || target?.closest?.('input, textarea, select, button, a, [contenteditable], [role="button"], [role="slider"], [role="tab"], [role="menuitem"]')) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      stepFrame(event.key === "ArrowLeft" ? -1 : 1);
+    } else if (event.key === "PageUp" || event.key === "PageDown") {
+      event.preventDefault();
+      stepFrame((event.key === "PageUp" ? -1 : 1) * Math.max(1, Math.round(state.fps)));
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      seekPreview(event.key === "Home" ? 0 : maxPlayhead(), true);
+    }
+  }
+
   document.addEventListener("keydown", (event) => {
     if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle")) {
       event.preventDefault();
@@ -3930,10 +3946,12 @@ import { createLayerEditor } from "/layers.js";
   }
   player.addEventListener("load", checkLayerEffect);
   player.contentDocument?.addEventListener("keydown", historyShortcut);
+  player.contentDocument?.addEventListener("keydown", previewNavigationShortcut);
   player.addEventListener("load", () => {
     const doc = player.contentDocument;
     if (!doc) return;
     doc.addEventListener("keydown", historyShortcut);
+    doc.addEventListener("keydown", previewNavigationShortcut);
     doc.addEventListener("dragenter", (event) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
