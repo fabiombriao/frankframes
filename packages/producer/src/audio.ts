@@ -80,6 +80,7 @@ export interface MeasuredLoudness {
 }
 
 export interface GraphOptions {
+  sampleRate?: number;
   startSeconds?: number;
   duck?: DuckOptions | false;
   loudness?: Loudness;
@@ -219,6 +220,7 @@ export function buildAudioGraph(
   masterGain = 1,
   options: GraphOptions = {},
 ): AudioGraph {
+  const sampleRate = options.sampleRate ?? 48000;
   const warnings: string[] = [];
   const inputs: string[] = [];
   const lines: string[] = [];
@@ -240,7 +242,7 @@ export function buildAudioGraph(
 
     const duration = Math.max(0, clip.duration);
     const offset = Math.max(0, clip.offset);
-    const delayMs = Math.round(Math.max(0, clip.start) * 1000);
+    const delaySamples = Math.round(Math.max(0, clip.start) * sampleRate);
 
     // `atrim` é no tempo da fonte: acelerar consome `duration * rate` segundos.
     const chain = [
@@ -280,14 +282,14 @@ export function buildAudioGraph(
       chain.push(`afade=t=out:st=${fmt(fadeStart)}:d=${fmt(clip.fadeOut)}`);
     }
 
-    chain.push(`adelay=${delayMs}|${delayMs}`, "apad");
+    chain.push(`aresample=${sampleRate}`, `adelay=${delaySamples}S:all=1`, "asetpts=N/SR/TB", "apad");
     lines.push(`[${index}:a]${chain.join(",")}[a${index}]`);
   });
 
   const total = Math.max(0, totalSeconds);
   if (clips.length === 0) {
     // Sem clips, ainda assim entregamos silêncio com a duração pedida.
-    lines.push(`anullsrc=r=48000:cl=stereo,atrim=0:${fmt(total)},asetpts=PTS-STARTPTS[out]`);
+    lines.push(`anullsrc=r=${sampleRate}:cl=stereo,atrim=0:${fmt(total)},asetpts=PTS-STARTPTS[out]`);
   } else {
     const labels = clips.map((_, index) => `[a${index}]`).join("");
     lines.push(
@@ -508,6 +510,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
   const loudness = options.loudness === false ? undefined : (options.loudness ?? DELIVERY_LOUDNESS);
   const initial = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
     duck: options.duck,
+    sampleRate,
     startSeconds: options.startSeconds,
   });
 
@@ -547,6 +550,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
 
     const final = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
       duck: options.duck,
+      sampleRate,
       startSeconds: options.startSeconds,
       ...(loudness !== undefined && normalize ? { loudness } : {}),
       ...(measured !== undefined ? { measured } : {}),
@@ -579,7 +583,8 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
         reencode: async (gainDb) => {
           const corrected = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
             duck: options.duck,
-      startSeconds: options.startSeconds,
+            sampleRate,
+            startSeconds: options.startSeconds,
             loudness,
             ...(measured !== undefined ? { measured } : {}),
             postGainDb: gainDb,

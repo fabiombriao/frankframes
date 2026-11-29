@@ -124,11 +124,11 @@ test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   assert.equal(lines.length, 3);
   assert.equal(
     lines[0],
-    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,adelay=1000|1000,apad[a0]",
+    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,aresample=48000,adelay=48000S:all=1,asetpts=N/SR/TB,apad[a0]",
   );
   assert.equal(
     lines[1],
-    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,atempo=1.5,volume=1,adelay=2500|2500,apad[a1]",
+    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,atempo=1.5,volume=1,aresample=48000,adelay=120000S:all=1,asetpts=N/SR/TB,apad[a1]",
   );
   assert.equal(
     lines[2],
@@ -676,4 +676,23 @@ test("integração: loudness:false, mix silencioso e WAV do preview não medem n
   assert.ok(mute.warnings.some((warning) => /áudio silencioso/.test(warning)));
   const wav = await mixAudio({ ffmpeg, clips: [clip({ clipId: "tom", file: tone })], totalSeconds: 1, outPath: join(dir, "preview.wav"), format: "wav", measureEncoded: forbidden });
   assert.ok(!wav.warnings.some((warning) => /true peak/.test(warning)));
+});
+
+test("atraso fracionário usa amostras da taxa de saída e preserva trecho", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-delay-samples-");
+  for (const rate of [44100, 48000]) {
+    const source = join(dir, `source-${rate}.wav`), master = join(dir, `master-${rate}.wav`), part = join(dir, `part-${rate}.wav`);
+    await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `aevalsrc=0.5:s=44100:d=1`, "-c:a", "pcm_s16le", "-y", source]);
+    const start = 1234 / rate, offset = 0.1;
+    const clips = [clip({ clipId: "a", file: source, start, offset, duration: 0.2 })];
+    const opts = { ffmpeg, clips, sampleRate: rate, format: "wav" as const, loudness: false as const };
+    await mixAudio({ ...opts, totalSeconds: 0.4, outPath: master });
+    await mixAudio({ ...opts, totalSeconds: 0.1, startSeconds: 1000 / rate, fullSeconds: 0.4, outPath: part });
+    const decode = async (file: string, raw: string) => { await run(ffmpeg, ["-v", "error", "-i", file, "-f", "s16le", "-y", raw]); return readFile(raw); };
+    const pcm = await decode(master, join(dir, `master-${rate}.pcm`)), slice = await decode(part, join(dir, `part-${rate}.pcm`));
+    let first = 0; while (first < pcm.length / 4 && Math.abs(pcm.readInt16LE(first * 4)) < 100) first++;
+    assert.equal(first, 1234);
+    assert.ok(slice.equals(pcm.subarray(1000 * 4, 1000 * 4 + slice.length)));
+  }
 });

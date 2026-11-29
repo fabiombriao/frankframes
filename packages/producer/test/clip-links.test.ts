@@ -61,7 +61,7 @@ test("corte conjunto mantém quadros adjacentes e trechos do grafo de áudio", (
   const audio = audioClipsFor({ composition: after, entryDir: ".", seconds: 10 });
   assert.deepEqual(audio.map(c => [c.start, c.duration, c.offset, c.playbackRate]), [[0, 3, 1, 2], [3, 2, 7, 2]]);
   const graph = buildAudioGraph(audio, 10).filter;
-  assert.match(graph, /atempo=2/); assert.match(graph, /adelay=3000/);
+  assert.match(graph, /atempo=2/); assert.match(graph, /adelay=144000S:all=1/);
 });
 
 test("corte conjunto recusa casos sem equivalência comprovada", () => {

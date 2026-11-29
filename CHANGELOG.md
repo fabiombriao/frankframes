@@ -6,6 +6,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - EDT-140: sonda isolada mede seleção de quadro NVDEC e checksum após transferência explícita ao host, sem integrar o render.
 
+- Mixer: posiciona atrasos na amostra mais próxima da taxa de saída e invalida o cache antigo do preview.
+
 - Studio: a divisão de clips com keyframes informa que a interpolação ainda não é preservada, sem sugerir apagar a automação.
 
 - EDT-140: planejador experimental liga inspeção de duas camadas a tempos de fonte e grafo de blend, sem integrar o render.
