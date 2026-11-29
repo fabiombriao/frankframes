@@ -2,6 +2,7 @@
 const MARKER = "data-ff-studio-layer";
 const PROPERTIES = [
   ["text-align", "Alinhamento do texto"],
+  ["text-transform", "Maiúsculas e minúsculas"],
   ["font-size", "Tamanho da fonte", "px"],
   ["letter-spacing", "Espaçamento entre letras", "px"],
   ["line-height", "Altura da linha"],
@@ -100,13 +101,15 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   for (const [property, title, unit] of PROPERTIES) {
     const label = document.createElement("label");
     label.textContent = title;
-    const input = document.createElement(["visibility", "text-align", "font-style", "text-decoration-line"].includes(property) ? "select" : "input");
+    const input = document.createElement(["visibility", "text-align", "text-transform", "font-style", "text-decoration-line"].includes(property) ? "select" : "input");
     if (property === "visibility") {
       input.add(new Option("Usar estilo da composição", ""));
       input.add(new Option("Visível", "visible"));
       input.add(new Option("Oculta", "hidden"));
     } else if (property === "text-align") {
       for (const [label, value] of [["Usar estilo da composição", ""], ["Esquerda", "left"], ["Centro", "center"], ["Direita", "right"], ["Justificado", "justify"], ["Início", "start"], ["Fim", "end"]]) input.add(new Option(label, value));
+    } else if (property === "text-transform") {
+      for (const [label, value] of [["Usar estilo da composição", ""], ["Original", "none"], ["Maiúsculas", "uppercase"], ["Minúsculas", "lowercase"], ["Iniciais maiúsculas", "capitalize"]]) input.add(new Option(label, value));
     } else if (property === "font-style" || property === "text-decoration-line") {
       const options = property === "font-style" ? [["Normal", "normal"], ["Itálico", "italic"], ["Oblíquo", "oblique"]] : [["Sem decoração", "none"], ["Sublinhado", "underline"], ["Tachado", "line-through"], ["Sublinhado e tachado", "underline line-through"]];
       input.add(new Option("Usar estilo da composição", ""));
@@ -178,7 +181,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }));
     for (const [property, { input }] of inputs) {
       const current = style.getPropertyValue(styleProperty(property, element));
-      if (["visibility", "text-align", "font-style", "text-decoration-line"].includes(property)) {
+      if (["visibility", "text-align", "text-transform", "font-style", "text-decoration-line"].includes(property)) {
         input.querySelector("[data-custom]")?.remove();
         if (current && ![...input.options].some((option) => option.value === current)) {
           const option = new Option("Valor existente: " + current, current);

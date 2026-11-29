@@ -8,6 +8,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: permite reabrir o último relatório de exportação da sessão, inclusive diagnósticos de falha (EDT-148).
 
+- Studio: controle de maiúsculas e minúsculas por camada, com histórico e reabertura.
+
 - Studio: ao selecionar um keyframe, mostra o quadro correspondente para revisar o foco rastreado (EDT-133).
 
 - Studio: permite repetir a pré-escuta dos efeitos sonoros sem alterar o projeto.
