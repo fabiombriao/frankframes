@@ -25,7 +25,7 @@ function withLanguage(transcriber: Transcriber, language: string | undefined): T
   if (!language) return transcriber;
   return {
     name: transcriber.name,
-    transcribe: (file, options) => transcriber.transcribe(file, { language: options?.language ?? language }),
+    transcribe: (file, options) => transcriber.transcribe(file, { ...options, language: options?.language ?? language }),
   };
 }
 

@@ -325,3 +325,22 @@ test("transcrição expira com o tempo e recusa resultado grande", async (t) => 
     assert.equal(oversized.status, 413); assert.match(await oversized.text(), /E_TRANSCRIBE_TOO_LARGE/);
   } finally { Date.now = now; await studio.close(); }
 });
+
+test("desconexão cancela o provedor e descarta resultado tardio", async (t) => {
+  const dir = await tempDir(t, "ff-cancel-studio-"); const entry = join(dir, "index.html");
+  const html = `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div></body></html>`;
+  await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "fake");
+  let started!: () => void; const ready = new Promise<void>(r => { started = r; });
+  let aborted!: () => void; const canceled = new Promise<void>(r => { aborted = r; });
+  let release!: () => void; const wait = new Promise<void>(r => { release = r; });
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (_file, options) => {
+    options!.signal!.addEventListener("abort", aborted, { once: true }); started(); await wait;
+    return { provider: "fake", text: "tardio", segments: [], words: [] };
+  } }) });
+  try {
+    const controller = new AbortController();
+    const request = fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }), signal: controller.signal });
+    await ready; controller.abort(); await assert.rejects(request); await canceled; release();
+    await new Promise(r => setTimeout(r, 50)); assert.equal(await readFile(entry, "utf8"), html);
+  } finally { release(); await studio.close(); }
+});

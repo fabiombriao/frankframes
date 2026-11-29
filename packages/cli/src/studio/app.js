@@ -619,7 +619,7 @@ import { createLayerEditor } from "/layers.js";
   let transcribeController = null;
   const cancelTranscription = document.getElementById("cancelTranscription");
   const preset = () => document.querySelector('input[name="captionPreset"]:checked').value;
-  cancelTranscription.addEventListener("click", () => { ++transcribeRequest; transcribeController?.abort(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Espera cancelada. O provedor remoto pode continuar processando."; });
+  cancelTranscription.addEventListener("click", () => { ++transcribeRequest; transcribeController?.abort(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Transcrição cancelada. O provedor remoto pode continuar processando."; });
   async function runTranscription(generate) {
     const clipId = state.selectedId;
     const provider = document.getElementById("transcribeProvider").value;

@@ -171,3 +171,18 @@ test("erro HTTP 401 cita o status e trunca o corpo em 300 caracteres", async () 
     await close(server);
   }
 });
+
+test("cancelamento interrompe a requisição ao provedor local de teste", async () => {
+  let started!: () => void; const ready = new Promise<void>(r => { started = r; });
+  let closed!: () => void; const disconnected = new Promise<void>(r => { closed = r; });
+  const server = createServer(async (req, res) => { await readBody(req); res.on("close", closed); started(); });
+  const port = await listen(server);
+  try {
+    await withInput(async file => {
+      const controller = new AbortController();
+      const request = createOpenAiCompatible({ name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "test", model: "fake" }).transcribe(file, { signal: controller.signal });
+      await ready; controller.abort();
+      await assert.rejects(request); await disconnected;
+    });
+  } finally { await close(server); }
+});

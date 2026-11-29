@@ -20,7 +20,7 @@ export interface TranscriptionResult {
 
 export interface Transcriber {
   name: string;
-  transcribe(file: string, options?: { language?: string }): Promise<TranscriptionResult>;
+  transcribe(file: string, options?: { language?: string; signal?: AbortSignal }): Promise<TranscriptionResult>;
 }
 
 export interface ProviderConfig {

@@ -2222,6 +2222,10 @@ data: ${JSON.stringify(job)}
 
     if (method === "POST") {
       if (pathname === "/api/transcribe") {
+        const controller = new AbortController();
+        const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+        res.on("close", disconnected);
+        try {
         const body = objectBody(await bodyJson(req));
         const { clipId, provider, language } = body;
         if (typeof clipId !== "string" || !clipId || (!["local", "groq", "openai-compatible"].includes(provider as string)) || (language !== undefined && (typeof language !== "string" || !/^[a-zA-Z-]{2,20}$/.test(language)))) {
@@ -2247,17 +2251,22 @@ data: ${JSON.stringify(job)}
         }
         const mediaHash = await hashMedia(realFile);
         try {
+          controller.signal.throwIfAborted();
           const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}), ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
-          const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
+          const result = await transcriber.transcribe(realFile, { language: language as string | undefined, signal: controller.signal });
+          controller.signal.throwIfAborted();
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
+          controller.signal.throwIfAborted();
           const token = crypto.randomUUID();
           savePending(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
           sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision: sourceRevision(transcriptionSource) });
         } catch (error) {
+          if (controller.signal.aborted) return;
           if (error instanceof ReplyError) throw error;
           throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com o provedor selecionado.", "Confira a configuração, as credenciais e o arquivo de mídia; para uso local, instale o modelo previamente.");
         }
         return;
+        } finally { res.off("close", disconnected); }
       }
       if (pathname === "/api/transcribe/apply") {
         await serial(async () => {

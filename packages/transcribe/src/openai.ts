@@ -60,7 +60,8 @@ export function createOpenAiCompatible(config: OpenAiCompatibleConfig): Transcri
   return {
     name: config.name,
     async transcribe(file, options): Promise<TranscriptionResult> {
-      const bytes = await readFile(file);
+      const bytes = await readFile(file, { signal: options?.signal });
+      options?.signal?.throwIfAborted();
       const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer]);
       const form = new FormData();
       form.append("file", blob, basename(file));
@@ -76,6 +77,7 @@ export function createOpenAiCompatible(config: OpenAiCompatibleConfig): Transcri
         method: "POST",
         headers: { Authorization: `Bearer ${config.apiKey}` },
         body: form,
+        signal: options?.signal,
       });
 
       if (!response.ok) {
@@ -91,9 +93,11 @@ export function createOpenAiCompatible(config: OpenAiCompatibleConfig): Transcri
       try {
         raw = (await response.json()) as RawResponse;
       } catch (error) {
+        options?.signal?.throwIfAborted();
         throw new TranscribeError("E_OPENAI_RESPONSE", "Resposta de transcrição não é JSON válido.", { cause: error });
       }
 
+      options?.signal?.throwIfAborted();
       const text = typeof raw.text === "string" ? raw.text : "";
       const segments = toSegments(raw.segments);
       const words = toWords(raw.words);

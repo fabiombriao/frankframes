@@ -6,6 +6,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: avisa quando um SRT exportado tem intervalos que o próprio Studio ainda não consegue reimportar.
 
+- Studio: cancelamento interrompe o processo local ou a requisição HTTP e descarta resultados tardios (EDT-130).
+
 - Studio: itálico, sublinhado e tachado por camada com histórico.
 
 - Studio: prepara o áudio das mídias com o FFmpeg do projeto antes da transcrição local com Whisper.

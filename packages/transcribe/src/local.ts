@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rename, rm, stat } from "node:fs/promises";
@@ -25,13 +25,23 @@ interface WhisperJson {
   result?: { text?: unknown };
 }
 
-function run(bin: string, args: string[]): Promise<void> {
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  execFile(bin, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error) => {
-    if (error) reject(error);
-    else resolve();
+function run(bin: string, args: string[], signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { windowsHide: true, stdio: "ignore" });
+    let failure: Error | undefined;
+    const abort = () => { child.kill(); };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    child.on("error", error => { failure = error; });
+    child.on("close", code => {
+      signal?.removeEventListener("abort", abort);
+      if (signal?.aborted) reject(signal.reason);
+      else if (failure) reject(failure);
+      else if (code !== 0) reject(new Error(`Processo terminou com código ${code}.`));
+      else resolve();
+    });
   });
-  return promise;
 }
 
 function isMissingBinary(error: unknown): boolean {
@@ -105,14 +115,16 @@ export function createLocal(config: LocalConfig): Transcriber {
   return {
     name: "local",
     async transcribe(file, options): Promise<TranscriptionResult> {
+      options?.signal?.throwIfAborted();
       const dir = await mkdtemp(join(tmpdir(), "ff-whisper-"));
       try {
         let input = file;
         if (config.ffmpeg) {
           input = join(dir, "input.wav");
           try {
-            await run(config.ffmpeg, ["-y", "-i", file, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", input]);
+            await run(config.ffmpeg, ["-y", "-i", file, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", input], options?.signal);
           } catch (error) {
+            options?.signal?.throwIfAborted();
             if (isMissingBinary(error)) {
               throw new TranscribeError("E_FFMPEG_MISSING", `FFmpeg não encontrado em ${config.ffmpeg}.`, { cause: error });
             }
@@ -125,8 +137,9 @@ export function createLocal(config: LocalConfig): Transcriber {
         if (options?.language) args.push("-l", options.language);
 
         try {
-          await run(config.whisperBin, args);
+          await run(config.whisperBin, args, options?.signal);
         } catch (error) {
+          options?.signal?.throwIfAborted();
           if (isMissingBinary(error)) {
             throw new TranscribeError(
               "E_WHISPER_MISSING",
@@ -144,6 +157,7 @@ export function createLocal(config: LocalConfig): Transcriber {
           throw new TranscribeError("E_WHISPER_FAILED", "whisper.cpp não gerou JSON de transcrição.", { cause: error });
         }
 
+        options?.signal?.throwIfAborted();
         const parsed = parseWhisperJson(raw);
         const result: TranscriptionResult = {
           text: parsed.text,

@@ -106,3 +106,22 @@ test("prepara áudio com FFmpeg antes de iniciar o Whisper", async (t) => {
   const source = join(process.cwd(), "packages", "cli", "src", "studio", "sounds", "clique-suave.wav");
   await assert.rejects(() => transcriber.transcribe(source), error => hasErrorCode(error, "E_WHISPER_MISSING"));
 });
+
+test("cancelar o Whisper encerra o processo e remove temporários", { timeout: 15000 }, async (t) => {
+  if (process.platform !== "win32") return t.skip("fixture de processo disponível no Windows");
+  const { execFileSync } = await import("node:child_process");
+  const dir = await tempDir(t, "ff-cancel-child-");
+  const source = join(dir, "fake.cs"), bin = join(dir, "fake.exe"), marker = join(dir, "marker");
+  await writeFile(source, `using System; using System.IO; using System.Threading; class P { static void Main(string[] a) { File.WriteAllText(a[1], System.Diagnostics.Process.GetCurrentProcess().Id + "\\n" + a[Array.IndexOf(a, "-of")+1]); Thread.Sleep(60000); } }`);
+  const compiler = join(process.env.WINDIR!, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+  if (!await stat(compiler).then(() => true, () => false)) return t.skip("compilador de fixture indisponível");
+  execFileSync(compiler, ["/nologo", `/out:${bin}`, source]);
+  const controller = new AbortController();
+  const promise = createLocal({ whisperBin: bin, modelPath: marker }).transcribe(join(dir, "fake.wav"), { signal: controller.signal });
+  let info = "";
+  for (let i = 0; i < 200 && !info; i++) { info = await readFile(marker, "utf8").catch(() => ""); if (!info) await new Promise(r => setTimeout(r, 20)); }
+  assert.ok(info, "processo não iniciou");
+  const [pid, output] = info.split(/\r?\n/); controller.abort(); await assert.rejects(promise);
+  assert.throws(() => process.kill(Number(pid), 0));
+  await assert.rejects(() => stat(dirname(output)));
+});
