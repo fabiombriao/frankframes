@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: marcação temporária de entrada e saída em quadros, com atalhos I/O e indicação na régua (EDT-123).
+
 - Studio: destino de exportação com caractere NUL retorna erro de validação claro, sem iniciar job.
 
 - Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros.

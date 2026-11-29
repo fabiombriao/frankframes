@@ -174,6 +174,8 @@ import { createLayerEditor } from "/layers.js";
     },
     playhead: 0,
     markers: [],
+    rangeIn: null,
+    rangeOut: null,
     selectedMarker: null,
     history: { canUndo: false, canRedo: false, undo: null, redo: null },
     busy: false,
@@ -384,6 +386,8 @@ import { createLayerEditor } from "/layers.js";
     };
     if (!state.markers.includes(state.selectedMarker) || state.selectedMarker >= state.total) state.selectedMarker = null;
     state.playhead = clamp(state.playhead, 0, maxPlayhead());
+    if (state.rangeIn !== null) state.rangeIn = Math.min(state.rangeIn, Math.round(maxPlayhead() * state.fps));
+    if (state.rangeOut !== null) state.rangeOut = Math.min(state.rangeOut, Math.round(maxPlayhead() * state.fps));
     state.selectedIds = new Set([...state.selectedIds].filter((id) => findClip(id)));
     keepKeyframeSelection();
 
@@ -1767,6 +1771,15 @@ import { createLayerEditor } from "/layers.js";
     document.getElementById("removeMarker").disabled = state.selectedMarker === null;
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
+    const status = document.getElementById("rangeStatus");
+    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros)";
+    if (state.rangeIn !== null && state.rangeOut !== null) {
+      const band = document.createElement("div");
+      band.className = "range-band";
+      band.style.left = (state.rangeIn / state.fps * pps) + "px";
+      band.style.width = ((state.rangeOut - state.rangeIn + 1) / state.fps * pps) + "px";
+      ruler.append(band);
+    }
     const { major, minor } = chooseStep(pps, state.fps);
     const frameLevel = isFrameLevel(pps, state.fps);
     const viewWidth = laneViewWidth();
@@ -3070,6 +3083,21 @@ import { createLayerEditor } from "/layers.js";
     const selected = state.selectedMarker;
     if (selected !== null) saveMarkers((markers) => markers.filter((time) => time !== selected));
   });
+  function setRangePoint(point) {
+    if (state.total <= 0) return;
+    const frame = Math.round(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()) * state.fps);
+    if (point === "in") {
+      state.rangeIn = frame;
+      if (state.rangeOut !== null && state.rangeOut < frame) state.rangeOut = frame;
+    } else {
+      state.rangeOut = frame;
+      if (state.rangeIn !== null && state.rangeIn > frame) state.rangeIn = frame;
+    }
+    paintRuler();
+  }
+  document.getElementById("rangeIn").addEventListener("click", () => setRangePoint("in"));
+  document.getElementById("rangeOut").addEventListener("click", () => setRangePoint("out"));
+  document.getElementById("rangeClear").addEventListener("click", () => { state.rangeIn = null; state.rangeOut = null; paintRuler(); });
   document.getElementById("addMarker").addEventListener("click", () => {
     if (state.total <= 0) return;
     const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);
@@ -3126,6 +3154,11 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     const key = event.key.toLowerCase();
+    if (!mod && !event.altKey && !event.shiftKey && (key === "i" || key === "o")) {
+      event.preventDefault();
+      setRangePoint(key === "i" ? "in" : "out");
+      return;
+    }
     // Com um keyframe selecionado, Delete apaga o keyframe; o clip nunca some por este atalho.
     if (!mod && !event.altKey && (event.key === "Delete" || event.key === "Backspace") && state.selectedKeyframe !== null) {
       event.preventDefault();

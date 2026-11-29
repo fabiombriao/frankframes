@@ -986,6 +986,8 @@ textarea {
   overflow: hidden;
 }
 
+.range-band { position: absolute; top: 0; bottom: 0; background: rgba(91, 190, 255, .35); border-inline: 2px solid #5bbeff; pointer-events: none; }
+
 .timeline-marker {
   position: absolute;
   top: 1px;
