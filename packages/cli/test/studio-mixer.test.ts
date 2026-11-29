@@ -62,6 +62,18 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
         gain.value = '0.5'; gain.dispatchEvent(new Event('change'));
       });
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.[0]?.gain === 0.5);
+      await page.evaluate(() => {
+        const db = document.querySelector('#mixerTracks input[data-mixer-db]') as HTMLInputElement;
+        db.value = '-6'; db.dispatchEvent(new Event('change'));
+      });
+      await page.waitForFunction(async () => Math.abs((await (await fetch('/api/composition')).json()).audioMixer?.[0]?.gain - 10 ** (-6 / 20)) < 1e-12);
+      await page.waitForFunction(() => (document.querySelector('#mixerTracks input[data-mixer-db]') as HTMLInputElement)?.value === '-6');
+      await page.evaluate(() => {
+        const gain = document.querySelector('#mixerTracks input[type=number]') as HTMLInputElement;
+        gain.value = '0.5'; gain.dispatchEvent(new Event('change'));
+      });
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.[0]?.gain === 0.5);
+      await page.waitForFunction(() => (document.querySelector('#mixerTracks input[data-mixer-db]') as HTMLInputElement)?.value === '-6.021');
       await page.locator('#mixerTracks fieldset input[type=checkbox]').click();
       await page.waitForFunction(async () => {
         const mixer = (await (await fetch('/api/composition')).json()).audioMixer?.[0];

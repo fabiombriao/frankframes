@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: ajuste de ganho em dB por faixa no mixer, com histórico e persistência.
+
 - Studio: filtro de pastas e subpastas na biblioteca, combinado com nome e tipo.
 
 - Studio: nomear camadas da composição principal com histórico e persistência.

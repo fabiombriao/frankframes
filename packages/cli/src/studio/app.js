@@ -2139,9 +2139,12 @@ import { createLayerEditor } from "/layers.js";
       const legend = document.createElement("legend"); legend.textContent = "Faixa " + row.label;
       const label = document.createElement("label"); label.textContent = "Ganho linear ";
       const gain = document.createElement("input"); gain.type = "number"; gain.min = "0"; gain.step = "0.1"; gain.value = current.gain; label.append(gain);
+      const dbLabel = document.createElement("label"); dbLabel.textContent = "Ganho (dB) ";
+      const db = document.createElement("input"); db.type = "number"; db.step = "any"; db.dataset.mixerDb = "";
+      db.value = current.gain === 0 ? "" : String(Number((20 * Math.log10(current.gain)).toFixed(3)));
+      db.placeholder = current.gain === 0 ? "silêncio" : ""; dbLabel.append(db);
       const muteLabel = document.createElement("label"); const mute = document.createElement("input"); mute.type = "checkbox"; mute.checked = current.mute; muteLabel.append(mute, " Silenciar");
-      const save = () => {
-        const value = gain.valueAsNumber;
+      const save = (value = gain.valueAsNumber) => {
         if (!Number.isFinite(value) || value < 0) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe ganho finito não negativo." }]); return; }
         const muted = mute.checked;
         return runTool(async () => {
@@ -2155,8 +2158,17 @@ import { createLayerEditor } from "/layers.js";
           if (result.ok) reloadPreview();
         });
       };
-      gain.addEventListener("change", save); mute.addEventListener("change", save);
-      field.append(legend, label, muteLabel); container.append(field);
+      gain.addEventListener("change", () => save()); mute.addEventListener("change", () => save());
+      db.addEventListener("change", () => {
+        const value = db.valueAsNumber;
+        const linear = 10 ** (value / 20);
+        if (!Number.isFinite(value) || !Number.isFinite(linear) || linear === 0) {
+          renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe um ganho em dB representável; para silêncio use ganho linear zero." }]);
+          return;
+        }
+        save(linear);
+      });
+      field.append(legend, label, dbLabel, muteLabel); container.append(field);
     }
   }
 

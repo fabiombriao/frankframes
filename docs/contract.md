@@ -1536,3 +1536,5 @@ O Studio divide legendas pela posição entre palavras (e tempo local explícito
 No painel de legendas, Enter nos campos numéricos não aplica o texto; a edição de texto e os tempos possuem botões de aplicação distintos. A releitura preserva o foco e os rascunhos das linhas existentes.
 
 **Nome de camada no Studio.** O inspetor permite nomear elementos da composição principal com `data-ff-label`; nome vazio remove o atributo e retoma o rótulo automático. O nome tem até 120 caracteres e não aceita caracteres de controle. A API de camadas exige revisão atual, valida a composição e registra desfazer/refazer; subcomposições são recusadas para evitar alterações em definições compartilhadas. O restante do HTML autoral é preservado.
+
+O mixer de faixas também permite informar ganho em dB, convertido para ganho linear por 10^(dB/20), sem arredondar o valor salvo. Ganho zero aparece como silêncio; valores vazios ou não representáveis em dB são recusados. A exibição em dB é arredondada a três casas e não altera o ganho até ser editada.
