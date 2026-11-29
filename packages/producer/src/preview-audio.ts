@@ -1,6 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rename, stat } from "node:fs/promises";
+import { link, lstat, mkdir, open, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { removeOrWarn } from "@frankframes/engine";
 import { DEFAULT_DUCK, DELIVERY_LOUDNESS, mixAudio } from "./audio.ts";
@@ -95,6 +95,23 @@ async function statOrNull(file: string): Promise<FileStat | null> {
   }
 }
 
+/** Só arquivos WAV regulares e completos podem ser reutilizados. */
+async function validCache(file: string): Promise<boolean> {
+  let info;
+  try { info = await lstat(file); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+  if (!info.isFile() || info.size < 44) throw new Error(`cache de áudio inválido: ${file}`);
+  const handle = await open(file, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await handle.read(header, 0, 12, 0);
+    if (bytesRead !== 12 || header.toString("ascii", 0, 4) !== "RIFF" || header.toString("ascii", 8, 12) !== "WAVE" || header.readUInt32LE(4) + 8 !== info.size) {
+      throw new Error(`cache de áudio inválido: ${file}`);
+    }
+  } finally { await handle.close(); }
+  return true;
+}
+
 /**
  * Mixa o áudio da composição em WAV com o mesmo grafo do render e guarda em cache por chave.
  * `null` quando não há faixa de áudio. Falha com `PreviewAudioError`, nunca em silêncio.
@@ -131,9 +148,10 @@ export async function renderPreviewAudio(
 
   const key = previewAudioKey(clips, options.prepared.seconds, stats);
   const file = join(options.cacheDir, `${key}.wav`);
-  if ((await statOrNull(file)) !== null) return { key, file, cached: true, warnings: [] };
-
   await mkdir(options.cacheDir, { recursive: true });
+  if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
+  if (await validCache(file)) return { key, file, cached: true, warnings: [] };
+
   // Arquivo temporário por chamada: dois carregamentos simultâneos não se pisam.
   const partial = join(options.cacheDir, `${key}.tmp-${process.pid}-${randomUUID().slice(0, 8)}.wav`);
   try {
@@ -145,7 +163,15 @@ export async function renderPreviewAudio(
       format: "wav",
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
-    await rename(partial, file);
+    if (options.signal?.aborted) throw new Error("mix cancelado");
+    await validCache(partial);
+    try {
+      // Link no mesmo volume publica integralmente sem substituir um WAV aberto.
+      await link(partial, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await validCache(file))) throw error;
+    }
+    await removeOrWarn(partial, { recursive: false, missingOk: true });
     return { key, file, cached: false, warnings: mixed.warnings };
   } catch (error) {
     // missingOk: o mix pode ter falhado antes de criar o arquivo (ENOENT esperado). Outra falha de remoção vai ao

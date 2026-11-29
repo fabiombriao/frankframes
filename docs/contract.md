@@ -1033,7 +1033,7 @@ restaurando instante e estado de play como descrito acima; só a abertura é pau
 
 **Áudio no preview** é o mesmo mix do render (mesmo grafo: volume, fades, `data-offset`,
 `data-playback-rate` com tom preservado, `data-keyframes`, ducking de `music` sob `voice` e loudnorm de
-entrega), feito pelo FFmpeg em WAV e guardado em `cache/preview-audio/<sha256>.wav`. A chave só muda quando
+entrega), feito pelo FFmpeg em WAV e guardado em `cache/preview-audio/<sha256>.wav`. A publicação é atômica e exclusiva: mixes concorrentes nunca sobrescrevem um WAV existente; o arquivo reutilizado deve ser WAV regular e completo, senão o erro é informado. A chave só muda quando
 muda algo que entra no mix (faixas, tempos, arquivos de mídia), então editar texto ou layout não refaz o
 áudio. O navegador toca o WAV pelo Web Audio, sincronizado com o relógio ao vivo, e recomeça o som quando a
 deriva passa de meio frame; o `<audio>` nativo da página fica mudo, para o som sair só do mix. Se o navegador

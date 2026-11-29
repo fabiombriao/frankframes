@@ -182,6 +182,9 @@ test("renderPreviewAudio gera o WAV com a duração da composição e reaproveit
   assert.equal(second.cached, true, "segunda vez vem do cache");
   assert.equal((await stat(first.file)).mtimeMs, mtime, "cache hit não reescreve o arquivo");
 
+  await writeFile(first.file, "cache corrompido");
+  await assert.rejects(renderPreviewAudio(options), /cache de áudio inválido/);
+
   // Trocar o conteúdo do arquivo (mtime/tamanho) invalida a chave.
   await writeFile(join(dir, "tom.wav"), tone(1.5));
   const third = await renderPreviewAudio(options);

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Corrigida a disputa de publicação do cache de áudio do preview no Windows.
+
 - Studio: gera legendas por segmentos temporizados quando não há tempos por palavra, com aviso para karaokê.
 
 - Transcrição local: não trata frases inteiras como palavras com tempo individual (EDT-130).
