@@ -94,6 +94,8 @@ import { createLayerEditor } from "/layers.js";
   const inspectorDiagnostics = document.getElementById("inspectorDiagnostics");
   const captionsSection = document.getElementById("captionsSection");
   const captionsStatus = document.getElementById("captionsStatus");
+  const captionsBottom = document.getElementById("captionsBottom");
+  const captionsBottomApply = document.getElementById("captionsBottomApply");
   const captionsPreset = document.getElementById("captionsPreset");
   const captionsPresetApply = document.getElementById("captionsPresetApply");
   const captionsDiagnostics = document.getElementById("captionsDiagnostics");
@@ -744,6 +746,7 @@ import { createLayerEditor } from "/layers.js";
     panel.revision = null;
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
+    captionsBottom.disabled = true; captionsBottomApply.disabled = true;
     const request = panel.request;
     const stale = () => state.captions !== panel || panel.request !== request;
     try {
@@ -764,6 +767,9 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
+      captionsBottom.value = payload.options.bottom;
+      captionsBottom.max = payload.options.height - 1;
+      captionsBottom.disabled = false; captionsBottomApply.disabled = false;
       captionsPreset.disabled = false;
       captionsPresetApply.disabled = !captionsPreset.value;
       renderDiagnostics(captionsDiagnostics, []);
@@ -811,6 +817,21 @@ import { createLayerEditor } from "/layers.js";
   }
 
   document.getElementById("captionsReload").addEventListener("click", () => loadCaptions());
+  captionsBottomApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsBottom.reportValidity() || captionsBottom.value === "") return;
+    const bottom = Number(captionsBottom.value);
+    const revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsBottom.disabled = true; captionsBottomApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/position", { bottom, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar posição: " + error.message }]); });
+  });
+
   captionsPreset.addEventListener("change", () => { captionsPresetApply.disabled = !captionsPreset.value; });
   captionsPresetApply.addEventListener("click", () => {
     const panel = state.captions;

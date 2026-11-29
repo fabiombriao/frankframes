@@ -856,3 +856,44 @@ test("Studio aplica texto durante releitura de legendas", { timeout: 60000 }, as
     } finally { await browser.close(); }
   });
 });
+
+test("API posição: grava, desfaz, refaz e recusa revisões ou valores inseguros", () =>
+  withStudio(async (studio) => {
+    const info = await get(`${studio.url}api/captions/legendas`);
+    const body = { bottom: 100, revision: info.json.revision, compositionRevision: info.json.compositionRevision };
+    assert.equal((await send(`${studio.url}api/captions/legendas/position`, { ...body, bottom: -1 })).status, 400);
+    assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+    assert.equal((await send(`${studio.url}api/captions/legendas/position`, body)).status, 200);
+    const saved = await readFile(studio.captions, "utf8");
+    assert.equal(readCaptionFile(saved).options.bottom, 100);
+    assert.equal((await send(`${studio.url}api/captions/legendas/position`, body)).status, 409);
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), saved);
+    assert.equal((await get(`${studio.url}api/captions/legendas`)).json.options.bottom, 100);
+  }));
+
+test("Studio aplica posição e mostra o valor ao reabrir a página", { timeout: 180_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => {
+        await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+        await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await page.waitForFunction(() => !(document.getElementById("captionsBottom") as HTMLInputElement).disabled);
+      };
+      await open();
+      await page.$eval("#captionsBottom", (el) => { (el as HTMLInputElement).value = "150"; });
+      const response = page.waitForResponse(r => r.url().endsWith("/position") && r.request().method() === "POST");
+      await page.click("#captionsBottomApply");
+      assert.equal((await response).status(), 200);
+      assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).options.bottom, 150);
+      await open();
+      assert.equal(await page.$eval("#captionsBottom", el => (el as HTMLInputElement).value), "150");
+    } finally { await browser.close(); }
+  });
+});

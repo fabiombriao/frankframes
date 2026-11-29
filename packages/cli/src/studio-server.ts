@@ -20,6 +20,7 @@ import {
   clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips,
   buildCaptionComposition,
   changeCaptionPreset,
+  changeCaptionPosition,
   CAPTION_STYLES,
   applyPatches,
   applyTransition,
@@ -666,7 +667,7 @@ data: ${JSON.stringify(job)}
   /** `GET /api/captions/<hostId>`: as legendas do arquivo, com tempos locais ao host. */
   const listCaptions = async (hostId: string, res: ServerResponse): Promise<void> => {
     const { src, html } = await captionsFile(hostId);
-    sendJson(res, 200, { src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), cues: captionsStep(() => readCaptionFile(html)).cues });
+    sendJson(res, 200, { src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
   };
 
   /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
@@ -704,20 +705,20 @@ data: ${JSON.stringify(job)}
     if (references !== 1) deny();
   };
 
-  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    if (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset) || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
-      throw hintedError(400, "E_BODY_INVALID", "Preset e revisões são obrigatórios.", "envie preset, revision e compositionRevision obtidas na leitura");
+    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position && typeof body.bottom !== "number") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
     const entry = await readFile(entryPath, "utf8");
     if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
     await exclusiveCaption(entry, file);
-    const next = captionsStep(() => changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
-    const composition = await validatedTree(entry, "o preset deixaria o contrato inválido", new Map([[file, next]]));
+    const next = captionsStep(() => position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
+    const composition = await validatedTree(entry, position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
-    if (next !== html) await commit(`preset legenda ${hostId}`, html, next, file);
+    if (next !== html) await commit(`${position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
@@ -2222,6 +2223,11 @@ data: ${JSON.stringify(job)}
           return;
         }
         await serial(() => patchClip(rest, req, res));
+        return;
+      }
+      const positionMatch = /^\/api\/captions\/([^/]+)\/position$/.exec(pathname);
+      if (positionMatch !== null) {
+        await serial(() => changePreset(positionMatch[1]!, req, res, true));
         return;
       }
       const presetMatch = /^\/api\/captions\/([^/]+)\/preset$/.exec(pathname);

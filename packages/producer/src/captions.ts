@@ -461,7 +461,16 @@ const cssHash = (css: string): string => createHash("sha256").update(css).digest
 /** Troca somente regras visuais reconhecidas, preservando os elementos de legenda integralmente. */
 export function changeCaptionPreset(html: string, preset: CaptionStyle): string {
   if (!Object.hasOwn(CAPTION_STYLES, preset)) throw new EditError("E_ATTRIBUTE_INVALID", `estilo desconhecido: ${String(preset)}`, "escolha um preset de legendas válido");
+  return changeCaptionVisual(html, preset);
+}
+
+export function changeCaptionPosition(html: string, bottom: number): string {
+  return changeCaptionVisual(html, undefined, bottom);
+}
+
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number): string {
   const { options } = parseCaptions(html);
+  if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
   const nodes = [...elementsOf(document)];
   const signatures = nodes.filter((node) => node.nodeName === "meta" && attributeOf(node, "name") === "frankframes:caption-css");
@@ -473,9 +482,15 @@ export function changeCaptionPreset(html: string, preset: CaptionStyle): string 
   const block = html.slice(loc.startOffset, loc.endOffset);
   const match = /^<style>([\s\S]*?)<\/style>$/.exec(block);
   if (!match || cssHash(match[1]!) !== attributeOf(signatures[0]!, "content")) throw unreadable("CSS gerado foi alterado manualmente");
-  const target = CAPTION_STYLES[preset];
+  const target = preset === undefined ? undefined : CAPTION_STYLES[preset];
   let css = match[1]!;
-  for (const [pattern, replacement] of [
+  if (bottom !== undefined) {
+    const pattern = /^(      bottom: )(\d+)px;$/m;
+    const found = pattern.exec(css);
+    if (!found || Number(found[2]) !== options.bottom) throw unreadable("posição de legenda incompatível");
+    css = css.replace(pattern, `$1${bottom}px;`);
+  }
+  if (target) for (const [pattern, replacement] of [
     [/^(      background: ).*;$/m, `$1${target.background};`],
     [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
     [/^(      -webkit-text-stroke: ).*;$/m, `$1${target.stroke};`],
@@ -490,7 +505,7 @@ export function changeCaptionPreset(html: string, preset: CaptionStyle): string 
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, highlight: target.highlight }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
