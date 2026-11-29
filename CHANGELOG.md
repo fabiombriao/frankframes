@@ -5,6 +5,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Legendas: cinco modelos visuais originais em CSS editável, com margens adaptadas e seleção pela CLI.
+- Studio: valida mídia durante transcrição, divide legendas e protege caminhos de saída.
+
+- Studio: aplica palavras transcritas como legendas editáveis, com confirmação explícita, tempos do clip e desfazer (EDT-130).
 
 - Transcrição: converte palavras da fonte em trechos editáveis da timeline, com recorte e validação (EDT-130, parcial).
 - Mixer de áudio por faixa na composição: ganho e mute compartilhados por preview e exportação (EDT-137).

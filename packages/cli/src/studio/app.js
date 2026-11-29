@@ -551,11 +551,14 @@ import { createLayerEditor } from "/layers.js";
   const transcribeResult = document.getElementById("transcribeResult");
   let transcribeSelection = null;
   let transcribeRequest = 0;
+  let transcription = null;
+  const transcribeApply = document.getElementById("transcribeApply");
   document.getElementById("transcribeButton").addEventListener("click", async () => {
     const clipId = state.selectedId;
     const provider = document.getElementById("transcribeProvider").value;
     if (!clipId) return;
     if (!provider) { transcribeResult.textContent = "Escolha um provedor para transcrever."; return; }
+    transcription = null; transcribeApply.hidden = true;
     const request = ++transcribeRequest;
     const button = document.getElementById("transcribeButton");
     button.disabled = true;
@@ -564,10 +567,25 @@ import { createLayerEditor } from "/layers.js";
       const language = document.getElementById("transcribeLanguage").value.trim();
       const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }) });
       const result = await response.json();
-      if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
+      if (request === transcribeRequest && state.selectedId === clipId) {
+        transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
+        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId }; transcribeApply.hidden = false; }
+      }
     } catch (error) {
       if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = "Falha ao solicitar transcrição.";
     } finally { if (request === transcribeRequest) button.disabled = false; }
+  });
+
+  transcribeApply.addEventListener("click", async () => {
+    if (!transcription || state.selectedId !== transcription.clipId) return;
+    transcribeApply.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/transcribe/apply", transcription);
+      if (!result.ok) { transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido"); return; }
+      applyHistory(result.payload.history); transcription = null; transcribeApply.hidden = true;
+      await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas.";
+    } catch (error) { transcribeResult.textContent = "Falha ao aplicar: " + error.message; }
+    finally { transcribeApply.disabled = false; }
   });
 
   function fillInspector() {
@@ -577,7 +595,7 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio;
-    if (transcribeSelection !== clip.id) { ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
+    if (transcribeSelection !== clip.id) { transcription = null; transcribeApply.hidden = true; ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
     inspector.hidden = false;
     inspectorEmpty.hidden = true;
     compositionForm.hidden = true;

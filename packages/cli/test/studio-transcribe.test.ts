@@ -34,7 +34,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "a"); await writeFile(join(dir, "v.mp4"), "v");
   let release!: () => void; const pending = new Promise<void>(resolve => { release = resolve; });
   let calls = 0; let failUi = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [] }; } }) });
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [], words: [{ word: "Vídeo", start: 0, end: 0.5 }] }; } }) });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--disable-gpu"] });
   try {
     const post = (body: object) => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -55,10 +55,108 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Vídeo pronto/);
     assert.equal(await readFile(entry, 'utf8'), html);
     assert.match(await page.$eval('#transcribeProvider', e => e.textContent!), /Groq \(remoto\)/);
+    assert.equal(await page.$eval('#transcribeApply', e => (e as HTMLElement).hidden), false);
+    await page.click('#transcribeApply');
+    await page.waitForFunction(() => /Legendas aplicadas|Falha ao aplicar/.test(document.querySelector('#transcribeResult')?.textContent || ''));
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Legendas aplicadas/);
+    assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
+    await page.reload(); await page.waitForSelector('.clip-bar[data-clip-id="v"]');
+    assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
+    await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await page.select('#transcribeProvider', 'local');
     failUi = true; await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Falha na transcrição'));
     assert.doesNotMatch(await page.$eval('#transcribeResult', e => e.textContent!), /secret-token/);
     await page.$eval('.clip-bar[data-clip-id="silent"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     assert.equal(await page.$eval('#transcribeSection', e => (e as HTMLElement).hidden), true);
   } finally { release(); await browser.close(); await studio.close(); }
+});
+
+test("EDT-130 aplica palavras no tempo do clip e rejeita revisão antiga", async (t) => {
+  const dir = await tempDir(t, "ff-transcribe-apply-");
+  const entry = join(dir, "index.html");
+  const html = `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div></body></html>`;
+  await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "audio");
+  let empty = false;
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "olá", segments: [], words: empty ? [] : [{ word: "olá", start: 2, end: 3 }] }) }) });
+  const post = async (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    assert.equal(await readFile(entry, "utf8"), html);
+    assert.equal((await post("api/transcribe/apply", { ...transcription, clipId: "outro" })).status, 409);
+    const applied = await post("api/transcribe/apply", transcription); assert.equal(applied.status, 200, await applied.clone().text());
+    const result = await applied.json() as any;
+    const caption = await readFile(join(dir, result.src), "utf8");
+    const { readCaptionFile } = await import("@frankframes/producer");
+    const cue = readCaptionFile(caption).cues[0]!; assert.equal(cue.start, 2.5); assert.equal(cue.end, 3);
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), html);
+    const stale = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    await writeFile(join(dir, "a.wav"), "alterado");
+    assert.equal((await post("api/transcribe/apply", stale)).status, 409);
+    const changed = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    empty = true;
+    const noWords = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    const missing = await post("api/transcribe/apply", noWords); assert.equal(missing.status, 400); assert.match(await missing.text(), /não contém palavras/);
+    await writeFile(entry, html + " ");
+    assert.equal((await post("api/transcribe/apply", changed)).status, 409);
+  } finally { await studio.close(); }
+});
+
+test("transcrição divide frases, preserva tempos e rejeita alterações durante a leitura", async (t) => {
+  const dir = await tempDir(t, "ff-transcribe-phrases-");
+  const entry = join(dir, "index.html");
+  const media = join(dir, "a.wav");
+  await writeFile(entry, `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="3" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div>`);
+  await writeFile(media, Buffer.alloc(8 * 1024 * 1024, 7));
+  let mutate = false;
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => {
+    if (mutate) await writeFile(media, "mudou");
+    return { provider: "fake", text: "Olá! <mundo> & fim.", segments: [], words: [
+      { word: "Olá!", start: 1, end: 1.5 }, { word: "<mundo>", start: 1.6, end: 2 }, { word: "&", start: 2, end: 2.2 }, { word: "fim.", start: 2.2, end: 2.6 },
+    ] };
+  } }) });
+  const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    const response = await post("api/transcribe/apply", transcription); assert.equal(response.status, 200, await response.clone().text());
+    const result = await response.json() as any;
+    const caption = await readFile(join(dir, result.src), "utf8");
+    const { readCaptionFile } = await import("@frankframes/producer");
+    const cues = readCaptionFile(caption).cues;
+    assert.equal(cues.length, 2); assert.equal(cues[0]!.start, 2); assert.equal(cues[1]!.start, 2.3);
+    assert.match(caption, /&lt;mundo&gt;/); assert.match(caption, /&amp;/);
+    mutate = true;
+    assert.equal((await post("api/transcribe", { clipId: "a", provider: "local" })).status, 409);
+  } finally { await studio.close(); }
+});
+
+test("legendas recusam diretório redirecionado e undo não escreve fora do projeto", async (t) => {
+  const { mkdir, rename, rm } = await import("node:fs/promises");
+  const dir = await tempDir(t, "ff-caption-safe-"); const outside = await tempDir(t, "ff-caption-outside-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>`);
+  await writeFile(join(dir, "a.wav"), "audio");
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+  const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const token = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+    await mkdir(join(dir, "compositions"), { recursive: true });
+    await rm(join(dir, "compositions"), { recursive: true });
+    try { await symlink(outside, join(dir, "compositions"), "junction"); } catch { return t.skip("junction indisponível"); }
+    const denied = await post("api/transcribe/apply", token); assert.equal(denied.status, 400, await denied.clone().text());
+    await rm(join(dir, "compositions"));
+    const applied = await post("api/transcribe/apply", token); assert.equal(applied.status, 200, await applied.clone().text());
+    const result = await applied.json() as any;
+    const caption = await readFile(join(dir, result.src), "utf8");
+    const { readCaptionFile } = await import("@frankframes/producer");
+    const cueId = readCaptionFile(caption).cues[0]!.id;
+    const edited = await post(`api/captions/${result.id}/${cueId}`, { text: "alterado" }); assert.equal(edited.status, 200, await edited.clone().text());
+    const editedCaption = await readFile(join(dir, result.src), "utf8");
+    await writeFile(join(outside, result.src.split("/").at(-1)), editedCaption);
+    await rename(join(dir, "compositions"), join(dir, "saved-compositions"));
+    await symlink(outside, join(dir, "compositions"), "junction");
+    assert.equal((await post("api/undo", {})).status, 400);
+    assert.equal(await readFile(join(outside, result.src.split("/").at(-1)), "utf8"), editedCaption);
+  } finally { await studio.close(); }
 });

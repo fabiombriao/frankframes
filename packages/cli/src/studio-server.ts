@@ -2,7 +2,7 @@
 import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -45,7 +45,7 @@ import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRe
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
-import { resolveProvider } from "@frankframes/transcribe";
+import { resolveProvider, wordsToTimeline } from "@frankframes/transcribe";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
 import {
   BLOCKS_DIR,
@@ -367,6 +367,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   });
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
 
+  const pendingTranscriptions = new Map<string, { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> }>();
   const clients = new Set<ServerResponse>();
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
@@ -429,7 +430,28 @@ data: ${JSON.stringify(job)}
     });
   };
 
+  const safeProjectFile = async (file: string): Promise<void> => {
+    const root = await realpath(entryDir);
+    let parent: string;
+    try { parent = await realpath(dirname(file)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    if (!inside(root, relative(root, parent))) throw new ReplyError(400, "E_PATH_UNSAFE", "Caminho fora da pasta da composição.");
+    try {
+      const info = await lstat(file);
+      if (info.isSymbolicLink() || !inside(root, relative(root, await realpath(file)))) throw new ReplyError(400, "E_PATH_UNSAFE", "Caminho de arquivo inseguro.");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
+
+  const hashMedia = async (file: string): Promise<string> => {
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+    return hash.digest("hex");
+  };
+
   const writeAtomic = async (target: string, content: string): Promise<void> => {
+    await safeProjectFile(target);
     const tmp = join(dirname(target), `.${basename(target)}.${process.pid}.${++tmpCounter}.tmp`);
     try {
       await writeFile(tmp, content, "utf8");
@@ -580,6 +602,7 @@ data: ${JSON.stringify(job)}
     const ids = new Set<string>();
     for (const clip of clips) {
       const file = clip.src === undefined ? undefined : subCompositionPath(clip.src);
+      if (file !== undefined) await safeProjectFile(file);
       const html = file === undefined ? undefined : await readIfPresent(file);
       if (html !== undefined && hasCaptionMeta(html)) ids.add(clip.id);
     }
@@ -597,6 +620,7 @@ data: ${JSON.stringify(job)}
     if (src === undefined) throw refuse(`o clip "${hostId}" não tem data-composition-src`);
     const file = subCompositionPath(src);
     if (file === undefined) throw refuse(`o arquivo de "${hostId}" fica fora da pasta da composição: ${src}`);
+    await safeProjectFile(file);
     const html = await readIfPresent(file);
     if (html === undefined) throw refuse(`arquivo de legendas não encontrado: ${src}`);
     return { src, file, html };
@@ -616,7 +640,11 @@ data: ${JSON.stringify(job)}
     const next = captionsStep(() => editCaptionText(html, cueId, text));
     const composition = await validatedTree(await readFile(entryPath, "utf8"), "a legenda deixaria o contrato inválido", new Map([[file, next]]));
     const changed = next !== html;
-    if (changed) await commit(`editar legenda ${cueId}`, html, next, file);
+    if (changed) {
+      await safeProjectFile(file);
+      if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda mudou durante a edição.");
+      await commit(`editar legenda ${cueId}`, html, next, file);
+    }
     sendJson(res, 200, {
       ok: true,
       id: cueId,
@@ -949,6 +977,37 @@ data: ${JSON.stringify(job)}
     }
   };
 
+  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string): Promise<void> => {
+    const source = await readFile(entryPath, "utf8");
+    if (expected !== undefined && sourceRevision(source) !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
+    const root = findRootClose(source);
+    if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
+    const composition = loadComposition(source);
+    const id = nextClipId(source);
+    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080 })
+      .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
+    const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
+    const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
+    const file = join(entryDir, src);
+    await mkdir(dirname(file), { recursive: true });
+    await safeProjectFile(file);
+    let created = false;
+    try { await writeFile(file, html, { encoding: "utf8", flag: "wx" }); created = true; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_SRT_EXISTS", "arquivo de legendas existente foi alterado");
+    }
+    try {
+      const duration = Math.max(...segments.map((segment) => segment.end));
+      const markup = `\n  ${subCompositionMarkup(id, src, 0, duration, topTrack(source))}\n`;
+      const next = source.slice(0, root.index) + markup + source.slice(root.index);
+      await validatedTree(next, "o SRT deixaria o contrato inválido");
+      if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
+      await commit(`importar ${name}`, source, next);
+      sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
+    } catch (error) { if (created) await unlink(file); throw error; }
+  };
+
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
   const importMedia = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const name = url.searchParams.get("name") ?? "";
@@ -976,31 +1035,7 @@ data: ${JSON.stringify(job)}
         if (end <= start || !caption) throw new ReplyError(400, "E_SRT_INVALID", "legenda SRT vazia ou com duração inválida");
         return { start, end, text: caption };
       });
-      const source = await readFile(entryPath, "utf8");
-      const root = findRootClose(source);
-      if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
-      const composition = loadComposition(source);
-      const id = nextClipId(source);
-      const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080 })
-        .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
-      const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
-      const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
-      const file = join(entryDir, src);
-      await mkdir(dirname(file), { recursive: true });
-      let created = false;
-      try { await writeFile(file, html, { encoding: "utf8", flag: "wx" }); created = true; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_SRT_EXISTS", "arquivo de legendas existente foi alterado");
-      }
-      try {
-        const duration = Math.max(...segments.map((segment) => segment.end));
-        const markup = `\n  ${subCompositionMarkup(id, src, 0, duration, topTrack(source))}\n`;
-        const next = source.slice(0, root.index) + markup + source.slice(root.index);
-        await validatedTree(next, "o SRT deixaria o contrato inválido");
-        await commit(`importar ${name}`, source, next);
-        sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
-      } catch (error) { if (created) await unlink(file); throw error; }
+      await insertCaptions(segments, name, res);
       return;
     }
     if (isSubCompositionFile(name)) {
@@ -1360,6 +1395,7 @@ data: ${JSON.stringify(job)}
   const travel = async (direction: "undo" | "redo", res: ServerResponse): Promise<void> => {
     const file = history.target(direction) ?? entryPath;
     // Sub-composição apagada fora do Studio é histórico vencido (409), não erro interno.
+    await safeProjectFile(file);
     const current = file === entryPath ? await readFile(file, "utf8") : await readIfPresent(file);
     let target: string | undefined;
     try {
@@ -1602,7 +1638,8 @@ data: ${JSON.stringify(job)}
         if (typeof clipId !== "string" || !clipId || (!["local", "groq", "openai-compatible"].includes(provider as string)) || (language !== undefined && (typeof language !== "string" || !/^[a-zA-Z-]{2,20}$/.test(language)))) {
           throw new ReplyError(400, "E_TRANSCRIBE_INPUT", "Selecione um clip, provedor e idioma válidos.");
         }
-        const composition = loadComposition(await readFile(entryPath, "utf8"));
+        const transcriptionSource = await readFile(entryPath, "utf8");
+        const composition = loadComposition(transcriptionSource);
         const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
         if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "Clip não encontrado.");
         const src = clip.mediaSrc;
@@ -1619,13 +1656,42 @@ data: ${JSON.stringify(job)}
         } catch {
           throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Arquivo de mídia inacessível ou fora do projeto.");
         }
+        const mediaHash = await hashMedia(realFile);
         try {
           const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}) });
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
-          sendJson(res, 200, { clipId, ...result, words: result.words ?? [] });
-        } catch {
+          if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
+          const token = crypto.randomUUID();
+          pendingTranscriptions.set(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, words: result.words ?? [] });
+          sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision: sourceRevision(transcriptionSource) });
+        } catch (error) {
+          if (error instanceof ReplyError) throw error;
           throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com o provedor selecionado.", "Confira a configuração, as credenciais e o arquivo de mídia; para uso local, instale o modelo previamente.");
         }
+        return;
+      }
+      if (pathname === "/api/transcribe/apply") {
+        await serial(async () => {
+          const { token, clipId, revision } = objectBody(await bodyJson(req));
+          const pending = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
+          if (!pending || clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
+          const source = await readFile(entryPath, "utf8");
+          if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file || await hashMedia(pending.file) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
+          const clip = loadComposition(source).clips.find(item => item.id === clipId);
+          if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");
+          if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "A transcrição não contém palavras com tempo.");
+          const words = wordsToTimeline(pending.words, { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
+          if (!words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhuma palavra está dentro do trecho selecionado.");
+          const groups: typeof words[] = [];
+          for (const word of words) {
+            const group = groups.at(-1);
+            const text = group?.map(w => w.word).join(" ") ?? "";
+            if (!group || group.length >= 7 || word.end - group[0]!.start > 4 || text.length + word.word.length + 1 > 42 || /[.!?…]["'”’)]*$/.test(group.at(-1)!.word)) groups.push([word]);
+            else group.push(word);
+          }
+          await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision);
+          pendingTranscriptions.delete(token as string);
+        });
         return;
       }
       if (pathname === "/api/layers") {
