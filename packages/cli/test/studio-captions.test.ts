@@ -287,9 +287,10 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
           cue,
           expected,
         );
-      const inputValue = (cue: string): Promise<string> => page.$eval(`${row(cue)} input`, (el) => (el as HTMLInputElement).value);
+      const inputValue = (cue: string): Promise<string> => page.$eval(`${row(cue)} .caption-text`, (el) => (el as HTMLInputElement).value);
       const retype = async (cue: string, text: string): Promise<void> => {
-        await page.click(`${row(cue)} input`, { count: 3 });
+        await page.click(`${row(cue)} .caption-text`, { count: 3 });
+        assert.equal(await page.$eval(`${row(cue)} .caption-text`, el => document.activeElement === el), true, `foco em ${cue}`);
         await page.keyboard.type(text);
       };
       const disabled = (selector: string): Promise<boolean> => page.$eval(selector, (el) => (el as HTMLButtonElement).disabled);
@@ -360,7 +361,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.waitForFunction(
         (selector) => (document.querySelector(selector) as HTMLInputElement | null)?.value === "essa é a legneda",
         { timeout: 15_000 },
-        `${row("cap-0")} input`,
+        `${row("cap-0")} .caption-text`,
       );
       assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
 
@@ -414,7 +415,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
           overflow: section.scrollWidth - section.clientWidth,
         };
       });
-      assert.ok(sizes.heights.length === 6 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
+      assert.ok(sizes.heights.length === 10 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
       assert.ok(sizes.font >= 16, "abaixo de 16px o celular dá zoom ao focar");
       assert.equal(sizes.scroll, "auto");
       assert.ok(sizes.overflow <= 0, JSON.stringify(sizes));
@@ -747,6 +748,7 @@ test("API estrutural: conflito, divisão, histórico e reabertura", () => withSt
   const info = (await get(`${studio.url}api/captions/legendas`)).json;
   const body = { op: "split", id: "cap-0", wordCount: 2, revision: info.revision, compositionRevision: info.compositionRevision };
   assert.equal((await send(url, { ...body, wordCount: 0 })).status, 400);
+  assert.equal((await send(url, { ...body, op: "merge", secondId: "cap-2" })).status, 400);
   assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
   assert.equal((await send(url, body)).status, 200);
   const split = await readFile(studio.captions, "utf8");
@@ -777,6 +779,11 @@ test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async 
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row);
       await page.type(`${row} input[aria-label^="Dividir após"]`, "2");
+      await page.$eval(`${row} form`, el => el.addEventListener("submit", () => el.setAttribute("data-submitted", "yes")));
+      await page.keyboard.press("Enter");
+      assert.equal(await page.$eval(`${row} form`, el => el.hasAttribute("data-submitted")), false);
+      assert.equal(await page.$eval(`${row} input[aria-label^="Dividir após"]`, el => document.activeElement === el), true);
+      assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
       const response = page.waitForResponse(r => r.url().endsWith('/structure') && r.request().method() === 'POST');
       await page.click(`${row} .caption-split`);
       assert.equal((await response).status(), 200);
@@ -786,6 +793,41 @@ test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async 
       await page.click('#undoButton'); assert.equal((await undo).status(), 200);
       await page.waitForFunction(() => !document.querySelector('#captionsList li[data-cue-id="cap-0-2"]'));
       assert.equal(await readFile(studio.captions, 'utf8'), CAPTIONS);
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("Studio aplica texto durante releitura de legendas", { timeout: 60000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const input = '#captionsList li[data-cue-id="cap-1"] .caption-text';
+      await page.waitForSelector(input);
+      await page.setRequestInterception(true);
+      let release!: () => void;
+      let captured!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const started = new Promise<void>(resolve => { captured = resolve; });
+      let first = true;
+      page.on("request", request => {
+        if (first && request.method() === "GET" && request.url().endsWith("/api/captions/legendas")) {
+          first = false; captured(); void held.then(() => request.continue());
+        } else void request.continue();
+      });
+      await page.click('#captionsReload');
+      await started;
+      await page.click(input, { count: 3 });
+      assert.equal(await page.$eval(input, el => document.activeElement === el), true);
+      await page.keyboard.type("texto durante leitura");
+      await page.keyboard.press("Enter");
+      release();
+      await page.waitForFunction(() => (document.querySelector('li[data-cue-id="cap-1"] .caption-text') as HTMLInputElement)?.dataset.serverText === "texto durante leitura", { timeout: 15000 });
+      assert.equal((await textsOf(studio.captions))[1], "texto durante leitura");
     } finally { await browser.close(); }
   });
 });

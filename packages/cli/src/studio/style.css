@@ -677,7 +677,7 @@ textarea {
   font-size: 16px;
 }
 
-.caption-apply {
+.caption-apply, .caption-timing-apply {
   flex: none;
   min-height: 44px;
   margin-top: 0;

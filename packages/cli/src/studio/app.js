@@ -724,8 +724,15 @@ import { createLayerEditor } from "/layers.js";
     });
   }
 
-  async function loadCaptions() {
+  function loadCaptions() {
     const panel = state.captions;
+    if (panel === null) return Promise.resolve();
+    const loading = readCaptions(panel);
+    panel.loading = loading;
+    return loading;
+  }
+
+  async function readCaptions(panel) {
     if (panel === null) return;
     panel.request += 1;
     panel.revision = null;
@@ -887,7 +894,7 @@ import { createLayerEditor } from "/layers.js";
       field.addEventListener("input", updateExportButton);
     }
     const timingApply = document.createElement("button");
-    timingApply.type = "button"; timingApply.className = "caption-apply caption-timing-apply"; timingApply.textContent = "Aplicar tempos";
+    timingApply.type = "button"; timingApply.className = "caption-timing-apply"; timingApply.textContent = "Aplicar tempos";
     timingApply.addEventListener("click", () => {
       if (!panel.revision || !panel.compositionRevision || start.value === "" || end.value === "") return;
       const body = { start: Number(start.value), end: Number(end.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
@@ -945,6 +952,9 @@ import { createLayerEditor } from "/layers.js";
       if (host !== null && host.start !== null && cue !== undefined) seekPreview(host.start + cue.start);
     });
     input.addEventListener("input", () => { updateExportButton(); filterCaptions(); });
+    for (const field of [start, end, position, splitTime]) {
+      field.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
+    }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       queueCaption(panel, input, diagnostics, cueId);
@@ -960,6 +970,16 @@ import { createLayerEditor } from "/layers.js";
     chain.pending += 1;
     mutationQueue = mutationQueue
       .then(async () => {
+        if (!chain.revision || !chain.compositionRevision) {
+          while (panel.loading) {
+            const loading = panel.loading;
+            await loading;
+            if (panel.loading === loading) break;
+          }
+          chain.revision = panel.revision;
+          chain.compositionRevision = panel.compositionRevision;
+        }
+        if (!chain.revision || !chain.compositionRevision) throw new Error("Recarregue as legendas antes de aplicar o texto.");
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), { text, revision: chain.revision, compositionRevision: chain.compositionRevision });
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) {
@@ -1003,7 +1023,7 @@ import { createLayerEditor } from "/layers.js";
       else row.item.removeAttribute("aria-current");
     }
     const current = id === null ? undefined : panel.rows.get(id);
-    if (current === undefined || captionsList.contains(document.activeElement)) return;
+    if (current === undefined || captionsList.contains(document.activeElement) || captionsList.matches(":hover")) return;
     const top = current.item.offsetTop;
     const bottom = top + current.item.offsetHeight;
     if (top < captionsList.scrollTop) captionsList.scrollTop = top;

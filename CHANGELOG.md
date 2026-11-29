@@ -330,3 +330,4 @@ pinado; no modo padrão (`auto`, GPU quando existe) o resultado é visualmente e
 - Edição de legendas: funções de produtor para dividir e unir cues gerados, preservando tempos por palavra e recusando efeitos incompatíveis (EDT-131, incremento).
 
 - Studio: divisão e união de legendas com revisões, histórico e controles no painel (EDT-131).
+- Studio: Enter nos campos numéricos não aplica indevidamente o texto da legenda.
