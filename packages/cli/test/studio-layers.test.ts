@@ -242,7 +242,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await page.click("#layerAspectLock");
       const beforeSize = await frame.$eval(".card", (element) => {
         const style = getComputedStyle(element);
-        return [parseFloat(style.width), parseFloat(style.height)];
+        return [parseFloat(style.width), parseFloat(style.height)] as const;
       });
       const handle = await (await page.waitForSelector('[data-corner="se"]', { visible: true }))!.boundingBox();
       assert.ok(handle);
@@ -250,9 +250,17 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await frame.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector(".card")!).width) > 600);
       const afterSize = await frame.$eval(".card", (element) => {
         const style = getComputedStyle(element);
-        return [parseFloat(style.width), parseFloat(style.height)];
+        return [parseFloat(style.width), parseFloat(style.height)] as const;
       });
       assert.ok(Math.abs(afterSize[0] / afterSize[1] - beforeSize[0] / beforeSize[1]) < 0.001);
+      await page.evaluate(() => new Promise<void>((resolve, reject) => {
+        const events = new EventSource("/api/events");
+        (window as any).__historyChanges = 0;
+        events.onmessage = () => { (window as any).__historyChanges++; };
+        events.onopen = () => resolve();
+        events.onerror = () => reject(new Error("eventos indisponíveis"));
+      }));
+      const initialChanges = await page.evaluate(() => (window as any).__historyChanges as number);
       await change("background-color", "#648b24");
       await change("opacity", "0.5");
       await page.locator("#layerApply").click();
@@ -260,17 +268,20 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         const style = getComputedStyle(document.querySelector(".card")!);
         return style.opacity === "0.5" && style.backgroundColor === "rgb(100, 139, 36)";
       });
+      await page.waitForFunction((count) => (window as any).__historyChanges > count, {}, initialChanges);
       const historyKey = async (redo = false) => {
-        const loaded = frame!.waitForNavigation({ waitUntil: "load" });
+        const changes = await page.evaluate(() => (window as any).__historyChanges as number);
+        const response = page.waitForResponse((r) => /\/api\/(undo|redo)$/.test(r.url()) && r.request().method() === "POST");
         await page.keyboard.down("Control");
         if (redo) await page.keyboard.down("Shift");
         await page.keyboard.press("z");
         if (redo) await page.keyboard.up("Shift");
         await page.keyboard.up("Control");
-        await loaded;
+        assert.ok((await response).ok());
+        await page.waitForFunction((count) => (window as any).__historyChanges > count, {}, changes);
+        await page.waitForFunction(() => (document.querySelector("#player") as HTMLIFrameElement).contentDocument?.querySelector("[data-ff-scrub]"));
         frame = await (await page.waitForSelector("#player"))!.contentFrame();
         assert.ok(frame);
-        await frame.waitForSelector("[data-ff-scrub]");
       };
       await page.focus("#layerPicker");
       await historyKey();
@@ -282,6 +293,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
           const preview = (document.getElementById("player") as HTMLIFrameElement).contentDocument;
           return preview?.readyState === "complete" && preview.querySelector("[data-ff-scrub]") !== null;
         }, { polling: 50 });
+        assert.ok(frame);
         await frame.focus("[data-ff-scrub]");
         assert.equal(await page.$eval("#player", (element) => element === document.activeElement), true);
       };
@@ -383,12 +395,19 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
       const page = await browser.newPage();
       page.setDefaultTimeout(8000);
       await page.goto(studio.url);
+      await page.evaluate(() => new Promise<void>((resolve, reject) => {
+        const events = new EventSource("/api/events");
+        (window as any).__testChanges = 0;
+        events.onmessage = () => { (window as any).__testChanges++; };
+        events.onopen = () => resolve();
+        events.onerror = () => reject(new Error("eventos indisponíveis"));
+      }));
       let frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
       await frame.waitForSelector("[data-ff-scrub]");
       await frame.$eval("[data-ff-scrub]", (el) => { (el as HTMLInputElement).value = "60"; el.dispatchEvent(new Event("input")); });
       await page.click("#layersButton");
-      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some((o) => o.textContent === "target"));
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((o) => o.textContent === "target"));
       const selectTarget = async () => {
         const value = await page.$$eval("#layerPicker option", (options) => (options.find((o) => o.textContent === "target") as HTMLOptionElement).value);
         await page.select("#layerPicker", value);
@@ -400,7 +419,7 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
       const boxes = () => frame!.evaluate(() => Object.fromEntries(["target", "sibling"].map((id) => {
         const el = document.querySelector(`[data-clip-id="${id}"]`)!;
         const r = el.getBoundingClientRect();
-        return [id, [r.x, r.y, r.width, r.height]];
+        return [id, [r.x, r.y, r.width, r.height] as [number, number, number, number]];
       })));
       const motion = () => frame!.evaluate(() => document.querySelector('[data-clip-id="target"]')!.getAnimations().map((animation) => (animation.effect as KeyframeEffect).getKeyframes()));
       const beforeMotion = await motion();
@@ -411,12 +430,14 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
         await selectTarget();
         const handle = await (await page.waitForSelector(`[data-corner="${corner}"]`, { visible: true }))!.boundingBox();
         assert.ok(handle);
+        const changes = await page.evaluate(() => (window as any).__testChanges as number);
         const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
         await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
         await page.mouse.down();
         await page.mouse.move(handle.x + handle.width / 2 + (corner.includes("w") ? -14 : 14), handle.y + handle.height / 2 + (corner.includes("n") ? -8 : 8), { steps: 4 });
         await page.mouse.up();
         assert.ok((await saved).ok());
+        await page.waitForFunction((count) => (window as any).__testChanges > count, {}, changes);
         await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
         await frame.waitForFunction((width) => document.querySelector('[data-clip-id="target"]')!.getBoundingClientRect().width > width + 1, {}, last.target![2]);
         const current = await boxes();
@@ -432,8 +453,10 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
       const edited = await readFile(entry, "utf8");
       assert.match(edited, /data-enter="erguer dur=0\.4"/);
       const history = async (action: string) => {
+        const changes = await page.evaluate(() => (window as any).__testChanges as number);
         const result = await page.evaluate(async (a) => fetch(`/api/${a}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.json()), action);
-        assert.equal(result.changed, true);
+        assert.equal(result.changed, true, JSON.stringify(result));
+        await page.waitForFunction((count) => (window as any).__testChanges > count, {}, changes);
       };
       for (let i = 0; i < 4; i++) await history("undo");
       assert.equal(await readFile(entry, "utf8"), source);
@@ -447,7 +470,7 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
       await frame.waitForFunction((width) => Math.abs(document.querySelector('[data-clip-id="target"]')!.getBoundingClientRect().width - width) < 0.1, {}, last.target![2]);
       const reopened = await boxes();
       assert.deepEqual(await motion(), beforeMotion);
-      for (const id of ["target", "sibling"]) for (let i = 0; i < 4; i++) assert.ok(Math.abs(reopened[id]![i] - last[id]![i]) < 0.1, `${id} ${i}`);
+      for (const id of ["target", "sibling"]) for (const i of [0, 1, 2, 3] as const) assert.ok(Math.abs(reopened[id]![i] - last[id]![i]) < 0.1, `${id} ${i}`);
     } finally { await browser.close(); await studio.close(); }
   });
 });
