@@ -967,6 +967,10 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   const delta = start - clip.start;
   const media = clip.tag === "video" || clip.tag === "audio";
+  if (media && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
+      (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)))) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
+  }
   const attributes: Record<string, string | null> = { "data-duration": seconds(clip.end - start) };
   if (clip.startExpr.kind === "reference") {
     attributes["data-start"] = `${clip.startExpr.refId}${refSuffix(clip.startExpr.offset + delta)}`;
@@ -974,6 +978,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     attributes["data-start"] = seconds(start);
   }
   if (media) {
+    if (delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
     const offset = clip.offset + delta * clip.playbackRate;
     if (offset < -1e-9) {
       const earliest = clip.start - clip.offset / clip.playbackRate;

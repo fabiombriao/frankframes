@@ -382,9 +382,9 @@ test("aparar vídeo: início, duração e offset (× taxa) mudam e o fim fica pa
   assert.equal(v.authoredDuration, 3);
   // 1 s de timeline a 2× = 2 s de fonte a mais: 0,5 + 2.
   assert.equal(v.offset, 2.5);
-  assert.equal(v.fadeIn, 0.5, "fade de entrada continua");
-  // Só os três atributos mudam, no mesmo lugar.
-  assert.equal(out, TRIM.replace(`data-start="1" data-duration="4" data-offset="0.5"`, `data-start="2" data-duration="3" data-offset="2.5"`));
+  assert.equal(v.fadeIn, undefined, "fade de entrada já terminou");
+  // Os tempos e o fade de entrada concluído mudam.
+  assert.equal(out, TRIM.replace(`data-start="1" data-duration="4" data-offset="0.5"`, `data-start="2" data-duration="3" data-offset="2.5"`).replace(` data-fade-in="0.5"`, ""));
 });
 
 test("aparar não move ninguém: quem começa no fim do clip e quem referencia outro clip ficam onde estavam", () => {
@@ -412,7 +412,7 @@ test("aparar clip com início por referência soma o deslocamento ao offset da r
 });
 
 test("aparar para a esquerda devolve material à mídia (offset diminui) até a borda da fonte", () => {
-  const source = TRIM.replace(`data-offset="0.5"`, `data-offset="1"`);
+  const source = TRIM.replace(`data-offset="0.5"`, `data-offset="1"`).replace(` data-fade-in="0.5"`, "");
   const out = trimClipStart(source, { clipId: "v", start: 0.75 });
   const v = clipsOf(out).get("v")!;
   assert.equal(v.start, 0.75);
@@ -426,7 +426,7 @@ test("aparar para a esquerda devolve material à mídia (offset diminui) até a 
 
 test("aparar além do começo da fonte, abaixo de zero ou sem duração mínima é E_TRIM_OUT_OF_RANGE", () => {
   // offset 0,5 a 2× só libera 0,25 s antes do início atual.
-  const early = trimError(TRIM, "v", 0.5);
+  const early = trimError(TRIM.replace(` data-fade-in="0.5"`, ""), "v", 0.5);
   assert.equal(early.code, "E_TRIM_OUT_OF_RANGE");
   assert.match(early.message, /0\.75/, "diz o início mais cedo possível");
   assert.equal(trimError(TRIM, "a", -1).code, "E_TRIM_OUT_OF_RANGE");
@@ -717,4 +717,15 @@ test("editComposition sem raiz falha com E_CLIP_NOT_FOUND", () => {
     () => editComposition("<!doctype html><html><body><p>nada</p></body></html>", { duration: 3 }),
     (error: unknown) => error instanceof EditError && error.code === "E_CLIP_NOT_FOUND",
   );
+});
+
+
+test("aparo preserva fades de áudio ou recusa trechos sem equivalência", () => {
+  const source = TRIM.replace('data-fade-in="0.5"', 'data-fade-in="0.5" data-fade-out="1"');
+  assert.throws(() => trimClipStart(source, { clipId: "v", start: 1.25 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
+  assert.throws(() => trimClipStart(source, { clipId: "v", start: 4.5 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
+  assert.throws(() => trimClipStart(source, { clipId: "v", start: 0.9 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
+  const clip = clipsOf(trimClipStart(source, { clipId: "v", start: 2 })).get("v")!;
+  assert.equal(clip.fadeIn, undefined);
+  assert.equal(clip.fadeOut, 1);
 });
