@@ -73,6 +73,7 @@ import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@f
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
+import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
 import {
@@ -103,6 +104,8 @@ export interface StudioOptions {
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
   transcribeProvider?: typeof resolveProvider;
+  /** Cache isolado para testes. */
+  modelCacheDir?: string;
   /** Permite controlar a medição da biblioteca em testes. */
   measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
   /** Instrumentação para testes da preparação do preview. */
@@ -2299,6 +2302,10 @@ data: ${JSON.stringify(job)}
         await serveAsset(res, audioCacheDir, name);
         return;
       }
+      if (pathname === "/api/transcribe/models") {
+        sendJson(res, 200, { models: await discoverCachedModels(options.modelCacheDir) });
+        return;
+      }
       if (pathname === "/favicon.ico") {
         res.writeHead(204).end();
         return;
@@ -2318,7 +2325,10 @@ data: ${JSON.stringify(job)}
         res.on("close", disconnected);
         try {
         const body = objectBody(await bodyJson(req));
-        const { clipId, provider, language } = body;
+        const { clipId, provider, language, modelId } = body;
+        if (modelId !== undefined && (provider !== "faster-whisper" || !isModelId(modelId))) throw new ReplyError(400, "E_TRANSCRIBE_MODEL", "Modelo local inválido.");
+        const modelPath = modelId === undefined ? undefined : await resolveCachedModel(modelId as import("./studio-models.ts").ModelId, options.modelCacheDir);
+        if (modelId !== undefined && !modelPath) throw new ReplyError(400, "E_TRANSCRIBE_MODEL", "Modelo local indisponível.");
         if (typeof clipId !== "string" || !clipId || (!["local", "faster-whisper", "groq", "openai-compatible"].includes(provider as string)) || (language !== undefined && (typeof language !== "string" || !/^[a-zA-Z-]{2,20}$/.test(language)))) {
           throw new ReplyError(400, "E_TRANSCRIBE_INPUT", "Selecione um clip, provedor e idioma válidos.");
         }
@@ -2343,7 +2353,9 @@ data: ${JSON.stringify(job)}
         const mediaHash = await hashMedia(realFile);
         try {
           controller.signal.throwIfAborted();
-          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: provider as "local" | "faster-whisper" | "groq" | "openai-compatible", ...(language ? { language: language as string } : {}), ...await studioTranscribeConfig(provider as "local" | "faster-whisper" | "groq" | "openai-compatible"), ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
+          const config = await studioTranscribeConfig(provider as "local" | "faster-whisper" | "groq" | "openai-compatible");
+          if (modelPath && config.fasterWhisper) config.fasterWhisper.modelPath = modelPath;
+          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: provider as "local" | "faster-whisper" | "groq" | "openai-compatible", ...(language ? { language: language as string } : {}), ...config, ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined, signal: controller.signal });
           controller.signal.throwIfAborted();
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
