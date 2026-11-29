@@ -1829,3 +1829,5 @@ Palavras devolvidas pelo provedor devem ter duração positiva; o Studio recusa 
 Na transcrição, o cancelamento da requisição interrompe também os streams de leitura usados no hash de integridade da mídia, antes e depois do reconhecimento.
 
 Ao escolher revisão para iPhone com origem vazia, o Studio sugere o último export AV1 concluído como master. Se o destino ainda aponta ao master ou está vazio, sugere uma cópia com sufixo `-iphone.mp4`; caminhos já escolhidos permanecem editáveis e não são substituídos.
+
+Aceite local de revisão pelo Studio: em 2026-11-29, `FRANKFRAMES_IPHONE_MASTER=out/a001/a001-cef-vram.mp4 node --test packages/cli/test/studio-iphone-acceptance.test.ts`, com FFmpeg LGPL do projeto e RTX 4060, passou. O teste usa a interface, exige opt-in, confere H.264/AAC e hash do master. Não comprova reprodução em iPhone físico.
