@@ -1754,8 +1754,9 @@ import { createLayerEditor } from "/layers.js";
       ]);
       return mutationQueue;
     }
+    const revision = state.markerRevision;
     return runTool(async () => {
-      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(target.clip.id) + "/split", { at: target.at, revision: state.markerRevision });
+      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(target.clip.id) + "/split", { at: target.at, revision });
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
         renderDiagnostics(toolDiagnostics, result.diagnostics);

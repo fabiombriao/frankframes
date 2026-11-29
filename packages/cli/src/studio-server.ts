@@ -1590,7 +1590,7 @@ data: ${JSON.stringify(job)}
     const at = numeric(body, "at");
     const source = await readFile(entryPath, "utf8");
     const group = clipLinkGroups(source).get(clipId);
-    if (group && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
+    if ((group || body.revision !== undefined) && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
     let newId = nextClipId(source);
     let next: string;
     try {

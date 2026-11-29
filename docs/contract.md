@@ -1124,7 +1124,7 @@ Qualquer outra falha de medição continua falhando alto.
   razão, `min(largura livre / largura, altura livre / altura)`, centrado no painel: nada é cortado nem esticado, em
   16:9 ou 9:16. Editar largura/altura pelo inspetor de Composição muda o player na hora (`player-fit.js`, lógica pura).
   Clicar na imagem do preview alterna play e pausa pelo mesmo controle da barra do player.
-- **Dividir** (`POST /api/clips/<id>/split {at}`). Só para clip de topo com `data-clip-id` explícito, sem
+- **Dividir** (`POST /api/clips/<id>/split {at, revision?}`). A interface captura a revisão junto ao alvo e ao playhead. Quando fornecida, a revisão deve corresponder ao arquivo lido; clientes legados podem omiti-la no corte individual. Antes de gravar, o servidor relê o arquivo e recusa mudanças externas. Essa última leitura seguida de rename não constitui CAS atômico: uma gravação externa entre ambas ainda pode ser sobrescrita. Só para clip de topo com `data-clip-id` explícito, sem
   `data-keyframes`, atributos de motion (§7b) nem filhos (`E_SPLIT_UNSUPPORTED`), e com `at` a mais de 1 ms das bordas
   (`E_SPLIT_OUT_OF_RANGE`). Cortes dentro de `data-fade-in` ou `data-fade-out` são recusados com
   `E_SPLIT_UNSUPPORTED`, pois ainda não preservam a fase da curva de áudio. A primeira metade fica com `data-duration = at − início` e perde o

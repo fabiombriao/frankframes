@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: o corte individual recusa revisão desatualizada e preserva alterações externas detectadas.
+
 - Studio: a duração inicial de uma transição respeita clips curtos.
 
 - Studio: retoma a atualização das camadas ao descartar rascunho após recarga do preview.
