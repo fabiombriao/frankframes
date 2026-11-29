@@ -90,3 +90,12 @@ test("configuração explícita vence as variáveis de ambiente", async () => {
     restoreEnv(snapshot);
   }
 });
+
+test("provedor local usa o FFmpeg configurado para preparar a mídia", async () => {
+  const transcriber = await resolveProvider({ provider: "local", ffmpeg: "__frankframes_ffmpeg_inexistente__" });
+  await assert.rejects(() => transcriber.transcribe("video.mp4"), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal((error as Error & { code?: string }).code, "E_FFMPEG_MISSING");
+    return true;
+  });
+});

@@ -70,7 +70,7 @@ export async function resolveProvider(config: ProviderConfig = {}): Promise<Tran
   if (config.provider === "local") {
     const whisperBin = process.env.FRANKFRAMES_WHISPER_BIN ?? DEFAULT_WHISPER_BIN;
     const modelPath = process.env.FRANKFRAMES_WHISPER_MODEL ?? DEFAULT_WHISPER_MODEL;
-    return withLanguage(createLocal({ whisperBin, modelPath }), config.language);
+    return withLanguage(createLocal({ whisperBin, modelPath, ...(config.ffmpeg ? { ffmpeg: config.ffmpeg } : {}) }), config.language);
   }
 
   const fromConfig = explicit(config);
@@ -107,7 +107,7 @@ export async function resolveProvider(config: ProviderConfig = {}): Promise<Tran
     stat(modelPath).then(() => true, () => false),
   ]);
   if (available[0] && available[1]) {
-    return withLanguage(createLocal({ whisperBin, modelPath }), config.language);
+    return withLanguage(createLocal({ whisperBin, modelPath, ...(config.ffmpeg ? { ffmpeg: config.ffmpeg } : {}) }), config.language);
   }
 
   throw new TranscribeError("E_TRANSCRIBE_UNAVAILABLE", UNAVAILABLE_MESSAGE);

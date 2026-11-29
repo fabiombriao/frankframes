@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: prepara o áudio das mídias com o FFmpeg do projeto antes da transcrição local com Whisper.
+
 - Studio: opção explícita para substituir fades existentes em faixas visuais.
 
 - Studio: fades em lote para o áudio comprovado dos vídeos de uma faixa visual.

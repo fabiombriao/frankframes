@@ -30,6 +30,8 @@ export interface ProviderConfig {
   apiKey?: string;
   model?: string;
   language?: string;
+  /** FFmpeg para preparar áudio mono de 16 kHz para o provedor local. */
+  ffmpeg?: string;
 }
 
 export const TRANSCRIBE_ERROR_CODES = [

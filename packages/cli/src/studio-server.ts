@@ -2247,7 +2247,7 @@ data: ${JSON.stringify(job)}
         }
         const mediaHash = await hashMedia(realFile);
         try {
-          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}) });
+          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}), ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           const token = crypto.randomUUID();
