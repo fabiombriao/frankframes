@@ -90,3 +90,49 @@ test("corte individual no Studio recusa mudança externa e mantém playhead", as
     await page.waitForFunction(() => document.querySelector('#toolDiagnostics')?.textContent?.includes('a composição mudou'));
   } finally { await browser.close(); await studio.close(); }
 });
+
+test("EDT-120 aparo esquerdo vinculado pela timeline mantém offsets e histórico", async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-linked-trim-ui-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-playback-rate="2"></audio></main>');
+  const studio = await startStudio({entry});
+  const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
+  try {
+    const page = await browser.newPage();
+    const bar = '.clip-bar[data-clip-id="v"]';
+    const values = async () => {
+      const data = await (await fetch(studio.url + "api/composition")).json() as {clips: {id: string; start: number; end: number; offset: number}[]};
+      return data.clips.map(c => [c.id, c.start, c.end, c.offset]);
+    };
+    const original = [["v", 1, 5, 2], ["a", 1, 5, 1]];
+    const trimmed = [["v", 2, 5, 4], ["a", 2, 5, 3]];
+    await page.goto(studio.url, {waitUntil: "networkidle2"});
+    await page.waitForSelector(bar + ' .resize-handle-start');
+    const box = await (await page.$(bar))!.boundingBox();
+    const handle = await (await page.$(bar + ' .resize-handle-start'))!.boundingBox();
+    assert.ok(box && handle);
+    const response = page.waitForResponse(r => r.url().endsWith('/api/clips/v/trim'));
+    await page.keyboard.down("Alt");
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + box.width / 4, handle.y + handle.height / 2, {steps: 5});
+    await page.mouse.up(); await page.keyboard.up("Alt");
+    assert.equal((await response).status(), 200);
+    assert.deepEqual(await values(), trimmed);
+    await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#undoButton')?.disabled));
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo'));
+    await page.click('#undoButton'); assert.equal((await undo).status(), 200);
+    assert.deepEqual(await values(), original);
+    await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#redoButton')?.disabled));
+    const redo = page.waitForResponse(r => r.url().endsWith('/api/redo'));
+    await page.click('#redoButton'); assert.equal((await redo).status(), 200);
+    assert.deepEqual(await values(), trimmed);
+    await page.reload(); await page.waitForSelector(bar + ' .resize-handle-start');
+    assert.deepEqual(await values(), trimmed);
+    const geometry = await page.$$eval('.clip-bar[data-clip-id]', bars => bars.map(b => [b.getBoundingClientRect().left, b.getBoundingClientRect().width]));
+    assert.equal(geometry.length, 2);
+    assert.deepEqual(geometry[0], geometry[1]);
+  } finally { await browser.close(); await studio.close(); }
+});
