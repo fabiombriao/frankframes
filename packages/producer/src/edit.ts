@@ -343,7 +343,7 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     if (!cardRule || attr(node, "style")) return fail();
     const parts = cardRule.split(";").map((x) => x.trim()).filter(Boolean);
     const entries = parts.map((part) => { const i = part.indexOf(":"); return [part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim()] as const; });
-    const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "padding", "opacity", "transform", "transform-origin", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "background-color", "background", "border", "box-shadow", "z-index"]);
+    const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "padding", "opacity", "transform", "transform-origin", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "background-color", "background", "border", "border-radius", "box-shadow", "z-index"]);
     if (entries.some(([k,v]) => !allowed.has(k) || !v || !/^[a-zA-Z0-9#.,%() _+\-]+$/.test(v)) || new Set(entries.map(([k]) => k)).size !== entries.length) return fail();
     const values = new Map(entries);
     const bg = values.get("background-color");
@@ -355,11 +355,13 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     if (values.has("box-shadow") && !/^-?\d+px -?\d+px \d+px #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("box-shadow")!)) return fail();
     // Uma borda sobre fundo translúcido teria mistura diferente nas bordas.
     if (values.has("border") && bg && bg.length === 9 && !bg.endsWith("ff") && !bg.endsWith("FF")) return fail();
+    const radius = values.get("border-radius");
+    if (radius && (!/^\d+px$/.test(radius) || entries.some(([key]) => key === "transform" || key.startsWith("animation")))) return fail();
     const border = values.get("border");
     const size = border ? Number.parseInt(border, 10) : 0;
     const shadow = values.get("box-shadow");
     const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background:transparent;isolation:isolate;border-color:transparent;box-shadow:none" } });
-    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;${gradient ? `background:${gradient}` : `background-color:${bg}`}${border ? `;border:${border}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
+    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;${gradient ? `background:${gradient}` : `background-color:${bg}`}${border ? `;border:${border}` : ""}${radius ? `;border-radius:${radius}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
     return applyReplacements(source, replacements);
   }
   const plainTextTree = (n: P5Node): boolean => (n.childNodes ?? []).every((child) =>

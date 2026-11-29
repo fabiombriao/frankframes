@@ -1582,6 +1582,8 @@ O cenário sintético `packages/producer/test/fixtures/panel-video-3.html` regis
 
 No subconjunto de classe, também se aceita `background:linear-gradient(ângulo em graus, cor hexadecimal opaca, cor hexadecimal opaca)` com duas cores de três ou seis dígitos. Folhas podem conter `@keyframes` com `from` e `to` que apenas aplicam `transform:translateX()` em pixels inteiros. A animação e a opacidade permanecem no elemento pai, enquanto a pintura e a borda passam ao fundo; gradientes e keyframes fora dessas formas continuam recusados.
 
+Na separação de card CSS, aceita-se também `border-radius` uniforme em pixels inteiros não negativos. Valores percentuais, elípticos, múltiplos, transformações e animações no card com raio são recusados com `E_BACKGROUND_UNSUPPORTED`; a preservação de animação com raio ainda não foi demonstrada.
+
 O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada na composição principal, valida a árvore e registra uma operação reversível; subcomposições e estilos fora do subconjunto suportado são recusados sem gravação. Após sucesso, seleciona o fundo criado.
 
 Na separação inline sem folhas de estilo, o texto pode conter `span`, `b`, `strong`, `i` e `em` aninhados sem atributos. Outros elementos ou atributos nos filhos são recusados com `E_BACKGROUND_UNSUPPORTED`, pois sua pintura ou empilhamento não foi comprovado.

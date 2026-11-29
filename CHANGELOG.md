@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio separa fundos estáticos com raio uniforme em pixels inteiros, mantendo borda, sombra e texto independentes.
+
 - Corrigido preflight strict VRAM para aceitar trechos de até 16.384 quadros em composições longas, preservando o limite do render integral.
 
 - Studio separa fundos de cards com gradiente linear opaco de duas cores e animação CSS de translação suportada, preservando borda, opacidade e texto.
