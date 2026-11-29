@@ -1458,3 +1458,50 @@ test("Studio preserva rascunhos visuais de legenda na releitura e descarta ao tr
     } finally { await browser.close(); }
   });
 });
+
+test("Studio descarta rascunho de legenda sem alterar histórico e reabre o salvo", { timeout: 60000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(`${row} .caption-text`);
+      const original = await readFile(studio.captions, "utf8");
+      const info = (await get(`${studio.url}api/captions/legendas`)).json;
+      const result = await send(`${studio.url}api/captions/legendas/cap-0`, { text: "essa é a legenda", revision: info.revision, compositionRevision: info.compositionRevision });
+      assert.equal(result.status, 200);
+      await page.click('#captionsReload');
+      await page.waitForFunction((selector) => (document.querySelector(selector) as HTMLTextAreaElement)?.value === 'essa é a legenda', {}, `${row} .caption-text`);
+      const saved = await readFile(studio.captions, "utf8");
+      const history = (await get(`${studio.url}api/history`)).json;
+      await page.$eval(row, el => {
+        const text = el.querySelector('.caption-text') as HTMLTextAreaElement;
+        const start = el.querySelector('input[aria-label^="Início"]') as HTMLInputElement;
+        const end = el.querySelector('input[aria-label^="Fim"]') as HTMLInputElement;
+        text.value = 'rascunho'; start.value = '0.1'; end.value = '1.4';
+        for (const field of [text, start, end]) field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await page.click(`${row} .caption-discard`);
+      assert.deepEqual(await page.$eval(row, el => [
+        (el.querySelector('.caption-text') as HTMLTextAreaElement).value,
+        (el.querySelector('input[aria-label^="Início"]') as HTMLInputElement).value,
+        (el.querySelector('input[aria-label^="Fim"]') as HTMLInputElement).value,
+      ]), ['essa é a legenda', '0', '1.5']);
+      assert.equal(await readFile(studio.captions, 'utf8'), saved);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, history);
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, 'utf8'), original);
+      assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, 'utf8'), saved);
+      const reopened = await startStudio({ entry: studio.entry });
+      try {
+        const actual = (await get(`${reopened.url}api/captions/legendas`)).json;
+        assert.deepEqual(actual.cues, readCaptionFile(saved).cues);
+        assert.deepEqual(actual.options, readCaptionFile(saved).options);
+      } finally { await reopened.close(); }
+    } finally { await browser.close(); }
+  });
+});

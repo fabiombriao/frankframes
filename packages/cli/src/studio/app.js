@@ -1206,7 +1206,17 @@ import { createLayerEditor } from "/layers.js";
     };
     split.addEventListener("click", () => structural("split"));
     merge.addEventListener("click", () => structural("merge"));
-    edit.append(input, apply, start, end, timingApply, position, splitTime, split, merge);
+    const discard = document.createElement("button");
+    discard.type = "button"; discard.className = "caption-discard"; discard.textContent = "Descartar rascunho";
+    discard.setAttribute("aria-label", "Descartar rascunho da legenda " + cueId);
+    discard.addEventListener("click", () => {
+      if (state.inflight > 0 || panel.captionChain || !panel.revision) {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Aguarde a gravação ou recarregue as legendas antes de descartar." }]); return;
+      }
+      input.value = input.dataset.serverText; start.value = start.dataset.saved; end.value = end.dataset.saved;
+      renderDiagnostics(diagnostics, []); filterCaptions(); updateExportButton();
+    });
+    edit.append(input, apply, start, end, timingApply, discard, position, splitTime, split, merge);
     form.append(time, edit, diagnostics);
     item.append(form);
 
