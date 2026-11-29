@@ -469,6 +469,12 @@ test("API SRT valida intervalos sem alterar o projeto", async () => {
       refused({ status: response.status, json }, 400, "E_SRT_INVALID");
       assert.equal(await readFile(studio.entry, "utf8"), before);
     }
+    const invalidUtf8 = Buffer.concat([Buffer.from(cue("00:00:00,000", "00:00:01,000")), Buffer.from([0xff])]);
+    const invalidResponse = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: invalidUtf8 });
+    const invalidPayload = await invalidResponse.json() as any;
+    refused({ status: invalidResponse.status, json: invalidPayload }, 400, "E_SRT_INVALID");
+    assert.match(String(invalidPayload.message), /UTF-8/);
+    assert.equal(await readFile(studio.entry, "utf8"), before);
     const valid = cue("00:00:00,001", "00:00:03,000", "linha 1\nlinha 2") + "\n2\n00:00:03,000 --> 00:00:06,000\nfim\n";
     const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: valid });
     assert.equal(response.status, 200, await response.text());

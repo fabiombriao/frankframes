@@ -1311,7 +1311,10 @@ data: ${JSON.stringify(job)}
         if (size > MAX_BODY_BYTES) throw new ReplyError(413, "E_SRT_INVALID", "SRT excede 1 MB");
         chunks.push(bytes);
       }
-      const text = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+      let decoded: string;
+      try { decoded = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
+      catch { throw hintedError(400, "E_SRT_INVALID", "O arquivo SRT não está em UTF-8 válido.", "Salve o arquivo como UTF-8 e importe novamente."); }
+      const text = decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
       const time = (value: string, index: number): number => {
         const m = /^(\d{2,}):(\d{2}):(\d{2}),(\d{3})$/.exec(value);
         if (!m || Number(m[2]) > 59 || Number(m[3]) > 59 || !Number.isSafeInteger(Number(m[1])) || !Number.isSafeInteger(Number(m[1]) * 3600000)) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1}: tempo SRT inválido: ${value}.`, "Use minutos e segundos entre 00 e 59 e horas representáveis.");
