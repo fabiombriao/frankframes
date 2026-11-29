@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Sondagem de GPU usada na detecção de cenas respeita cancelamento e tem prazo no Windows.
+
 - Revisão para iPhone sugere o último master AV1 e um destino separado, preservando caminhos escolhidos.
 
 - Studio oferece cópia de revisão para iPhone com opt-in H.264, acompanhamento e cancelamento.

@@ -14,3 +14,10 @@ test("política distingue placas físicas e sondagem inconclusiva", async () => 
 test("sondagem vazia no Windows é inconclusiva", async () => {
   await assert.rejects(sceneGpuPolicy(async () => "[]", "win32"), /E_SCENES_GPU_PROBE/);
 });
+
+test("cancelamento alcança sondagem de GPU e impede fallback tardio", async () => {
+  const controller = new AbortController(); let received: AbortSignal | undefined;
+  const probe = sceneGpuPolicy as unknown as (runner: (signal?: AbortSignal) => Promise<string>, platform: NodeJS.Platform, signal: AbortSignal) => Promise<string>;
+  await assert.rejects(probe(async signal => { received = signal; controller.abort(); return "[]"; }, "linux", controller.signal), /E_SCENES_GPU_PROBE/);
+  assert.equal(received, controller.signal);
+});

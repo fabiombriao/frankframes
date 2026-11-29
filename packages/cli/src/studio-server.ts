@@ -2209,7 +2209,7 @@ data: ${JSON.stringify(job)}
     const ffmpeg = options.sceneTestHooks ? "test" : (await ffmpegPair()).ffmpeg;
     const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
     let policy: "nvidia" | "cpu";
-    try { policy = await (options.sceneTestHooks?.policy ?? sceneGpuPolicy)(); }
+    try { policy = options.sceneTestHooks ? await options.sceneTestHooks.policy() : await sceneGpuPolicy(undefined, undefined, signal); }
     catch (error) {
       const message = (error as Error).message;
       throw new ReplyError(500, message.startsWith("E_SCENES_GPU_UNSUPPORTED") ? "E_SCENES_GPU_UNSUPPORTED" : "E_SCENES_GPU_PROBE", message);
