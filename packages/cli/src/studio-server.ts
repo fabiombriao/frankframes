@@ -576,17 +576,19 @@ data: ${JSON.stringify(job)}
     const { layers } = await loadPreview();
     const layer = layers.get(id);
     if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada");
-    if (layer.file !== entryPath) throw new ReplyError(400, "E_BACKGROUND_UNSUPPORTED", "a separação ainda não suporta subcomposições");
-    await safeProjectFile(entryPath);
-    const source = await readLocked(entryPath, "utf8");
+    await safeProjectFile(layer.file);
+    const root = layer.file === entryPath ? undefined : await readLocked(entryPath, "utf8");
+    if (root !== undefined) await exclusiveCaption(root, layer.file, "layer");
+    const source = await readLocked(layer.file, "utf8");
     if (expected !== sourceRevision(source) || expected !== layer.data.revision) throw new ReplyError(409, "E_HISTORY_STALE", "a camada mudou; selecione-a novamente");
     let next: string;
     try { next = duplicate ? duplicateStudioLayer(source, layer.ordinal) : separateStudioBackground(source, layer.ordinal); }
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
-    await validatedTree(next, "a separação deixaria a composição inválida");
-    await safeProjectFile(entryPath);
-    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
-    await commit(duplicate ? "duplicar camada" : "separar fundo", source, next);
+    await validatedTree(root ?? next, "a separação deixaria a composição inválida", root === undefined ? undefined : new Map([[layer.file, next]]));
+    await safeProjectFile(layer.file);
+    if (await readLocked(layer.file, "utf8") !== source || (root !== undefined && await readLocked(entryPath, "utf8") !== root)) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
+    if (root !== undefined) await exclusiveCaption(root, layer.file, "layer");
+    await commit(duplicate ? "duplicar camada" : "separar fundo", source, next, layer.file, false, true);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 

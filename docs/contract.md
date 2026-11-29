@@ -1584,7 +1584,7 @@ No subconjunto de classe, também se aceita `background:linear-gradient(ângulo 
 
 Na separação de card CSS, aceita-se também `border-radius` uniforme em pixels inteiros não negativos. Valores percentuais, elípticos, múltiplos, transformações e animações no card com raio são recusados com `E_BACKGROUND_UNSUPPORTED`; a preservação de animação com raio ainda não foi demonstrada.
 
-O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada na composição principal, valida a árvore e registra uma operação reversível; subcomposições e estilos fora do subconjunto suportado são recusados sem gravação. Após sucesso, seleciona o fundo criado.
+O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada, valida a árvore e registra uma operação reversível. Também aceita subcomposição quando é possível demonstrar uma única referência à sua fonte; fontes compartilhadas ou cuja exclusividade não possa ser comprovada são recusadas sem gravação. A duplicação de camada usa a mesma proteção. Estilos fora do subconjunto suportado continuam recusados. Após sucesso, o Studio seleciona o fundo criado, inclusive em subcomposição.
 
 Na separação inline sem folhas de estilo, o texto pode conter `span`, `b`, `strong`, `i` e `em` aninhados sem atributos. Outros elementos ou atributos nos filhos são recusados com `E_BACKGROUND_UNSUPPORTED`, pois sua pintura ou empilhamento não foi comprovado.
 

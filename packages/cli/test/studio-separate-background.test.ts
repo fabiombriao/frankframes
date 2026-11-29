@@ -7,6 +7,44 @@ import { tempDir } from "../../../scripts/test-support/temp.ts";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 
+test("separa fundo em subcomposição exclusiva e protege definição compartilhada", async t => {
+  const dir = await tempDir(t, "ff-separate-sub-");
+  const entry = join(dir, "index.html"), sub = join(dir, "sub.html");
+  const host = (id: string) => `<div data-clip-id="${id}" data-composition-id="sub" data-composition-src="sub.html" data-start="0" data-duration="5"></div>`;
+  const root = (hosts: string) => `<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="5">${hosts}</main>`;
+  const original = '<main data-composition-id="sub" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff">Olá</div></main>';
+  await writeFile(entry, root(host("a"))); await writeFile(sub, original);
+  const studio = await startStudio({ entry });
+  const post = (path: string, body: object) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const card = async () => {
+    const payload = await (await fetch(new URL("/api/layers", studio.url))).json() as { layers: Array<{ id: string; clipId: string; revision: string }> };
+    const layer = payload.layers.find(item => item.clipId === "card"); assert.ok(layer); return layer;
+  };
+  try {
+    const selected = await card();
+    assert.equal((await post("/api/layers/separate-background", { id: selected.id, revision: selected.revision })).status, 200);
+    assert.match(await readFile(sub, "utf8"), /data-ff-background/);
+    assert.equal(await readFile(entry, "utf8"), root(host("a")));
+    assert.equal((await post("/api/undo", {})).status, 200);
+    assert.equal(await readFile(sub, "utf8"), original);
+    assert.equal((await post("/api/redo", {})).status, 200);
+    assert.match(await readFile(sub, "utf8"), /data-ff-background/);
+    assert.equal((await post("/api/undo", {})).status, 200);
+    const stale = await card();
+    const changed = original.replace("Olá", "Texto alterado");
+    await writeFile(sub, changed);
+    assert.equal((await post("/api/layers/separate-background", { id: stale.id, revision: stale.revision })).status, 409);
+    assert.equal(await readFile(sub, "utf8"), changed);
+    await writeFile(sub, original);
+    await writeFile(entry, root(host("a") + host("b")));
+    const shared = await card();
+    const denied = await post("/api/layers/separate-background", { id: shared.id, revision: shared.revision });
+    assert.equal(denied.status, 400);
+    assert.equal((await denied.json() as { code: string }).code, "E_LAYER_SHARED");
+    assert.equal(await readFile(sub, "utf8"), original);
+  } finally { await studio.close(); }
+});
+
 test("separação de fundo valida revisão, recusa CSS incompatível e desfaz", async (t) => {
   const dir = await tempDir(t, "ff-separate-api-");
   const entry = join(dir, "index.html");
@@ -32,6 +70,36 @@ test("separação de fundo valida revisão, recusa CSS incompatível e desfaz", 
     assert.equal((await denied.json() as { code: string }).code, "E_BACKGROUND_UNSUPPORTED");
     assert.equal(await readFile(entry, "utf8"), unsupported);
   } finally { await studio.close(); }
+});
+
+test("Studio seleciona fundo separado em subcomposição exclusiva", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-separate-sub-ui-"); const entry = join(dir, "index.html"), sub = join(dir, "sub.html");
+  await writeFile(entry, '<!doctype html><html><head></head><body><main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="host" data-composition-id="sub" data-composition-src="sub.html" data-start="0" data-duration="5"></div></main></body></html>');
+  await writeFile(sub, '<main data-composition-id="sub" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff">Olá</div></main>');
+  const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(e => e.textContent?.includes("card")));
+    const id = await page.$$eval("#layerPicker option", items => (items.find(e => e.textContent?.includes("card")) as HTMLOptionElement).value);
+    await page.select("#layerPicker", id);
+    const response = page.waitForResponse(r => r.url().endsWith("/api/layers/separate-background"));
+    await page.click("#layerSeparateBackground"); assert.equal((await response).status(), 200);
+    const expected = id.replace(/\d+$/, n => String(Number(n) + 1));
+    await page.waitForFunction(value => (document.querySelector("#layerPicker") as HTMLSelectElement).value === value, { timeout: 5000 }, expected);
+    const frame = await (await page.waitForSelector("#player"))!.contentFrame(); assert.ok(frame);
+    await frame.waitForSelector(`[data-ff-background][data-ff-studio-layer="${expected}"]`);
+    await page.$eval('[data-layer-property="background-color"]', el => {
+      (el as HTMLInputElement).value = "#648b24";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+    await page.click("#layerApply"); assert.equal((await save).status(), 200);
+    await frame.waitForFunction(() => getComputedStyle(document.querySelector("[data-ff-background]")!).backgroundColor === "rgb(100, 139, 36)");
+    assert.equal(await frame.$eval('[data-clip-id="card"]', el => el.textContent), "Olá");
+    assert.match(await readFile(sub, "utf8"), /#648b24/i);
+  } finally { await browser.close(); await studio.close(); }
 });
 
 test("Studio separa fundo simples e permite desfazer", { timeout: 30_000 }, async (t) => {

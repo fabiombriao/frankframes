@@ -601,8 +601,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       selected = null;
       saving = false;
       await refresh();
-      const ordinal = Number(layer.id);
-      if (Number.isSafeInteger(ordinal)) pick(String(ordinal + 1));
+      const match = /^(.*?)(\d+)$/.exec(layer.id);
+      const ordinal = match ? Number(match[2]) : NaN;
+      if (Number.isSafeInteger(ordinal) && Number.isSafeInteger(ordinal + 1)) pick(match[1] + String(ordinal + 1));
     } finally { saving = false; setDirty(false); }
   });
   overlay.addEventListener("pointerdown", pointerDown);

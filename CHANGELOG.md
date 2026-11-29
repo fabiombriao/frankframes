@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio permite separar fundos e duplicar camadas em subcomposições de referência exclusiva, com histórico e seleção do fundo criado.
+
 - Studio separa fundos estáticos com raio uniforme em pixels inteiros, mantendo borda, sombra e texto independentes.
 
 - Corrigido preflight strict VRAM para aceitar trechos de até 16.384 quadros em composições longas, preservando o limite do render integral.
