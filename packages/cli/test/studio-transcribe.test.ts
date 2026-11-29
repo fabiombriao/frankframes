@@ -451,8 +451,24 @@ test("aceite real opt-in: Faster Whisper gera legendas no Studio", { timeout: 18
     assert.equal(response.status, 200, await response.clone().text());
     const result = await response.json() as any;
     assert.ok(result.words.length);
+    for (const word of result.words) {
+      assert.ok(typeof word.word === "string" && word.word.trim().length > 0);
+      assert.ok(Number.isFinite(word.start) && Number.isFinite(word.end));
+      assert.ok(word.start >= 0 && word.end >= word.start, `tempo inválido: ${JSON.stringify(word)}`);
+    }
+    if (process.env.FF_TEST_EXPECT_WORD) {
+      assert.ok(result.words.some((word: { word: string }) => word.word.toLocaleLowerCase("pt-BR").includes(process.env.FF_TEST_EXPECT_WORD!.toLocaleLowerCase("pt-BR"))), "palavra esperada ausente");
+    }
     const applied = await post("api/transcribe/apply", { ...result, style: "karaoke" });
     assert.equal(applied.status, 200, await applied.clone().text());
+    const { src } = await applied.json() as { src: string };
+    const { readCaptionFile } = await import("@frankframes/producer");
+    const cues = readCaptionFile(await readFile(join(dir, src), "utf8")).cues;
+    assert.ok(cues.length);
+    for (const cue of cues) {
+      assert.ok(cue.start >= 0 && cue.end <= 8 && cue.end > cue.start, `legenda fora do trecho: ${JSON.stringify(cue)}`);
+      for (const word of cue.words ?? []) assert.ok(word.start >= cue.start && word.end <= cue.end && word.end > word.start);
+    }
     assert.match(await readFile(entry, "utf8"), /data-composition-src/);
   } finally {
     await studio.close();
