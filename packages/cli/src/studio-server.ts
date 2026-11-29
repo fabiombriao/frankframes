@@ -6,8 +6,9 @@ import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { tmpdir } from "node:os";
 import type { FSWatcher } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -107,6 +108,8 @@ export interface StudioOptions {
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
   transcribeProvider?: typeof resolveProvider;
+  transcribeMeasure?: (source: string, signal: AbortSignal) => Promise<number>;
+  transcribeExtract?: (source: string, offset: number, duration: number, signal: AbortSignal, run: (file: string) => Promise<void>) => Promise<void>;
   /** Cache isolado para testes. */
   modelCacheDir?: string;
   /** Permite controlar a medição da biblioteca em testes. */
@@ -2474,7 +2477,94 @@ data: ${JSON.stringify(job)}
           const config = await studioTranscribeConfig(provider as "local" | "faster-whisper" | "groq" | "openai-compatible");
           if (modelPath && config.fasterWhisper) config.fasterWhisper.modelPath = modelPath;
           const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: provider as "local" | "faster-whisper" | "groq" | "openai-compatible", ...(language ? { language: language as string } : {}), ...config, ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
-          const result = await transcriber.transcribe(realFile, { language: language as string | undefined, signal: controller.signal });
+          if (clip.start === undefined || clip.end === undefined || !Number.isFinite(clip.start) || !Number.isFinite(clip.end) || !Number.isFinite(clip.offset) || clip.offset < 0 || !Number.isFinite(clip.playbackRate) || clip.playbackRate <= 0 || !Number.isFinite(clip.end - clip.start) || clip.end <= clip.start || !Number.isFinite((clip.end - clip.start) * clip.playbackRate)) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O intervalo do clip não está resolvido ou é inválido.");
+          const offset = clip.offset;
+          const duration = (clip.end - clip.start) * clip.playbackRate;
+          controller.signal.throwIfAborted();
+          const mediaDuration = options.transcribeMeasure
+            ? await options.transcribeMeasure(realFile, controller.signal)
+            : (await measureMedia(await ffprobePath(), realFile, "audio", controller.signal)).duration;
+          if (!Number.isFinite(mediaDuration) || mediaDuration <= 0 || offset + duration > mediaDuration + 0.001)
+            throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O intervalo selecionado ultrapassa a duração da mídia ou não contém áudio.");
+          controller.signal.throwIfAborted();
+          let result: Awaited<ReturnType<typeof transcriber.transcribe>> | undefined;
+          const extract = options.transcribeExtract ?? (async (source, start, length, signal, run) => {
+            const dir = await mkdtemp(join(tmpdir(), "frankframes-transcribe-"));
+            let failure: unknown;
+            try {
+              signal.throwIfAborted();
+              const output = join(dir, "clip.wav");
+              await promisify(execFile)((await ffmpegPair()).ffmpeg, ["-nostdin", "-v", "error", "-ss", String(start), "-i", source, "-t", String(length), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-y", output], { signal });
+              signal.throwIfAborted();
+              if ((await stat(output)).size < Math.max(79, length * 32000 - 320)) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O intervalo selecionado não contém áudio.");
+              await run(output);
+            } catch (error) { failure = error; throw error; }
+            finally {
+              try { await rm(dir, { recursive: true, force: true }); }
+              catch (error) { if (failure !== undefined) throw new AggregateError([failure, error], "Falha na transcrição e na remoção do temporário.", { cause: failure }); throw error; }
+            }
+          });
+          const partLimit = provider === "groq" || provider === "openai-compatible" ? 600 : duration;
+          const parts: Array<{ start: number; end: number; result: NonNullable<typeof result> }> = [];
+          const overlap = partLimit === 600 ? 2 : 0;
+          for (let elapsed = 0; elapsed < duration;) {
+            const length = Math.min(partLimit, duration - elapsed);
+            const partOffset = offset + elapsed;
+            if (!Number.isFinite(partOffset) || partOffset + length <= partOffset) throw new Error("Intervalo de transcrição inválido.");
+            await extract(realFile, partOffset, length, controller.signal, async file => {
+              const part = await transcriber.transcribe(file, { language: language as string | undefined, signal: controller.signal });
+              controller.signal.throwIfAborted();
+              for (const item of [...part.segments, ...(part.words ?? [])]) {
+                if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw new Error("Tempos de transcrição inválidos.");
+              }
+              if (part.words?.length && part.segments.length) {
+                const tokens = (text: string) => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+                if (tokens(part.words.map(w => w.word).join(" ")) !== tokens(part.segments.map(s => s.text).join(" ")))
+                  throw new ReplyError(502, "E_TRANSCRIBE_OVERLAP", "Palavras incompletas em relação aos segmentos; transcreva novamente.");
+              }
+              const segments = part.segments.map(segment => ({ ...segment, start: segment.start + partOffset, end: segment.end + partOffset }));
+              const words = part.words?.map(word => ({ ...word, start: word.start + partOffset, end: word.end + partOffset }));
+              parts.push({ start: partOffset, end: partOffset + length, result: { ...part, segments, words } });
+            });
+            if (elapsed + length >= duration) break;
+            elapsed += length - overlap;
+          }
+          if (parts.length === 1) result = parts[0]!.result;
+          else if (parts.length > 1) {
+            const mixed = parts.some(p => !p.result.words?.length && (p.result.segments.length > 0 || p.result.text.trim()));
+            const segments: NonNullable<typeof result>["segments"] = [];
+            const words: NonNullable<NonNullable<typeof result>["words"]> = [];
+            const normalize = (text: string) => text.trim().toLocaleLowerCase().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+            const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end;
+            for (let i = 0; i < parts.length; i++) {
+              const part = parts[i]!;
+              if (part.result.text.trim() && !part.result.words?.length && !part.result.segments.length)
+                throw new ReplyError(502, "E_TRANSCRIBE_OVERLAP", "Parte da transcrição não contém tempos; não é possível unir os resultados com segurança.");
+              const current = part.result.words?.length
+                ? part.result.words.map(w => ({ start: w.start, end: w.end, text: w.word, word: true }))
+                : part.result.segments.map(s => ({ ...s, word: false }));
+              const previous = i ? parts[i - 1]!.result : undefined;
+              const candidates = previous?.words?.length
+                ? previous.words.map(w => ({ start: w.start, end: w.end, text: w.word, word: true }))
+                : (previous?.segments ?? []).map(s => ({ ...s, word: false }));
+              const consumed = new Set<number>();
+              for (const item of current) {
+                const intersecting = candidates.map((other, index) => ({ other, index })).filter(({ other }) => overlaps(item, other) || (item.word && other.word && Math.abs(item.start - other.start) < 0.5));
+                if (intersecting.some(({ other }) => item.word !== other.word || normalize(item.text) !== normalize(other.text)))
+                  throw new ReplyError(502, "E_TRANSCRIBE_OVERLAP", "Partes com segmentos sobrepostos não podem ser unidas com segurança; transcreva trechos menores.");
+                if (intersecting.some(({ other }) => !overlaps(item, other)))
+                  throw new ReplyError(502, "E_TRANSCRIBE_OVERLAP", "Palavras próximas à fronteira são ambíguas; transcreva trechos menores.");
+                const duplicate = intersecting.find(({ other, index }) => !consumed.has(index) && normalize(item.text) && normalize(item.text) === normalize(other.text));
+                if (duplicate) { consumed.add(duplicate.index); continue; }
+                segments.push({ start: item.start, end: item.end, text: item.text });
+                if (item.word) words.push({ start: item.start, end: item.end, word: item.text });
+              }
+            }
+            segments.sort((a, b) => a.start - b.start);
+            words.sort((a, b) => a.start - b.start);
+            result = { provider: parts[0]!.result.provider, text: segments.map(s => s.text.trim()).filter(Boolean).join(" "), segments, words: mixed ? [] : words };
+          }
+          if (!result) throw new Error("Extrator não produziu transcrição.");
           controller.signal.throwIfAborted();
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           controller.signal.throwIfAborted();

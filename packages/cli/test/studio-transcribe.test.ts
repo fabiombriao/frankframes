@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { writeFile, readFile, symlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+const testStudio: typeof startStudio = options => { const offsets = new AsyncLocalStorage<number>(); return startStudio({ ...options, transcribeMeasure: async () => 100000, transcribeProvider: options.transcribeProvider && (async config => { const provider = await options.transcribeProvider!(config); return { ...provider, transcribe: async (file, opts) => { const result = await provider.transcribe(file, opts); const offset = offsets.getStore() ?? 0; return { ...result, segments: result.segments.map(s => ({ ...s, start: s.start - offset, end: s.end - offset })), words: result.words?.map(w => ({ ...w, start: w.start - offset, end: w.end - offset })) }; } }; }), transcribeExtract: async (source, offset, duration, signal, run) => { signal.throwIfAborted(); await offsets.run(offset, () => run(source)); } }); };
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
@@ -15,7 +17,7 @@ test("Studio entrega a chave configurada ao provedor sem retorná-la ao navegado
   await writeFile(join(dir, "a.wav"), "a");
   const previous = process.env.GROQ_API_KEY;
   process.env.GROQ_API_KEY = "credential-for-test-only";
-  const studio = await startStudio({ entry, transcribeProvider: async config => {
+  const studio = await testStudio({ entry, transcribeProvider: async config => {
     assert.equal(config?.apiKey, "credential-for-test-only");
     return { name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [{ start: 0, end: 1, text: "oi" }] }) };
   } });
@@ -34,7 +36,7 @@ test("transcrição local orienta sobre executável ausente sem expor o caminho"
   const entry = join(dir, "index.html");
   await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
   await writeFile(join(dir, "a.wav"), "a");
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "local", transcribe: async () => { throw new TranscribeError("E_WHISPER_MISSING", "caminho privado"); } }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "local", transcribe: async () => { throw new TranscribeError("E_WHISPER_MISSING", "caminho privado"); } }) });
   try {
     const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "local" }) });
     const body = await response.text();
@@ -54,7 +56,7 @@ test("transcrição seleciona uma fonte e recusa caminhos externos e falhas do p
   const outside = join(dirname(dir), `outside-${Date.now()}.wav`); await writeFile(outside, "x");
   let link = true; try { await symlink(outside, join(dir, "link.wav"), "file"); } catch { link = false; }
   let calls = 0; let fail = false;
-  const server = await startStudio({ entry, transcribeProvider: async (config) => ({ name: "fake", transcribe: async (file, opts) => { calls++; assert.equal(file, join(dir, "b.wav")); assert.equal(config?.provider, "groq"); assert.equal(opts?.language, "pt"); if (fail) throw new Error("secret-token"); return { text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }], provider: "fake" }; } }) });
+  const server = await testStudio({ entry, transcribeProvider: async (config) => ({ name: "fake", transcribe: async (file, opts) => { calls++; assert.equal(file, join(dir, "b.wav")); assert.equal(config?.provider, "groq"); assert.equal(opts?.language, "pt"); if (fail) throw new Error("secret-token"); return { text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }], provider: "fake" }; } }) });
   const request = (clipId: string) => fetch(server.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider: "groq", language: "pt" }) });
   try {
     const ok = await request("b"); assert.equal(ok.status, 200); const result = await ok.json() as { clipId: string; words: unknown[] }; assert.equal(result.clipId, "b"); assert.equal(result.words.length, 1);
@@ -73,7 +75,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "a"); await writeFile(join(dir, "v.mp4"), "v");
   let release!: () => void; const pending = new Promise<void>(resolve => { release = resolve; });
   let calls = 0; let failUi = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [{ text: "Vídeo pronto", start: 0, end: 0.5 }], words: [] }; } }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [{ text: "Vídeo pronto", start: 0, end: 0.5 }], words: [] }; } }) });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--disable-gpu"] });
   try {
     const post = (body: object) => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -152,7 +154,7 @@ test("EDT-130 aplica palavras no tempo do clip e rejeita revisão antiga", async
   const html = `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div></body></html>`;
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "audio");
   let empty = false;
-  const studio = await startStudio({ entry, transcribeProvider: async (config) => {
+  const studio = await testStudio({ entry, transcribeProvider: async (config) => {
     assert.equal(config?.provider, "local");
     assert.ok(config.ffmpeg, "o Studio informa o FFmpeg para preparar o áudio local");
     return { name: "fake", transcribe: async () => ({ provider: "fake", text: "olá", segments: [], words: empty ? [] : [{ word: "olá", start: 2, end: 3 }] }) };
@@ -189,7 +191,7 @@ test("transcrição divide frases, preserva tempos e rejeita alterações durant
   await writeFile(entry, `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="3" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div>`);
   await writeFile(media, Buffer.alloc(8 * 1024 * 1024, 7));
   let mutate = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => {
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => {
     if (mutate) await writeFile(media, "mudou");
     return { provider: "fake", text: "Olá! <mundo> & fim.", segments: [], words: [
       { word: "Olá!", start: 1, end: 1.5 }, { word: "<mundo>", start: 1.6, end: 2 }, { word: "&", start: 2, end: 2.2 }, { word: "fim.", start: 2.2, end: 2.6 },
@@ -216,7 +218,7 @@ test("legendas recusam diretório redirecionado e undo não escreve fora do proj
   const entry = join(dir, "index.html");
   await writeFile(entry, `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>`);
   await writeFile(join(dir, "a.wav"), "audio");
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
   const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   try {
     const token = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
@@ -250,7 +252,7 @@ test("EDT-130 valida e aplica cada modelo nas duas orientações", async (t) => 
       const entry = join(dir, "index.html");
       await writeFile(entry, `<div data-composition-id="x" data-width="${width}" data-height="${height}" data-fps="30" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>`);
       await writeFile(join(dir, "a.wav"), "audio");
-      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+      const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
       const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       try {
         const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
@@ -269,8 +271,8 @@ test("segmentos de áudio são recortados na timeline e reversíveis", async (t)
   const dir = await tempDir(t, "ff-segments-"); const entry = join(dir, "index.html");
   const html = `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div>`;
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "audio");
-  let segments = [{start: 0, end: 2, text: "Primeira frase"}, {start: 4, end: 6, text: "Última frase"}];
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({name: "fake", transcribe: async () => ({provider: "fake", text: "texto", segments, words: []})}) });
+  let segments = [{start: 1, end: 2, text: "Primeira frase"}, {start: 4, end: 5, text: "Última frase"}];
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({name: "fake", transcribe: async () => ({provider: "fake", text: "texto", segments, words: []})}) });
   const post = (path: string, body: object) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
   const transcribe = async () => (await (await post("api/transcribe", {clipId: "a", provider: "local"})).json()) as any;
   try {
@@ -279,7 +281,7 @@ test("segmentos de áudio são recortados na timeline e reversíveis", async (t)
     const { readCaptionFile } = await import("@frankframes/producer"); const cues = readCaptionFile(await readFile(join(dir, result.src), "utf8")).cues;
     assert.deepEqual(cues.map(c => [c.start, c.end, c.text, c.words]), [[2, 2.5, "Primeira frase", null], [3.5, 4, "Última frase", null]]);
     assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), html);
-    segments = [{start: 5, end: 6, text: "fora"}]; const outside = await post("api/transcribe/apply", await transcribe()); assert.equal(outside.status, 400); assert.match(await outside.text(), /trecho/);
+    segments = [{start: 5, end: 6, text: "fora"}]; const outside = await post("api/transcribe", {clipId: "a", provider: "local"}); assert.equal(outside.status, 502);
     segments = [{start: 6, end: 5, text: "inválido"}]; assert.notEqual((await post("api/transcribe/apply", await transcribe())).status, 200); assert.equal(await readFile(entry, "utf8"), html);
     segments = [{start: 1, end: 2, text: "fala"}]; const stale = await transcribe(); await writeFile(join(dir, "a.wav"), "mudou"); assert.equal((await post("api/transcribe/apply", stale)).status, 409);
     const revision = await transcribe(); await writeFile(entry, html + " "); assert.equal((await post("api/transcribe/apply", revision)).status, 409);
@@ -300,7 +302,7 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
       await writeFile(entry, `<html><body><div data-composition-id="x" data-root="true" data-width="${width}" data-height="${height}" data-fps="30" data-duration="5" style="position:relative;width:${width}px;height:${height}px"><audio data-clip-id="a" data-start="1" data-duration="2" data-offset="1" data-playback-rate="2" src="tone.wav"></audio></div></body></html>`);
       const originalAudio = await readFile(join(dir, "tone.wav"));
       let failProvider = false;
-      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { assert.equal(file, join(dir, "tone.wav")); if (failProvider) throw new Error("detalhe privado"); return { provider: "fake", text: "teste real", segments: [], words: [{ word: "teste", start: 2, end: 2.4 }, { word: "real", start: 2.4, end: 3 }] }; } }) });
+      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { assert.notEqual(file, join(dir, "tone.wav")); if (failProvider) throw new Error("detalhe privado"); return { provider: "fake", text: "teste real", segments: [], words: [{ word: "teste", start: 1, end: 1.4 }, { word: "real", start: 1.4, end: 2 }] }; } }) });
       try {
         const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         const transcribed = await post("api/transcribe", { clipId: "a", provider: "local" }); assert.equal(transcribed.status, 200);
@@ -365,7 +367,7 @@ test("transcrições pendentes antigas expiram ao atingir o limite", async (t) =
   const entry = join(dir, "index.html");
   await writeFile(entry, `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="3" src="a.wav"></audio></div></body></html>`);
   await writeFile(join(dir, "a.wav"), "simulado");
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
   const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   try {
     const results: unknown[] = [];
@@ -384,7 +386,7 @@ test("transcrição expira com o tempo e recusa resultado grande", async (t) => 
   await writeFile(entry, `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="3" src="a.wav"></audio></div></body></html>`);
   await writeFile(join(dir, "a.wav"), "simulado");
   let large = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: large ? "x".repeat(5 * 1024 * 1024) : "oi", start: 0, end: 1 }] }) }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: large ? "x".repeat(5 * 1024 * 1024) : "oi", start: 0, end: 1 }] }) }) });
   const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const now = Date.now;
   try {
@@ -406,7 +408,7 @@ test("desconexão cancela o provedor e descarta resultado tardio", async (t) => 
   let started!: () => void; const ready = new Promise<void>(r => { started = r; });
   let aborted!: () => void; const canceled = new Promise<void>(r => { aborted = r; });
   let release!: () => void; const wait = new Promise<void>(r => { release = r; });
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (_file, options) => {
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (_file, options) => {
     options!.signal!.addEventListener("abort", aborted, { once: true }); started(); await wait;
     return { provider: "fake", text: "tardio", segments: [], words: [] };
   } }) });
@@ -424,7 +426,7 @@ test("Faster Whisper no Studio recusa recursos ausentes sem expor caminhos", asy
   const entry = join(dir, "index.html");
   await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
   await writeFile(join(dir, "a.wav"), "a");
-  const studio = await startStudio({ entry });
+  const studio = await testStudio({ entry });
   try {
     const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "faster-whisper" }) });
     assert.equal(response.status, 502);
@@ -483,7 +485,7 @@ test("EDT-130: modelos no navegador, padrão, erros e troca rápida", { timeout:
   const entry = join(dir, "index.html");
   await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
   await writeFile(join(dir, "a.wav"), "a");
-  const studio = await startStudio({ entry });
+  const studio = await testStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
   try {
     const page = await browser.newPage();
@@ -524,4 +526,163 @@ test("EDT-130: modelos no navegador, padrão, erros e troca rápida", { timeout:
     mode = 'error'; await page.select('#transcribeProvider', 'local'); await page.select('#transcribeProvider', 'faster-whisper');
     await page.waitForFunction(() => document.querySelector('#transcribeModelsStatus')?.textContent?.includes('Não foi possível'));
   } finally { await browser.close(); await studio.close(); }
+});
+
+test("transcreve somente a janela da fonte e devolve tempos absolutos", async t => {
+  const { resolveFfmpeg } = await import("@frankframes/producer");
+  let ffmpeg: string; let ffprobe: string;
+  try { ({ ffmpeg, ffprobe } = await resolveFfmpeg()); } catch { return t.skip("FFmpeg indisponível"); }
+  const { execFileSync } = await import("node:child_process");
+  const dir = await tempDir(t, "ff-transcribe-window-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div>');
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=8", "-y", join(dir, "a.wav")]);
+  let extracted = "";
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async file => {
+    extracted = file; assert.notEqual(file, join(dir, "a.wav"));
+    const duration = Number(execFileSync(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { encoding: "utf8" }));
+    assert.ok(Math.abs(duration - 4) < 0.05);
+    return { provider: "fake", text: "oi", segments: [{ start: 0.2, end: 0.8, text: "oi" }], words: [{ start: 0.2, end: 0.8, word: "oi" }] };
+  } }) });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+    assert.equal(response.status, 200, await response.clone().text()); const result = await response.json() as any;
+    assert.equal(result.words[0].start, 1.2); assert.equal(result.segments[0].end, 1.8);
+    await assert.rejects(readFile(extracted));
+  } finally { await studio.close(); }
+});
+
+
+test("extração recusa trecho sem áudio e remove WAV após falha do provedor", async t => {
+  const { resolveFfmpeg } = await import("@frankframes/producer"); const { execFileSync } = await import("node:child_process");
+  const { ffmpeg } = await resolveFfmpeg(); const dir = await tempDir(t, "ff-transcribe-clean-"); const entry = join(dir, "index.html");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-y", join(dir, "a.wav")]);
+  const html = (offset: number) => `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" data-offset="${offset}" src="a.wav"></audio></div>`;
+  await writeFile(entry, html(0)); let path = ""; let calls = 0;
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async file => { path = file; calls++; throw new Error("falha"); } }) });
+  const request = () => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+  try {
+    assert.equal((await request()).status, 502); await assert.rejects(readFile(path));
+    await writeFile(entry, html(5)); const empty = await request(); assert.equal(empty.status, 400); assert.match(await empty.text(), /não contém áudio/); assert.equal(calls, 1);
+  } finally { await studio.close(); }
+});
+
+test("requisições simultâneas preservam offsets independentes", async t => {
+  const dir = await tempDir(t, "ff-transcribe-concurrent-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="1" data-offset="1" src="a.wav"></audio><audio data-clip-id="b" data-start="2" data-duration="1" data-offset="4" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "audio");
+  let count = 0; let release!: () => void; const both = new Promise<void>(resolve => { release = resolve; });
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 100, transcribeExtract: async (source, _offset, _duration, _signal, run) => run(source), transcribeProvider: async () => ({ name: "fake", transcribe: async () => { if (++count === 2) release(); await both; return { provider: "fake", text: "oi", segments: [{ start: 0, end: 1, text: "oi" }] }; } }) });
+  try {
+    const request = async (clipId: string) => { const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider: "groq" }) }); assert.equal(response.status, 200); return await response.json() as any; };
+    const [a, b] = await Promise.all([request("a"), request("b")]);
+    assert.equal(a.segments[0].start, 1); assert.equal(b.segments[0].start, 4);
+  } finally { await studio.close(); }
+});
+
+test("divide WAV remoto longo e recusa tempos não finitos", async t => {
+  const dir = await tempDir(t, "ff-transcribe-bound-"); const entry = join(dir, "index.html");
+  const html = (duration: number) => `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1000"><audio data-clip-id="a" data-start="0" data-duration="${duration}" src="a.wav"></audio></div>`;
+  await writeFile(entry, html(900)); await writeFile(join(dir, "a.wav"), "audio"); let calls = 0;
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => { calls++; return { provider: "fake", text: "x", segments: [{ start: Infinity, end: 1, text: "x" }] }; } }) });
+  const post = () => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+  try { const large = await post(); assert.equal(large.status, 502); assert.equal(calls, 1); await writeFile(entry, html(1)); assert.equal((await post()).status, 502); } finally { await studio.close(); }
+});
+
+test("áudio remoto longo é dividido e os tempos são somados ao offset de cada parte", async t => {
+  const dir = await tempDir(t, "ff-transcribe-parts-"); const entry = join(dir, "index.html");
+  await writeFile(entry, `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1300"><audio data-clip-id="a" data-start="0" data-duration="1201" data-offset="10" src="a.wav"></audio></div>`);
+  await writeFile(join(dir, "a.wav"), "audio");
+  const parts: number[][] = [];
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 2000, transcribeExtract: async (source, offset, duration, signal, run) => { parts.push([offset, duration]); signal.throwIfAborted(); await run(source); }, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [{ start: 0, end: 0.5, text: "oi" }], words: [{ start: 0, end: 0.5, word: "oi" }] }) }) });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+    assert.equal(response.status, 200, await response.clone().text()); const result = await response.json() as any;
+    assert.deepEqual(parts, [[10, 600], [608, 600], [1206, 5]]);
+    assert.deepEqual(result.words.map((w: any) => w.start), [10, 608, 1206]);
+    assert.deepEqual(result.segments.map((s: any) => s.start), [10, 608, 1206]);
+  } finally { await studio.close(); }
+});
+
+test("recusa intervalo que ultrapassa a duração real da mídia", async t => {
+  const { resolveFfmpeg } = await import("@frankframes/producer");
+  const { execFileSync } = await import("node:child_process");
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-transcribe-short-"); const entry = join(dir, "index.html");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-y", join(dir, "a.wav")]);
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="2"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>');
+  let calls = 0;
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => { calls++; return { provider: "fake", text: "", segments: [] }; } }) });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+    assert.equal(response.status, 400); assert.equal(calls, 0);
+  } finally { await studio.close(); }
+});
+
+test("sobrepõe fronteiras remotas e preserva trecho sem palavras e silêncio", async t => {
+  const dir = await tempDir(t, "ff-overlap-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1300"><audio data-clip-id="a" data-start="0" data-duration="1201" data-offset="10" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "audio");
+  const parts: number[][] = []; let call = 0;
+  const replies = [
+    { text: "antes cru", segments: [{ start: 598, end: 600, text: "antes cru" }], words: [{ start: 598, end: 598.5, word: "antes" }, { start: 599.8, end: 600, word: "cru" }] },
+    { text: "cruzando depois", segments: [{ start: 1.8, end: 3, text: "cruzando depois" }], words: [{ start: 1.8, end: 2.4, word: "cruzando" }, { start: 2.5, end: 3, word: "depois" }] },
+    { text: "final", segments: [{ start: 1, end: 2, text: "final" }] },
+  ];
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 2000, transcribeExtract: async (source, offset, duration, signal, run) => { parts.push([offset, duration]); await run(source); }, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", ...replies[call++]! }) }) });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+    assert.equal(response.status, 502); assert.match(await response.text(), /E_TRANSCRIBE_OVERLAP/);
+  } finally { await studio.close(); }
+});
+
+
+test("partes com segmentos parcialmente coincidentes falham sem perda silenciosa", async t => {
+  const dir = await tempDir(t, "ff-segment-conflict-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="601"><audio data-clip-id="a" data-start="0" data-duration="601" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "audio"); let call = 0;
+  const replies = [{ text: "olá mundo", segments: [{ start: 598, end: 600, text: "olá mundo" }] }, { text: "mundo novo", segments: [{ start: 0, end: 3, text: "mundo novo" }] }];
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 700, transcribeExtract: async (source, _offset, _duration, _signal, run) => run(source), transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", ...replies[call++]! }) }) });
+  try { const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) }); assert.equal(response.status, 502); assert.match(await response.text(), /E_TRANSCRIBE_OVERLAP/); } finally { await studio.close(); }
+});
+
+
+test("cancelar uma transcrição dividida não interrompe outra simultânea", async t => {
+  const dir = await tempDir(t, "ff-parts-cancel-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="602"><audio data-clip-id="a" data-start="0" data-duration="601" src="a.wav"></audio><audio data-clip-id="b" data-start="0" data-duration="601" src="b.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "a"); await writeFile(join(dir, "b.wav"), "b");
+  let started!: () => void; const ready = new Promise<void>(r => { started = r; }); let release!: () => void; const wait = new Promise<void>(r => { release = r; }); let aCalls = 0; let bCalls = 0; let aborted!: () => void; const canceled = new Promise<void>(r => { aborted = r; });
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 700, transcribeExtract: async (source, _offset, _duration, signal, run) => { signal.throwIfAborted(); await run(source); }, transcribeProvider: async () => ({ name: "fake", transcribe: async (file, options) => { if (file.endsWith("a.wav")) { aCalls++; options!.signal!.addEventListener("abort", aborted, { once: true }); started(); await wait; } else bCalls++; return { provider: "fake", text: "oi", segments: [{ start: 2, end: 3, text: "oi" }] }; } }) });
+  const request = (clipId: string, signal?: AbortSignal) => fetch(studio.url + "api/transcribe", { method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider: "groq" }) });
+  const controller = new AbortController();
+  try { const a = request("a", controller.signal); await ready; const b = request("b"); controller.abort(); await assert.rejects(a); await canceled; release(); const response = await b; assert.equal(response.status, 200); assert.equal(aCalls, 1); assert.equal(bCalls, 2); } finally { release(); await studio.close(); }
+});
+
+
+test("recusa tempos fora da parte e palavras incompletas não descartam segmentos", async t => {
+  const dir = await tempDir(t, "ff-transcribe-regress-"); const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="601"><audio data-clip-id="a" data-start="0" data-duration="601" data-offset="10" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "audio");
+  let reply: any; let calls = 0;
+  const studio = await startStudio({ entry, transcribeMeasure: async () => 1000, transcribeExtract: async (source, _offset, _duration, _signal, run) => run(source), transcribeProvider: async () => ({ name: "fake", transcribe: async () => { calls++; return { provider: "fake", ...reply }; } }) });
+  const post = () => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+  try {
+    for (const [start, end] of [[-1, 1], [0, 601]]) { reply = { text: "x", segments: [{ start, end, text: "x" }] }; calls = 0; assert.equal((await post()).status, 502); assert.equal(calls, 1); }
+    reply = { text: "um dois", segments: [{ start: 1, end: 2, text: "um" }, { start: 3, end: 4, text: "dois" }], words: [{ start: 1, end: 2, word: "um" }] }; calls = 0;
+    const response = await post(); assert.equal(response.status, 502); assert.match(await response.text(), /E_TRANSCRIBE/);
+  } finally { await studio.close(); }
+});
+
+
+test("recusa faixa de áudio curta em contêiner mais longo", async t => {
+  const { resolveFfmpeg } = await import("@frankframes/producer"); const { execFileSync } = await import("node:child_process");
+  const { ffmpeg } = await resolveFfmpeg(); const dir = await tempDir(t, "ff-short-track-"); const entry = join(dir, "index.html");
+  execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", "-f", "lavfi", "-i", "sine=duration=3", "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", "-y", join(dir, "a.mka")]);
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="2"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.mka"></audio></div>');
+  let calls = 0; const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => { calls++; return { provider: "fake", text: "", segments: [] }; } }) });
+  try { const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) }); assert.equal(response.status, 400); assert.equal(calls, 0); } finally { await studio.close(); }
+});
+
+test("sondagem de áudio respeita cancelamento", async () => {
+  const { measureMedia } = await import("../src/studio-media.ts"); const controller = new AbortController(); controller.abort();
+  await assert.rejects(measureMedia("ffprobe", "inexistente", "audio", controller.signal), { name: "AbortError" });
 });

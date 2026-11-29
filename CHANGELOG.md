@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio transcreve a janela de áudio do clip e divide envios remotos longos, validando tempos e fronteiras para evitar perda silenciosa de palavras.
+
 - O gerador de plano CEF recusa fonte espelhada até que o espelhamento em GPU seja suportado, evitando saída com orientação incorreta.
 
 - Medição de áudio e vídeo encaminha o cancelamento às sondagens do ffprobe.
