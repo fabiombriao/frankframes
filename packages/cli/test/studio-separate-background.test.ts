@@ -114,7 +114,17 @@ test("Studio preserva card com gradiente e animação ao separar, desfazer e rea
     const id = await page.$$eval('#layerPicker option', es => (es.find(e => e.textContent?.includes('card')) as HTMLOptionElement).value); await page.select('#layerPicker', id);
     const frame = (await (await page.waitForSelector('#player'))!.contentFrame())!; await frame.waitForSelector('.card');
     const state = async () => frame.$eval('.card', e => { const rect = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }; return { clock: e.getAnimations()[0]!.currentTime, virtual: (window as any).__ff.now(), card: rect(e), box: rect(e.querySelector('span')!) }; });
-    const snapshot = async () => { const before = await state(); const pixels = Buffer.from(await (await frame.$('.card'))!.screenshot()); const after = await state(); assert.deepEqual(after, before, 'relógio ou geometria mudou durante captura'); return { pixels, ...after }; };
+    const snapshot = async () => {
+      const before = await state();
+      const png = Buffer.from(await (await frame.$('.card'))!.screenshot()).toString('base64');
+      const pixels = Buffer.from(await page.evaluate(async data => {
+        const image = new Image(); image.src = 'data:image/png;base64,' + data; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+        return Array.from(context.getImageData(0, 0, image.width, image.height).data);
+      }, png));
+      const after = await state(); assert.deepEqual(after, before, 'relógio ou geometria mudou durante captura'); return { pixels, ...after };
+    };
     const sample = async () => { const samples = []; for (const time of [0, 1000, 1800, 1900]) { await frame.evaluate(async ms => { const ff = (window as any).__ff; ff.stopLive(); ff.seek(ms); await ff.settle(); }, time); const shot = await snapshot(); assert.equal(shot.clock, time); assert.equal(shot.virtual, time); samples.push(shot); } return samples; };
     const beforeSamples = await sample(); assert.notDeepEqual(beforeSamples[0]!.box, beforeSamples[1]!.box);
     const sep = page.waitForResponse(r => r.url().endsWith('/api/layers/separate-background')); await page.click('#layerSeparateBackground'); assert.equal((await sep).status(), 200); await frame.waitForSelector('[data-ff-background]'); assert.deepEqual(await sample(), beforeSamples);
