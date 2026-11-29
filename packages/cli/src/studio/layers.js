@@ -516,7 +516,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
   });
   duplicate.addEventListener("click", async () => {
-    if (!selected || dirty || saving) return;
+    if (!selected || dirty || saving || drag) return;
     const layer = selected;
     saving = true;
     setDirty(false);

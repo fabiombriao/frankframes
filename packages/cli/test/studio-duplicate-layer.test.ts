@@ -38,3 +38,32 @@ test("duplicação usa revisão, histórico e persiste na reabertura", async () 
     } finally { await studio.close(); }
   });
 });
+
+test("duplicação rejeita CSS e HTML que podem alterar irmãos ou executar código", () => {
+  for (const input of [
+    html.replace('left:4px;top:5px', ''),
+    html.replace('left:4px', 'left:1..2px'),
+    html.replace('position:absolute', 'position:absolute;animation:spin 1s'),
+    html.replace('color: red', 'background: url(javascript:alert(1))'),
+    html.replace('color: red', 'p\\6fsition:relative'),
+    html.replace('</main>', '<a href="javascript:alert(1)">x</a></main>'),
+    html.replace('</main>', '<svg><animate onbegin="alert(1)"></animate></svg></main>'),
+    html.replace('position:absolute', 'position:absolute;position:relative'),
+  ]) assert.throws(() => duplicateStudioLayer(input, 0), { code: 'E_LAYER_COPY_UNSUPPORTED' });
+});
+
+
+test("API não grava documento inseguro ao duplicar", async () => {
+  await withTempDir("ff-duplicate-unsafe-", async dir => {
+    const entry = join(dir, "index.html");
+    const unsafe = html.replace("</main>", '<a href="javascript:alert(1)">x</a></main>');
+    await writeFile(entry, unsafe);
+    const studio = await startStudio({ entry });
+    try {
+      const data = await (await fetch(studio.url + "api/layers")).json() as { layers: Array<{ id: string; revision: string }> };
+      const response = await fetch(studio.url + "api/layers/duplicate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data.layers[0]) });
+      assert.equal(response.status, 400);
+      assert.equal(await readFile(entry, "utf8"), unsafe);
+    } finally { await studio.close(); }
+  });
+});

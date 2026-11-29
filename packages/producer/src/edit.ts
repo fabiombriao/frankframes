@@ -268,12 +268,32 @@ export function duplicateStudioLayer(source: string, ordinal: number): string {
   const loc = node?.sourceCodeLocation;
   const fail = (): never => { throw new EditError("E_LAYER_COPY_UNSUPPORTED", "camada não duplicável com segurança: use conteúdo estático, posição absoluta inline e CSS com seletores simples"); };
   if (!node || !loc?.startTag || !loc.endTag || !["div", "span", "p"].includes(node.nodeName)) return fail();
-  if (!/(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i.test(attr(node, "style") ?? "")) return fail();
-  if (nodes.some(n => ["script", "link", "iframe", "template", "base"].includes(n.nodeName) || n.attrs?.some(a => a.name.startsWith("on")))) return fail();
+  // Subconjunto fechado: escapes, funções e propriedades desconhecidas exigem análise CSS real.
+  const declarations = (style: string): boolean => {
+    const seen = new Set<string>();
+    for (const part of style.split(";")) {
+      if (!part.trim()) continue;
+      const match = /^\s*([a-z-]+)\s*:\s*([#a-z0-9.%+\-\s]+)\s*$/i.exec(part);
+      if (!match) return false;
+      const property = match[1]!.toLowerCase();
+      if (seen.has(property) || !/^(position|left|top|right|bottom|width|height|color|background-color|font-size|font-family|font-weight|font-style|line-height|text-align|text-decoration|margin|padding|border|border-radius|display|overflow|box-sizing)$/.test(property)) return false;
+      seen.add(property);
+    }
+    return true;
+  };
+  const inline = attr(node, "style") ?? "";
+  if (!declarations(inline) || !/(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i.test(inline) ||
+      !/(?:^|;)\s*left\s*:\s*-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)\s*(?:;|$)/i.test(inline) ||
+      !/(?:^|;)\s*top\s*:\s*-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)\s*(?:;|$)/i.test(inline)) return fail();
+  const safeTags = new Set(["#documentType", "#text", "#comment", "html", "head", "body", "title", "meta", "style", "main", "div", "span", "p", "b", "strong", "i", "em", "small"]);
+  if (nodes.some(n => !safeTags.has(n.nodeName) || n.attrs?.some(a =>
+    !/^(?:id|class|style|charset|data-[a-z0-9-]+)$/.test(a.name) || (a.name === "style" && !declarations(a.value))))) return fail();
   for (const sheet of nodes.filter(n => n.nodeName === "style")) {
     const css = (sheet.childNodes ?? []).map(n => n.value ?? "").join("");
-    // Apenas regras por classe ou tipo, sem pseudo-classes, combinadores ou at-rules.
-    if (css.replace(/(?:\.[a-zA-Z_][\w-]*|[a-zA-Z][\w-]*)\s*\{[^{}]*\}/g, "").trim() || /(?:position|counter-reset|counter-increment|counter-set)\s*:/i.test(css)) return fail();
+    const rule = /(?:\.[a-zA-Z_][\w-]*|[a-zA-Z][\w-]*)\s*\{([^{}]*)\}/g;
+    let valid = true;
+    const rest = css.replace(rule, (_all, body: string) => { if (!declarations(body) || /(?:^|;)\s*position\s*:/i.test(body)) valid = false; return ""; });
+    if (!valid || rest.trim()) return fail();
   }
   for (const child of [node, ...walk(node.childNodes)]) {
     if (child.nodeName === "#text") continue;

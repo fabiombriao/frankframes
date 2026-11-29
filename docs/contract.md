@@ -1663,3 +1663,6 @@ No texto de uma legenda, Alt + seta para cima ou para baixo move o foco para a l
 ### Duplicação de camada no Studio
 
 O painel duplica ao lado do original somente `div`, `span` ou `p` com `position: absolute` inline e conteúdo estático simples. O HTML original é copiado literalmente; a cópia começa na mesma posição. A operação recusa identificadores, atributos de referência ou de clip no trecho, scripts, folhas externas, seletores CSS complexos, regras de posição ou contadores e estruturas não reconhecidas. Subcomposições não são suportadas. A revisão evita gravar seleção obsoleta; a alteração participa de desfazer e refazer e persiste no arquivo.
+
+
+Duplicação de camada do Studio é conservadora: exige posição absoluta inline com `left` e `top` explícitos em pixels ou porcentagem, documento composto apenas por elementos e atributos inertes suportados e CSS de regras simples com propriedades estáticas reconhecidas. Seletores relacionais, IDs na cópia, animações, funções, escapes CSS, mídia e conteúdo ativo são recusados com `E_LAYER_COPY_UNSUPPORTED`; a recusa não grava o arquivo. Isso não garante equivalência visual para toda composição HTML.

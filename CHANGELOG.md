@@ -11,6 +11,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: prepara silêncio de um clip de áudio no inspetor, com aplicação e histórico existentes (EDT-136).
 
 - Studio: ajuda de atalhos acessível no editor, sem executar comandos enquanto aberta.
+- Duplica camadas somente quando HTML e CSS pertencem ao subconjunto estático verificável.
+
 - Studio: duplicação conservadora de camadas estáticas com histórico.
 
 - Studio: arraste de camadas compensa escala dos ancestrais e recusa geometria transformada não suportada.
