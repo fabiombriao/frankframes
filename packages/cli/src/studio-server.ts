@@ -1793,10 +1793,12 @@ data: ${JSON.stringify(job)}
         if (!target || members.some(id => { const c = before.find(item => item.id === id); return !c || (c.tag !== "audio" && c.tag !== "video") || c.start !== target.start; })) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo exige mídias vinculadas com início alinhado.");
         for (const id of members) next = trimClipStart(next, { clipId: id, start });
         const after = validated(next, "aparar deixaria o contrato inválido").clips;
-        for (const c of before) {
-          const result = after.find(item => item.id === c.id);
+        const flatten = (clips: typeof before): typeof before => clips.flatMap(c => [c, ...flatten(c.children)]);
+        const allAfter = flatten(after);
+        for (const c of flatten(before)) {
+          const result = allAfter.find(item => item.id === c.id);
           const selected = members.includes(c.id);
-          const close = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) < 1e-7;
+          const close = (a: number | undefined, b: number | undefined) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
           if (!result || !close(result.start, selected ? start : c.start) || !close(result.end, c.end) || !close(result.offset, selected ? c.offset + (start - c.start!) * c.playbackRate : c.offset) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
         }
       } else next = trimClipStart(source, { clipId, start });

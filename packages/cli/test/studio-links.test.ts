@@ -168,3 +168,40 @@ test("EDT-120 aparo vinculado preserva sincronismo, revisão e histórico", asyn
     assert.deepEqual((await info()).clips.map(c => [c.id, c.start, c.end, c.offset]), [["v", 2, 5, 4], ["a", 2, 5, 3], ["n", 8, 9, 0]]);
   } finally { await studio.close(); }
 });
+
+test("EDT-120 recusa arredondamento que desloca referências", async t => {
+  const dir = await tempDir(t, "ff-linked-precision-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4.00000004" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4.00000004"></audio><div data-clip-id="parent" data-start="0" data-duration="10"><div data-clip-id="child" data-start="v + 1" data-duration="1"></div></div></main>';
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry });
+  try {
+    const info = await (await fetch(studio.url + "api/composition")).json() as {revision: string};
+    const response = await fetch(studio.url + "api/clips/v/trim", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({start: 2, revision: info.revision})});
+    assert.equal(response.status, 400);
+    assert.equal(await readFile(entry, "utf8"), source);
+  } finally { await studio.close(); }
+});
+
+test("EDT-120 aparo preserva referências e outro grupo com velocidades distintas", async t => {
+  const dir = await tempDir(t, "ff-linked-cross-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="v - 4" data-duration="4" data-offset="3" data-playback-rate="0.5"></audio><audio data-clip-id="x" data-ff-link-group="h" src="x.wav" data-start="v + 1" data-duration="2"></audio><audio data-clip-id="y" data-ff-link-group="h" src="y.wav" data-start="x" data-duration="2"></audio></main>';
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry });
+  try {
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; start: number; end: number; offset: number}[]};
+    const post = (path: string, body: unknown) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const initial = await info();
+    const response = await post("api/clips/v/trim", {start: 2, revision: initial.revision});
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.deepEqual((await info()).clips.map(c => [c.id, c.start, c.end, c.offset]), [["v", 2, 5, 4], ["a", 2, 5, 3.5], ["x", 6, 8, 0], ["y", 8, 10, 0]]);
+    const updated = await readFile(entry, "utf8");
+    assert.equal((await post("api/clips/v/trim", {start: 3, revision: initial.revision})).status, 409);
+    assert.equal(await readFile(entry, "utf8"), updated);
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), updated);
+  } finally { await studio.close(); }
+});
