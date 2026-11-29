@@ -126,3 +126,11 @@ test("SRT identifica sobreposições e ordem após arredondamento e corte", () =
   assert.equal(captionsSrtCanReimport([{ start: 2, end: 3 }, { start: 1, end: 2 }], 0, 4), false);
   assert.equal(captionsSrtCanReimport([{ start: 0, end: 4 }, { start: 3, end: 4 }], 0, 2), true);
 });
+
+test("legendas simultâneas e fora de ordem são todas identificadas no playhead", async () => {
+  const { activeCueIndices } = await import("../src/studio/inspector.js");
+  const cues = [{ start: 2, end: 4 }, { start: 0, end: 3 }, { start: 3, end: 5 }];
+  assert.deepEqual(activeCueIndices(cues, 2.5), [0, 1]);
+  assert.deepEqual(activeCueIndices(cues, 3), [0, 2]);
+  assert.deepEqual(activeCueIndices(cues, 5), []);
+});

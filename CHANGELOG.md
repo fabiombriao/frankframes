@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: destaca todas as legendas simultâneas no inspetor; a importação SRT sobreposta continua bloqueada por risco de caixas encobrirem texto.
+
 - Studio: avisa quando um SRT exportado tem intervalos que o próprio Studio ainda não consegue reimportar.
 
 - Studio: cancelamento interrompe o processo local ou a requisição HTTP e descarta resultados tardios (EDT-130).

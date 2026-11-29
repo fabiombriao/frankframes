@@ -1,7 +1,7 @@
 import { MAX_PX_PER_FRAME, chooseStep, clampZoom, lastFrameTime, isFrameLevel, nextTrack, peakSlice, pxSpan, roundToFrame, snap as snapTarget, snapMove, snapToFrame, tickLabel, trackGroup, trackRows, zoomAround } from "/timeline-math.js";
 import { keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection } from "/motion.js";
 import { compositionFields, compositionPatch, pastEndNotice } from "/composition.js";
-import { activeCueIndex, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges } from "/inspector.js";
+import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 
@@ -1265,21 +1265,22 @@ import { createLayerEditor } from "/layers.js";
     const panel = state.captions;
     if (panel === null) return;
     const host = findClip(panel.hostId);
-    let id = null;
+    let ids = [];
     if (host !== null && host.start !== null) {
       const local = state.playhead - host.start;
       const inside = host.duration === null || local < host.duration - 0.0005;
-      const index = inside ? activeCueIndex(panel.cues, local) : -1;
-      if (index >= 0) id = panel.cues[index].id;
+      if (inside) ids = activeCueIndices(panel.cues, local).map(index => panel.cues[index].id);
     }
-    if (id === panel.current) return;
-    panel.current = id;
+    const key = JSON.stringify(ids);
+    if (key === panel.current) return;
+    panel.current = key;
+    const active = new Set(ids);
     for (const [cueId, row] of panel.rows) {
-      row.item.classList.toggle("is-current", cueId === id);
-      if (cueId === id) row.item.setAttribute("aria-current", "true");
+      row.item.classList.toggle("is-current", active.has(cueId));
+      if (active.has(cueId)) row.item.setAttribute("aria-current", "true");
       else row.item.removeAttribute("aria-current");
     }
-    const current = id === null ? undefined : panel.rows.get(id);
+    const current = panel.rows.get(ids[0]);
     if (current === undefined || captionsList.contains(document.activeElement) || captionsList.matches(":hover")) return;
     const top = current.item.offsetTop;
     const bottom = top + current.item.offsetHeight;

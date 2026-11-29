@@ -20,6 +20,11 @@ export function activeCueIndex(cues, local) {
   return cues.findIndex((cue) => local >= cue.start - 0.0005 && local < cue.end - 0.0005);
 }
 
+/** Índices de todas as legendas ativas, inclusive intervalos sobrepostos. */
+export function activeCueIndices(cues, local) {
+  return cues.flatMap((cue, index) => local >= cue.start - 0.0005 && local < cue.end - 0.0005 ? [index] : []);
+}
+
 /**
  * Atributos numéricos que o usuário mudou. Cada entrada traz `shown` (o texto que o inspetor exibiu ao preencher),
  * `text` (o que está no campo agora) e `original` (o valor real da fonte, `null` se o atributo não existe).
