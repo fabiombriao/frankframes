@@ -82,7 +82,7 @@ test("relatório acessível mostra tamanho medido apenas quando disponível", { 
           started = true;
           void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "test", output: "x.mp4" }) });
         } else if (started && request.url().endsWith("/api/export") && request.method() === "GET") {
-          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ defaults: { presets: ["draft"], codecs: ["av1"], output: "x.mp4" }, job: { id: "test", status: "done", stage: "assemble", percent: 100, output: "x.mp4", warnings: [], result: { sizeBytes: 1234 } } }) });
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ defaults: { presets: ["draft"], codecs: ["av1"], output: "x.mp4" }, job: { id: "test", status: "done", stage: "assemble", percent: 100, output: "x.mp4", warnings: [], result: { sizeBytes: 1234, frames: 150, durationSeconds: 5, hasAudio: true } } }) });
         } else void request.continue();
       });
       await page.goto(studio.url);
@@ -93,6 +93,10 @@ test("relatório acessível mostra tamanho medido apenas quando disponível", { 
       await page.click('#exportStart');
       await page.waitForFunction(() => /1\.234 bytes/.test(document.querySelector('#exportMessage')?.textContent || ''));
       assert.equal(await page.$eval('#exportMessage', el => el.getAttribute('role')), 'status');
+      const report = await page.$eval('#exportMessage', el => el.textContent || '');
+      assert.match(report, /150 quadros/);
+      assert.match(report, /5 s/);
+      assert.match(report, /Com áudio/);
     } finally { await browser.close(); await studio.close(); }
   });
 });

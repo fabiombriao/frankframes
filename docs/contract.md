@@ -1583,6 +1583,8 @@ O mixer permite aplicar os mesmos fades de entrada e saída a todos os clips de 
 
 **Último relatório de exportação (etapa 7).** O formulário permite reabrir o último job concluído, cancelado ou falho enquanto o servidor do Studio estiver aberto. O relatório conserva diagnósticos e, se concluído, as ações de localizar e copiar o caminho. Um novo job substitui o anterior; o histórico não persiste após fechar o Studio.
 
+O relatório concluído também mostra quadros, duração em segundos e presença de áudio informados pelo produtor, quando disponíveis. A duração exibida é arredondada a três casas decimais; campos ausentes não são presumidos.
+
 **Guias do player.** O botão acessível ativa ou oculta, apenas na sessão do Studio, as margens proporcionais de 5% para ação e 10% para texto em cada borda do quadro. São referências genéricas, não garantias para plataformas específicas. As guias ficam fora do iframe da composição, não modificam o projeto ou a mídia e não integram a exportação.
 
 **Zoom do preview.** O Studio oferece Ajustar e escalas de 50%, 100% e 200% dos pixels da composição, com rolagem quando necessário. O quadro mantém a proporção e as guias e seleção acompanham a escala. A escolha vale somente na sessão e não altera projeto, mídia ou exportação.

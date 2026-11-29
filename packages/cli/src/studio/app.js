@@ -1638,7 +1638,11 @@ import { createLayerEditor } from "/layers.js";
       const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
       const route = job.result && routes[job.result.videoRoute];
       const size = job.result && Number.isSafeInteger(job.result.sizeBytes) && job.result.sizeBytes >= 0 ? " · Tamanho: " + job.result.sizeBytes.toLocaleString("pt-BR") + " bytes" : "";
-      exportMessage.textContent = "Exportado: " + job.output + size + (route ? " · " + route : "");
+      const result = job.result || {};
+      const frames = Number.isSafeInteger(result.frames) && result.frames >= 0 ? " · " + result.frames.toLocaleString("pt-BR") + " quadros" : "";
+      const duration = Number.isFinite(result.durationSeconds) && result.durationSeconds >= 0 ? " · " + result.durationSeconds.toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " s" : "";
+      const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
+      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = "Export cancelado; nenhum arquivo foi gravado.";
     else exportMessage.textContent = "O export falhou.";
