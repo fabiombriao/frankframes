@@ -1237,14 +1237,14 @@ data: ${JSON.stringify(job)}
     }
   };
 
-  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle): Promise<void> => {
+  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle, preserveText = false): Promise<void> => {
     const source = await readFile(entryPath, "utf8");
     if (expected !== undefined && sourceRevision(source) !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
     const composition = loadComposition(source);
     const id = nextClipId(source);
-    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, fps: composition.fps, ...(style ? { style } : {}) })
+    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, fps: composition.fps, ...(style ? { style } : {}), ...(preserveText ? { preserveText: true } : {}) })
       .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
     const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
     const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
@@ -1290,22 +1290,22 @@ data: ${JSON.stringify(job)}
         if (size > MAX_BODY_BYTES) throw new ReplyError(413, "E_SRT_INVALID", "SRT excede 1 MB");
         chunks.push(bytes);
       }
-      const text = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+      const text = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
       const time = (value: string): number => {
         const m = /^(\d{2,}):(\d{2}):(\d{2}),(\d{3})$/.exec(value);
         if (!m || Number(m[2]) > 59 || Number(m[3]) > 59) throw new ReplyError(400, "E_SRT_INVALID", "tempo SRT inválido");
         return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
       };
-      const segments = text.split(/\n[ \t]*\n/).map((block) => {
+      const segments = text.split(/\n[ \t]*\n(?=\d+\n\d{2,}:\d{2}:\d{2},\d{3}[ \t]+-->)/).map((block) => {
         const lines = block.split("\n");
         if (!/^\d+$/.test(lines[0] ?? "")) throw new ReplyError(400, "E_SRT_INVALID", "índice SRT inválido");
         const match = /^(\d{2,}:\d{2}:\d{2},\d{3})[ \t]+-->[ \t]+(\d{2,}:\d{2}:\d{2},\d{3})$/.exec(lines[1] ?? "");
         if (!match) throw new ReplyError(400, "E_SRT_INVALID", "linha de tempo SRT inválida");
-        const start = time(match[1]!); const end = time(match[2]!); const caption = lines.slice(2).join("\n").trim();
-        if (end <= start || !caption) throw new ReplyError(400, "E_SRT_INVALID", "legenda SRT vazia ou com duração inválida");
+        const start = time(match[1]!); const end = time(match[2]!); const caption = lines.slice(2).join("\n");
+        if (end <= start || !caption.trim()) throw new ReplyError(400, "E_SRT_INVALID", "legenda SRT vazia ou com duração inválida");
         return { start, end, text: caption };
       });
-      await insertCaptions(segments, name, res);
+      await insertCaptions(segments, name, res, undefined, undefined, true);
       return;
     }
     if (isSubCompositionFile(name)) {

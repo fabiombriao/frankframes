@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: ajuste revisionado da cor base das legendas, com undo/redo.
+- Studio: preserva espaços e quebras do texto importado de SRT durante edição e exportação (EDT-130).
 
 - Studio: Ctrl+C captura snapshot independente para clips simples, com colagem reversível e fallback explícito por referência para dependências não suportadas.
 - Studio: ajuste do tamanho base da fonte da faixa de legendas com histórico e validação (EDT-130).

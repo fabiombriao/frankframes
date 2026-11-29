@@ -466,7 +466,7 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("inválid"));
       assert.equal(await readFile(studio.entry, "utf8"), before);
       const file = join(dir, "legendas.srt");
-      await writeFile(file, "1\n00:00:01,250 --> 00:00:02,500\nOlá & mundo\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n");
+      await writeFile(file, "1\r\n00:00:01,250 --> 00:00:02,500\r\n  Olá & <mundo>  \r\n\r\n ação\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,750\r\nSegunda legenda\r\n");
       await input.uploadFile(file);
       await page.waitForFunction(() => document.querySelector("#captionsList li[data-cue-id$=\"-cap-1\"]"), { timeout: 15000 });
       const entry = await readFile(studio.entry, "utf8");
@@ -474,9 +474,18 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       assert.ok(src);
       const html = await readFile(join(dir, "projeto", src), "utf8");
       const cues = readCaptionFile(html).cues;
-      assert.deepEqual(cues.map((cue) => [cue.start, cue.end, cue.text]), [[1.25, 2.5, "Olá & mundo"], [3, 4.75, "Segunda legenda"]]);
-      assert.match(html, /Olá &amp; mundo/);
+      assert.deepEqual(cues.map((cue) => [cue.start, cue.end, cue.text]), [[1.25, 2.5, "  Olá & <mundo>  \n\n ação"], [3, 4.75, "Segunda legenda"]]);
+      assert.match(html, /Olá &amp; &lt;mundo&gt;/);
+      const host = /data-clip-id="([^"]+)"[^>]*data-composition-src="compositions\/srt-/.exec(entry)?.[1];
+      assert.ok(host);
+      const changed = await editCue(studio, host, cues[0]!.id, "  revisão & <ação>\n\n fim  ");
+      assert.equal(changed.status, 200, JSON.stringify(changed.json));
+      assert.equal((await get(`${studio.url}api/captions/${host}`)).json.cues[0].text, "  revisão & <ação>\n\n fim  ");
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.equal((await get(`${studio.url}api/captions/${host}`)).json.cues[0].text, cues[0]!.text);
       assert.match(html, /data-fps="10\/1"/);
+      const reopened = await startStudio({ entry: studio.entry });
+      try { assert.equal((await get(`${reopened.url}api/captions/${host}`)).json.cues[0].text, cues[0]!.text); } finally { await reopened.close(); }
       await page.click("#undoButton");
       await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="clip-1"]'), { timeout: 15000 });
       assert.equal(await readFile(studio.entry, "utf8"), before);

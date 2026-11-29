@@ -99,6 +99,7 @@ test("fades: editar entrada e remover saída preserva valores não alterados", (
 test("EDT-130: SRT preserva texto e desloca tempos locais pelo início do host", () => {
   assert.equal(captionsSrt([{ start: 0.9996, end: 2.1254, text: "Olá mundo" }, { start: 2.1254, end: 4, text: "Próxima frase" }], 3599, 10),
     "1\n01:00:00,000 --> 01:00:01,125\nOlá mundo\n\n2\n01:00:01,125 --> 01:00:03,000\nPróxima frase\n");
+  assert.equal(captionsSrt([{ start: 1, end: 2, text: "  Olá & <ação>  \n\n fim " }], 0, 10), "1\n00:00:01,000 --> 00:00:02,000\n  Olá & <ação>  \n\n fim \n");
   assert.throws(() => captionsSrt([{ start: 1, end: 1, text: "inválida" }], 0, 10));
   assert.throws(() => captionsSrt([{ start: 1, end: 2, text: "" }], 0, 10));
   assert.throws(() => captionsSrt([{ start: 1, end: 1.0001, text: "curta" }], 0, 10));

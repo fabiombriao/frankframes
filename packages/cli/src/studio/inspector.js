@@ -64,7 +64,7 @@ export function captionsSrt(cues, base, duration) {
     if (cue.start >= duration) continue;
     const start = time(base + cue.start), end = time(base + Math.min(cue.end, duration));
     if (start === end) throw new Error("Legenda curta demais para SRT.");
-    entries.push(`${entries.length + 1}\n${start} --> ${end}\n${cue.text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ")}\n`);
+    entries.push(`${entries.length + 1}\n${start} --> ${end}\n${cue.text.replace(/\r\n?/g, "\n")}\n`);
   }
   return entries.join("\n");
 }

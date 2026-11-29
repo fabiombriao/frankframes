@@ -31,6 +31,8 @@ export const CAPTION_STYLES: Record<CaptionStyle, { background: string; shadow: 
 };
 
 export interface CaptionOptions {
+  /** Preserva espaços e quebras do texto de frases importadas. */
+  preserveText?: boolean;
   /** Modelo visual opcional. */
   style?: CaptionStyle;
   width?: number;
@@ -254,6 +256,7 @@ const CAPTIONS_META = "frankframes:captions";
 /** Opções de layout já resolvidas: com elas uma legenda é redesenhada igual à da geração. */
 export interface CaptionLayout {
   v: 1;
+  preserveText?: boolean;
   width: number;
   height: number;
   /** Fonte base, antes do encolhimento por legenda. */
@@ -290,7 +293,7 @@ export interface CueSource {
 const cssSeconds = (ms: number): string => `${(ms / 1000).toFixed(3)}s`;
 
 /** O elemento de uma legenda, sem recuo. Geração e edição passam por aqui. */
-export function renderCue(cue: CueSource, layout: Pick<CaptionLayout, "fontSize" | "maxChars" | "maxLines" | "motion">): string {
+export function renderCue(cue: CueSource, layout: Pick<CaptionLayout, "fontSize" | "maxChars" | "maxLines" | "motion" | "preserveText">): string {
   const lines = wrapLines(cue.text, layout.maxChars);
   const size = fitFontSize(lines, layout.fontSize, layout.maxChars, layout.maxLines);
   const { words } = cue;
@@ -314,7 +317,7 @@ export function renderCue(cue: CueSource, layout: Pick<CaptionLayout, "fontSize"
             return `<span class="w"${unit} style="${timing}">${escapeHtml(word.word)}</span>`;
           })
           .join(" ")
-      : lines.map((line) => escapeHtml(line)).join("<br>");
+      : layout.preserveText ? cue.text.split("\n").map(escapeHtml).join("<br>") : lines.map((line) => escapeHtml(line)).join("<br>");
   const motionAttrs =
     fitted === undefined
       ? ""
@@ -356,6 +359,7 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
   const minSeconds = minCueSeconds(options.motion);
   const layout: CaptionLayout = {
     v: 1,
+    ...(options.preserveText ? { preserveText: true } : {}),
     width,
     height,
     fontSize: baseFontSize,
@@ -415,7 +419,7 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
       color: #ffffff;
       font-size: ${baseFontSize}px;
       font-weight: 600;
-      white-space: normal;
+      white-space: ${options.preserveText ? "pre-wrap" : "normal"};
       line-height: 1.18;
       text-align: center;
       border-radius: ${Math.round(baseFontSize * 0.16)}px;
@@ -602,6 +606,7 @@ function readLayout(raw: string): CaptionLayout {
   const motion = layout.motion as Partial<CaptionMotion> | undefined;
   if (
     layout.v !== 1 ||
+    (layout.preserveText !== undefined && typeof layout.preserveText !== "boolean") ||
     ![layout.width, layout.height, layout.fontSize, layout.maxChars, layout.maxLines, layout.maxWords].every(positive) ||
     !Number.isFinite(layout.bottom) ||
     typeof layout.highlight !== "string" ||
@@ -642,7 +647,7 @@ function readTiming(style: string, id: string): { fromMs: number; forMs: number 
   return { fromMs, forMs };
 }
 
-function readCue(node: HtmlNode, id: string): StoredCue {
+function readCue(node: HtmlNode, id: string, preserveText = false): StoredCue {
   const start = attributeOf(node, "data-start") ?? "";
   const duration = attributeOf(node, "data-duration") ?? "";
   if (!SECONDS.test(start) || !SECONDS.test(duration)) throw unreadable(`legenda ${id}: data-start e data-duration precisam ser números`);
@@ -652,7 +657,7 @@ function readCue(node: HtmlNode, id: string): StoredCue {
   let text = "";
   for (const child of node.childNodes ?? []) {
     if (child.nodeName === "#text") text += child.value ?? "";
-    else if (child.nodeName === "br") text += " ";
+    else if (child.nodeName === "br") text += preserveText ? "\n" : " ";
     else if (child.nodeName === "span" && attributeOf(child, "class") === "w") {
       spans.push(child);
       text += textOf(child);
@@ -675,7 +680,7 @@ function readCue(node: HtmlNode, id: string): StoredCue {
     id,
     start,
     duration,
-    text: (words === null ? text : words.map((word) => word.word).join(" ")).replace(/\s+/g, " ").trim(),
+    text: preserveText && words === null ? text : (words === null ? text : words.map((word) => word.word).join(" ")).replace(/\s+/g, " ").trim(),
     words,
     startOffset: location.startOffset,
     endOffset: location.endOffset,
@@ -694,7 +699,7 @@ function parseCaptions(html: string): { options: CaptionLayout; cues: StoredCue[
     const id = attributeOf(node, "data-clip-id");
     if (id === undefined || seen.has(id)) throw unreadable(id === undefined ? "legenda sem data-clip-id" : `data-clip-id repetido nas legendas: ${id}`);
     seen.add(id);
-    cues.push(readCue(node, id));
+    cues.push(readCue(node, id, options.preserveText));
   }
   return { options, cues };
 }
@@ -788,7 +793,7 @@ export function editCaptionText(html: string, cueId: string, text: string): stri
     cue.words === null
       ? []
       : retimeWords(cue.words, tokens).map(({ word, fromMs, forMs, unit }) => ({ word, fromMs, forMs, at: unit ?? fromMs / 1000 - Number(cue.start) }));
-  const source: CueSource = { id: cue.id, start: cue.start, duration: cue.duration, text: tokens.join(" "), words };
+  const source: CueSource = { id: cue.id, start: cue.start, duration: cue.duration, text: options.preserveText && cue.words === null ? text : tokens.join(" "), words };
   let element: string;
   try {
     element = renderCue(source, options);
