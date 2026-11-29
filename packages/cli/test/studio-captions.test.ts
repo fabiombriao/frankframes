@@ -1828,7 +1828,7 @@ for (const previous of [false, true]) {
         await page.$eval(row + ' .caption-text', el => { (el as HTMLTextAreaElement).value = 'rascunho falho'; el.dispatchEvent(new Event('input', { bubbles: true })); });
         await page.click(row + ' .caption-apply');
         await page.waitForFunction(() => (window as any).captionResponseHeld);
-        assert.match(await page.$eval('#undoButton', el => el.title), /Aguarde/);
+        assert.match(await page.$eval('#undoButton', el => (el as HTMLButtonElement).title), /Aguarde/);
         await page.focus('body');
         await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
         const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
