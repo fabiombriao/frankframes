@@ -1438,3 +1438,5 @@ No Studio, **Adicionar marcador** marca o frame do playhead; clique navega, Alt+
 
 O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara preview e quadros renderizados antes, com e após remover marcadores, em uma fixture com transparência e movimento, usando render em software.
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.
+
+Ao atualizar a composição no Studio, respostas e erros de leituras anteriores a uma leitura mais recente são descartados, inclusive quando chegam após desfazer ou refazer.

@@ -383,10 +383,14 @@ import { createLayerEditor } from "/layers.js";
     checkLayerEffect();
   }
 
+  let compositionRequest = 0;
+
   async function refreshComposition() {
+    const request = ++compositionRequest;
     try {
       const response = await fetch("/api/composition", { cache: "no-store", headers: { accept: "application/json" } });
       const payload = await readJson(response);
+      if (request !== compositionRequest) return;
       if (!response.ok) throw new Error(payload.message || "HTTP " + response.status);
       applyComposition(payload);
       const diagnostics = arrayOrEmpty(payload.diagnostics).length
@@ -396,6 +400,7 @@ import { createLayerEditor } from "/layers.js";
       renderEndNotice(pastEndNotice(diagnostics));
       setConnection("ao vivo", false);
     } catch (error) {
+      if (request !== compositionRequest) return;
       setConnection("desconectado", true);
       renderDiagnostics(compositionDiagnostics, [
         { severity: "error", message: "Não foi possível carregar a composição: " + error.message },

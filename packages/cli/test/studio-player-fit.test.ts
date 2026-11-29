@@ -412,3 +412,60 @@ test("EDT-136: fades no inspetor, validação, histórico e reabertura", { timeo
     } finally { await browser.close(); await server.close(); }
   });
 });
+
+
+test("Studio descarta composição antiga que chega depois de desfazer fade", { timeout: 60_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) { t.skip("Chrome indisponível"); return; }
+  await withTempDir("ff-fade-race-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<!doctype html><html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="clip" src="a.wav" data-start="0" data-duration="3"></audio></main></body></html>');
+    const server = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        const w = window as any;
+        const originalFetch = window.fetch;
+        w.holdComposition = false;
+        w.compositionHeld = new Promise<void>(resolve => { w.notifyHeld = resolve; });
+        w.releaseComposition = new Promise<void>(resolve => { w.releaseHeld = resolve; });
+        w.compositionDelivered = new Promise<void>(resolve => { w.notifyDelivered = resolve; });
+        window.fetch = async (...args) => {
+          const response = await originalFetch(...args);
+          if (w.holdComposition && String(args[0]) === "/api/composition") {
+            w.holdComposition = false;
+            w.notifyHeld();
+            await w.releaseComposition;
+            const text = response.text.bind(response);
+            response.text = async () => { const value = await text(); w.notifyDelivered(); return value; };
+          }
+          return response;
+        };
+        const OriginalEventSource = window.EventSource;
+        window.EventSource = class extends OriginalEventSource {
+          constructor(url: string | URL, options?: EventSourceInit) { super(url, options); w.studioEvents = this; }
+        } as typeof EventSource;
+      });
+      await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
+      await page.click('.clip-bar[data-clip-id="clip"]');
+      await page.$eval("#fieldFadeOut", el => { const input = el as HTMLInputElement; input.value = "1"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      const saved = page.waitForResponse(r => r.url().includes("/api/clips/clip") && r.request().method() === "POST");
+      await page.click("#applyButton");
+      await saved;
+      await page.waitForSelector("#applyButton:not([disabled])");
+      await page.waitForSelector("#undoButton:not([disabled])");
+      await page.evaluate(() => { const w = window as any; w.holdComposition = true; w.studioEvents.dispatchEvent(new Event("change")); });
+      await page.evaluate(() => (window as any).compositionHeld);
+      await page.waitForSelector("#undoButton:not([disabled])");
+      const undone = page.waitForResponse(r => r.url().endsWith("/api/undo") && r.request().method() === "POST");
+      await page.click("#undoButton");
+      assert.equal((await undone).status(), 200);
+      await page.waitForFunction(() => (document.querySelector('#fieldFadeOut') as HTMLInputElement)?.value === "");
+      await page.evaluate(async () => { const w = window as any; w.releaseHeld(); await w.compositionDelivered; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+      assert.equal(await page.$eval("#fieldFadeOut", el => (el as HTMLInputElement).value), "");
+      assert.doesNotMatch(await readFile(entry, "utf8"), /data-fade-out=/);
+    } finally { await browser.close(); await server.close(); }
+  });
+});
