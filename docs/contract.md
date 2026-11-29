@@ -1716,3 +1716,5 @@ Teste real opcional: defina `FF_TEST_PYTHON`, `FF_TEST_MODEL`, `FF_TEST_CUDA_PAT
 
 
 O Studio oferece seleção explícita `faster-whisper`, local e offline, com CUDA obrigatório e sem fallback. O servidor lê `FRANKFRAMES_FASTER_WHISPER_PYTHON`, `FRANKFRAMES_FASTER_WHISPER_MODEL` (diretório absoluto do snapshot CTranslate2) e `FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS` (diretórios absolutos separados pelo separador de PATH do sistema) do ambiente ou `.env` local, com precedência do ambiente. Caminhos não são aceitos da requisição. Falhas são sanitizadas; nenhum modelo é baixado e a mídia não é enviada. A aplicação, estilos, cancelamento e conversão de tempos seguem o contrato dos demais provedores.
+
+O Studio mostra o seletor de modelos apenas para Faster Whisper, com os modelos locais disponíveis e a opção inicial de usar o modelo configurado. A ausência de modelos e falhas de consulta são informadas; a opção configurada continua disponível. Apenas uma escolha explícita envia `modelId`, nunca caminhos. Respostas antigas de consulta são descartadas ao trocar de provedor, e uma seleção de provedor ainda não sincronizada impede a transcrição.

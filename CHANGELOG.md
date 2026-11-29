@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: seleção acessível de modelos Faster Whisper locais, preservando o modelo configurado (EDT-130).
+
 - Studio: API descobre snapshots Faster Whisper locais e aceita seleção segura por ID, sem expor caminhos ou baixar modelos.
 
 - Faster Whisper: limita a saída do processo, protege mensagens sensíveis e configura bibliotecas CUDA no Linux.

@@ -628,12 +628,41 @@ import { createLayerEditor } from "/layers.js";
   const transcribeApply = document.getElementById("transcribeApply");
   let transcribeController = null;
   const cancelTranscription = document.getElementById("cancelTranscription");
+  const providerSelect = document.getElementById("transcribeProvider");
+  const modelSection = document.getElementById("transcribeModels");
+  const modelSelect = document.getElementById("transcribeModel");
+  const modelStatus = document.getElementById("transcribeModelsStatus");
+  let modelsProvider = providerSelect.value;
+  let modelsRequest = 0;
+  providerSelect.addEventListener("change", async () => {
+    const provider = providerSelect.value;
+    modelsProvider = provider;
+    const request = ++modelsRequest;
+    modelSection.hidden = provider !== "faster-whisper";
+    modelSelect.replaceChildren(new Option("Modelo configurado", ""));
+    modelStatus.textContent = "";
+    if (provider !== "faster-whisper") return;
+    modelStatus.textContent = "Buscando modelos locais…";
+    try {
+      const response = await fetch("/api/transcribe/models");
+      if (!response.ok) throw new Error("models");
+      const data = await response.json();
+      if (!Array.isArray(data.models) || !data.models.every(m => typeof m.id === "string" && typeof m.name === "string" && typeof m.available === "boolean")) throw new Error("models");
+      if (request !== modelsRequest || providerSelect.value !== provider) return;
+      const available = data.models.filter(m => m.available);
+      for (const model of available) modelSelect.add(new Option(model.name, model.id));
+      modelStatus.textContent = available.length ? "Escolha um modelo local ou use o configurado." : "Nenhum modelo local encontrado. Você pode usar o modelo configurado.";
+    } catch (error) {
+      if (request === modelsRequest && providerSelect.value === provider) modelStatus.textContent = "Não foi possível consultar os modelos locais. Você pode usar o modelo configurado.";
+    }
+  });
   const preset = () => document.querySelector('input[name="captionPreset"]:checked').value;
   cancelTranscription.addEventListener("click", () => { ++transcribeRequest; transcribeController?.abort(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Transcrição cancelada. O provedor remoto pode continuar processando."; });
   async function runTranscription(generate) {
     const clipId = state.selectedId;
     const provider = document.getElementById("transcribeProvider").value;
     if (!clipId) return;
+    if (provider !== modelsProvider) { transcribeResult.textContent = "Aguarde a seleção do provedor."; return; }
     if (!provider) { transcribeResult.textContent = "Escolha um provedor para transcrever."; return; }
     transcription = null; transcribeApply.hidden = true;
     const request = ++transcribeRequest;
@@ -646,7 +675,7 @@ import { createLayerEditor } from "/layers.js";
     transcribeResult.textContent = "Transcrevendo… O progresso e o tempo restante não estão disponíveis.";
     try {
       const language = document.getElementById("transcribeLanguage").value.trim();
-      const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }), signal: transcribeController.signal });
+      const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }), ...(provider === "faster-whisper" && modelSelect.value && { modelId: modelSelect.value }) }), signal: transcribeController.signal });
       const result = await response.json();
       if (request === transcribeRequest && state.selectedId === clipId) {
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.") + (result.diagnostics?.some(d => d.hint) ? "\n" + result.diagnostics.filter(d => d.hint).map(d => d.hint).join(" ") : "");

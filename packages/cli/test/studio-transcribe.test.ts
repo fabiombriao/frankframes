@@ -425,3 +425,53 @@ test("aceite real opt-in: Faster Whisper gera legendas no Studio", { timeout: 18
     keys.forEach((key, i) => { if (before[i] === undefined) delete process.env[key]; else process.env[key] = before[i]; });
   }
 });
+
+test("EDT-130: modelos no navegador, padrão, erros e troca rápida", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-model-ui-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "a");
+  const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844 });
+    let mode = "available"; let release!: () => void; let seen: any[] = [];
+    await page.setRequestInterception(true);
+    page.on("request", async req => {
+      if (req.url().endsWith("/api/transcribe/models")) {
+        if (mode === "pending") await new Promise<void>(resolve => { release = resolve; });
+        if (mode === "error") return void await req.respond({ status: 500, body: "error" });
+        return void await req.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ models: mode === "empty" ? [] : [{ id: "base", name: "Base", available: true }, { id: "small", name: "Small", available: false }] }) });
+      }
+      if (req.url().endsWith("/api/transcribe") && req.method() === "POST") {
+        seen.push(JSON.parse(req.postData()!));
+        return void await req.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "erro de teste" }) });
+      }
+      await req.continue();
+    });
+    await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+    await page.$eval('.clip-bar[data-clip-id="a"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await page.click('[data-panel=inspector]');
+    await page.select('#transcribeProvider', 'faster-whisper');
+    await page.waitForFunction(() => document.querySelectorAll('#transcribeModel option').length === 2);
+    assert.equal(await page.$eval('#transcribeModel', e => (e as HTMLSelectElement).value), '');
+    await page.click('#transcribeButton'); await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('erro de teste'));
+    assert.equal('modelId' in seen[0], false);
+    await page.select('#transcribeModel', 'base'); await page.click('#transcribeButton');
+    await page.waitForFunction(() => !(document.querySelector('#transcribeButton') as HTMLButtonElement).disabled);
+    assert.equal(seen[1].modelId, 'base'); assert.doesNotMatch(JSON.stringify(seen), /modelPath|snapshots/);
+    mode = 'pending'; await page.select('#transcribeProvider', 'local'); await page.select('#transcribeProvider', 'faster-whisper');
+    await page.waitForFunction(() => document.querySelector('#transcribeModelsStatus')?.textContent?.includes('Buscando'));
+    await page.select('#transcribeProvider', 'groq'); release();
+    await page.waitForFunction(() => (document.querySelector('#transcribeModels') as HTMLElement).hidden);
+    await page.evaluate(() => { const p = document.querySelector('#transcribeProvider') as HTMLSelectElement; p.value = 'local'; (document.querySelector('#transcribeButton') as HTMLButtonElement).click(); });
+    assert.equal(seen.length, 2);
+    mode = 'empty'; await page.select('#transcribeProvider', 'faster-whisper');
+    await page.waitForFunction(() => document.querySelector('#transcribeModelsStatus')?.textContent?.includes('Nenhum'));
+    mode = 'error'; await page.select('#transcribeProvider', 'local'); await page.select('#transcribeProvider', 'faster-whisper');
+    await page.waitForFunction(() => document.querySelector('#transcribeModelsStatus')?.textContent?.includes('Não foi possível'));
+  } finally { await browser.close(); await studio.close(); }
+});
