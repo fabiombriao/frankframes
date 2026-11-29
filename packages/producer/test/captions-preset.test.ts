@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionPreset, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionPreset, changeCaptionTextColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -29,4 +29,17 @@ test("recusa CSS manual e arquivos legados", () => {
   for (const changed of [html.replace('background: rgba(0, 0, 0, 0.62)', 'background: red'), html.replace('</head>', '<style>.caption { color: red !important }</style></head>'), html.replace('style="font-size:', 'style="color:red;font-size:'), html.replace(/  <meta name="frankframes:caption-css"[^\n]*\n/, '')]) {
     assert.throws(() => changeCaptionPreset(changed, 'box'), (e: any) => e.code === 'E_CAPTIONS_LEGACY' && !!e.hint);
   }
+});
+
+
+test("cor base preserva legendas e destaque e recusa CSS personalizado", () => {
+  const original = buildCaptionComposition(segments, { style: "karaoke" });
+  const changed = changeCaptionTextColor(original, "#12AbEf");
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.equal(readCaptionFile(changed).options.textColor, "#12abef");
+  assert.match(changed, /to \{ color: #ffd400; \}/);
+  assert.match(changed, /to \{ color: #12abef; \}/);
+  assert.throws(() => changeCaptionTextColor(original, "red"));
+  assert.throws(() => changeCaptionTextColor(original.replace("color: #ffffff", "color: red"), "#123456"));
+  assert.equal(readCaptionFile(changeCaptionPreset(changed, "box")).options.textColor, "#ffffff");
 });

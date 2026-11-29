@@ -262,6 +262,7 @@ export interface CaptionLayout {
   maxLines: number;
   bottom: number;
   highlight: string;
+  textColor?: string;
   maxWords: number;
   motion?: CaptionMotion;
 }
@@ -499,7 +500,12 @@ export function changeCaptionFontSize(html: string, fontSize: number): string {
   return html;
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number): string {
+export function changeCaptionTextColor(html: string, color: string): string {
+  if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) throw new EditError("E_ATTRIBUTE_INVALID", "Cor inválida", "informe uma cor no formato #RRGGBB");
+  return changeCaptionVisual(html, undefined, undefined, color.toLowerCase());
+}
+
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -521,6 +527,14 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
     if (!found || Number(found[2]) !== options.bottom) throw unreadable("posição de legenda incompatível");
     css = css.replace(pattern, `$1${bottom}px;`);
   }
+  if (target || color !== undefined) {
+    const base = color ?? "#ffffff";
+    const basePattern = /^(      color: )#[0-9a-fA-F]{3,6};$/gm;
+    const offPattern = /(@keyframes hl-off \{\s*to \{ color: )#[0-9a-fA-F]{3,6}(; \})/;
+    if ([...css.matchAll(basePattern)].length !== 2 || !offPattern.test(css)) throw unreadable("regras de cor incompatíveis");
+    css = css.replace(basePattern, (_whole, prefix) => prefix + base + ";");
+    css = css.replace(offPattern, (_whole, prefix, suffix) => prefix + base + suffix);
+  }
   if (target) for (const [pattern, replacement] of [
     [/^(      background: ).*;$/m, `$1${target.background};`],
     [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
@@ -536,7 +550,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
@@ -591,6 +605,7 @@ function readLayout(raw: string): CaptionLayout {
     ![layout.width, layout.height, layout.fontSize, layout.maxChars, layout.maxLines, layout.maxWords].every(positive) ||
     !Number.isFinite(layout.bottom) ||
     typeof layout.highlight !== "string" ||
+    (layout.textColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.textColor)) ||
     (motion !== undefined && (typeof motion?.enter !== "string" || (motion.exit !== undefined && typeof motion.exit !== "string")))
   ) {
     throw unreadable(`a meta ${CAPTIONS_META} não está no formato v: 1`);
