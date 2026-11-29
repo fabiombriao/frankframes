@@ -75,3 +75,10 @@ test("card de classe com filhos e irmão preserva pixels e permite mover fundo",
     assert.throws(() => separateStudioBackground(source.replace('3px 4px 5px #000000', 'inset 3px 4px 5px #000000'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
   } finally { await browser.close(); }
 });
+
+test("painel sintético com vidro sobre imagem é recusado sem alterar a entrada", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./fixtures/panel-video-3.html", import.meta.url), "utf8");
+  assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
+  assert.ok(!source.includes("data-ff-background"));
+});

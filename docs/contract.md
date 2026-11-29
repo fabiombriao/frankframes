@@ -1485,6 +1485,8 @@ No subconjunto adicional de separação por classe, o card é `div` com exatamen
 
 Na separação por classe, fundo, borda e sombra são pintados pela mesma camada independente. A borda transparente no card conserva a geometria dos filhos. A borda aceita largura inteira em pixels, sólida e hexadecimal; a sombra aceita deslocamentos e desfoque inteiros em pixels e cor hexadecimal opaca. Outros formatos são recusados com `E_BACKGROUND_UNSUPPORTED`.
 
+O cenário sintético `packages/producer/test/fixtures/panel-video-3.html` registra um card com imagem ao fundo, `rgba`, borda fracionária, raio, `backdrop-filter` e sombras externa e interna. Esse cenário ainda é recusado: a equivalência de pixels e o desfoque ao mover ou redimensionar a pintura não foram comprovados.
+
 O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada na composição principal, valida a árvore e registra uma operação reversível; subcomposições e estilos fora do subconjunto suportado são recusados sem gravação. Após sucesso, seleciona o fundo criado.
 
 ### API de preset de legenda do Studio
