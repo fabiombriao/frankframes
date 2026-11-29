@@ -481,7 +481,8 @@ data: ${JSON.stringify(job)}
   };
 
   /** Grava uma versão nova e registra no histórico. */
-  const commit = async (label: string, before: string, after: string, file = entryPath): Promise<void> => {
+  const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false): Promise<void> => {
+    if (file === entryPath && !editLinkMembership) preserveLinkedTiming(before, after);
     await writeAtomic(file, after);
     history.record(label, file, before, after);
     if (file !== entryPath) subCompositionChanged();
@@ -876,13 +877,17 @@ data: ${JSON.stringify(job)}
 
   const preserveLinkedTiming = (before: string, after: string): void => {
     const groups = clipLinkGroups(before);
+    const afterGroups = clipLinkGroups(after);
+    if (groups.size !== afterGroups.size || [...groups].some(([id, group]) => afterGroups.get(id) !== group)) {
+      throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "A edição alteraria membros de um vínculo; desvincule antes.");
+    }
     if (!groups.size) return;
     const oldClips = loadComposition(before).clips;
     const newClips = loadComposition(after).clips;
     for (const id of groups.keys()) {
       const a = oldClips.find((clip) => clip.id === id);
       const b = newClips.find((clip) => clip.id === id);
-      if (a && b && (a.start !== b.start || a.end !== b.end || a.offset !== b.offset)) {
+      if (!a || !b || a.start !== b.start || a.end !== b.end || a.offset !== b.offset || a.playbackRate !== b.playbackRate) {
         throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", `A edição alteraria o tempo do clip vinculado "${id}"; desvincule antes de mover ou cortar.`);
       }
     }
@@ -902,7 +907,7 @@ data: ${JSON.stringify(job)}
     }
     validated(next, "o vínculo deixaria o contrato inválido");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
-    if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next);
+    if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next, entryPath, true);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
@@ -1419,6 +1424,7 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
+    refuseLinkedTiming(source, [clipId]);
     const id = nextClipId(source);
     let next: string;
     try { next = extractClipAudio(source, { clipId, newId: id }); }
@@ -1492,6 +1498,7 @@ data: ${JSON.stringify(job)}
       }
     }
     const newId = nextClipId(source);
+    refuseLinkedTiming(source, [clipId]);
     let result: ReturnType<typeof duplicateClip>;
     try {
       result = duplicateClip(source, { clipId, at, newId });
