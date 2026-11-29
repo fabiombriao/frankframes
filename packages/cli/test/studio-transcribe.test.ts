@@ -6,6 +6,24 @@ import { startStudio } from "../src/studio-server.ts";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { TranscribeError } from "@frankframes/transcribe";
+
+test("transcrição local orienta sobre executável ausente sem expor o caminho", async (t) => {
+  const dir = await tempDir(t, "ff-transcribe-missing-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "a");
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "local", transcribe: async () => { throw new TranscribeError("E_WHISPER_MISSING", "caminho privado"); } }) });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "local" }) });
+    const body = await response.text();
+    assert.equal(response.status, 502);
+    assert.match(body, /E_WHISPER_MISSING/);
+    assert.match(body, /FRANKFRAMES_WHISPER_BIN/);
+    assert.match(body, /apenas o modelo/);
+    assert.doesNotMatch(body, /caminho privado/);
+  } finally { await studio.close(); }
+});
 
 test("transcrição seleciona uma fonte e recusa caminhos externos e falhas do provedor", async (t) => {
   const dir = await tempDir(t, "ff-transcribe-");

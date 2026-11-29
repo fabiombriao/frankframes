@@ -143,7 +143,7 @@ export function createLocal(config: LocalConfig): Transcriber {
           if (isMissingBinary(error)) {
             throw new TranscribeError(
               "E_WHISPER_MISSING",
-              `whisper.cpp não encontrado em ${config.whisperBin}. Instale com "frankframes models install whisper-large-v3-turbo".`,
+              `whisper.cpp não encontrado em ${config.whisperBin}. Configure FRANKFRAMES_WHISPER_BIN com o executável; o comando "frankframes models install whisper-large-v3-turbo" baixa somente o modelo.`,
               { cause: error },
             );
           }

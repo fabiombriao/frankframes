@@ -7,7 +7,7 @@ Transcrição **nunca** é pré-requisito do render. Quem não usa legenda não 
 | Ação | Permitido sem confirmação? |
 |---|---|
 | Baixar o modelo local (~550 MB q5, ~1,5 GB f16) | **Não.** Só por comando explícito do usuário (`frankframes models install whisper-large-v3-turbo`) ou botão "Baixar modelo" na UI |
-| Instalar `whisper.cpp` | **Não.** Mesmo comando, mesma confirmação, com o tamanho declarado antes de começar |
+| Instalar `whisper.cpp` | **Não.** O comando de modelos não instala o executável; configure um binário próprio em `FRANKFRAMES_WHISPER_BIN`. |
 | Requerer transcrição para renderizar | **Nunca.** `render` não importa `transcribe` |
 | Verificar se o modelo existe | Sim (custa um `stat`, não uma rede) |
 | Usar provedor remoto | Só com chave configurada pelo usuário |

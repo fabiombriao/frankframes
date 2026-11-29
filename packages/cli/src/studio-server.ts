@@ -70,7 +70,7 @@ import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRe
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
-import { resolveProvider, wordsToTimeline } from "@frankframes/transcribe";
+import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
 import {
   BLOCKS_DIR,
@@ -2263,6 +2263,7 @@ data: ${JSON.stringify(job)}
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof ReplyError) throw error;
+          if (error instanceof TranscribeError && error.code === "E_WHISPER_MISSING") throw hintedError(502, "E_WHISPER_MISSING", "Executável do Whisper local não encontrado.", "Configure FRANKFRAMES_WHISPER_BIN com o executável. O comando de modelos baixa apenas o modelo, não o executável.");
           throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com o provedor selecionado.", "Confira a configuração, as credenciais e o arquivo de mídia; para uso local, instale o modelo previamente.");
         }
         return;
