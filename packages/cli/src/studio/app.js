@@ -4325,7 +4325,19 @@ import { createLayerEditor } from "/layers.js";
   });
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
-  document.getElementById("exportKind").addEventListener("change", (event) => { document.getElementById("reviewFields").hidden = event.target.value !== "review"; document.getElementById("renderFields").hidden = event.target.value === "review"; renderExport(); });
+  document.getElementById("exportKind").addEventListener("change", (event) => {
+    const review = event.target.value === "review";
+    document.getElementById("reviewFields").hidden = !review;
+    document.getElementById("renderFields").hidden = review;
+    const job = state.exportJob;
+    const source = document.getElementById("reviewInput");
+    if (review && !source.value.trim() && job?.status === "done" && job.kind !== "review" && job.codec === "av1" && typeof job.output === "string" && /\.mp4$/i.test(job.output)) {
+      source.value = job.output;
+      const name = job.output.split(/[\\/]/).pop();
+      if (!exportOutput.value.trim() || exportOutput.value === job.output || exportOutput.value === name) exportOutput.value = job.output.replace(/\.mp4$/i, "-iphone.mp4");
+    }
+    renderExport();
+  });
   exportButton.addEventListener("click", () => openExportDialog());
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
   exportPreset.addEventListener("change", updateExportCapability);

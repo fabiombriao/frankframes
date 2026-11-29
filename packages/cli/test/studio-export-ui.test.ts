@@ -293,6 +293,29 @@ test("API de sondagem valida intervalo", async () => {
 });
 
 
+test("revisão sugere último master AV1 sem sobrescrever caminho escolhido", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-review-suggest-", async dir => {
+    const entry = join(dir, "index.html"); await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, render: async options => { await writeFile(options.outPath, "fake"); return { outPath: options.outPath, frames: 150, durationSeconds: 5, codec: "av1", preset: "draft", hasAudio: false, warnings: [], hashes: new Map(), workDir: "" }; } } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard');
+      await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'master.mp4'; }); await page.click('#exportStart');
+      await page.waitForFunction(() => /Exportado:/.test(document.querySelector('#exportMessage')?.textContent || ''));
+      await page.click('#exportAgain'); await page.select('#exportKind', 'review');
+      assert.equal(await page.$eval('#reviewInput', e => (e as HTMLInputElement).value), join(dir, 'master.mp4'));
+      assert.equal(await page.$eval('#exportOutput', e => (e as HTMLInputElement).value), join(dir, 'master-iphone.mp4'));
+      await page.$eval('#reviewInput', e => { (e as HTMLInputElement).value = 'escolhido.mp4'; });
+      await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'copia.mp4'; });
+      await page.select('#exportKind', 'render'); await page.select('#exportKind', 'review');
+      assert.equal(await page.$eval('#reviewInput', e => (e as HTMLInputElement).value), 'escolhido.mp4');
+      assert.equal(await page.$eval('#exportOutput', e => (e as HTMLInputElement).value), 'copia.mp4');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("revisão iPhone mostra aviso e envia consentimento explícito", { timeout: 60000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");

@@ -1827,3 +1827,5 @@ A transcrição do Studio extrai temporariamente o áudio correspondente ao offs
 Palavras devolvidas pelo provedor devem ter duração positiva; o Studio recusa a resposta antes de oferecer aplicação se o início e o fim forem iguais.
 
 Na transcrição, o cancelamento da requisição interrompe também os streams de leitura usados no hash de integridade da mídia, antes e depois do reconhecimento.
+
+Ao escolher revisão para iPhone com origem vazia, o Studio sugere o último export AV1 concluído como master. Se o destino ainda aponta ao master ou está vazio, sugere uma cópia com sufixo `-iphone.mp4`; caminhos já escolhidos permanecem editáveis e não são substituídos.
