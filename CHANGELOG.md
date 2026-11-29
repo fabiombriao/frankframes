@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: mostra a quantidade de mídias encontradas e o total na biblioteca (EDT-126).
+- Studio: coordena leituras de arquivos e renomeações de edições por caminho, sem reter a fila durante a preparação do preview.
 
 - Studio: busca e limpeza de legendas com alvos de toque maiores em telas estreitas (EDT-130).
 

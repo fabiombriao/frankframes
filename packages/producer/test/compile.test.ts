@@ -233,3 +233,20 @@ test("fonte explícita do host e CSS não assinado são preservados", async (t) 
   assert.match(altered.html, /font-family: "Outro", sans-serif/);
   assert.match(altered.html, /style="position:absolute"/);
 });
+
+
+test("leitor de fontes alcança subcomposições aninhadas e propaga falhas", async () => {
+  const { resolve } = await import("node:path");
+  const dir = resolve("virtual-subcompositions");
+  const paths: string[] = [];
+  const sources = new Map([
+    [resolve(dir, "a.html"), '<div data-composition-id="a"><div data-composition-src="b.html"></div></div>'],
+    [resolve(dir, "b.html"), '<div data-composition-id="b"><span>aninhada</span></div>'],
+  ]);
+  const entry = '<div data-composition-id="main"><div data-composition-src="a.html"></div></div>';
+  const read = async (file: string) => { paths.push(file); const value = sources.get(file); if (!value) throw new Error("fonte ausente"); return value; };
+  const result = await mergeSubCompositions(entry, dir, undefined, undefined, undefined, read);
+  assert.match(result.html, /aninhada/);
+  assert.deepEqual(paths, [resolve(dir, "a.html"), resolve(dir, "b.html")]);
+  await assert.rejects(mergeSubCompositions(entry, dir, undefined, undefined, undefined, async () => { throw new Error("leitura falhou"); }), /leitura falhou/);
+});

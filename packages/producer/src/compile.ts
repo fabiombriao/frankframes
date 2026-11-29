@@ -86,6 +86,7 @@ interface MergeContext {
   ancestors: string[];
   warnings: string[];
   annotateSource?: SourceAnnotation;
+  readSource: (file: string) => Promise<string>;
 }
 
 export type SourceAnnotation = (html: string, file: string, host?: string) => string;
@@ -123,7 +124,7 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
     return;
   }
 
-  const html = ctx.files.get(absolute) ?? (await readFile(absolute, "utf8"));
+  const html = ctx.files.get(absolute) ?? (await ctx.readSource(absolute));
   const document = parse(ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html) as unknown as P5Node;
   const root = [...walk(document.childNodes)].find((candidate) => candidate.nodeName !== "#text" && attr(candidate, "data-composition-id") !== undefined);
   setAttr(node, "data-ff-subcomposition", "true");
@@ -193,10 +194,11 @@ export async function mergeSubCompositions(
   entryPath?: string,
   files: ReadonlyMap<string, string> = new Map(),
   annotateSource?: SourceAnnotation,
+  readSource: (file: string) => Promise<string> = (file) => readFile(file, "utf8"),
 ): Promise<MergeResult> {
   const entry = resolve(entryPath ?? resolve(entryDir, "index.html"));
   const document = parse(annotateSource?.(entryHtml, entry) ?? entryHtml) as unknown as P5Node;
-  const ctx: MergeContext = { files, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [],
+  const ctx: MergeContext = { files, readSource, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [],
     ...(annotateSource ? { annotateSource } : {}),
   };
   await inlineAll(document.childNodes, ctx);

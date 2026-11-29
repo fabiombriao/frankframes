@@ -137,6 +137,7 @@ export interface PrepareOptions {
   /** Prepara fontes e tempos de vídeo para o compositor, sem extrair JPEGs. */
   layered?: boolean;
   annotateSource?: NonNullable<Parameters<typeof mergeSubCompositions>[4]>;
+  readSource?: (file: string) => Promise<string>;
 }
 
 export interface PreparedComposition {
@@ -179,8 +180,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 
   throwIfCanceled(signal, "compile");
   progress("compile", 5, entry);
-  const source = await readFile(entry, "utf8");
-  const merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource);
+  const source = await (options.readSource ?? ((file: string) => readFile(file, "utf8")))(entry);
+  const merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource, options.readSource);
   warnings.push(...merged.warnings);
 
   // Variáveis entram depois de inlinar as sub-composições (um data-var dentro de uma vale igual) e antes do

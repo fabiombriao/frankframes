@@ -1696,3 +1696,7 @@ O Studio permite aplicar todos os textos em rascunho em uma operação atômica 
 A busca e o botão de limpeza cabem no painel estreito e têm altura mínima de 44 px para toque.
 
 O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e devolve o foco à busca, preservando rascunhos, playhead e histórico.
+
+**Concorrência de arquivos do Studio.** Leituras de arquivos pelo servidor e pelo compilador do preview e renomeações de edições no mesmo Studio são coordenadas por caminho, apenas durante a leitura ou renomeação. Preparação de mídia e mixagem não ocupam essa trava. Processos externos e outros caminhos de renderização não participam dessa coordenação; uma falha de sistema de arquivos continua sendo informada, sem repetição automática.
+
+**Limitação conhecida:** as operações de separar/duplicar fundo e editar camada ainda podem iniciar `loadPreview` dentro da fila de edições, aguardando preparação e mixagem quando o cache não está pronto. A trava por arquivo não elimina essa espera. O teste de concorrência do Windows não prova ausência de EPERM causado por leitores externos, exportação ou aliases de caminho.

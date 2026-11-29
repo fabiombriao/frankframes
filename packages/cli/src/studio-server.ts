@@ -105,6 +105,8 @@ export interface StudioOptions {
   transcribeProvider?: typeof resolveProvider;
   /** Permite controlar a medição da biblioteca em testes. */
   measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
+  /** Instrumentação para testes da preparação do preview. */
+  beforePreviewAudio?: () => Promise<void>;
 }
 
 const STUDIO_DIR = fileURLToPath(new URL("./studio/", import.meta.url));
@@ -437,6 +439,23 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
     return run;
   };
 
+  // A trava dura apenas enquanto o handle está aberto ou o rename é executado.
+  const fileQueues = new Map<string, Promise<void>>();
+  const fileSerial = async <T>(file: string, task: () => Promise<T>): Promise<T> => {
+    const key = resolve(file);
+    const previous = fileQueues.get(key) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.then(() => undefined, () => undefined);
+    fileQueues.set(key, tail);
+    try { return await run; }
+    finally { if (fileQueues.get(key) === tail) fileQueues.delete(key); }
+  };
+  function readLocked(file: string): Promise<Buffer>;
+  function readLocked(file: string, encoding: "utf8"): Promise<string>;
+  function readLocked(file: string, encoding?: "utf8"): Promise<string | Buffer> {
+    return fileSerial<string | Buffer>(file, () => encoding ? readFile(file, encoding) : readFile(file));
+  }
+
   const ffmpegPair = (): Promise<FfmpegPair> => {
     const pending = ffmpegPending ?? resolveFfmpeg();
     // Falha não fica em cache: a próxima importação ou waveform tenta resolver de novo.
@@ -509,7 +528,7 @@ data: ${JSON.stringify(job)}
     try {
       try { await handle.writeFile(content, "utf8"); }
       finally { await handle.close(); }
-      await rename(tmp, target);
+      await fileSerial(target, () => rename(tmp, target));
     } catch (error) {
       await rm(tmp, { force: true }).catch((cleanupError: unknown) => warnCleanup(tmp, cleanupError));
       throw error;
@@ -548,14 +567,14 @@ data: ${JSON.stringify(job)}
     if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada");
     if (layer.file !== entryPath) throw new ReplyError(400, "E_BACKGROUND_UNSUPPORTED", "a separação ainda não suporta subcomposições");
     await safeProjectFile(entryPath);
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (expected !== sourceRevision(source) || expected !== layer.data.revision) throw new ReplyError(409, "E_HISTORY_STALE", "a camada mudou; selecione-a novamente");
     let next: string;
     try { next = duplicate ? duplicateStudioLayer(source, layer.ordinal) : separateStudioBackground(source, layer.ordinal); }
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
     await validatedTree(next, "a separação deixaria a composição inválida");
     await safeProjectFile(entryPath);
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
     await commit(duplicate ? "duplicar camada" : "separar fundo", source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
@@ -593,6 +612,7 @@ data: ${JSON.stringify(job)}
     const layers = new Map<string, StudioLayer>();
     const prepared = await prepare({
       entry: entryPath,
+      readSource: (file) => readLocked(file, "utf8"),
       annotateSource: (source, file, host) => {
         if (file !== entryPath && host === undefined) return source;
         const digest = sourceRevision(source);
@@ -605,6 +625,7 @@ data: ${JSON.stringify(job)}
         return annotated.html;
       },
     });
+    await options.beforePreviewAudio?.();
     const audio = await previewAudioConfig(prepared);
     const html = injectEngine(prepared.compiledHtml, {
       manifest: prepared.manifest,
@@ -626,7 +647,7 @@ data: ${JSON.stringify(job)}
       return;
     }
     const target = join(STUDIO_DIR, file);
-    const body = await readFile(target).catch((error: NodeJS.ErrnoException) => {
+    const body = await readLocked(target).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
@@ -656,7 +677,7 @@ data: ${JSON.stringify(job)}
       send(res, 404, "não encontrado\n", "text/plain; charset=utf-8");
       return;
     }
-    send(res, 200, await readFile(target), MIME[extname(target).toLowerCase()] ?? "application/octet-stream");
+    send(res, 200, await readLocked(target), MIME[extname(target).toLowerCase()] ?? "application/octet-stream");
   };
 
   /** Arquivo de um `data-composition-src`: na pasta da entrada, sem URL, `..` nem segmento oculto. */
@@ -667,7 +688,7 @@ data: ${JSON.stringify(job)}
 
   /** `undefined` quando o arquivo não existe (ou é pasta); outra falha de leitura aparece. */
   const readIfPresent = (file: string): Promise<string | undefined> =>
-    readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    readLocked(file, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT" || error.code === "EISDIR") return undefined;
       throw error;
     });
@@ -685,7 +706,7 @@ data: ${JSON.stringify(job)}
   };
 
   const captionsFile = async (hostId: string): Promise<{ src: string; file: string; html: string }> => {
-    const host = loadComposition(await readFile(entryPath, "utf8")).clips.find((clip) => clip.id === hostId);
+    const host = loadComposition(await readLocked(entryPath, "utf8")).clips.find((clip) => clip.id === hostId);
     if (host === undefined) {
       throw hintedError(404, "E_CLIP_NOT_FOUND", `clip "${hostId}" não existe no topo da composição`, "recarregue a composição e escolha o host das legendas na timeline");
     }
@@ -709,7 +730,7 @@ data: ${JSON.stringify(job)}
     const { src, html } = await captionsFile(hostId);
     const fonts = await Promise.all(FONT_CATALOG.map(async family => ({ name: family.name, available: await fontAvailable(family) })));
     const currentFont = /^      font-family: "([^"\r\n]+)", sans-serif;$/m.exec(html)?.[1];
-    sendJson(res, 200, { fonts, currentFont, src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
+    sendJson(res, 200, { fonts, currentFont, src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readLocked(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
   };
 
   /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
@@ -736,7 +757,7 @@ data: ${JSON.stringify(job)}
           const actual = await realpath(file);
           if (actual === targetReal) { references++; continue; }
           if (ancestors.has(actual)) return deny();
-          const child = await readFile(file, "utf8");
+          const child = await readLocked(file, "utf8");
           await walk(child, new Set([...ancestors, actual]));
         } catch (error) {
           if (error instanceof ReplyError && error.code === code) throw error;
@@ -752,7 +773,7 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     if ((position === "shadow" && (typeof body.color !== "string" || typeof body.opacity !== "number" || typeof body.blur !== "number")) || (position === "stroke" && (typeof body.color !== "string" || typeof body.width !== "number")) || ((position === "align" || position === "textAlign") && typeof body.align !== "string") || (position === "background" && (typeof body.color !== "string" || typeof body.opacity !== "number")) || (!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || (position === "font" && typeof body.font !== "string") || ((position === "color" || position === "highlight") && typeof body.color !== "string") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
       throw hintedError(400, "E_BODY_INVALID", position === "shadow" ? "Sombra e revisões são obrigatórias." : position === "stroke" ? "Contorno e revisões são obrigatórios." : (position === "align" || position === "textAlign") ? "Alinhamento e revisões são obrigatórios." : position === "background" ? "Fundo e revisões são obrigatórios." : (position === "color" || position === "highlight") ? "Cor e revisões são obrigatórias." : position === "font" ? "Fonte e revisões são obrigatórias." : position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", position === "shadow" ? "envie color, opacity, blur, revision e compositionRevision" : position === "stroke" ? "envie color, width, revision e compositionRevision" : (position === "align" || position === "textAlign") ? "envie align, revision e compositionRevision" : position === "background" ? "envie color, opacity, revision e compositionRevision" : (position === "color" || position === "highlight") ? "envie color, revision e compositionRevision obtidas na leitura" : position === "font" ? "envie font, revision e compositionRevision obtidas na leitura" : position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
-    const entry = await readFile(entryPath, "utf8");
+    const entry = await readLocked(entryPath, "utf8");
     if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
@@ -767,7 +788,7 @@ data: ${JSON.stringify(job)}
     const next = captionsStep(() => position === "shadow" ? changeCaptionShadow(html, body.color as string, body.opacity as number, body.blur as number) : position === "stroke" ? changeCaptionStroke(html, body.color as string, body.width as number) : position === "textAlign" ? changeCaptionTextAlignment(html, body.align as string) : position === "align" ? changeCaptionAlignment(html, body.align as string) : position === "background" ? changeCaptionBackground(html, body.color as string, body.opacity as number) : position === "font" ? changeCaptionFont(html, body.font as string, availableFonts) : position === "highlight" ? changeCaptionHighlightColor(html, body.color as string) : position === "color" ? changeCaptionTextColor(html, body.color as string) : position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
     const composition = await validatedTree(entry, position === "shadow" ? "a sombra deixaria o contrato inválido" : position === "stroke" ? "o contorno deixaria o contrato inválido" : position === "background" ? "o fundo deixaria o contrato inválido" : position === "font" ? "a fonte deixaria o contrato inválido" : (position === "color" || position === "highlight") ? "a cor deixaria o contrato inválido" : position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
-    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    if (await readLocked(entryPath, "utf8") !== entry || await readLocked(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     if (next !== html) await commit(`${position === "shadow" ? "sombra" : position === "stroke" ? "contorno" : position === "textAlign" ? "alinhamento do texto" : position === "background" ? "fundo" : position === "font" ? "fonte" : (position === "color" || position === "highlight") ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
@@ -776,7 +797,7 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     if (typeof body.delta !== "number" || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
       throw hintedError(400, "E_BODY_INVALID", "Deslocamento e revisões são obrigatórios.", "recarregue e informe segundos");
-    const entry = await readFile(entryPath, "utf8");
+    const entry = await readLocked(entryPath, "utf8");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(entry) !== body.compositionRevision || sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
     await exclusiveCaption(entry, file);
@@ -787,7 +808,7 @@ data: ${JSON.stringify(job)}
     const next = captionsStep(() => shiftCaptions(html, body.delta as number, 0, host.end! - host.start!));
     const composition = await validatedTree(entry, "o deslocamento deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
-    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    if (await readLocked(entryPath, "utf8") !== entry || await readLocked(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     if (next !== html) await commit(`deslocar legendas ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
@@ -797,14 +818,14 @@ data: ${JSON.stringify(job)}
     if (typeof body.revision !== "string" || typeof body.compositionRevision !== "string" || typeof body.id !== "string" ||
       !((body.op === "split" && typeof body.wordCount === "number" && (body.time === undefined || typeof body.time === "number")) || (body.op === "merge" && typeof body.secondId === "string")))
       throw hintedError(400, "E_BODY_INVALID", "Operação e revisões inválidas.", "informe a operação e recarregue as legendas");
-    const entry = await readFile(entryPath, "utf8");
+    const entry = await readLocked(entryPath, "utf8");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(entry) !== body.compositionRevision || sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
     await exclusiveCaption(entry, file);
     const next = captionsStep(() => body.op === "split" ? splitCaption(html, body.id as string, body.wordCount as number, body.time as number | undefined) : mergeCaptions(html, body.id as string, body.secondId as string));
     const composition = await validatedTree(entry, "a legenda deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
-    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    if (await readLocked(entryPath, "utf8") !== entry || await readLocked(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     await commit(`${body.op === "split" ? "dividir" : "unir"} legenda ${body.id}`, html, next, file);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
@@ -816,7 +837,7 @@ data: ${JSON.stringify(job)}
         new Set(body.edits.map((edit: any) => edit.id)).size !== body.edits.length)
       throw hintedError(400, "E_BODY_INVALID", "Edições e revisões inválidas.", "informe legendas distintas e recarregue as revisões");
     const { file, html } = await captionsFile(hostId);
-    const entry = await readFile(entryPath, "utf8");
+    const entry = await readLocked(entryPath, "utf8");
     if (sourceRevision(html) !== body.revision || sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
     await exclusiveCaption(entry, file);
     let next = html;
@@ -824,7 +845,7 @@ data: ${JSON.stringify(job)}
     const composition = await validatedTree(entry, "a legenda deixaria o contrato inválido", new Map([[file, next]]));
     if (next !== html) {
       await safeProjectFile(file);
-      if (await readFile(file, "utf8") !== html || await readFile(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
+      if (await readLocked(file, "utf8") !== html || await readLocked(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
       await commit("editar textos de legendas", html, next, file);
     }
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
@@ -837,7 +858,7 @@ data: ${JSON.stringify(job)}
     const timing = body.start !== undefined || body.end !== undefined;
     if (!timing && typeof text !== "string") throw hintedError(400, "E_BODY_INVALID", '"text" precisa ser texto', 'envie {"text": "texto da legenda"}');
     const { file, html } = await captionsFile(hostId);
-    const entry = await readFile(entryPath, "utf8");
+    const entry = await readLocked(entryPath, "utf8");
     if (!hasCaptionMeta(html)) captionsStep(() => readCaptionFile(html));
     if ((timing && (typeof body.start !== "number" || typeof body.end !== "number")) || typeof body.revision !== "string" || typeof body.compositionRevision !== "string") throw hintedError(400, "E_BODY_INVALID", "Dados e revisões são obrigatórios.", "recarregue as legendas");
     if (sourceRevision(html) !== body.revision || sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
@@ -847,7 +868,7 @@ data: ${JSON.stringify(job)}
     const changed = next !== html;
     if (changed) {
       await safeProjectFile(file);
-      if (await readFile(file, "utf8") !== html || await readFile(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
+      if (await readLocked(file, "utf8") !== html || await readLocked(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
       await commit(`editar legenda ${cueId}`, html, next, file);
     }
     sendJson(res, 200, {
@@ -865,7 +886,7 @@ data: ${JSON.stringify(job)}
   // Aceita apenas a estrutura gerada pelo reenquadramento; troca os valores sem reserializar o HTML.
   const swapFaces = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const doc = parse(source, { sourceCodeLocationInfo: true });
     type Node = { tagName?: string; attrs?: { name: string; value: string }[]; childNodes?: Node[]; sourceCodeLocation?: { attrs?: Record<string, { startOffset: number; endOffset: number }> } };
@@ -906,13 +927,13 @@ data: ${JSON.stringify(job)}
     let next = source;
     for (const patch of patches.sort((a, b) => b.start - a.start)) next = next.slice(0, patch.start) + patch.text + next.slice(patch.end);
     await validatedTree(next, "A inversão deixaria a composição inválida.");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a inversão.");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a inversão.");
     await commit("inverter painéis", source, next);
     sendJson(res, 200, { ok: true, history: history.state(), revision: sourceRevision(next) });
   };
 
   const compositionPayload = async (): Promise<unknown> => {
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const composition = loadComposition(source);
     const captionHosts = await captionHostIds(composition.clips);
     const explicit = explicitClipIds(source);
@@ -1017,7 +1038,7 @@ data: ${JSON.stringify(job)}
 
   const editLinks = async (mode: "link" | "unlink", req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) throw new ReplyError(400, "E_BODY_INVALID", "Informe os IDs dos clips.");
     let next: string;
@@ -1028,14 +1049,14 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     validated(next, "o vínculo deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
     if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next, entryPath, true);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
   const fadeTrack = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     if (typeof body.track !== "number" || typeof body.fadeIn !== "number" || typeof body.fadeOut !== "number") throw new ReplyError(400, "E_BODY_INVALID", "Informe faixa e fades numéricos.");
     if (body.group !== undefined && body.group !== "audio" && body.group !== "visual") throw new ReplyError(400, "E_BODY_INVALID", "Grupo inválido.");
@@ -1070,7 +1091,7 @@ data: ${JSON.stringify(job)}
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
     validated(next, "fades inválidos");
     for (const media of checked) if (await realpath(media.file) !== media.realFile || await hashMedia(media.realFile) !== media.hash) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante a edição.");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição.");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição.");
     if (next !== source) await commit("aplicar fades à faixa", source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
@@ -1099,7 +1120,7 @@ data: ${JSON.stringify(job)}
       patch.textParts = parseTextParts(body.textParts);
     }
 
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-link-group")) throw new ReplyError(400, "E_ATTRIBUTE_INVALID", "Use a API de vínculos.");
     if (patch.attributes && ["data-start", "data-duration", "data-end", "data-offset"].some((key) => Object.hasOwn(patch.attributes!, key))) refuseLinkedTiming(source, [clipId]);
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-label")) {
@@ -1141,7 +1162,7 @@ data: ${JSON.stringify(job)}
       else throw new ReplyError(400, "E_BODY_INVALID", '"fps" precisa ser texto ("30", "30000/1001") ou número');
     }
 
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (body.revision !== undefined && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     if (body.audioNormalization !== undefined) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
@@ -1179,7 +1200,7 @@ data: ${JSON.stringify(job)}
       const frames = duration === null || !fps ? 0 : Math.ceil(duration * fps.num / fps.den);
       if ([range.in, range.out].some(n => n !== null && n >= frames)) throw new ReplyError(400, "E_BODY_INVALID", "intervalo fora da composição");
     }
-    if (body.revision !== undefined && await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    if (body.revision !== undefined && await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     if (next !== source) await commit("editar composição", source, next);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
@@ -1199,7 +1220,7 @@ data: ${JSON.stringify(job)}
     if (template === "rectangle" && start < 0) throw new ReplyError(400, "E_BODY_INVALID", '"start" precisa ser >= 0');
     if (duration <= 0) throw new ReplyError(400, "E_BODY_INVALID", '"duration" precisa ser > 0');
 
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const root = findRootClose(source);
     if (root === null) {
       throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
@@ -1249,8 +1270,8 @@ data: ${JSON.stringify(job)}
     if (isAbsolute(fileFromRoot) || fileFromRoot === ".." || fileFromRoot.startsWith(".." + sep)) {
       throw new ReplyError(403, "E_BODY_INVALID", "arquivo da camada fora da composição");
     }
-    if (layer.file !== entryPath) await exclusiveCaption(await readFile(entryPath, "utf8"), layer.file, "layer");
-    const source = await readFile(layer.file, "utf8");
+    if (layer.file !== entryPath) await exclusiveCaption(await readLocked(entryPath, "utf8"), layer.file, "layer");
+    const source = await readLocked(layer.file, "utf8");
     if (expected !== sourceRevision(source) || expected !== layer.data.revision) {
       throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou desde que esta camada foi aberta");
     }
@@ -1263,8 +1284,8 @@ data: ${JSON.stringify(job)}
     }
     if (next !== source) {
       const files = layer.file === entryPath ? undefined : new Map([[layer.file, next]]);
-      await validatedTree(files === undefined ? next : await readFile(entryPath, "utf8"), "a camada deixaria o contrato inválido", files);
-      if (await readFile(layer.file, "utf8") !== source) {
+      await validatedTree(files === undefined ? next : await readLocked(entryPath, "utf8"), "a camada deixaria o contrato inválido", files);
+      if (await readLocked(layer.file, "utf8") !== source) {
         throw new ReplyError(409, "E_HISTORY_STALE", "o arquivo mudou enquanto a edição da camada era validada");
       }
       await commit("editar camada " + layer.data.label, source, next, layer.file);
@@ -1297,7 +1318,7 @@ data: ${JSON.stringify(job)}
       ]);
     }
 
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const root = findRootClose(source);
     if (root === null) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
 
@@ -1319,7 +1340,7 @@ data: ${JSON.stringify(job)}
    * (§5). O arquivo vai para `compositions/`; se não for uma composição válida, é descartado e nada muda no projeto.
    */
   const importSubComposition = async (name: string, start: number, req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const root = findRootClose(source);
     if (root === null) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
 
@@ -1335,7 +1356,7 @@ data: ${JSON.stringify(job)}
     };
 
     try {
-      const inner = loadComposition(await readFile(stored.file, "utf8"));
+      const inner = loadComposition(await readLocked(stored.file, "utf8"));
       if (!inner.ok) throw new ReplyError(400, "E_CONTRACT_INVALID", `${name} não é uma sub-composição válida`, inner.diagnostics);
       if (inner.duration.kind === "unresolved") {
         throw new ReplyError(400, "E_CONTRACT_INVALID", `${name} não tem duração resolvida`, [
@@ -1356,7 +1377,7 @@ data: ${JSON.stringify(job)}
   };
 
   const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle, preserveText = false): Promise<void> => {
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (expected !== undefined && sourceRevision(source) !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
@@ -1379,14 +1400,14 @@ data: ${JSON.stringify(job)}
     try { await writeFile(file, html, { encoding: "utf8", flag: "wx" }); created = true; }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_SRT_EXISTS", "arquivo de legendas existente foi alterado");
+      if (await readLocked(file, "utf8") !== html) throw new ReplyError(409, "E_SRT_EXISTS", "arquivo de legendas existente foi alterado");
     }
     try {
       const duration = Math.max(...segments.map((segment) => segment.end));
       const markup = `\n  ${subCompositionMarkup(id, src, 0, duration, topTrack(source))}\n`;
       const next = source.slice(0, root.index) + markup + source.slice(root.index);
       await validatedTree(next, "o SRT deixaria o contrato inválido");
-      if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
+      if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
       await commit(`importar ${name}`, source, next);
       sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
     } catch (error) { if (created) await unlink(file); throw error; }
@@ -1458,7 +1479,7 @@ data: ${JSON.stringify(job)}
     const volume = volumeParam === null ? null : Number(volumeParam);
     if (volumeParam !== null && (kind !== "audio" || volumeParam.trim() === "" || !Number.isFinite(volume) || volume! < 0 || volume! > 1))
       throw new ReplyError(400, "E_BODY_INVALID", '"volume" precisa ser número entre 0 e 1 para áudio');
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const root = findRootClose(source);
     if (root === null) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
 
@@ -1511,7 +1532,7 @@ data: ${JSON.stringify(job)}
 
   // Fontes declaradas na composição principal; caminhos externos e ocultos não são expostos.
   const library = async () => {
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const clips = flattenClips(loadComposition(source).clips);
     const sources = [...new Set(clips.map(({ clip }) => clip.mediaSrc).filter((src): src is string => typeof src === "string"))];
     const root = await realpath(entryDir);
@@ -1553,7 +1574,7 @@ data: ${JSON.stringify(job)}
     const { clipId, src, revision: expected } = objectBody(await bodyJson(req));
     if (typeof clipId !== "string" || !clipId || typeof src !== "string" || !src || typeof expected !== "string")
       throw new ReplyError(400, "E_BODY_INVALID", "informe clipId, src e revision");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (expected !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     const clip = loadComposition(source).clips.find((item) => item.id === clipId);
     if (!clip || !explicitClipIds(source).has(clipId) || !["img", "audio", "video"].includes(clip.tag) || clip.isSubComposition || !clip.mediaSrc || !subCompositionPath(clip.mediaSrc))
@@ -1579,7 +1600,7 @@ data: ${JSON.stringify(job)}
         measured = options.measureLibraryMedia ? await options.measureLibraryMedia(realFile, item.kind) : (await measureMedia(await ffprobePath(), realFile, item.kind)).duration;
         if (!Number.isFinite(measured) || measured <= 0) throw new Error("duração medida inválida");
       } catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
-      if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+      if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
       await safeProjectFile(file);
       if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
@@ -1596,7 +1617,7 @@ data: ${JSON.stringify(job)}
     await validatedTree(next, "o relink deixaria o contrato inválido");
     await safeProjectFile(file);
     if (await realpath(file) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a edição; tente novamente");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     if (next !== source) await commit(`relink ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
@@ -1607,7 +1628,7 @@ data: ${JSON.stringify(job)}
     const start = body.start;
     if (typeof src !== "string" || typeof start !== "number" || !Number.isFinite(start) || start < 0)
       throw new ReplyError(400, "E_BODY_INVALID", "fonte e início inválidos");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const item = (await library()).find((entry) => entry.src === src);
     if (!item || !item.kind) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "fonte não suportada ou não listada");
     if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
@@ -1630,7 +1651,7 @@ data: ${JSON.stringify(job)}
       duration = body.out - body.in;
     }
     if (!Number.isFinite(duration) || duration <= 0) throw new ReplyError(400, "E_MEDIA_PROBE", "duração da mídia inválida");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "composição não encontrada");
     const id = nextClipId(source);
@@ -1642,7 +1663,7 @@ data: ${JSON.stringify(job)}
 
   const extractAudio = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
     refuseLinkedTiming(source, [clipId]);
     const id = nextClipId(source);
@@ -1677,7 +1698,7 @@ data: ${JSON.stringify(job)}
     if (streams.length === 0) throw new ReplyError(400, "E_EXTRACT_AUDIO_NO_STREAM", "O vídeo não contém faixa de áudio.");
     if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante a edição; recarregue.");
     const composition = validated(next, "a separação deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; recarregue");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; recarregue");
     await commit(`separar áudio ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id, revision: sourceRevision(next), duration: durationOf(composition), history: history.state() });
   };
@@ -1685,7 +1706,7 @@ data: ${JSON.stringify(job)}
   const split = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const group = clipLinkGroups(source).get(clipId);
     if ((group || body.revision !== undefined) && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
     let newId = nextClipId(source);
@@ -1707,7 +1728,7 @@ data: ${JSON.stringify(job)}
     }
     if (!group) preserveLinkedTiming(source, next);
     const composition = validated(next, "o corte deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
     await commit(`dividir ${clipId}`, source, next, entryPath, !!group);
     sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), history: history.state() });
   };
@@ -1718,7 +1739,7 @@ data: ${JSON.stringify(job)}
   const maxSnapshotSourceLength = 1_000_000;
   const snapshotCopy = async (id: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     await bodyJson(req);
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     try {
       const composition = validated(source, "composição inválida");
       if (source.length > maxSnapshotSourceLength) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "composição muito grande para snapshot em memória");
@@ -1751,7 +1772,7 @@ data: ${JSON.stringify(job)}
     const at = numeric(body, "at");
     const clipSnapshot = typeof body.token === "string" ? clipSnapshots.get(body.token) : undefined;
     if (!clipSnapshot) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia expirada ou indisponível; copie o clipe novamente");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (/<(?:style|script|link)\b/i.test(source)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "a composição agora contém dependências não suportadas");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "raiz não encontrada");
@@ -1762,7 +1783,7 @@ data: ${JSON.stringify(job)}
     const location = locateClip(copy.source, id);
     const next = source.slice(0, root.index) + "\n  " + copy.source.slice(location.start, location.end) + "\n" + source.slice(root.index);
     const composition = validated(next, "colar deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
     await commit(`colar ${clipSnapshot.id}`, source, next);
     sendJson(res, 200, { ok: true, id, duration: durationOf(composition), warnings: [], history: history.state() });
   };
@@ -1773,7 +1794,7 @@ data: ${JSON.stringify(job)}
    */
   const copy = async (clipId: string, mode: "duplicate" | "paste", req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     let at = 0;
     if (mode === "paste") at = numeric(body, "at");
     else {
@@ -1804,7 +1825,7 @@ data: ${JSON.stringify(job)}
   const trim = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const start = numeric(body, "start");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const group = clipLinkGroups(source).get(clipId);
     if (group && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
     let next = source;
@@ -1831,7 +1852,7 @@ data: ${JSON.stringify(job)}
     }
     if (!group) preserveLinkedTiming(source, next);
     const composition = validated(next, "aparar deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
     if (next !== source) await commit(`aparar ${clipId}`, source, next, entryPath, !!group);
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
   };
@@ -1842,7 +1863,7 @@ data: ${JSON.stringify(job)}
     let ids = body.ids;
     let gapDelta: number | undefined;
     if (closeGap) {
-      const source = await readFile(entryPath, "utf8");
+      const source = await readLocked(entryPath, "utf8");
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
       const composition = validated(source, "composição inválida");
       const anchor = composition.clips.find(c => c.id === body.clipId);
@@ -1859,7 +1880,7 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
     }
     const delta = gapDelta ?? numeric(body, "delta");
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     const groups = clipLinkGroups(source);
     const selected = new Set<string>(ids);
@@ -1921,7 +1942,7 @@ data: ${JSON.stringify(job)}
         throw new ReplyError(400, "E_MOVE_RELATIVE", `não é possível preservar com segurança o início de "${clip.id}"`);
       }
     }
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     if (next !== source) await commit(`mover ${ids.length} clips`, source, next, entryPath, true);
     sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
   };
@@ -1933,7 +1954,7 @@ data: ${JSON.stringify(job)}
     if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(ids).size !== ids.length) {
       throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
     }
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     const groups = clipLinkGroups(source);
     const selected = new Set<string>(ids);
     const linked = [...selected].filter(id => groups.has(id));
@@ -1950,7 +1971,7 @@ data: ${JSON.stringify(job)}
     }
     preserveLinkedTiming(linked.length ? unlinkClips(source, linked) : source, next);
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
-    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     await commit(`excluir ${ids.length} clips`, source, next, entryPath, linked.length > 0);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), history: history.state() });
   };
@@ -1958,7 +1979,7 @@ data: ${JSON.stringify(job)}
   /** `POST /api/clips/<id>/delete` com `{}`; ver `deleteClip`. */
   const remove = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     objectBody(await bodyJson(req));
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     let next: string;
     try {
       next = deleteClip(source, { clipId });
@@ -1987,7 +2008,7 @@ data: ${JSON.stringify(job)}
       }
     }
     const request = preset === null ? { clipId, preset } : { clipId, preset, dur: numeric(body, "dur"), params };
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     let next: string;
     try {
       refuseLinkedTiming(source, [clipId]);
@@ -2034,7 +2055,7 @@ data: ${JSON.stringify(job)}
     } else {
       throw new ReplyError(400, "E_BODY_INVALID", '"op" precisa ser add, move, remove ou edit');
     }
-    const source = await readFile(entryPath, "utf8");
+    const source = await readLocked(entryPath, "utf8");
     let next: string;
     try {
       next = editKeyframes(source, request);
@@ -2051,7 +2072,7 @@ data: ${JSON.stringify(job)}
     const file = history.target(direction) ?? entryPath;
     // Sub-composição apagada fora do Studio é histórico vencido (409), não erro interno.
     await safeProjectFile(file);
-    const current = file === entryPath ? await readFile(file, "utf8") : await readIfPresent(file);
+    const current = file === entryPath ? await readLocked(file, "utf8") : await readIfPresent(file);
     let target: string | undefined;
     try {
       target = direction === "undo" ? history.undo(current) : history.redo(current);
@@ -2070,13 +2091,13 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     if (file !== entryPath) subCompositionChanged();
-    const entry = file === entryPath ? target : await readFile(entryPath, "utf8");
+    const entry = file === entryPath ? target : await readLocked(entryPath, "utf8");
     sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state() });
   };
 
   /** Picos do arquivo-fonte de um clip com som. É leitura: não entra em `serial()`. */
   const waveform = async (clipId: string, res: ServerResponse): Promise<void> => {
-    const composition = loadComposition(await readFile(entryPath, "utf8"));
+    const composition = loadComposition(await readLocked(entryPath, "utf8"));
     const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
     if (clip === undefined) throw new ReplyError(404, "E_CLIP_NOT_FOUND", `clip "${clipId}" não existe`);
 
@@ -2136,7 +2157,7 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "GET" && pathname === "/api/sounds") {
-      send(res, 200, await readFile(join(STUDIO_DIR, "sounds", "catalog.json")), "application/json; charset=utf-8");
+      send(res, 200, await readLocked(join(STUDIO_DIR, "sounds", "catalog.json")), "application/json; charset=utf-8");
       return;
     }
     if (method === "GET" && /^\/sounds\/[a-z-]+\.wav$/.test(pathname)) {
@@ -2231,7 +2252,7 @@ data: ${JSON.stringify(job)}
           send(res, 404, "não encontrado\n", "text/plain; charset=utf-8");
           return;
         }
-        send(res, 200, await readFile(motionThumbPath(name)), "image/gif");
+        send(res, 200, await readLocked(motionThumbPath(name)), "image/gif");
         return;
       }
       if (pathname === "/api/events") {
@@ -2302,7 +2323,7 @@ data: ${JSON.stringify(job)}
         if (typeof clipId !== "string" || !clipId || (!["local", "groq", "openai-compatible"].includes(provider as string)) || (language !== undefined && (typeof language !== "string" || !/^[a-zA-Z-]{2,20}$/.test(language)))) {
           throw new ReplyError(400, "E_TRANSCRIBE_INPUT", "Selecione um clip, provedor e idioma válidos.");
         }
-        const transcriptionSource = await readFile(entryPath, "utf8");
+        const transcriptionSource = await readLocked(entryPath, "utf8");
         const composition = loadComposition(transcriptionSource);
         const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
         if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "Clip não encontrado.");
@@ -2351,7 +2372,7 @@ data: ${JSON.stringify(job)}
           }
           const pending = JSON.parse(item.json) as Pending;
           if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
-          const source = await readFile(entryPath, "utf8");
+          const source = await readLocked(entryPath, "utf8");
           if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file || await hashMedia(pending.file) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
           const clip = loadComposition(source).clips.find(item => item.id === clipId);
           if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");

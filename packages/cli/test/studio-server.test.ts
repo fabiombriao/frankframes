@@ -426,3 +426,59 @@ test("colisão no temporário preserva arquivo e histórico (EDT-125)", async (t
     assert.equal(await readFile(entry, "utf8"), changed);
   } finally { await server.close(); }
 });
+
+test("leituras concorrentes da composição não impedem desfazer e refazer", { timeout: 45000 }, async (t) => {
+  const dir = await tempDir(t, "ff-history-read-");
+  const entry = join(dir, "comp.html");
+  await writeFile(entry, HTML);
+  const server = await startStudio({ entry });
+  const post = (path: string, body: object = {}) => fetch(`${server.url}api/${path}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  let running = true;
+  const readers: Promise<void>[] = [];
+  try {
+    assert.equal((await post("clips/a", { attributes: { "data-duration": "0.5" } })).status, 200);
+    const changed = await readFile(entry, "utf8");
+    for (let i = 0; i < 8; i++) readers.push((async () => {
+      while (running) {
+        const response = await fetch(`${server.url}api/composition`);
+        assert.equal(response.status, 200, await response.text());
+      }
+    })());
+    for (let i = 0; i < 40; i++) {
+      for (const direction of ["undo", "redo"]) {
+        const response = await post(direction);
+        assert.equal(response.status, 200, await response.text());
+      }
+    }
+    assert.equal(await readFile(entry, "utf8"), changed);
+  } finally {
+    running = false;
+    await Promise.all(readers);
+    await server.close();
+  }
+});
+
+
+test("preview lento não bloqueia edição", { timeout: 30000 }, async (t) => {
+  const dir = await tempDir(t, "ff-preview-slow-");
+  const entry = join(dir, "comp.html");
+  await writeFile(entry, HTML);
+  let release!: () => void;
+  let entered!: () => void;
+  const paused = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const server = await startStudio({ entry, beforePreviewAudio: async () => { entered(); await gate; } });
+  let request: Promise<Response> | undefined;
+  try {
+    request = fetch(`${server.url}preview`);
+    await Promise.race([paused, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("preview não iniciou")), 10000))]);
+    const edit = await fetch(`${server.url}api/clips/a`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ attributes: { "data-duration": "0.5" } }), signal: AbortSignal.timeout(3000) });
+    assert.equal(edit.status, 200, await edit.text());
+  } finally {
+    release();
+    if (request) await request;
+    await server.close();
+  }
+});
