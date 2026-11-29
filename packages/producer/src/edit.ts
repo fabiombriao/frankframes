@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
+import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
 import { ATTRS, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 
@@ -952,9 +953,6 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" contém outros clips; aparar deslocaria a sub-timeline`);
   }
-  if (clip.keyframes !== undefined) {
-    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" tem data-keyframes; o tempo local mudaria, remova a automação antes de aparar`);
-  }
   if (clip.start === undefined || clip.end === undefined) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" não tem início e fim resolvidos; declare data-duration`);
   }
@@ -983,6 +981,10 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
+  if (delta !== 0 && clip.keyframes !== undefined) {
+    if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
+    source = migrateVolumeKeyframes(source, clipId, "separate");
+  }
   const motion = composition.motion[clipId] ?? [];
   if (delta !== 0 && motion.length > 0) {
     const elapsed = (clip.animationElapsed ?? 0) + delta;
@@ -994,6 +996,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
   const attributes: Record<string, string | null> = { "data-duration": seconds(clip.end - start) };
+  if (delta !== 0 && clip.keyframes !== undefined) attributes["data-volume-elapsed"] = seconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
   if (delta !== 0 && motion.length > 0) {
     attributes["data-animation-elapsed"] = seconds(Math.max(0, (clip.animationElapsed ?? 0) + delta));
     attributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));

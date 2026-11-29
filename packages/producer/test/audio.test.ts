@@ -1,5 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
+import { loadComposition } from "@frankframes/contract";
+import { trimClipStart } from "../src/edit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
@@ -381,6 +383,27 @@ test("PCM: relógio de volume preserva a curva após aparos sucessivos", { timeo
       assert.ok(Math.abs(gain - expected[i]!) < 0.09, `elapsed=${elapsed}, t=${time}: ${gain}`);
     }
   }
+});
+
+test("PCM do mesmo trecho após aparos reais e extensão", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-trim-pcm-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", "-y", file]);
+  const original = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":3,"volume":1}]'></audio></main>`;
+  const first = trimClipStart(original, {clipId:"a", start:0.5});
+  const second = trimClipStart(first, {clipId:"a", start:1});
+  const extended = trimClipStart(second, {clipId:"a", start:0.25});
+  const samples: number[] = [];
+  for (const [i, html] of [original, first, second, extended].entries()) {
+    const c = loadComposition(html).clips[0]!;
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[clip({clipId:"a", file, start:0, duration:c.end! - c.start!, offset:c.offset, keyframes:c.keyframes, volumeElapsed:c.volumeElapsed})], totalSeconds:c.end! - c.start!, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    const pcm = await readFile(raw);
+    samples.push(pcm.readInt16LE(Math.floor((1.5 - c.start!) * 48000) * 2));
+  }
+  for (const sample of samples) assert.ok(Math.abs(sample - samples[0]!) < 700, `${samples}`);
 });
 
 test("integração: automação de volume aplicada, medida no arquivo", { timeout: 300_000 }, async (t) => {

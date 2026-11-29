@@ -2988,15 +2988,9 @@ import { createLayerEditor } from "/layers.js";
 
   /* Arrasto */
 
-  /** Borda esquerda para clips editáveis sem filhos ou automação de volume. */
+  /** Borda esquerda para clips editáveis sem filhos; o servidor valida o corte. */
   function trimmable(clip) {
-    return (
-      clip.editable === true &&
-      clip.start !== null &&
-      clip.duration !== null &&
-      !clip.hasChildren &&
-      !clip.hasKeyframes
-    );
+    return clip.editable === true && clip.start !== null && clip.duration !== null && !clip.hasChildren;
   }
 
   function onBarPointerDown(event) {

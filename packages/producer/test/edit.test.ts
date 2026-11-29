@@ -438,9 +438,11 @@ test("aparar além do começo da fonte, abaixo de zero ou sem duração mínima 
   assert.equal(clipsOf(trimClipStart(TRIM, { clipId: "v", start: 5 - 1 / 60 })).get("v")!.end, 5);
 });
 
-test("aparar clip com data-keyframes é E_TRIM_UNSUPPORTED", () => {
+test("aparo migra volume legado e preserva a âncora", () => {
   const source = TRIM.replace(`data-fade-in="0.5"`, `data-keyframes='[{"time":0,"volume":1}]'`);
-  assert.equal(trimError(source, "v", 2).code, "E_TRIM_UNSUPPORTED");
+  const out = trimClipStart(source, { clipId: "v", start: 2 });
+  assert.match(out, /data-volume-elapsed="1"/);
+  assert.match(out, /data-volume-keyframes/);
 });
 
 test("aparar clip aninhado, clip com filhos ou clip sem fim resolvido é E_TRIM_UNSUPPORTED", () => {

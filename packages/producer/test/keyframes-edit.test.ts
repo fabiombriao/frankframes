@@ -261,11 +261,19 @@ test("editor preserva trilha independente ao editar visual", () => {
   assert.match(result, /data-volume-keyframes/);
 });
 
-test("aparo continua bloqueado com volume separado", () => {
-  const source = page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" data-volume-keyframes='[{"time":0,"volume":1}]'></video>`);
-  assert.equal(codeOf(() => trimClipStart(source, {clipId:"v", start:1})), "E_TRIM_UNSUPPORTED");
+test("aparo sucessivo e extensão preservam pontos e editam tempo visível", () => {
+  const source = page(`<video data-clip-id="v" data-start="0" data-duration="4" src="v.mp4" data-keyframes='[{"time":0,"volume":0,"x":1},{"time":2,"volume":1,"x":3}]'></video>`);
+  const one = trimClipStart(source, {clipId:"v", start:1});
+  const two = trimClipStart(one, {clipId:"v", start:1.5});
+  const back = trimClipStart(two, {clipId:"v", start:0.5});
+  const clip = loadComposition(back).clips[0]!;
+  assert.equal(clip.volumeElapsed, 0.5);
+  assert.equal(clip.animationElapsed, 0.5);
+  assert.deepEqual(clip.keyframes, [{time:0,volume:0},{time:2,volume:1}]);
+  const edited = editKeyframes(back, {clipId:"v", op:"edit", time:1.5, prop:"volume", value:0.7});
+  assert.equal(loadComposition(edited).clips[0]!.keyframes![1]!.volume, 0.7);
+  assert.equal(codeOf(() => trimClipStart(back, {clipId:"v", start:-0.1})), "E_TRIM_OUT_OF_RANGE");
 });
-
 
 test("trilhas separadas editam tempos independentes sem alterar a outra", () => {
   const source = page(`<video data-clip-id="v" data-start="1" data-duration="2" data-animation-elapsed="1" data-animation-duration="4" src="v.mp4" data-keyframes='[{"time":1,"x":2},{"time":2,"x":4}]' data-volume-keyframes='[{"time":0,"volume":0.2},{"time":1,"volume":0.8}]'></video>`);

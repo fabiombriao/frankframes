@@ -187,7 +187,7 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
  * Função pura: o contrato do resultado (faixas dos valores, curva, mola curta, sobreposição com presets) é
  * validado por quem chama.
  */
-export function editKeyframes(source: string, request: KeyframeRequest): string {
+export function editKeyframes(source: string, request: KeyframeRequest, volumeAnchor?: number): string {
   const { clipId } = request;
   const separated = attributeOf(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined;
   if (separated) {
@@ -201,7 +201,7 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
     let track = prop === undefined ? ("track" in request ? request.track : undefined) : prop === "volume" ? "volume" : "visual";
     if (track === undefined && request.op === "edit" && request.curve !== undefined) track = "visual";
     if (track === undefined) {
-      const hasAudio = findAt(audio, request.time) !== undefined;
+      const hasAudio = findAt(audio, request.time + (clip.volumeElapsed ?? 0)) !== undefined;
       const hasVisualPoint = findAt(visual, request.time + (clip.animationElapsed ?? 0)) !== undefined;
       if (hasAudio && hasVisualPoint) throw new EditError("E_KEYFRAME_PROP", "ponto em ambas as trilhas; informe track visual ou volume");
       track = hasAudio ? "volume" : "visual";
@@ -211,7 +211,7 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
       if (parsed.length !== audio.length || parsed.some((p, i) => i > 0 && Number(p.time) <= Number(parsed[i - 1]!.time) + SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
       if (request.op === "edit" && request.curve !== undefined || request.op === "add" && request.curve !== undefined) throw new EditError("E_KEYFRAME_PROP", "volume não aceita curva");
       const temporary = applyPatches(source, [{ clipId, attributes: { "data-keyframes": audioRaw, "data-volume-keyframes": null, "data-animation-elapsed": null, "data-animation-duration": null }, singleQuoted: ["data-keyframes"] }]);
-      const edited = editKeyframes(temporary, request);
+      const edited = editKeyframes(temporary, request, clip.volumeElapsed ?? 0);
       const result = attributeOf(locateClip(edited, clipId).node, "data-keyframes");
       return applyPatches(source, [{ clipId, attributes: { "data-volume-keyframes": result ?? "[]" }, singleQuoted: ["data-volume-keyframes"] }]);
     }
@@ -235,14 +235,14 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
         `${what} ${rounded}s fora do clip "${clipId}" (0s a ${round3(duration)}s)`,
       );
     }
-    return round3(rounded + (clip.animationElapsed ?? 0));
+    return round3(rounded + (volumeAnchor ?? clip.animationElapsed ?? 0));
   };
 
   const raw = attributeOf(location.node, "data-keyframes");
   const points = readRaw(raw, clipId);
   const time = inClip(request.time, "time");
 
-  if ((clip.animationElapsed ?? 0) > 0) {
+  if (volumeAnchor === undefined && (clip.animationElapsed ?? 0) > 0) {
     const point = findAt(points, time);
     const changesVolume = ("prop" in request && request.prop === "volume") ||
       ((request.op === "move" || (request.op === "remove" && request.prop === undefined)) && point?.["volume"] !== undefined);

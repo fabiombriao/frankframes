@@ -995,6 +995,7 @@ data: ${JSON.stringify(job)}
         fadeOut: clip.fadeOut ?? null,
         hasKeyframes: clip.keyframes !== undefined,
         animationElapsed: clip.animationElapsed ?? 0,
+        volumeElapsed: clip.volumeElapsed ?? 0,
         separateVolumeKeyframes: parentId === null && explicit.has(clip.id) && (locateClip(source, clip.id).node.attrs ?? []).some(item => item.name === "data-volume-keyframes"),
         motion: withTransition(
           motionOf(ownMotion.get(clip.id) ?? { clipId: clip.id, ordinal: 0, tag: clip.tag, own: true, attrs: {} }),
@@ -1002,7 +1003,7 @@ data: ${JSON.stringify(job)}
         ),
         // Um ponto por tempo, volume e propriedades visuais juntos (docs/contract.md §9d); o que a rota
         // `/keyframes` edita. Os descendentes só aparecem como tempos, sem edição.
-        keyframes: mergeKeyframePoints(clip.keyframes ?? [], (ownMotion.get(clip.id)?.keyframes ?? [])
+        keyframes: mergeKeyframePoints((clip.keyframes ?? []).map(point => ({ ...point, time: Math.round((point.time - (clip.volumeElapsed ?? 0)) * 1000) / 1000 })), (ownMotion.get(clip.id)?.keyframes ?? [])
           .map(point => ({ ...point, time: Math.round((point.time - (clip.animationElapsed ?? 0)) * 1000) / 1000 })))
           .filter(point => point.time >= 0 && point.time <= (clipDuration(clip) ?? Infinity)),
         descendantKeyframeTimes: [...(descendantTimes.get(clip.id) ?? [])]

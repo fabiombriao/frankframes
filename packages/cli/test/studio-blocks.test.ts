@@ -54,6 +54,29 @@ async function upload(server: { url: string }, name: string, content: string, st
   return { status: response.status, json: (await response.json()) as Record<string, any> };
 }
 
+test("aparo de volume no Studio persiste, desfaz e reabre", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = ENTRY.replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></div>\n</body>`);
+    await writeFile(entry, source, "utf8");
+    const trimmed = await post(`${server.url}api/clips/a/trim`, {start:1});
+    assert.equal(trimmed.status, 200, JSON.stringify(trimmed.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-volume-elapsed="1"/);
+    const composition = await (await fetch(`${server.url}api/composition`)).json() as {clips: Array<{id:string; keyframes:Array<{time:number}>}>};
+    assert.equal(composition.clips.find(c => c.id === "a")!.keyframes[0]!.time, 1);
+    const undone = await post(`${server.url}api/undo`, {});
+    assert.equal(undone.status, 200, JSON.stringify(undone.json));
+    assert.equal(await readFile(entry, "utf8"), source);
+    const redone = await post(`${server.url}api/redo`, {});
+    assert.equal(redone.status, 200, JSON.stringify(redone.json));
+    assert.equal(await readFile(entry, "utf8"), saved);
+    const reopened = await startStudio({entry});
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as {clips: Array<{id:string; keyframes:Array<{time:number}>}>};
+      assert.equal(data.clips.find(c => c.id === "a")!.keyframes[0]!.time, 1);
+    } finally { await reopened.close(); }
+  }));
+
 test("bloco do catálogo entra como sub-composição no playhead, com a duração do bloco (EDT-88)", () =>
   withStudio(async (server, dir, entry) => {
     const inserted = await post(`${server.url}api/blocks`, { slug: BLOCK, start: 1.5 });
@@ -234,5 +257,31 @@ test("o render mostra o bloco inserido pelo Studio: faixa amarela só dentro da 
     assert.ok(!near(await pixel(0.5), [242, 227, 76]), "antes do bloco não há faixa amarela");
     const inside = await pixel(2.5);
     assert.ok(near(inside, [242, 227, 76]), `dentro da janela a faixa amarela do bloco aparece: ${inside.join(",")}`);
+  });
+});
+
+test("interface: aparo de volume, desfazer e reabrir", async (t) => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, _dir, entry) => {
+    const source = ENTRY.replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></div>\n</body>`);
+    await writeFile(entry, source, "utf8");
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url, {waitUntil:"domcontentloaded"});
+      await page.waitForSelector('.clip-bar[data-clip-id="a"] .resize-handle-start', {timeout:15000});
+      const trimmed = await post(`${server.url}api/clips/a/trim`, {start:1});
+      assert.equal(trimmed.status, 200, JSON.stringify(trimmed.json));
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.waitForSelector('#undoButton:not([disabled])', {timeout:15000});
+      await page.click('#undoButton');
+      await page.waitForFunction(async () => !(await (await fetch('/api/composition')).text()).includes('"volumeElapsed":1'), {timeout:15000});
+      assert.equal(await readFile(entry, 'utf8'), source);
+      const again = await post(`${server.url}api/clips/a/trim`, {start:1});
+      assert.equal(again.status, 200, JSON.stringify(again.json));
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).text()).includes('"volumeElapsed":1'), {timeout:15000});
+    } finally { await browser.close(); }
   });
 });

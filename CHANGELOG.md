@@ -5,11 +5,13 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: informa a origem e os termos de uso dos efeitos sonoros no catálogo.
+- Studio: aparo de clips com automação de volume preserva os pontos e as âncoras visual e sonora.
+
 - O mixer aceita `data-volume-elapsed` para avaliar automação de volume no tempo original.
 
 - Corrige a edição independente das trilhas visual e de volume, inclusive com âncora de animação deslocada.
 
-- Contrato e Studio: automação de volume em `data-volume-keyframes`, com migração reversível e compatibilidade com pontos mistos legados; aparo segue bloqueado.
+- Contrato e Studio: automação de volume em `data-volume-keyframes`, com migração reversível e compatibilidade com pontos mistos legados.
 
 - Mixer: interpola o volume nos limites do clip usando pontos de automação externos ao intervalo.
 
