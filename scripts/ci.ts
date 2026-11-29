@@ -48,6 +48,7 @@ const FAST_TESTS = [
   "packages/cli/test/studio-inspector.test.ts",
   "packages/cli/test/studio-player-fit.test.ts",
   "packages/cli/test/studio-markers.test.ts",
+  "packages/cli/test/studio-media-abort.test.ts",
   "packages/cli/test/studio-scene-gpu.test.ts",
   "packages/cli/test/studio-scenes-disconnect.test.ts",
   "packages/cli/test/studio-label.test.ts",

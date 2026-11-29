@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Medição de áudio e vídeo encaminha o cancelamento às sondagens do ffprobe.
+
 - Detecção de cenas cancela o processo ao desconectar e não usa CPU diante de inventário de GPU vazio e inconclusivo no Windows.
 
 - CLI e API geram cópia de revisão H.264 em GPU NVIDIA a partir de master AV1, com opt-in e sem sobrescrever destino; reprodução em iPhone físico ainda não foi validada.

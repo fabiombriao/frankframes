@@ -236,12 +236,12 @@ export async function measureMedia(ffprobe: string, file: string, kind: MediaKin
     } finally { if (acquired) release(); else void previous.then(release); }
   }
   if (kind === "audio") {
-    const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file]);
+    const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file], { signal });
     const result = JSON.parse(stdout) as { streams?: unknown[] };
     if (!Array.isArray(result.streams) || result.streams.length === 0) throw new Error("arquivo não contém faixa de áudio; escolha uma fonte de áudio válida");
-    return { duration: await probeDuration(ffprobe, file) };
+    return { duration: await probeDuration(ffprobe, file, signal) };
   }
-  const { duration, rotation, mirrored, displayWidth, displayHeight } = await probeVideo(ffprobe, file);
+  const { duration, rotation, mirrored, displayWidth, displayHeight } = await probeVideo(ffprobe, file, signal);
   return { duration, orientation: { rotation, mirrored, displayWidth, displayHeight } };
 }
 
