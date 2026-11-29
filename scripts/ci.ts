@@ -60,6 +60,7 @@ const FAST_TESTS = [
   "packages/producer/test/captions-preset.test.ts",
   "packages/cli/test/temp-leaks.test.ts",
   "packages/engine/test/clock.test.ts",
+  "packages/engine/test/media-shim-concurrency.test.ts",
   "packages/engine/test/motion-runtime.test.ts",
   "packages/engine/test/preview-logic.test.ts",
 ];

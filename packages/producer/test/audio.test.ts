@@ -993,3 +993,46 @@ test("PCM preserva automação, fades e ducking após múltiplos cortes em fps f
     assert.ok(delta <= 2, `amostra ${i/2}: diferença ${delta}`);
   }
 });
+
+test("PCM: aparos sucessivos de fade ancorado mantêm volume e ducking", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-trim-fade-");
+  for (const name of ["music.wav", "voice.wav"]) await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.3|0.3:s=48000:d=5", "-y", join(dir,name)]);
+  const original = `<main data-composition-id="c" data-duration="5" data-fps="30000/1001"><audio data-clip-id="a" src="music.wav" data-start="0" data-duration="4" data-offset="1" data-audio-role="music" data-fade-in="2" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":4,"volume":1}]'></audio><audio data-clip-id="v" src="voice.wav" data-start="1" data-duration="2" data-audio-role="voice"></audio></main>`;
+  const split = splitClip(original, {clipId:"a", at:1, newId:"b"});
+  const cut = trimClipStart(trimClipStart(split, {clipId:"b", start:2}), {clipId:"b", start:1.5});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [original, cut].entries()) {
+    const clips = audioClipsFor({composition:loadComposition(html), entryDir:dir, seconds:5});
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips, totalSeconds:5, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v","error","-i",out,"-f","s16le","-y",raw]);
+    buffers.push(await readFile(raw));
+  }
+  for (let i = 1.6 * 48000 * 4; i < 3.9 * 48000 * 4; i += 400) {
+    const delta = Math.abs(buffers[0]!.readInt16LE(i) - buffers[1]!.readInt16LE(i));
+    assert.ok(delta <= 3, `byte ${i}: diferença ${delta}`);
+  }
+});
+
+test("PCM do fade ancorado conserva alinhamento após aparo preciso e extensão", { timeout: 120_000 }, async (t) => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-fade-precision-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=2", "-y", file]);
+  const original = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="1.00000001" data-offset="0.25" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="1.00000001"></audio></main>`;
+  const trimmed = trimClipStart(original, {clipId:"a", start:0.40000050000000004});
+  const extended = trimClipStart(trimmed, {clipId:"a", start:0.20000050000000004});
+  const samples: number[] = [];
+  for (const [i, html] of [original, trimmed, extended].entries()) {
+    const parsed = loadComposition(html);
+    assert.equal(parsed.ok, true);
+    const c = parsed.clips[0]!;
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[clip({clipId:"a", file, start:0, duration:c.end! - c.start!, offset:c.offset, fadeIn:c.fadeIn, fadeDuration:c.fadeDuration, fadeElapsed:c.fadeElapsed})], totalSeconds:c.end! - c.start!, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    const pcm = await readFile(raw);
+    samples.push(pcm.readInt16LE(Math.floor((0.75 - c.start!) * 48000) * 2));
+  }
+  for (const sample of samples) assert.ok(Math.abs(sample - samples[0]!) < 100, `${samples}`);
+});

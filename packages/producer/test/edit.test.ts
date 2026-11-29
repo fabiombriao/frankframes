@@ -977,3 +977,43 @@ test("corte fora do fade não cria âncora desnecessária", () => {
     assert.throws(() => applyStudioClipPatch(divided, {clipId:"b", attributes:{[key]:"2"}}), /âncora/);
   }
 });
+
+test("aparo de janela de fade dividida preserva relógios e limites", () => {
+  const source = `<main data-composition-id="c" data-duration="4" data-fps="30000/1001"><audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-fade-in="2" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+  const split = splitClip(source, {clipId:"a", at:1, newId:"b"});
+  const trimmed = trimClipStart(split, {clipId:"b", start:1.5});
+  const again = trimClipStart(trimmed, {clipId:"b", start:2});
+  const restored = trimClipStart(again, {clipId:"b", start:1});
+  const c = clipsOf(restored).get("b")!;
+  assert.equal(c.fadeElapsed, 1); assert.equal(c.fadeDuration, 4);
+  assert.equal(c.volumeElapsed, 1); assert.equal(c.offset, 1);
+  assert.throws(() => trimClipStart(restored, {clipId:"b", start:-0.1}), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_OUT_OF_RANGE");
+});
+
+test("aparo de fade ancorado mantém precisão nas bordas e na extensão", () => {
+  for (const offset of [0, 0.25]) for (const start of [0.4000004999999999, 0.40000050000000004, 0.4000014999999999, 0.40000150000000004]) {
+    const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="1.00000001" data-offset="${offset}" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="1.00000001"></audio></main>`;
+    const trimmed = trimClipStart(source, {clipId:"a", start});
+    const parsed = loadComposition(trimmed);
+    assert.equal(parsed.ok, true, JSON.stringify(parsed.diagnostics));
+    const c = parsed.clips[0]!;
+    assert.ok(Math.abs(c.end! - 1.00000001) < 1e-9);
+    assert.ok(Math.abs(c.fadeElapsed! - start) < 1e-9);
+    assert.ok(Math.abs(c.offset - offset - start) < 1e-9);
+    const back = loadComposition(trimClipStart(trimmed, {clipId:"a", start:0.20000050000000004}));
+    assert.equal(back.ok, true, JSON.stringify(back.diagnostics));
+    assert.ok(Math.abs(back.clips[0]!.end! - 1.00000001) < 1e-9);
+    assert.ok(Math.abs(back.clips[0]!.offset - offset - 0.20000050000000004) < 1e-9);
+  }
+});
+
+ test("fade ancorado recusa extensão real antes da origem com início positivo e referência", () => {
+  for (const expression of ["2.3", "base + 0.3"]) for (const offset of [0.3, 1.25]) {
+    const source = `<main data-composition-id="c" data-duration="6"><div data-clip-id="base" data-start="1" data-duration="1"></div><audio data-clip-id="a" src="a.wav" data-start="${expression}" data-duration="1" data-offset="${offset}" data-fade-in="0.5" data-fade-elapsed="0.3" data-fade-duration="1.3"></audio></main>`;
+    assert.equal(trimError(source, "a", 1.9999999995).code, "E_TRIM_UNSUPPORTED");
+    const edge = clipsOf(trimClipStart(source, {clipId:"a", start:2})).get("a")!;
+    assert.equal(edge.fadeElapsed, 0);
+    assert.ok(Math.abs(edge.offset - (offset - 0.3)) < 1e-12);
+    assert.ok(Math.abs(edge.start! - 2) < 1e-12);
+  }
+});

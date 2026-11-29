@@ -173,17 +173,28 @@ test("EDT-120 aparo vinculado preserva sincronismo, revisão e histórico", asyn
   } finally { await studio.close(); }
 });
 
-test("EDT-120 recusa arredondamento que desloca referências", async t => {
+test("EDT-120 preserva tempos precisos e referência após aparo", async t => {
   const dir = await tempDir(t, "ff-linked-precision-");
   const entry = join(dir, "index.html");
-  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4.00000004" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4.00000004"></audio><div data-clip-id="parent" data-start="0" data-duration="10"><div data-clip-id="child" data-start="v + 1" data-duration="1"></div></div></main>';
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4.00000004" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4.00000004"></audio><div data-clip-id="child" data-start="v + 1" data-duration="1"></div></main>';
   await writeFile(entry, source);
   const studio = await startStudio({ entry });
   try {
-    const info = await (await fetch(studio.url + "api/composition")).json() as {revision: string};
-    const response = await fetch(studio.url + "api/clips/v/trim", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({start: 2, revision: info.revision})});
-    assert.equal(response.status, 400);
-    assert.equal(await readFile(entry, "utf8"), source);
+    const getInfo = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; start: number; end: number; offset: number; playbackRate: number}[]};
+    const before = await getInfo();
+    const response = await fetch(studio.url + "api/clips/v/trim", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({start: 2, revision: before.revision})});
+    assert.equal(response.status, 200, await response.clone().text());
+    const after = await getInfo();
+    for (const id of ["v", "a"]) {
+      const old = before.clips.find(c => c.id === id)!;
+      const clip = after.clips.find(c => c.id === id)!;
+      assert.equal(clip.start, 2);
+      assert.equal(clip.end, old.end);
+      assert.equal(clip.offset, old.offset + (clip.start - old.start) * old.playbackRate);
+    }
+    assert.equal(after.clips.find(c => c.id === "child")!.start, before.clips.find(c => c.id === "child")!.start);
+    assert.equal(after.clips.find(c => c.id === "child")!.end, before.clips.find(c => c.id === "child")!.end);
+    assert.match(await readFile(entry, "utf8"), /data-start="v \+ 1"/);
   } finally { await studio.close(); }
 });
 
@@ -207,5 +218,33 @@ test("EDT-120 aparo preserva referências e outro grupo com velocidades distinta
     assert.equal(await readFile(entry, "utf8"), source);
     assert.equal((await post("api/redo", {})).status, 200);
     assert.equal(await readFile(entry, "utf8"), updated);
+  } finally { await studio.close(); }
+});
+
+
+test("EDT-120 aceita arredondamento decimal e recusa perda efetiva de sincronismo", async t => {
+  const dir = await tempDir(t, "ff-linked-rounding-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-playback-rate="100" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4" data-playback-rate="100"></audio></main>';
+  await writeFile(entry, source);
+  const studio = await startStudio({entry});
+  try {
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; start: number; end: number; offset: number; playbackRate: number}[]};
+    const post = (start: number, revision: string) => fetch(studio.url + "api/clips/v/trim", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({start, revision})});
+    const initial = await info();
+    const rejected = await post(1.2345678901234, initial.revision);
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json() as {code: string}).code, "E_LINKED_TIMING_UNSUPPORTED");
+    assert.equal(await readFile(entry, "utf8"), source);
+    const safeSource = source.replaceAll('data-playback-rate="100"', 'data-playback-rate="1"');
+    await writeFile(entry, safeSource);
+    const before = await info();
+    const accepted = await post(1.2345678901234, before.revision);
+    assert.equal(accepted.status, 200, await accepted.clone().text());
+    for (const clip of (await info()).clips) {
+      assert.ok(Math.abs(clip.start - 1.2345678901234) <= 0.5e-12);
+      assert.ok(Math.abs(clip.end - 5) <= 1e-12);
+      assert.ok(Math.abs(clip.offset - (clip.start - 1) * clip.playbackRate) <= 0.5e-12);
+    }
   } finally { await studio.close(); }
 });

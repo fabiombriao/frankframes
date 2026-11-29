@@ -1044,7 +1044,6 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   if (!Number.isFinite(start)) throw new EditError("E_TRIM_OUT_OF_RANGE", "início precisa ser número");
   const composition = loadComposition(source);
   const clip = topLevelClip(composition, clipId, "E_TRIM_UNSUPPORTED", "apare no arquivo dela");
-  if (clip.fadeDuration !== undefined) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo de janela de fade dividida ainda não comprovado`);
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" contém outros clips; aparar deslocaria a sub-timeline`);
   }
@@ -1080,30 +1079,40 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
     source = migrateVolumeKeyframes(source, clipId, "separate");
   }
+  const fadeElapsed = (clip.fadeElapsed ?? 0) + delta;
+  // Compensa somente o erro das operações em ponto flutuante, sem ocultar diferenças serializáveis.
+  const fadeRoundoff = Number.EPSILON * Math.max(1, Math.abs(start), Math.abs(clip.start), Math.abs(clip.fadeElapsed ?? 0)) * 4;
+  if (clip.fadeDuration !== undefined && fadeElapsed < -fadeRoundoff) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender o fade além do início original`);
+  }
   const motion = composition.motion[clipId] ?? [];
   if (delta !== 0 && motion.length > 0) {
     const elapsed = (clip.animationElapsed ?? 0) + delta;
     if (elapsed < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a animação além do início original`);
   }
   const media = clip.tag === "video" || clip.tag === "audio";
-  if (media && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
+  if (media && clip.fadeDuration === undefined && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
       (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)))) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
-  const attributes: Record<string, string | null> = { "data-duration": seconds(clip.end - start) };
+  const preciseSeconds = (value: number) => value.toFixed(12).replace(/\.?0+$/, "");
+  const attributes: Record<string, string | null> = { "data-duration": preciseSeconds(clip.end - start) };
+  if (delta !== 0 && clip.fadeDuration !== undefined) attributes["data-fade-elapsed"] = preciseSeconds(Math.max(0, fadeElapsed));
   if (delta !== 0 && clip.keyframes !== undefined) {
-    attributes["data-volume-elapsed"] = seconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
-    attributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
-    attributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
+    attributes["data-volume-elapsed"] = preciseSeconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
+    attributes["data-volume-window-start"] = preciseSeconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    attributes["data-volume-window-duration"] = preciseSeconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
   if (delta !== 0 && motion.length > 0) {
-    attributes["data-animation-elapsed"] = seconds(Math.max(0, (clip.animationElapsed ?? 0) + delta));
-    attributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+    attributes["data-animation-elapsed"] = preciseSeconds(Math.max(0, (clip.animationElapsed ?? 0) + delta));
+    attributes["data-animation-duration"] = preciseSeconds(clip.animationDuration ?? (clip.end - clip.start));
   }
   if (clip.startExpr.kind === "reference") {
-    attributes["data-start"] = `${clip.startExpr.refId}${refSuffix(clip.startExpr.offset + delta)}`;
+    const offset = clip.startExpr.offset + delta;
+    const magnitude = preciseSeconds(Math.abs(offset));
+    attributes["data-start"] = `${clip.startExpr.refId}${magnitude === "0" ? "" : `${offset > 0 ? " + " : " - "}${magnitude}`}`;
   } else {
-    attributes["data-start"] = seconds(start);
+    attributes["data-start"] = preciseSeconds(start);
   }
   if (isTransition && delta !== 0 && clip.startExpr.kind === "reference") {
     const overlap = -clip.startExpr.offset;
@@ -1112,24 +1121,24 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     if (overlap - delta <= 1e-9 || elapsed < -1e-9) {
       throw new EditError("E_TRIM_UNSUPPORTED", "corte fora da janela original da transição");
     }
-    attributes["data-transition-duration"] = seconds(original);
-    attributes["data-transition-elapsed"] = seconds(Math.max(0, elapsed));
+    attributes["data-transition-duration"] = preciseSeconds(original);
+    attributes["data-transition-elapsed"] = preciseSeconds(Math.max(0, elapsed));
   }
   if (media) {
-    if (delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
+    if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
     const offset = clip.offset + delta * clip.playbackRate;
     if (offset < -1e-9) {
       const earliest = clip.start - clip.offset / clip.playbackRate;
       throw new EditError(
         "E_TRIM_OUT_OF_RANGE",
-        `não há mídia antes do começo da fonte em "${clipId}": o início mais cedo é ${seconds(Math.max(0, earliest))}s`,
+        `não há mídia antes do começo da fonte em "${clipId}": o início mais cedo é ${preciseSeconds(Math.max(0, earliest))}s`,
       );
     }
-    attributes["data-offset"] = seconds(Math.max(0, offset));
+    attributes["data-offset"] = preciseSeconds(Math.max(0, offset));
   }
   const result = applyPatches(source, [{ clipId, attributes }]);
-  if ((isTransition || transitionPartners.length > 0) && !loadComposition(result).ok) {
-    throw new EditError("E_TRIM_UNSUPPORTED", "corte incompatível com a sobreposição ou animação existente");
+  if (!loadComposition(result).ok) {
+    throw new EditError("E_TRIM_UNSUPPORTED", "corte resultaria em composição inválida");
   }
   return result;
 }

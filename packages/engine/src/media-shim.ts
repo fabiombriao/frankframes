@@ -194,35 +194,97 @@ export const MEDIA_SHIM_SOURCE = `(() => {
       const raw = Math.floor((seconds - entry.clip.start) * entry.clip.playbackRate * fps);
       const frame = Math.max(0, Math.min(entry.clip.frameCount - 1, raw));
       if (frame === entry.lastFrame) continue;
-      entry.lastFrame = frame;
       entry.img.src = "/__ff_media/" + entry.clip.dir + "/" + String(frame).padStart(6, "0") + ".jpg";
       const img = entry.img;
       decoding.add(img);
-      requested.push(img.src);
+      const url = img.src;
+      requested.push(url);
       pending.push(
         img.decode().then(
           () => {
             decoding.delete(img);
+            entry.lastFrame = frame;
           },
-          () => {
+          (error) => {
             decoding.delete(img);
-            throw new Error("frame de mídia não carregou: " + img.src);
+            entry.lastFrame = -1;
+            throw new Error("frame de mídia não carregou: " + url, { cause: error });
           },
         ),
       );
     }
     // As URLs vão junto: se a página parar de responder à sonda, o erro ainda diz o que este seek pediu.
     if (pending.length > 0) window.__ff.stage(["video-frame-decode", ...requested].join(" "));
-    await Promise.all(pending);
+    // Mesmo após uma falha, aguarda os demais decodes antes de trocar qualquer src.
+    const results = await Promise.allSettled(pending);
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
   };
 
-  if (window.__ff.liveHooks) window.__ff.liveHooks.push((ms) => { void apply(ms); });
+  // Decodes são serializados; o relógio continua imediato para a interface.
+  let queue = Promise.resolve();
+  const enqueue = (operation) => {
+    const result = queue.then(operation);
+    queue = result.then(() => undefined, () => undefined);
+    return result;
+  };
+  // No máximo um tick pendente; seeks explícitos continuam na fila, sem coalescência.
+  let livePending = null;
+  let liveScheduled = false;
+  const scheduleLive = () => {
+    if (liveScheduled || livePending === null) return;
+    liveScheduled = true;
+    enqueue(async () => {
+      const ms = livePending;
+      livePending = null;
+      if (ms !== null) await apply(ms);
+    }).catch((error) => {
+      window.__ff.liveErrors.push(String(error && error.message ? error.message : error));
+    }).finally(() => {
+      liveScheduled = false;
+      scheduleLive();
+    });
+  };
+  let generation = 0;
+  if (window.__ff.liveHooks) window.__ff.liveHooks.push((ms) => {
+    generation++;
+    livePending = ms;
+    scheduleLive();
+  });
+  if (window.__ff.transportHooks) window.__ff.transportHooks.push((event) => {
+    if (event.type === "stop") {
+      livePending = event.ms;
+      scheduleLive();
+    } else if (event.type === "seek") livePending = null;
+  });
 
   const baseSeek = window.__ff.seek;
-  window.__ff.seek = async (ms) => {
-    baseSeek(ms);
-    await apply(ms);
-    return ms;
+  window.__ff.seek = (ms) => {
+    livePending = null;
+    let requested;
+    try {
+      requested = baseSeek(ms);
+    } catch (error) {
+      const result = Promise.reject(error);
+      result.catch((failure) => {
+        window.__ff.liveErrors.push(String(failure && failure.message ? failure.message : failure));
+      });
+      return result;
+    }
+    const current = ++generation;
+    const result = enqueue(async () => {
+      if (current !== generation) throw new Error("E_SEEK_SUPERSEDED: seek substituído por atualização posterior");
+      await apply(requested);
+      if (current !== generation) throw new Error("E_SEEK_SUPERSEDED: seek substituído por atualização posterior");
+      return requested;
+    });
+    // O preview ignora a promessa; consumidores que a aguardam ainda recebem a rejeição.
+    result.catch((error) => {
+      if (!String(error && error.message).includes("E_SEEK_SUPERSEDED")) {
+        window.__ff.liveErrors.push(String(error && error.message ? error.message : error));
+      }
+    });
+    return result;
   };
   window.__ffMediaReady = Promise.resolve(true);
 })();`;

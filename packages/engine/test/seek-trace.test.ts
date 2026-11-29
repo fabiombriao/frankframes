@@ -209,3 +209,21 @@ test("rastro: sem resposta da sonda o erro lista o que a etapa pediu; nomes saem
   assert.ok(answered.includes("e mais 2; fontes carregando: Inter"), answered);
   assert.doesNotMatch(answered, /segredo|senha|AAAA/);
 });
+
+test("frame ausente ou inválido rejeita o seek com a URL real", { timeout: 120_000 }, async (t) => {
+  if (!(await chromeOrSkip(t))) return;
+  const dir = await tempDir(t, "ff-media-errors-");
+  await writeFile(join(dir, "index.html"), `<html><body><div data-composition-id="v" data-root="true" data-duration="1"><video data-clip-id="v" data-start="0" data-duration="1"></video></div></body></html>`);
+  const manifest: MediaManifest = { fps: FPS, clips: [{ clipId: "v", start: 0, duration: 1, offset: 0, playbackRate: 1, dir: "v", frameCount: 30 }] };
+  const server: ServerOptions = { mediaRoot: join(dir, "media"), manifest, readFile: async (path) => {
+    if (path.endsWith("000001.jpg")) return Buffer.from("não é uma imagem");
+    if (path.endsWith("000002.jpg")) { const error = new Error("ausente") as NodeJS.ErrnoException; error.code = "ENOENT"; throw error; }
+    return path.endsWith(".jpg") ? PIXEL : readFile(path);
+  } };
+  await withSession(dir, { server, timeouts: { seekMs: 10_000 } }, async (session) => {
+    await session.seekFrame(0, FPS);
+    for (const frame of [1, 2, 1]) {
+      await assert.rejects(session.seekFrame(frame, FPS), new RegExp(`frame de mídia não carregou: .*00000${frame}\\.jpg`));
+    }
+  });
+});

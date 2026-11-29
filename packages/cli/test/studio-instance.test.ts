@@ -89,6 +89,17 @@ test("timeline destaca somente a instância escolhida no preview e bloqueia edi�
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
       const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        const NativeEventSource = window.EventSource;
+        window.EventSource = class extends NativeEventSource {
+          constructor(url: string | URL, options?: EventSourceInit) {
+            super(url, options);
+            this.addEventListener('message', event => {
+              if (String((event as MessageEvent).data).trim() === 'change') (window as any).__testWatcherChange = true;
+            });
+          }
+        };
+      });
       const preview = await fetch(new URL('/preview', studio.url));
       const previewHtml = await preview.text();
       assert.equal(preview.status, 200, previewHtml);
@@ -113,9 +124,22 @@ test("timeline destaca somente a instância escolhida no preview e bloqueia edi�
       assert.deepEqual(await page.evaluate(() => Array.from(document.querySelector<HTMLIFrameElement>('#player')!.contentDocument!.querySelectorAll('[data-clip-id="v"]')).map(el => getComputedStyle(el).width)), ['40px', '40px']);
       await page.$eval('[data-instance-id="a/next"]', el => (el as HTMLElement).click());
       assert.equal(await page.$eval('#instanceColorForm', el => (el as HTMLElement).hidden), false);
+      await page.evaluate(() => {
+        (window as any).__testWatcherChange = false;
+        document.querySelector<HTMLIFrameElement>('#player')!.addEventListener('load', () => {
+          if ((window as any).__testWatcherChange && document.querySelector('#instanceColorStatus')?.textContent === 'Cor salva.') {
+            (window as any).__testFinalPreview = true;
+          }
+        });
+      });
       await page.$eval('#instanceColor', el => { (el as HTMLInputElement).value = '#ff0000'; });
       await page.$eval('#instanceColorForm', el => (el as HTMLFormElement).requestSubmit());
       await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent === 'Cor salva.');
+      await page.waitForFunction(() => {
+        const doc = document.querySelector<HTMLIFrameElement>('#player')?.contentDocument;
+        const selected = doc?.querySelectorAll('[data-ff-studio-selected]');
+        return (window as any).__testFinalPreview && doc?.readyState === 'complete' && selected?.length === 1 && selected[0]?.getAttribute('data-ff-public-instance-id') === 'a/next';
+      });
       assert.match(await readFile(entry, 'utf8'), /#ff0000/);
       for (const id of ['a/div%230', 'b/div%230']) {
         await page.$eval(`[data-instance-id="${id}"]`, el => (el as HTMLElement).click());
@@ -401,5 +425,86 @@ test("interface mantém cor e histórico coerentes durante salvamento de ID espe
       await page.waitForFunction(() => /mudou|mudaram/.test(document.querySelector('#instanceColorStatus')?.textContent || ''));
       assert.doesNotMatch(await readFile(entry, 'utf8'), /#111111/);
     } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+
+test("propriedades independentes preservam instâncias compartilhadas e cascata", async t => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withTempDir("ff-instance-properties-", async dir => {
+    const entry = join(dir, "index.html"), sub = join(dir, "sub.html");
+    const source = '<main data-composition-id="sub"><style>#specific { font-size: 31px }</style><div id="specific" data-clip-id="text" data-start="0" data-duration="1">Texto</div></main>';
+    await writeFile(entry, '<main data-composition-id="root" data-duration="2"><div data-clip-id="a" data-composition-src="sub.html" data-duration="1"></div><div data-clip-id="b" data-composition-src="sub.html" data-duration="1"></div></main>');
+    await writeFile(sub, source);
+    const studio = await startStudio({ entry });
+    const post = (path: string, body: object = {}) => fetch(new URL(path, studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      const initial = await (await fetch(new URL('/api/composition', studio.url))).json() as { revision: string; instanceRevision: string };
+      for (const [property, value] of [['font-size', '24px'], ['background-color', '#123456'], ['opacity', '0.5']]) {
+        const revisions = await (await fetch(new URL('/api/composition', studio.url))).json() as typeof initial;
+        assert.equal((await post('/api/instances/property', { instanceId: 'a/text', property, value, ...revisions })).status, 200);
+      }
+      assert.equal((await post('/api/instances/property', { instanceId: 'a/text', property: 'opacity', value: '0.2', ...initial })).status, 409);
+      const html = (await prepare({ entry })).compiledHtml;
+      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+      try {
+        const page = await browser.newPage(); await page.setContent(html);
+        const styles = await page.evaluate(() => ['a/text', 'b/text'].map(id => { const s = getComputedStyle(Array.from(document.querySelectorAll('[data-ff-public-instance-id]')).find(el => el.getAttribute('data-ff-public-instance-id') === id)!); return [s.fontSize, s.backgroundColor, s.opacity]; }));
+        assert.deepEqual(styles, [['31px', 'rgb(18, 52, 86)', '0.5'], ['31px', 'rgba(0, 0, 0, 0)', '1']]);
+        await page.goto(studio.url);
+        await page.waitForSelector('[data-instance-id="a/text"]');
+        await page.$eval('[data-instance-id="a/text"]', el => (el as HTMLElement).click());
+        assert.equal(await page.$eval('#instanceOpacity', el => (el as HTMLInputElement).value), '0.5');
+        await page.$eval('#instanceOpacity', el => { (el as HTMLInputElement).value = '0.7'; });
+        await page.$eval('[data-instance-property="opacity"]', el => (el as HTMLElement).click());
+        await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent?.includes('Propriedade salva'));
+        assert.match(await readFile(entry, 'utf8'), /opacity:0.7/);
+        assert.match(await readFile(entry, 'utf8'), /background-color:#123456/);
+        let release!: () => void, observed!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const seen = new Promise<void>(resolve => { observed = resolve; });
+        await page.setRequestInterception(true);
+        const intercept = (request: import('puppeteer-core').HTTPRequest) => {
+          if (request.url().endsWith('/api/instances/property')) { observed(); void held.then(() => request.continue()); }
+          else void request.continue();
+        };
+        page.on('request', intercept);
+        await page.$eval('#instanceBackgroundReset', el => (el as HTMLElement).click());
+        await seen;
+        await page.$eval('[data-instance-id="b/text"]', el => (el as HTMLElement).click());
+        assert.match(await page.$eval('#instanceColorStatus', el => el.textContent || ''), /Aguarde/);
+        assert.equal(await page.$eval('#instanceColorId', el => el.textContent), 'a/text');
+        release();
+        await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent?.includes('Propriedade salva'));
+        page.off('request', intercept); await page.setRequestInterception(false);
+        assert.doesNotMatch(await readFile(entry, 'utf8'), /background-color:#123456/);
+        await page.click('#undoButton');
+        await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#instanceBackground')?.value === '#123456');
+        await page.click('#redoButton');
+        await page.waitForFunction(() => document.querySelector('#instanceBackgroundState')?.textContent?.includes('Sem fundo'));
+        await page.reload(); await page.waitForSelector('[data-instance-id="a/text"]');
+        await page.$eval('[data-instance-id="a/text"]', el => (el as HTMLElement).click());
+        assert.match(await page.$eval('#instanceBackgroundState', el => el.textContent || ''), /Sem fundo/);
+        await page.setRequestInterception(true);
+        const failNetwork = (request: import('puppeteer-core').HTTPRequest) => { if (request.url().endsWith('/api/instances/property')) void request.abort(); else void request.continue(); };
+        page.on('request', failNetwork);
+        await page.$eval('[data-instance-property="opacity"]', el => (el as HTMLElement).click());
+        await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent?.includes('Falha de rede'));
+        page.off('request', failNetwork); await page.setRequestInterception(false);
+        await writeFile(sub, source + '<!-- alteração externa -->');
+        await page.$eval('[data-instance-property="opacity"]', el => (el as HTMLElement).click());
+        await page.waitForFunction(() => /mudou|mudaram/.test(document.querySelector('#instanceColorStatus')?.textContent || ''));
+        await writeFile(sub, source);
+        const restored = await prepare({ entry });
+        await page.setContent(restored.compiledHtml);
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('[data-ff-public-instance-id="a/text"]')!).backgroundColor), 'rgba(0, 0, 0, 0)');
+      } finally { await browser.close(); }
+      assert.equal(await readFile(sub, 'utf8'), source);
+      assert.equal((await post('/api/undo')).status, 200);
+      assert.match(await readFile(entry, 'utf8'), /background-color:#123456/);
+      assert.equal((await post('/api/redo')).status, 200);
+      assert.doesNotMatch(await readFile(entry, 'utf8'), /background-color:#123456/);
+    } finally { await studio.close(); }
   });
 });

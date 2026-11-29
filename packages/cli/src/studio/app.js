@@ -423,6 +423,7 @@ import { createLayerEditor } from "/layers.js";
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
     state.instanceRevision = data.instanceRevision;
     state.instanceColors = data.instanceColors || {};
+    state.instanceProperties = data.instanceProperties || {};
     state.instances = Array.isArray(data.instances) ? data.instances : [];
     if (!state.instances.some(item => item.instanceId === state.selectedInstance)) state.selectedInstance = null;
 
@@ -1992,6 +1993,7 @@ import { createLayerEditor } from "/layers.js";
         state.selectedInstanceRevision = state.instanceRevision;
         state.selectedInstanceCompositionRevision = state.markerRevision;
         document.getElementById("instanceColor").value = state.instanceColors[selected] || "#000000";
+        setInstanceProperties(selected);
         document.getElementById("instanceColorStatus").textContent = "";
       }
       reloadPreview();
@@ -2656,11 +2658,13 @@ import { createLayerEditor } from "/layers.js";
       bar.style.left = (instance.absoluteStart * state.pxPerSecond) + "px";
       bar.style.width = (Math.max(0, instance.absoluteEnd - instance.absoluteStart) * state.pxPerSecond) + "px";
       bar.addEventListener("click", () => {
+        if (instanceSaving) { document.getElementById("instanceColorStatus").textContent = "Aguarde o salvamento antes de trocar de instância."; return; }
         clearInspector(); state.selectedInstance = instance.instanceId; state.selectedInstanceRevision = state.instanceRevision; state.selectedInstanceCompositionRevision = state.markerRevision; updateSelectionStyles(); highlightInstance();
         const form = document.getElementById("instanceColorForm");
         form.hidden = false;
         document.getElementById("instanceColorId").textContent = instance.instanceId;
         document.getElementById("instanceColor").value = state.instanceColors[instance.instanceId] || "#000000";
+        setInstanceProperties(instance.instanceId);
         document.getElementById("instanceColorStatus").textContent = "";
       });
       sub.append(bar); lane.append(sub); row.append(label, lane); timelineRows.append(row);
@@ -4247,11 +4251,45 @@ import { createLayerEditor } from "/layers.js";
     await refreshComposition();
     renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Painéis invertidos." }]);
   }));
+  let instanceSaving = false;
+  function setInstanceProperties(id) {
+    const values = state.instanceProperties || {};
+    document.getElementById("instanceFontSize").value = (values[id + ":font-size"] || "16px").replace(/px$/, "");
+    document.getElementById("instanceBackground").value = values[id + ":background-color"] || "#000000";
+    document.getElementById("instanceBackgroundState").textContent = values[id + ":background-color"] ? "Fundo definido nesta instância." : "Sem fundo definido nesta instância; vale a cascata.";
+    document.getElementById("instanceOpacity").value = values[id + ":opacity"] || "1";
+  }
+  document.querySelectorAll("[data-instance-property], #instanceBackgroundReset").forEach(button => button.addEventListener("click", async () => {
+    if (instanceSaving) return;
+    const property = button.id === "instanceBackgroundReset" ? "background-color" : button.dataset.instanceProperty;
+    const input = document.getElementById(({ "font-size": "instanceFontSize", "background-color": "instanceBackground", opacity: "instanceOpacity" })[property]);
+    const value = button.id === "instanceBackgroundReset" ? null : input.value + (property === "font-size" ? "px" : "");
+    const selected = state.selectedInstance;
+    const status = document.getElementById("instanceColorStatus");
+    button.disabled = true;
+    instanceSaving = true;
+    status.textContent = "Salvando; aguarde antes de trocar de instância.";
+    try {
+      const result = await mutate("POST", "/api/instances/property", { instanceId: selected, property, value, revision: state.selectedInstanceCompositionRevision, instanceRevision: state.selectedInstanceRevision });
+      if (!result.ok) { if (state.selectedInstance === selected) status.textContent = result.diagnostics.map(item => item.message).join(" "); return; }
+      if (result.payload?.history) applyHistory(result.payload.history);
+      await refreshComposition(); reloadPreview();
+      if (state.selectedInstance === selected && state.markerRevision === result.payload.revision && state.instanceRevision === result.payload.instanceRevision) {
+        state.selectedInstanceRevision = state.instanceRevision;
+        state.selectedInstanceCompositionRevision = state.markerRevision;
+        setInstanceProperties(selected);
+        status.textContent = "Propriedade salva. Confira o preview: estilos mais específicos ou animações podem prevalecer.";
+      }
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; instanceSaving = false; }
+  }));
   document.getElementById("instanceColorForm").addEventListener("submit", async event => {
     event.preventDefault();
     const status = document.getElementById("instanceColorStatus");
     const button = event.currentTarget.querySelector('button[type="submit"]');
-    if (button.disabled) return;
+    if (button.disabled || instanceSaving) return;
+    instanceSaving = true;
+    status.textContent = "Salvando; aguarde antes de trocar de instância.";
     button.disabled = true;
     const colorInput = document.getElementById("instanceColor");
     colorInput.disabled = true;
@@ -4261,13 +4299,13 @@ import { createLayerEditor } from "/layers.js";
       if (!result.ok) { if (state.selectedInstance === selected) status.textContent = result.diagnostics.map(item => item.message).join(" "); return; }
       if (result.payload?.history) applyHistory(result.payload.history);
       await refreshComposition(); reloadPreview();
-      if (state.selectedInstance === selected) {
+      if (state.selectedInstance === selected && state.markerRevision === result.payload.revision && state.instanceRevision === result.payload.instanceRevision) {
         state.selectedInstanceRevision = state.instanceRevision;
         state.selectedInstanceCompositionRevision = state.markerRevision;
         status.textContent = "Cor salva.";
       }
     } catch (error) { status.textContent = error.message; }
-    finally { button.disabled = false; colorInput.disabled = false; }
+    finally { button.disabled = false; colorInput.disabled = false; instanceSaving = false; }
   });
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));

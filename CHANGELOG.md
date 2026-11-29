@@ -4,6 +4,12 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Aparo inicial de fade ancorado preserva automação e precisão; mídias vinculadas verificam sincronismo com o início gravado.
+
+- Corrigidos o último quadro ao pausar ou terminar e seeks concorrentes de mídia no preview.
+
+- Studio edita tamanho de fonte, fundo e opacidade por instância, com histórico e verificação de revisão.
+
 - Gerador interno de proxies usa CUDA e AV1 NVENC na rota NVIDIA, com cache, cancelamento e diagnóstico de incompatibilidades; integração ao Studio ainda pendente.
 
 - Divisão de áudio e vídeo preserva fades e automação de volume em velocidade 1, inclusive com ducking.

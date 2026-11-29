@@ -943,7 +943,7 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, history: history.state(), revision: sourceRevision(next) });
   };
 
-  const compositionPayload = async (): Promise<unknown> => {
+  const compositionPayload = async (nextRootRevision?: string): Promise<unknown> => {
     const source = await readLocked(entryPath, "utf8");
     const composition = loadComposition(source);
     const captionHosts = await captionHostIds(composition.clips);
@@ -1000,7 +1000,9 @@ data: ${JSON.stringify(job)}
       id: composition.id,
       instances,
       instanceRevision: sourceRevision(JSON.stringify([...instanceSources].sort(([a], [b]) => a.localeCompare(b)))),
+      nextInstanceRevision: nextRootRevision ? sourceRevision(JSON.stringify([...new Map(instanceSources).set(entryPath, nextRootRevision)].sort(([a], [b]) => a.localeCompare(b)))) : undefined,
       instanceColors: Object.fromEntries([...source.matchAll(/<style data-ff-instance-color-([A-Za-z0-9_-]+)>[^<]*\{color:(#[0-9a-f]{6})\}<\/style>/g)].map(match => [Buffer.from(match[1]!, "base64url").toString(), match[2]])),
+      instanceProperties: Object.fromEntries([...source.matchAll(/<style data-ff-instance-(font-size|background-color|opacity)-([A-Za-z0-9_-]+)>[^<]*\{[^:]+:([^}]+)\}<\/style>/g)].map(match => [`${Buffer.from(match[2]!, "base64url").toString()}:${match[1]}`, match[3]])),
       fps: composition.fps,
       duration: composition.duration.kind === "unresolved" ? null : composition.duration.seconds,
       // Raiz como o arquivo a declara (inspetor de Composição): `durationKind` diz se `data-duration` manda;
@@ -1893,8 +1895,8 @@ data: ${JSON.stringify(job)}
         for (const c of flatten(before)) {
           const result = allAfter.find(item => item.id === c.id);
           const selected = members.includes(c.id);
-          const close = (a: number | undefined, b: number | undefined) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
-          if (!result || !close(result.start, selected ? start : c.start) || !close(result.end, c.end) || !close(result.offset, selected ? c.offset + (start - c.start!) * c.playbackRate : c.offset) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
+          const close = (a: number | undefined, b: number | undefined, rounding = 0) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= rounding + 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+          if (!result || !close(result.start, selected ? start : c.start, 1e-12) || !close(result.end, c.end, 1e-12) || !close(result.offset, selected ? c.offset + (result.start! - c.start!) * c.playbackRate : c.offset, selected ? 0.5e-12 : 0) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
         }
       } else next = trimClipStart(source, { clipId, start });
     } catch (error) {
@@ -2514,27 +2516,30 @@ data: ${JSON.stringify(job)}
         await serial(() => swapFaces(req, res));
         return;
       }
-      if (pathname === "/api/instances/color") {
+      if (pathname === "/api/instances/color" || pathname === "/api/instances/property") {
         await serial(async () => {
           const body = objectBody(await bodyJson(req));
-          if (typeof body.instanceId !== "string" || typeof body.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(body.color) || typeof body.revision !== "string" || typeof body.instanceRevision !== "string") throw new ReplyError(400, "E_BODY_INVALID", "Informe instância, cor hexadecimal e revisões.");
+          const property = pathname.endsWith("/color") ? "color" : body.property;
+          const value = pathname.endsWith("/color") ? body.color : body.value;
+          const valid = (property === "background-color" && value === null) || typeof value === "string" && (property === "color" || property === "background-color" ? /^#[0-9a-fA-F]{6}$/.test(value) : property === "font-size" ? /^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value) && Number.parseFloat(value) > 0 && Number.parseFloat(value) <= 1000 : property === "opacity" ? /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(value) : false);
+          if (typeof body.instanceId !== "string" || !valid || typeof body.revision !== "string" || typeof body.instanceRevision !== "string") throw new ReplyError(400, "E_BODY_INVALID", "Informe instância, propriedade, valor válido e revisões.");
           const source = await readLocked(entryPath, "utf8");
           if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
           const payload = await compositionPayload() as { instanceRevision: string; instances: Array<{ instanceId: string; origin: string }> };
           if (payload.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
           if (!payload.instances.some(item => item.instanceId === body.instanceId && item.origin !== relative(entryDir, entryPath).replaceAll("\\", "/"))) throw new ReplyError(400, "E_INSTANCE_INVALID", "Instância de subcomposição não encontrada.");
           const key = Buffer.from(body.instanceId).toString("base64url");
-          const marker = `ff-instance-color-${key}`;
+          const marker = `ff-instance-${property}-${key}`;
           const pattern = new RegExp(`<style data-${marker}>[^<]*</style>`, "g");
           const cssId = body.instanceId.replace(/[\\"<>\x00-\x1f\x7f]/g, char => `\\${char.codePointAt(0)!.toString(16)} `);
-          const rule = `<style data-${marker}>[data-ff-public-instance-id="${cssId}"]{color:${body.color.toLowerCase()}}</style>`;
+          const rule = value === null ? "" : `<style data-${marker}>[data-ff-public-instance-id="${cssId}"]{${property}:${(value as string).toLowerCase()}}</style>`;
           const next = source.replace(pattern, "") + "\n" + rule + "\n";
           await validatedTree(next, "A edição deixaria a composição inválida.");
           if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
-          const currentTree = await compositionPayload() as { instanceRevision: string };
+          const currentTree = await compositionPayload(sourceRevision(next)) as { instanceRevision: string; nextInstanceRevision: string };
           if (currentTree.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
-          await commit("cor da instância", source, next, entryPath, false, true);
-          sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+          await commit("propriedade da instância", source, next, entryPath, false, true);
+          sendJson(res, 200, { ok: true, revision: sourceRevision(next), instanceRevision: currentTree.nextInstanceRevision, history: history.state() });
         });
         return;
       }

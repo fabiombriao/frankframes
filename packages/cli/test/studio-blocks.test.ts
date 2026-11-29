@@ -438,3 +438,23 @@ test("split dentro do fade persiste no Studio e recusas não alteram histórico"
       assert.deepEqual(await (await fetch(`${server.url}api/history`)).json(), history);
     }
   }));
+
+test("aparo de fade ancorado registra histórico e recusa extensão inválida", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = `<main data-composition-id="main" data-duration="6"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-fade-in="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+    await writeFile(entry, source, "utf8");
+    const cut = await post(`${server.url}api/clips/a/split`, {at:2});
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const before = await readFile(entry, "utf8");
+    const trimmed = await post(`${server.url}api/clips/${cut.json.id}/trim`, {start:2.5});
+    assert.equal(trimmed.status, 200, JSON.stringify(trimmed.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-fade-elapsed="1.5"/);
+    const refused = await post(`${server.url}api/clips/${cut.json.id}/trim`, {start:0.5});
+    assert.notEqual(refused.status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), before);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+  }));
