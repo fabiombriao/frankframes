@@ -19,7 +19,7 @@ test("biblioteca religa no Chrome, desfaz, refaz, recusa conflito e reabre", {ti
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
     try {
       const page = await browser.newPage(); page.setDefaultTimeout(10000);
-      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar'); await page.click('.clip-bar'); await page.click('#libraryButton'); await page.waitForFunction(() => [...document.querySelectorAll('#librarySelect option')].some(o => o.textContent?.includes('nova.png'))); await page.select('#librarySelect', await page.$eval('#librarySelect', el => [...(el as HTMLSelectElement).options].find(o => o.text.includes('nova.png'))!.value)); };
+      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar'); await page.click('.clip-bar'); await page.click('#libraryButton'); await page.waitForFunction(() => Array.from(document.querySelectorAll('#librarySelect option')).some(o => o.textContent?.includes('nova.png'))); await page.select('#librarySelect', await page.$eval('#librarySelect', el => Array.from((el as HTMLSelectElement).options).find(o => o.text.includes('nova.png'))!.value)); };
       await open(); await page.waitForFunction(() => !(document.querySelector('#libraryRelink') as HTMLButtonElement).disabled);
       await page.click('#libraryRelink'); await page.waitForFunction(() => document.querySelector('#libraryStatus')?.textContent?.includes('alterada para'));
       assert.match(await readFile(entry, 'utf8'), /src="assets\/nova.png"/);
@@ -32,7 +32,7 @@ test("biblioteca religa no Chrome, desfaz, refaz, recusa conflito e reabre", {ti
       await page.click('#redoButton'); await page.waitForFunction(() => document.querySelector('#libraryRelinkInfo')?.textContent?.includes('fonte atual: assets/nova.png'));
       const saved = await readFile(entry, 'utf8'); assert.match(saved, /src="assets\/nova.png"/);
       await writeFile(entry, saved + '<!-- externo -->');
-      await page.select('#librarySelect', await page.$eval('#librarySelect', el => [...(el as HTMLSelectElement).options].find(o => o.text.includes('antiga.png'))!.value));
+      await page.select('#librarySelect', await page.$eval('#librarySelect', el => Array.from((el as HTMLSelectElement).options).find(o => o.text.includes('antiga.png'))!.value));
       const conflict = page.waitForResponse(r => r.url().endsWith('/api/library/relink') && r.request().method() === 'POST');
       await page.click('#libraryRelink'); assert.equal((await conflict).status(), 409);
       await page.waitForFunction(() => /alter|revis|conflit/i.test(document.querySelector('#libraryStatus')?.textContent || ''));
