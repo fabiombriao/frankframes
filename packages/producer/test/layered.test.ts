@@ -12,6 +12,16 @@ import { cropForVideo, writeCefRenderPlan } from "../src/layered-encode.ts";
 import { cefStatistics, requireCefStartFrame } from "../src/cef-render.ts";
 import { prepare, renderComposition } from "../src/render.ts";
 
+test("plano CEF recusa fonte espelhada enquanto não puder representá-la", async t => {
+  const directory = await tempDir(t, "ff-cef-mirror-guard-");
+  const video = { clipId: "v", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  await assert.rejects(writeCefRenderPlan({
+    capture: { frames: [{ video, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false },
+    sources: [{ input: "mirror.mp4", timing: { clipId: "v", start: 0, offset: 0, duration: 1, playbackRate: 1, orientation: { rotation: -180, mirrored: true, displayWidth: 256, displayHeight: 256 } } }],
+    viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [],
+  }), /espelhada/);
+});
+
 test("CEF antigo com offset falha com orientação acionável", () => {
   assert.throws(() => requireCefStartFrame("meta 0 {}\n", 7), /atualize.*helper CEF/i);
   assert.doesNotThrow(() => requireCefStartFrame("frame-inicial=7\n", 7));

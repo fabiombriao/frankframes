@@ -1819,3 +1819,5 @@ Antes de publicar, o programa verifica duração, dimensões pares, macroblocos,
 O programa faz uma cópia temporária da origem e compara hashes antes, durante e depois da conversão: são três leituras integrais da origem, com SHA-256 na CPU e I/O em disco. Mudança e restauração entre verificações podem não ser detectadas. Cancelamento simultâneo à publicação pode ocorrer depois do link atômico, deixando a cópia publicada; se a limpeza falhar após publicação, o erro informa o destino. O aceite de sinal no Windows continua pendente.
 
 A medição de mídia do Studio encaminha o sinal de cancelamento às sondagens de áudio, duração e vídeo do ffprobe; requisições já canceladas não devem aguardar a leitura da mídia.
+
+O gerador `writeCefRenderPlan` também recusa explicitamente fontes espelhadas, inclusive quando chamado diretamente; a rota CEF não deve produzir um plano que descarte esse espelhamento. O suporte de espelhamento na GPU permanece pendente.

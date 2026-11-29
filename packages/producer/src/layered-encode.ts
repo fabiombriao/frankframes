@@ -307,6 +307,7 @@ interface CefSource {
 }
 
 export async function writeCefRenderPlan(options: LayeredEncodeOptions): Promise<void> {
+  if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const sources: CefSource[] = [];
   await buildLayeredArgs({ ...options, vram: true }, new Set(), new Map(), sources);
   const graph = await readFile(join(options.directory, "layers.filter"), "utf8");

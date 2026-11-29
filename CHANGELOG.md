@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O gerador de plano CEF recusa fonte espelhada até que o espelhamento em GPU seja suportado, evitando saída com orientação incorreta.
+
 - Medição de áudio e vídeo encaminha o cancelamento às sondagens do ffprobe.
 
 - Detecção de cenas cancela o processo ao desconectar e não usa CPU diante de inventário de GPU vazio e inconclusivo no Windows.
