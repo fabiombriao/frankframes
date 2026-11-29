@@ -194,10 +194,10 @@ export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[],
   } catch (error) {
     signal?.throwIfAborted();
     const stderr = typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
-    if (stage === "codificação" && /(?:invalid|unsupported|not supported|too (?:small|large)).{0,80}(?:dimension|resolution|width|height)|(?:dimension|resolution|width|height).{0,80}(?:invalid|unsupported|not supported|too (?:small|large))/i.test(stderr)) {
+    if (stage === "codificação" && /(?:invalid|unsupported|not supported|too (?:small|large)).{0,80}(?:dimension|resolution|width|height)|(?:dimension|resolution|width|height).{0,80}(?:invalid|unsupported|not supported|too (?:small|large))|input of \d+x\d+ too (?:small|large) for encoder limits/i.test(stderr)) {
       return `falha na codificação AV1 Vulkan em ${viewport.width}x${viewport.height}: resolução rejeitada pelo encoder; ajuste as dimensões da composição`;
     }
-    return `falha na ${stage} AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height} ou use render por camadas`;
+    return `falha na ${stage} AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height}`;
   } finally {
     await rm(file, { force: true });
   }
@@ -211,7 +211,7 @@ export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[],
       ], probe);
     } catch {
       signal?.throwIfAborted();
-      return "falha na decodificação Vulkan de uma fonte de vídeo; verifique seu codec e o suporte da GPU ou use render por camadas";
+      return "falha na decodificação Vulkan de uma fonte de vídeo; verifique seu codec e o suporte da GPU";
     }
   }
   return undefined;

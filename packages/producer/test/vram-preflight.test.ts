@@ -31,6 +31,9 @@ test("sonda informa etapa e resolução inválida sem divulgar stderr", async ()
     const reason = await probeLayeredVram("fake", [], { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir, undefined, fail);
     assert.match(reason!, /codificação.*128x64.*resolução/i);
     assert.doesNotMatch(reason!, /segredo/);
+    const actual = async () => { throw Object.assign(new Error('falhou'), { stderr: 'Input of 128x64 too large for encoder limits: 192x128 max' }); };
+    const actualReason = await probeLayeredVram("fake", [], { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir, undefined, actual);
+    assert.match(actualReason!, /resolução rejeitada/i);
   });
 });
 
