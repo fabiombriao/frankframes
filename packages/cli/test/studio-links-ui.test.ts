@@ -48,7 +48,9 @@ test("EDT-120 corta e arrasta vínculo pelo Studio", async t => {
     assert.equal((await moved).status(), 200);
     await page.reload({waitUntil: "networkidle2"}); await page.waitForSelector(v);
     await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"), {timeout: 20000});
-    await page.click(v);
+    // A resposta de camadas pode reconstruir a timeline durante a seleção.
+    await page.locator(v).click();
+    await page.waitForSelector(v + ".is-selected");
     const composition = await (await fetch(studio.url + "api/composition")).json() as {clips: {id: string; start: number}[]};
     const frame = Math.round((composition.clips.find(c => c.id === "v")!.start + 2) * 30);
     const code = `00:00:${String(Math.floor(frame / 30)).padStart(2, "0")}:${String(frame % 30).padStart(2, "0")}`;
