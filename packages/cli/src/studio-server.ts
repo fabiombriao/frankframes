@@ -1242,6 +1242,27 @@ data: ${JSON.stringify(job)}
     if (!item || !item.kind || item.kind !== clip.tag || !subCompositionPath(src))
       throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "fonte não listada ou de tipo diferente");
     if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
+    const file = subCompositionPath(src)!;
+    await safeProjectFile(file);
+    const realFile = await realpath(file);
+    const mediaHash = await hashMedia(realFile);
+    if (item.kind !== "img") {
+      const duration = clipDuration(clip);
+      if (duration === null || !Number.isFinite(duration))
+        throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "duração do clip não resolvida; defina data-duration");
+      let measured: number;
+      try {
+        measured = options.measureLibraryMedia ? await options.measureLibraryMedia(realFile, item.kind) : (await measureMedia(await ffprobePath(), realFile, item.kind)).duration;
+        if (!Number.isFinite(measured) || measured <= 0) throw new Error("duração medida inválida");
+      } catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
+      if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+      await safeProjectFile(file);
+      if (await realpath(file) !== realFile || await hashMedia(realFile) !== mediaHash)
+        throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
+      const required = clip.offset + duration * clip.playbackRate;
+      if (!Number.isFinite(required) || measured < required)
+        throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `mídia ${src} tem ${measured} s; o clip precisa de ${required} s (offset ${clip.offset} s, duração ${duration} s, velocidade ${clip.playbackRate})`);
+    }
     let next: string;
     try { next = applyPatches(source, [{ clipId, attributes: { src } }]); }
     catch (error) {
@@ -1249,6 +1270,8 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     await validatedTree(next, "o relink deixaria o contrato inválido");
+    await safeProjectFile(file);
+    if (await realpath(file) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a edição; tente novamente");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     if (next !== source) await commit(`relink ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });

@@ -861,3 +861,46 @@ test("relink persiste após reabrir e recusa destino por junction externo", () =
     } finally { await reopened.close(); }
   });
 }));
+
+
+test("relink mede cobertura e protege revisão durante a medição", async () => {
+  await withTempDir("ff-relink-duration-", async dir => {
+    const entry = join(dir, "comp.html");
+    await mkdir(join(dir, "assets"));
+    for (const name of ["nova.mp4", "nova.mp3"]) await writeFile(join(dir, "assets", name), "media");
+    const original = HTML.replace('</div>\n</body>', '<video data-clip-id="v" src="assets/velha.mp4" data-start="0" data-duration="1" data-offset="0.5" data-playback-rate="2"></video><audio data-clip-id="som" src="assets/velha.mp3" data-start="0" data-duration="1" data-offset="0.5" data-playback-rate="2"></audio></div>\n</body>');
+    await writeFile(entry, original);
+    let measured = 2.49;
+    let mode = "normal";
+    const server = await startStudio({ entry, measureLibraryMedia: async () => {
+      if (mode === "fail") throw new Error("probe falhou");
+      if (mode === "conflict") await writeFile(entry, original + "\n<!-- externo -->");
+      if (mode === "media") await writeFile(join(dir, "assets", "nova.mp4"), "alterada");
+      return measured;
+    }});
+    try {
+      const revision = async () => ((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+      const relink = async (clipId: string, src: string) => post(`${server.url}api/library/relink`, {clipId, src, revision: await revision()});
+      for (const [id, src] of [["v", "assets/nova.mp4"], ["som", "assets/nova.mp3"]]) {
+        const short = await relink(id!, src!);
+        assert.equal(short.json.code, "E_MEDIA_TOO_SHORT");
+        assert.match(JSON.stringify(short.json), /2\.5/);
+        assert.equal(await readFile(entry, "utf8"), original);
+      }
+      mode = "fail";
+      assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_MEDIA_PROBE");
+      mode = "normal"; measured = NaN;
+      assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_MEDIA_PROBE");
+      mode = "media"; measured = 2.5;
+      assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_EDIT_CONFLICT");
+      assert.equal(await readFile(entry, "utf8"), original);
+      mode = "normal";
+      assert.equal((await relink("v", "assets/nova.mp4")).status, 200);
+      assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), original);
+      mode = "conflict";
+      assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_EDIT_CONFLICT");
+      assert.equal(await readFile(entry, "utf8"), original + "\n<!-- externo -->");
+    } finally { await server.close(); }
+  });
+});
