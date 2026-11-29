@@ -22,11 +22,11 @@ test("EDT-116: camadas de clip legado na timeline selecionam o editor e desfazem
       await page.goto(server.url);
       await page.waitForSelector('[aria-label="Camadas de card"]');
       await page.click('[aria-label="Camadas de card"]');
-      assert.deepEqual(await page.$$eval('.layer-bar', els => els.map(el => el.textContent)), ['div.fundo', 'Folha de pagamento', '+', 'Custo fixo']);
+      assert.deepEqual(await page.$$eval('.layer-bar', els => els.map(el => el.textContent)), ['Fundo', 'Folha de pagamento', '+', 'Custo fixo']);
       assert.equal(await readFile(entry, 'utf8'), original);
-      for (const label of ['div.fundo', 'Folha de pagamento', '+', 'Custo fixo']) {
+      for (const label of ['Fundo', 'Folha de pagamento', '+', 'Custo fixo']) {
         const bars = await page.$$('.layer-bar');
-        const bar = bars[['div.fundo', 'Folha de pagamento', '+', 'Custo fixo'].indexOf(label)]!;
+        const bar = bars[['Fundo', 'Folha de pagamento', '+', 'Custo fixo'].indexOf(label)]!;
         await bar.click();
         await page.waitForFunction((text) => (document.querySelector('#layerPicker') as HTMLSelectElement).selectedOptions[0]?.textContent?.endsWith(text), {}, label);
         assert.equal(await bar.evaluate(el => el.getAttribute('aria-pressed')), 'true');
@@ -38,7 +38,7 @@ test("EDT-116: camadas de clip legado na timeline selecionam o editor e desfazem
       assert.equal(await page.$('.layer-bar'), null);
       await page.click('[aria-label="Camadas de card"]');
       await page.click('.layer-bar:nth-child(1)');
-      await page.waitForFunction(() => (document.querySelector('#layerPicker') as HTMLSelectElement).selectedOptions[0]?.textContent?.includes('div.fundo'));
+      await page.waitForFunction(() => (document.querySelector('#layerPicker') as HTMLSelectElement).selectedOptions[0]?.textContent?.includes('Fundo'));
       const input = '[data-layer-property="background-color"]';
       await page.type(input, 'red');
       const response = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');

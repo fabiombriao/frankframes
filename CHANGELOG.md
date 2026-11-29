@@ -4,6 +4,10 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Corrige o diagnóstico da verificação AV1 da sonda: a decodificação de teste é em software.
+
+- Studio identifica como “Fundo” uma camada `div.fundo` sem texto ou nome explícito.
+
 - Aparo inicial de fade ancorado preserva automação e precisão; mídias vinculadas verificam sincronismo com o início gravado.
 
 - Corrigidos o último quadro ao pausar ou terminar e seeks concorrentes de mídia no preview.

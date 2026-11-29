@@ -226,7 +226,8 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     const summary = text.map((part) => part.text.trim()).filter(Boolean).join(" ").slice(0, 65);
     const className = attr(node, "class")?.trim().split(/\s+/).filter(Boolean).join(".");
     const name = attr(node, "data-ff-label") ?? "";
-    const label = name || clipId || (summary || (className ? node.nodeName + "." + className : node.nodeName));
+    const background = !summary && node.nodeName === "div" && className?.split(".").includes("fundo");
+    const label = name || clipId || (summary || (background ? "Fundo" : className ? node.nodeName + "." + className : node.nodeName));
     const location = node.sourceCodeLocation!;
     replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
       clipId: "", attributes: { [STUDIO_LAYER_ATTR]: id },

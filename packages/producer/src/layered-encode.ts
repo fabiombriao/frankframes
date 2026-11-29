@@ -198,7 +198,8 @@ export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[],
     if (stage === "codificação" && /(?:invalid|unsupported|not supported|too (?:small|large)).{0,80}(?:dimension|resolution|width|height)|(?:dimension|resolution|width|height).{0,80}(?:invalid|unsupported|not supported|too (?:small|large))|input of \d+x\d+ too (?:small|large) for encoder limits/i.test(stderr)) {
       return `falha na codificação AV1 Vulkan em ${viewport.width}x${viewport.height}: resolução rejeitada pelo encoder; ajuste as dimensões da composição`;
     }
-    return `falha na ${stage} AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height}`;
+    if (stage === "decodificação") return "falha na decodificação AV1 em software do arquivo gerado pela sonda; verifique o FFmpeg e o arquivo de teste";
+    return `falha na codificação AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height}`;
   } finally {
     await rm(file, { force: true });
   }
