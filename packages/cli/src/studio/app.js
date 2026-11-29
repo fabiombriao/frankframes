@@ -913,17 +913,18 @@ import { createLayerEditor } from "/layers.js";
     input.addEventListener("input", () => { updateExportButton(); filterCaptions(); });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      queueCaption(panel.hostId, input, diagnostics, cueId);
+      queueCaption(panel, input, diagnostics, cueId);
     });
     return { item, time, input, start, end, diagnostics };
   }
 
   /* POST /api/captions/<host>/<legenda>; recusa aparece na própria linha, com o arquivo intacto. */
-  function queueCaption(hostId, input, diagnostics, cueId) {
+  function queueCaption(panel, input, diagnostics, cueId) {
     const text = input.value;
+    const { revision, compositionRevision } = panel;
     mutationQueue = mutationQueue
       .then(async () => {
-        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(hostId) + "/" + encodeURIComponent(cueId), { text });
+        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), { text, revision, compositionRevision });
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) {
           renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload));

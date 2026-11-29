@@ -1138,7 +1138,7 @@ Qualquer outra falha de medição continua falhando alto.
   de topo do arquivo da entrada.
   - `GET /api/captions/<hostId>` → `{src, cues}` (as de `readCaptionFile`). Os tempos são os da sub-composição: na
     timeline da entrada, somam o início do host.
-  - `POST /api/captions/<hostId>/<cueId>` com `{text}` grava o arquivo da legenda com `editCaptionText`. Antes de
+  - `POST /api/captions/<hostId>/<cueId>` com `{text, revision, compositionRevision}` grava o arquivo da legenda com `editCaptionText`. Exige revisões atuais e exclusividade da subcomposição, como a edição de tempos; alterações concorrentes e referências compartilhadas são recusadas. Antes de
     gravar, a árvore inteira é validada com o conteúdo novo (`compileComposition`): na falha responde
     `400 E_CONTRACT_INVALID` com os diagnósticos e o arquivo fica intacto. Sucesso devolve
     `{ok, id, changed, duration, diagnostics, history}` e entra no histórico como `editar legenda <cueId>`; texto

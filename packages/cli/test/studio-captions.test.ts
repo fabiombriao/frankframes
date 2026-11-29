@@ -75,8 +75,10 @@ async function send(url: string, body: unknown): Promise<Reply> {
   return { status: response.status, json: (await response.json()) as Record<string, any> };
 }
 
-const editCue = (studio: Studio, host: string, cue: string, text: unknown): Promise<Reply> =>
-  send(`${studio.url}api/captions/${host}/${cue}`, { text });
+const editCue = async (studio: Studio, host: string, cue: string, text: unknown): Promise<Reply> => {
+  const info = await get(`${studio.url}api/captions/${host}`);
+  return send(`${studio.url}api/captions/${host}/${cue}`, { text, revision: info.json.revision, compositionRevision: info.json.compositionRevision });
+};
 
 const preview = async (studio: Studio): Promise<string> => (await fetch(`${studio.url}preview`)).text();
 
@@ -647,3 +649,23 @@ test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_
     } finally { await browser.close(); }
   });
 });
+
+test("texto recusa revisão antiga e preserva o arquivo", () =>
+  withStudio(async (studio) => {
+    const info = await get(`${studio.url}api/captions/legendas`);
+    const revisions = { revision: info.json.revision, compositionRevision: info.json.compositionRevision };
+    const url = `${studio.url}api/captions/legendas/cap-0`;
+    assert.equal((await send(url, { ...revisions, text: "essa é a legenda" })).status, 200);
+    const saved = await readFile(studio.captions, "utf8");
+    assert.equal((await send(url, { ...revisions, text: "texto obsoleto" })).status, 409);
+    assert.equal(await readFile(studio.captions, "utf8"), saved);
+  }));
+
+test("texto recusa arquivo compartilhado", () =>
+  withStudio(async (studio) => {
+    const entry = await readFile(studio.entry, "utf8");
+    await writeFile(studio.entry, entry.replace('</div>\n</body>', '<div data-clip-id="copia" data-composition-id="legendas" data-composition-src="compositions/legendas.html" data-start="0" data-duration="4.5"></div></div>\n</body>'));
+    const before = await readFile(studio.captions, "utf8");
+    refused(await editCue(studio, "legendas", "cap-0", "alterado"), 400, "E_CAPTIONS_SHARED");
+    assert.equal(await readFile(studio.captions, "utf8"), before);
+  }));
