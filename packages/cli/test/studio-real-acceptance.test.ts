@@ -1,25 +1,28 @@
 // Aceite opt-in: FRANKFRAMES_ACCEPTANCE_PROJECT aponta para a pasta video-3 original.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdir, copyFile } from "node:fs/promises";
+import { readFile, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import puppeteer from "puppeteer-core";
+import { execFileSync } from "node:child_process";
+import { renderComposition, resolveFfmpeg } from "@frankframes/producer";
 import { resolveChrome } from "@frankframes/engine";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
-test("EDT-115: composição real isolada, camadas independentes e reabertura", { timeout: 120_000, skip: !process.env.FRANKFRAMES_ACCEPTANCE_PROJECT && "defina FRANKFRAMES_ACCEPTANCE_PROJECT" }, async () => {
+test("EDT-115: composição real isolada, camadas independentes e reabertura", { timeout: 300_000, skip: !process.env.FRANKFRAMES_ACCEPTANCE_PROJECT && "defina FRANKFRAMES_ACCEPTANCE_PROJECT" }, async () => {
   const chrome = await resolveChrome();
   await withTempDir("ff-studio-independent-", async (dir) => {
     const entry = join(dir, "index.html");
     const source = process.env.FRANKFRAMES_ACCEPTANCE_PROJECT;
     assert.ok(source, "defina FRANKFRAMES_ACCEPTANCE_PROJECT para a pasta video-3");
-    for (const name of ["index.html", "compositions/legendas.html", "assets/LeagueSpartan.ttf", "assets/OpenSans.ttf", "assets/Briao-logo-fundo-azul.png", "assets/fala-pele.mp4", "assets/swoosh.wav"]) {
+    const files = ["index.html", "compositions/legendas.html", "assets/LeagueSpartan.ttf", "assets/OpenSans.ttf", "assets/Briao-logo-fundo-azul.png", "assets/fala-pele.mp4", "assets/swoosh.wav"];
+    const originals = new Map(await Promise.all(files.map(async name => [name, await readFile(join(source, name))] as const)));
+    for (const name of files) {
       const dest = join(dir, name);
       await mkdir(dirname(dest), { recursive: true });
       await copyFile(join(source, name), dest);
     }
-    const original = await readFile(join(source, "index.html"));
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
@@ -121,6 +124,15 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
           element.dispatchEvent(new Event("input", { bubbles: true }));
         }, value);
       };
+      const baselinePage = await browser.newPage();
+      await baselinePage.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
+      await baselinePage.goto(new URL("/preview", studio.url).href);
+      await baselinePage.waitForSelector("[data-ff-scrub]");
+      await baselinePage.$eval("[data-ff-scrub]", input => { (input as HTMLInputElement).value = "315"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await baselinePage.$eval("[data-ff-ui]", el => (el as HTMLElement).style.display = "none");
+      const baselinePath = join(dir, "baseline.png");
+      await writeFile(baselinePath, await baselinePage.screenshot());
+      await baselinePage.close();
       await selectLayer("fundo-folha");
       await change("background-color", "#648b24");
       await change("opacity", "0.5");
@@ -150,10 +162,51 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
         });
         assert.deepEqual(current, before[name]);
       }
+      // Preview separado evita a escala e os controles sobrepostos do painel do Studio.
+      const preview = await browser.newPage();
+      await preview.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
+      await preview.goto(new URL("/preview", studio.url).href);
+      await preview.waitForSelector("[data-ff-scrub]");
+      await preview.$eval("[data-ff-scrub]", input => { (input as HTMLInputElement).value = "315"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await preview.$eval("[data-ff-ui]", el => (el as HTMLElement).style.display = "none");
+      const regions = await preview.evaluate(() => Object.fromEntries(["fundo-folha", "titulo-folha", "sinal-mais", "custo-fixo"].map(name => {
+        const r = document.querySelector(`[data-clip-id="${name}"]`)!.getBoundingClientRect();
+        return [name, [Math.floor(r.x), Math.floor(r.y), Math.ceil(r.right), Math.ceil(r.bottom)]];
+      })));
+      const previewPath = join(dir, "preview.png");
+      await writeFile(previewPath, await preview.screenshot());
+      await preview.close();
+      const output = join(dir, "trecho.mp4");
+      const result = await renderComposition({ entry, outPath: output, frameRange: { startFrame: 315, endFrame: 316 }, gpu: "hardware", vram: true, strictVram: true, codec: "av1", workers: 1, preset: "draft", loudness: false });
+      assert.equal(result.frames, 1);
+      assert.equal(result.videoRoute, "cef-vulkan");
+      const { ffmpeg } = await resolveFfmpeg();
+      const pixels = (file: string) => execFileSync(ffmpeg, ["-v", "error", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { maxBuffer: 1080 * 1920 * 3 + 1024 });
+      const expected = pixels(previewPath), baseline = pixels(baselinePath), actualPixels = pixels(output);
+      assert.equal(actualPixels.length, expected.length);
+      for (const [name, rect] of Object.entries(regions)) {
+        const [x0, y0, x1, y1] = rect as number[];
+        let difference = 0, baselineDifference = 0, changed = 0, count = 0;
+        for (let y = Math.max(0, y0!); y < Math.min(1920, y1!); y++) for (let x = Math.max(0, x0!); x < Math.min(1080, x1!); x++) {
+          const i = (y * 1080 + x) * 3;
+          for (let c = 0; c < 3; c++) {
+            difference += Math.abs(expected[i + c]! - actualPixels[i + c]!);
+            baselineDifference += Math.abs(baseline[i + c]! - actualPixels[i + c]!);
+            changed += Math.abs(baseline[i + c]! - expected[i + c]!);
+          }
+          count += 3;
+        }
+        assert.ok(count > 0, `${name}: região vazia`);
+        assert.ok(difference / count < 15, `${name}: diferença média de pixels ${difference / count}`);
+        if (name === "fundo-folha" || name === "titulo-folha") {
+          assert.ok(changed / count > 0.1, `${name}: edição não alterou pixels do preview`);
+          assert.ok(difference < baselineDifference, `${name}: exportação mais próxima do preview anterior à edição`);
+        }
+      }
     } finally {
       await browser.close();
       await studio.close();
-      assert.deepEqual(await readFile(join(source, "index.html")), original);
+      for (const [name, original] of originals) assert.deepEqual(await readFile(join(source, name)), original, `original alterado: ${name}`);
     }
   });
 });
