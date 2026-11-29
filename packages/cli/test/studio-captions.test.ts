@@ -922,11 +922,11 @@ test("Studio aplica posição e mostra o valor ao reabrir a página", { timeout:
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await page.locator('.clip-bar[data-clip-id="legendas"]').click();
         await page.waitForFunction(() => !(document.getElementById("captionsBottom") as HTMLInputElement).disabled);
       };
       await open();
-      await page.$eval("#captionsBottom", (el) => { (el as HTMLInputElement).value = "150"; });
+      await page.locator("#captionsBottom").fill("150");
       const response = page.waitForResponse(r => r.url().endsWith("/position") && r.request().method() === "POST");
       await page.click("#captionsBottomApply");
       assert.equal((await response).status(), 200);
@@ -1011,14 +1011,15 @@ test("Studio aplica cor de texto e reabre", { timeout: 180_000 }, async t => {
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await page.locator('.clip-bar[data-clip-id="legendas"]').click();
         await page.waitForFunction(() => !(document.getElementById("captionsColor") as HTMLInputElement).disabled);
       };
       await open();
-      await page.$eval("#captionsColor", el => { (el as HTMLInputElement).value = "#123456"; });
+      await page.locator("#captionsColor").fill("#123456");
       const response = page.waitForResponse(r => r.url().endsWith("/color") && r.request().method() === "POST");
       await page.click("#captionsColorApply");
       assert.equal((await response).status(), 200);
+      assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).options.textColor, "#123456");
       await open();
       assert.equal(await page.$eval("#captionsColor", el => (el as HTMLInputElement).value), "#123456");
     } finally { await browser.close(); }
