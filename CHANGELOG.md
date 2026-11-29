@@ -324,3 +324,5 @@ pinado; no modo padrão (`auto`, GPU quando existe) o resultado é visualmente e
   entrega; nada impede um push sem o gate além do hook de pré-push.
 - **EDT-63 — não há catálogo remoto.** Os 48 blocos vêm dentro do pacote e só mudam com uma nova versão; blocos
   novos ou correções não chegam por atualização do catálogo.
+
+- Edição de legendas: funções de produtor para dividir e unir cues gerados, preservando tempos por palavra e recusando efeitos incompatíveis (EDT-131, incremento).

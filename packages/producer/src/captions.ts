@@ -780,3 +780,52 @@ export function editCaptionTiming(html: string, cueId: string, start: number, en
   if (errors.length) throw new EditError("E_ATTRIBUTE_INVALID", `Intervalo incompatível: ${errors.map((d) => `${d.code}: ${d.message}`).join("; ")}`, errors[0]!.hint ?? "ajuste o intervalo ou o motion");
   return result;
 }
+
+/** Divide ou une somente elementos gerados intactos, sem motion que mudaria de aparência. */
+function structuralCue(html: string, cue: StoredCue, options: CaptionLayout): CueSource {
+  changeCaptionPreset(html, Object.keys(CAPTION_STYLES)[0] as CaptionStyle);
+  if (options.motion) throw new EditError("E_ATTRIBUTE_INVALID", "Motion não pode ser preservado nesta operação", "remova o motion antes de dividir ou unir");
+  const source: CueSource = { id: cue.id, start: cue.start, duration: cue.duration, text: cue.text, words: cue.words?.map(w => ({ ...w, at: w.fromMs / 1000 - Number(cue.start) })) ?? [] };
+  if (html.slice(cue.startOffset, cue.endOffset) !== renderCue(source, options)) throw unreadable(`legenda ${cue.id}: elemento alterado não pode ser preservado`);
+  return source;
+}
+
+/** Divide depois de `wordCount` palavras; para frases exige `time` em segundos. */
+export function splitCaption(html: string, cueId: string, wordCount: number, time?: number): string {
+  const { options, cues } = parseCaptions(html);
+  const cue = cues.find(c => c.id === cueId);
+  if (!cue) throw new EditError("E_CAPTIONS_CUE_NOT_FOUND", `legenda não encontrada: ${cueId}`, "recarregue as legendas");
+  const source = structuralCue(html, cue, options);
+  const tokens = source.text.split(" ");
+  if (!Number.isInteger(wordCount) || wordCount < 1 || wordCount >= tokens.length) throw new EditError("E_ATTRIBUTE_INVALID", "Divisão deve ficar entre palavras", "escolha uma posição entre palavras");
+  const start = toMs(Number(cue.start)), end = start + toMs(Number(cue.duration));
+  let boundary: number;
+  if (cue.words) {
+    if (time !== undefined) throw new EditError("E_ATTRIBUTE_INVALID", "Karaokê usa o intervalo entre palavras", "omita o tempo explícito");
+    const left = cue.words[wordCount - 1]!, right = cue.words[wordCount]!;
+    boundary = right.fromMs;
+    if (left.fromMs + left.forMs > boundary) throw new EditError("E_ATTRIBUTE_INVALID", "Palavras sobrepostas não podem ser divididas", "ajuste os tempos das palavras");
+  } else {
+    if (time === undefined || !Number.isFinite(time) || Math.abs(time * 1000 - Math.round(time * 1000)) > 1e-7) throw new EditError("E_ATTRIBUTE_INVALID", "Informe o tempo de divisão em milissegundos", "informe tempo em segundos com até três casas decimais");
+    boundary = Math.round(time * 1000);
+  }
+  if (boundary <= start || boundary >= end || cue.words?.some((w, i) => i < wordCount ? w.fromMs < start || w.fromMs + w.forMs > boundary : w.fromMs < boundary || w.fromMs + w.forMs > end)) throw new EditError("E_ATTRIBUTE_INVALID", "Divisão incompatível com os tempos", "escolha um ponto dentro da legenda e entre palavras");
+  let id = `${cue.id}-2`, n = 2;
+  while (cues.some(c => c.id === id)) id = `${cue.id}-${++n}`;
+  const make = (id: string, a: number, b: number, first: number, last: number): string => renderCue({ id, start: String(a / 1000), duration: String((b-a)/1000), text: tokens.slice(first,last).join(" "), words: source.words.slice(first,last) }, options);
+  return html.slice(0, cue.startOffset) + make(cue.id,start,boundary,0,wordCount) + "\n    " + make(id,boundary,end,wordCount,tokens.length) + html.slice(cue.endOffset);
+}
+
+/** Une legendas consecutivas e contíguas, preservando os tempos absolutos das palavras. */
+export function mergeCaptions(html: string, firstId: string, secondId: string): string {
+  const { options, cues } = parseCaptions(html);
+  const i = cues.findIndex(c => c.id === firstId);
+  if (i < 0 || cues[i + 1]?.id !== secondId) throw new EditError("E_ATTRIBUTE_INVALID", "Legendas devem ser consecutivas", "escolha legendas vizinhas na ordem");
+  const a = cues[i]!, b = cues[i+1]!;
+  const left = structuralCue(html,a,options), right = structuralCue(html,b,options);
+  const start = toMs(Number(a.start)), boundary = start + toMs(Number(a.duration)), end = toMs(Number(b.start)) + toMs(Number(b.duration));
+  if (boundary !== toMs(Number(b.start)) || end <= boundary || (a.words === null) !== (b.words === null) || (a.words ?? []).some(w => w.fromMs < start || w.fromMs + w.forMs > boundary) || (b.words ?? []).some(w => w.fromMs < boundary || w.fromMs + w.forMs > end)) throw new EditError("E_ATTRIBUTE_INVALID", "Legendas incompatíveis para união", "use legendas contíguas do mesmo tipo com palavras dentro do intervalo");
+  if (!/^\s*$/.test(html.slice(a.endOffset,b.startOffset))) throw unreadable("conteúdo entre legendas não pode ser preservado");
+  const element = renderCue({ id:a.id, start:a.start, duration:String((end-start)/1000), text:`${a.text} ${b.text}`, words:[...left.words,...right.words] },options);
+  return html.slice(0,a.startOffset) + element + html.slice(b.endOffset);
+}
