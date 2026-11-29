@@ -23,10 +23,20 @@ export async function resolveCachedModel(id: ModelId, hub = join(homedir(), '.ca
     if (!contained(repo, snapshots)) return undefined;
     const snapshot = await realpath(join(snapshots, hash));
     if (!contained(snapshots, snapshot) || !(await stat(snapshot)).isDirectory()) return undefined;
-    for (const name of ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.json']) {
+    for (const name of ['model.bin', 'config.json', 'tokenizer.json']) {
       const file = await realpath(join(snapshot, name));
       if (!contained(repo, file) || !(await stat(file)).isFile()) return undefined;
     }
+    let vocabulary = false;
+    for (const name of ['vocabulary.json', 'vocabulary.txt']) {
+      try {
+        const file = await realpath(join(snapshot, name));
+        if (contained(repo, file) && (await stat(file)).isFile()) vocabulary = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    if (!vocabulary) return undefined;
     return snapshot;
   } catch (error) {
     if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined;

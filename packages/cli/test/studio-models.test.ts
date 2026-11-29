@@ -14,6 +14,9 @@ test('descoberta e seleção de snapshots locais não expõem caminhos', async t
   await writeFile(join(repo, 'refs', 'main'), hash);
   for (const f of ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.json']) await writeFile(join(snapshot, f), 'x');
   assert.equal(await resolveCachedModel('base', hub), await realpath(snapshot));
+  await rm(join(snapshot, 'vocabulary.json'));
+  await writeFile(join(snapshot, 'vocabulary.txt'), 'x');
+  assert.equal(await resolveCachedModel('base', hub), await realpath(snapshot));
   assert.deepEqual((await discoverCachedModels(hub)).map(m => m.available), [true, false, false, false]);
   const entry = join(dir, 'index.html');
   await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
