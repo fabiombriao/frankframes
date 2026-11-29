@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: a amostra de karaokê mostra o destaque por palavra na escolha de legendas (EDT-130).
+
 - Produtor: base parcial de vínculos persistentes entre clips da raiz, sem interface ou edição conjunta (EDT-120).
 
 - Studio: impede que uma leitura atrasada do histórico desative desfazer ou refazer após uma edição.

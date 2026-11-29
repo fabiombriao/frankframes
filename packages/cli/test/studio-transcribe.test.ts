@@ -69,6 +69,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await page.select('#transcribeProvider', 'local');
     assert.equal(await page.$$eval('input[name="captionPreset"]', items => items.length), 5);
+    assert.equal(await page.$$eval('.caption-preview-karaoke .caption-preview-active', items => items.length), 1);
     await page.click('input[name="captionPreset"][value="glow"]');
     await page.click('#generateCaptionsButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Legendas aplicadas'));

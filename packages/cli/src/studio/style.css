@@ -1445,7 +1445,8 @@ textarea {
 .caption-presets input { flex: none; }
 .caption-preview { display: grid; place-items: center; min-height: 54px; flex: 1; padding: 6px; color: white; background: #313744; text-align: center; font-weight: 700; text-shadow: 0 2px 5px #000; }
 .caption-preview-box { background: #111; }
-.caption-preview-karaoke { color: #ffd400; background: #222; }
+.caption-preview-karaoke { background: #222; }
+.caption-preview-active { color: #ffd400; }
 .caption-preview-outline { -webkit-text-stroke: 1px #000; }
 .caption-preview-glow { text-shadow: 0 0 6px #a5d8ff; }
 .caption-presets input:focus-visible + .caption-preview { outline: 3px solid #8ec5ff; outline-offset: 2px; }
