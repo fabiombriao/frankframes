@@ -24,6 +24,7 @@ export interface ParallelCaptureOptions {
   onFrame?: (frame: number, png: Buffer) => void | Promise<void>;
   /** Limites de espera de cada sessão (veja `SessionTimeouts`). */
   timeouts?: SessionTimeouts;
+  signal?: AbortSignal;
   /** Falhas do servidor da página (`StaticServer.failures`): entram na mensagem quando uma sessão falha. */
   serverFailures?: () => ServerFailure[];
   /** Abertura de cada sessão. Só existe para o teste atrasar ou derrubar uma abertura sem depender do relógio. */
@@ -197,6 +198,7 @@ async function closeOpenings(openings: Array<Promise<Session>>): Promise<unknown
  * em `onFrame`, esperando backpressure que só o consumidor desfaz.
  */
 export async function captureFramesInParallel(options: ParallelCaptureOptions): Promise<Map<number, string>> {
+  options.signal?.throwIfAborted();
   const hashes = new Map<number, string>();
   const workers = options.workers ?? defaultWorkerCount();
   const batches = splitIntoBatches(options.frames, options.batchSize ?? DEFAULT_BATCH_SIZE);
@@ -211,6 +213,14 @@ export async function captureFramesInParallel(options: ParallelCaptureOptions): 
   const failedFirst = new Promise<void>((resolve) => {
     reportFailure = resolve;
   });
+  const abort = (): void => {
+    if (failed) return;
+    failed = true;
+    firstFailure = options.signal?.reason;
+    reportFailure();
+  };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted === true) abort();
 
   const worker = async (): Promise<void> => {
     const opening = (options.open ?? openSession)({
@@ -219,6 +229,7 @@ export async function captureFramesInParallel(options: ParallelCaptureOptions): 
       gpu: options.gpu,
       ...(options.transparent !== undefined ? { transparent: options.transparent } : {}),
       ...(options.timeouts !== undefined ? { timeouts: options.timeouts } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       ...(options.serverFailures !== undefined ? { serverFailures: options.serverFailures } : {}),
     });
     openings.push(opening);
@@ -253,7 +264,12 @@ export async function captureFramesInParallel(options: ParallelCaptureOptions): 
   );
   // Ou todos terminam, ou a primeira falha encerra a espera (os demais podem estar presos no backpressure).
   await Promise.race([Promise.all(running), failedFirst]);
-  const closeFailures = await closeOpenings(openings);
+  let closeFailures: unknown[];
+  try {
+    closeFailures = await closeOpenings(openings);
+  } finally {
+    options.signal?.removeEventListener("abort", abort);
+  }
   if (failed) throw withCleanupFailures(firstFailure, closeFailures);
   if (closeFailures.length > 0) {
     const reasons = closeFailures.map((reason) => (reason instanceof Error ? reason.message : String(reason))).join("; ");

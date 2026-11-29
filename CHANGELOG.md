@@ -7,6 +7,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: impede que uma leitura atrasada do histórico desative desfazer ou refazer após uma edição.
 
 - Studio: separação de áudio de vídeo com revisão e histórico.
+- Render: cancelamento interrompe captura CDP pendente e encerra os navegadores da sessão.
 
 - Produtor: função pura para separar o áudio de vídeo da raiz, preservando a mídia e o mix no subconjunto suportado (EDT-137).
 

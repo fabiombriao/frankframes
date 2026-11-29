@@ -586,6 +586,7 @@ async function renderPipeline(
                   fps,
                   frames: [...Array(totalFrames).keys()],
                   workers,
+                  ...signalOption,
                   serverFailures: server.failures,
                   onFrame: async (frame, png) => {
                     // Lançar aqui derruba o worker; o `finally` do captureFramesInParallel fecha as sessões do Chrome.

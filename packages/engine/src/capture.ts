@@ -76,6 +76,7 @@ export interface SessionOptions {
   /** Leituras consecutivas idênticas exigidas por frame (padrão 1; verificação usa 3). */
   captureShots?: number;
   timeouts?: SessionTimeouts;
+  signal?: AbortSignal;
   /** Falhas recentes do servidor que serve a página (`StaticServer.failures`): entram na mensagem de erro. */
   serverFailures?: () => ServerFailure[];
 }
@@ -175,11 +176,21 @@ function watchBrowser(browser: Browser, options: SessionOptions): Watch {
     },
     guard: async <T,>(operation: () => Promise<T>, limit?: Limit): Promise<T> => {
       if (gone !== undefined) throw gone;
+      options.signal?.throwIfAborted();
       let timer: NodeJS.Timeout | undefined;
+      let onAbort: (() => void) | undefined;
       const work = operation();
       // Se a operação perder a corrida, a falha tardia dela não pode virar rejeição solta.
       work.catch(() => {}); // ignora-erro: se a operação vence a corrida o erro sobe pelo race; se perde, o race já rejeitou por outro motivo
       const pieces: Array<Promise<{ value: T } | "overdue">> = [work.then((value) => ({ value })), closed.promise];
+      if (options.signal !== undefined) {
+        const signal = options.signal;
+        pieces.push(new Promise<never>((_, reject) => {
+          onAbort = () => reject(signal.reason);
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }));
+      }
       if (limit !== undefined) {
         pieces.push(
           new Promise<"overdue">((resolveOverdue) => {
@@ -201,6 +212,7 @@ function watchBrowser(browser: Browser, options: SessionOptions): Watch {
         throw error;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
+        if (onAbort !== undefined) options.signal?.removeEventListener("abort", onAbort);
       }
     },
   };
@@ -216,9 +228,25 @@ function killBrowserProcess(browser: Browser): void {
 }
 
 /** Fecha o Chrome; se ele não sair no prazo, mata o processo. É limpeza: não mascara o erro que a motivou. */
-async function closeBrowser(browser: Browser, watch: Watch): Promise<void> {
+async function closeBrowser(browser: Browser, watch: Watch, signal?: AbortSignal): Promise<void> {
   liveBrowsers.delete(browser);
   watch.release();
+  if (signal?.aborted === true) {
+    const child = browser.process();
+    if (child !== null && child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve, reject) => {
+        const onExit = (): void => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          child.removeListener("exit", onExit);
+          reject(new Error("o processo do Chrome não terminou após o cancelamento"));
+        }, 3_000);
+        child.once("exit", onExit);
+        killBrowserProcess(browser);
+      });
+    }
+    if (browser.connected) browser.disconnect();
+    return;
+  }
   if (!browser.connected) {
     killBrowserProcess(browser);
     return;
@@ -240,10 +268,12 @@ async function closeBrowser(browser: Browser, watch: Watch): Promise<void> {
 }
 
 export async function openSession(options: SessionOptions): Promise<Session> {
+  options.signal?.throwIfAborted();
   const limits = { ...DEFAULT_SESSION_TIMEOUTS, ...options.timeouts };
   const chrome = await resolveChrome(options.executablePath);
   const gpu = await resolveGpuMode(options.gpu, chrome.path);
   const probe = gpu === "hardware" ? await probeRenderer(chrome.path) : undefined;
+  options.signal?.throwIfAborted();
   let browser: Browser;
   try {
     browser = await puppeteer.launch({
@@ -252,6 +282,7 @@ export async function openSession(options: SessionOptions): Promise<Session> {
       args: chromeArgs({ viewport: options.viewport, gpu }),
       defaultViewport: { ...options.viewport, deviceScaleFactor: 1 },
       timeout: limits.launchMs,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
       ...browserSignalOptions(),
     });
   } catch (error) {
@@ -271,7 +302,7 @@ export async function openSession(options: SessionOptions): Promise<Session> {
   try {
     return await startSession(browser, watch, options, limits, gpu, probe);
   } catch (error) {
-    const [closed] = await Promise.allSettled([closeBrowser(browser, watch)]);
+    const [closed] = await Promise.allSettled([closeBrowser(browser, watch, options.signal)]);
     throw withCleanupFailures(error, closed.status === "rejected" ? [closed.reason as unknown] : []);
   }
 }
@@ -304,7 +335,7 @@ async function startSession(
   gpu: ResolvedGpuMode,
   probe: RendererInfo | undefined,
 ): Promise<Session> {
-  const page: Page = await browser.newPage();
+  const page: Page = await watch.guard(() => browser.newPage());
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(String(error)));
   page.on("console", (message) => {
@@ -480,6 +511,6 @@ async function startSession(
     gpu,
     renderer: probe?.renderer ?? "ANGLE SwiftShader (software)",
     pid: browser.process()?.pid,
-    close: () => closeBrowser(browser, watch),
+    close: () => closeBrowser(browser, watch, options.signal),
   };
 }

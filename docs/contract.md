@@ -926,6 +926,9 @@ O contrato promete isto ao autor, e o engine tem que cumprir:
    - **Queda do browser.** Se o Chrome cai ou é encerrado, toda operação pendente da sessão rejeita com
      `E_BROWSER_CLOSED`, e toda operação seguinte rejeita na hora com o mesmo código. A sessão não repete por
      conta própria; o render faz uma única repetição classificada dessa falha (`retryOnceIfTransient`).
+   - **Cancelamento da captura.** O `AbortSignal` interrompe também uma chamada CDP pendente durante a abertura,
+     o seek ou a captura; as sessões próprias são encerradas e sua limpeza é aguardada antes da rejeição.
+     Processos externos não são encerrados. A escolha da rota de GPU não muda.
    - **Prazos explícitos.** Abrir o Chrome (60 s), a prontidão da página (120 s), cada seek (60 s) e cada captura
      (120 s) têm prazo. Estourar um deles rejeita com `E_BROWSER_TIMEOUT`, cuja mensagem diz qual operação
      passou do prazo e cujo `hint` diz o que conferir. Estouro de prazo não é repetido.

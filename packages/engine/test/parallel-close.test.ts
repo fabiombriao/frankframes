@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
@@ -132,6 +132,22 @@ test("falha de um worker não espera outro parado em onFrame (backpressure)", as
   release();
 });
 
+test("cancelamento fecha a sessão mesmo com onFrame pendente", async () => {
+  const controller = new AbortController();
+  const entered = Promise.withResolvers<void>();
+  const session = fakeSession();
+  const run = capture(1, {
+    signal: controller.signal,
+    open: async () => session.session,
+    onFrame: () => { entered.resolve(); return new Promise<void>(() => {}); },
+  });
+  await within(entered.promise, "o frame");
+  controller.abort();
+  await within(assert.rejects(run.done), "o cancelamento");
+  assert.equal(session.closes, 1);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+});
+
 test("fechar também falha: o erro do worker continua principal e a falha do fechamento vai como causa", async () => {
   const closeBoom = new Error("o Chrome não fechou");
   const run = async (boom: Error): Promise<void> => {
@@ -180,6 +196,51 @@ async function chromeOrSkip(t: TestContext): Promise<boolean> {
     return false;
   }
 }
+
+test("cancelamento interrompe screenshot pendente na abertura e encerra o Chrome", { timeout: 30_000 }, async (t) => {
+  if (!(await chromeOrSkip(t))) return;
+  const launch = puppeteer.launch.bind(puppeteer);
+  const pending = Promise.withResolvers<void>();
+  let chrome: ChildProcess | undefined;
+  t.mock.method(puppeteer, "launch", async (options: Parameters<typeof launch>[0]) => {
+    const browser = await launch(options);
+    chrome = browser.process() ?? undefined;
+    const newPage = browser.newPage.bind(browser);
+    browser.newPage = async () => {
+      const page = await newPage();
+      page.evaluate = (async () => "ok") as typeof page.evaluate;
+      const create = page.createCDPSession.bind(page);
+      page.createCDPSession = async () => {
+        const cdp = await create();
+        const send = cdp.send.bind(cdp);
+        cdp.send = ((method: string, ...args: unknown[]) => {
+          if (method === "Page.captureScreenshot") {
+            pending.resolve();
+            return new Promise(() => {});
+          }
+          return (send as (...args: unknown[]) => Promise<unknown>)(method, ...args);
+        }) as typeof cdp.send;
+        return cdp;
+      };
+      return page;
+    };
+    return browser;
+  });
+  t.after(() => { if (chrome?.exitCode === null && chrome.signalCode === null) chrome.kill("SIGKILL"); });
+  const controller = new AbortController();
+  const external = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  t.after(() => { if (external.exitCode === null && external.signalCode === null) external.kill(); });
+  const listenersBefore = getEventListeners(controller.signal, "abort").length;
+  const opening = openSession({ url: "data:text/html,<p>teste</p>", viewport: { width: 320, height: 180 }, gpu: "software", signal: controller.signal });
+  await within(pending.promise, "a captura", 15_000);
+  controller.abort();
+  await within(assert.rejects(opening), "o cancelamento", 3_000);
+  assert.ok(chrome);
+  if (chrome.exitCode === null && chrome.signalCode === null) await within(once(chrome, "exit"), "a saída do Chrome", 3_000);
+  assert.equal(getEventListeners(controller.signal, "abort").length, listenersBefore);
+  assert.equal(external.exitCode, null, "processo externo foi encerrado");
+  assert.equal(external.signalCode, null, "processo externo recebeu sinal");
+});
 
 test("Chrome real, abertura que falha com um Chrome que não fecha: o erro da abertura vence e o processo é morto", { timeout: 300_000 }, async (t) => {
   if (!(await chromeOrSkip(t))) return;

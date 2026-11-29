@@ -314,6 +314,7 @@ export async function captureLayers(options: {
     workers: options.workers,
     batchSize: Math.ceil(options.total / Math.max(1, options.workers)),
     gpu: options.gpu,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
     transparent: true,
     serverFailures: options.server.failures,
     shouldCapture: async (frame, session) => {
@@ -342,7 +343,7 @@ export async function captureLayers(options: {
     options.signal?.throwIfAborted();
     const server = await startServer(options.directory, { page: { path: "background.html", html: page }, fontsRoot: null });
     try {
-      const session = await openSession({ url: `${server.url}background.html`, viewport: options.viewport, gpu: options.gpu, transparent: true });
+      const session = await openSession({ url: `${server.url}background.html`, viewport: options.viewport, gpu: options.gpu, transparent: true, ...(options.signal !== undefined ? { signal: options.signal } : {}) });
       try {
         await session.seekFrame(0, options.fps);
         const { png } = await session.capture();
