@@ -86,7 +86,6 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   const apply = panel.querySelector("#layerApply");
   const separate = panel.querySelector("#layerSeparateBackground");
   const positionLock = panel.querySelector("#layerPositionLock");
-  const locked = new Map();
   const inputs = new Map();
   let active = false;
   let previewPending = false;
@@ -161,7 +160,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
     const style = declarations(selected?.style ?? "");
     positionLock.disabled = selected === null || previewPending;
-    positionLock.checked = selected !== null && locked.has(selected.id);
+    positionLock.checked = selected?.positionLocked === true;
     name.disabled = selected === null;
     name.defaultValue = selected?.name ?? "";
     name.value = name.defaultValue;
@@ -217,9 +216,6 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       const next = payload.layers;
       const changed = next.length !== layers.length || next.some((layer, index) =>
         layer.id !== layers[index].id || layer.label !== layers[index].label || layer.depth !== layers[index].depth);
-      for (const [id, identity] of locked) {
-        if (!next.some((layer) => layer.id === id && layer.sourceId === identity.sourceId && layer.revision === identity.revision)) locked.delete(id);
-      }
       layers = next;
       previewPending = false;
       positionLock.disabled = selected === null;
@@ -239,6 +235,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
         old.text.every((part, index) => part.index === match.text[index].index && part.text === match.text[index].text)) {
         // O preview também recarrega depois de uma edição em outra camada: não substitua campos em uso.
         selected = match;
+        positionLock.checked = match.positionLocked;
         name.defaultValue = match.name;
         name.value = match.name;
         picker.value = match.id;
@@ -281,7 +278,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
   }
 
-  async function persist(style, text = [], layerName) {
+  async function persist(style, text = [], layerName, positionLocked) {
     if (saving || selected === null) return false;
     const draftFields = () => [name, raw, ...inputs.values()].map((field) => field.input ?? field)
       .concat([...textFields.querySelectorAll("textarea")]);
@@ -292,6 +289,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     try {
       const changes = { id: selected.id, revision: selected.revision };
       if (layerName !== undefined) changes.name = layerName;
+      if (positionLocked !== undefined) changes.positionLocked = positionLocked;
       if (style !== undefined) changes.style = style;
       if (text.length > 0) changes.text = text;
       const revision = await save(changes);
@@ -299,12 +297,10 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       for (const layer of layers) {
         if (layer.sourceId === selected.sourceId) layer.revision = revision;
         if (layer.id === selected.id) {
+          if (positionLocked !== undefined) layer.positionLocked = positionLocked;
           if (style !== undefined) layer.style = style;
           if (text.length > 0) layer.text = layer.text.map((part) => text.find((edit) => edit.index === part.index) ?? part);
         }
-      }
-      for (const [id, identity] of locked) {
-        if (identity.sourceId === selected.sourceId) locked.set(id, { ...identity, revision });
       }
       const laterFields = draftFields().map((field, index) => field.value !== sentFields[index] ? field.value : null);
       setDirty(false);
@@ -376,7 +372,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     event.preventDefault();
     button.focus({ preventScroll: true });
     if (selected?.id !== id) pick(id);
-    if (!selected || event.altKey || locked.has(selected.id)) return;
+    if (!selected || event.altKey || selected.positionLocked) return;
     const element = elementFor(selected);
     if (!element?.style) return;
     const computed = player.contentWindow.getComputedStyle(element);
@@ -474,8 +470,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   });
   positionLock.addEventListener("change", () => {
     if (!selected || saving || drag) { renderFields(); return; }
-    if (positionLock.checked) locked.set(selected.id, { sourceId: selected.sourceId, revision: selected.revision });
-    else locked.delete(selected.id);
+    if (dirty) { positionLock.checked = selected.positionLocked; return; }
+    const value = positionLock.checked;
+    persist(undefined, [], undefined, value).then((ok) => { if (!ok) renderFields(); });
   });
   panel.addEventListener("input", (event) => {
     if (event.target.dataset.layerProperty === "text-align") {

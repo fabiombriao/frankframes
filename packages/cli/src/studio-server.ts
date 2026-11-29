@@ -1189,12 +1189,12 @@ data: ${JSON.stringify(job)}
   };
 
   const patchLayer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const { id, revision: expected, style, text, name } = objectBody(await bodyJson(req));
+    const { id, revision: expected, style, text, name, positionLocked } = objectBody(await bodyJson(req));
     if (typeof id !== "string" || typeof expected !== "string" ||
-      (style !== undefined && typeof style !== "string") || (name !== undefined && typeof name !== "string") || (style === undefined && text === undefined && name === undefined)) {
+      (style !== undefined && typeof style !== "string") || (name !== undefined && typeof name !== "string") || (positionLocked !== undefined && typeof positionLocked !== "boolean") || (style === undefined && text === undefined && name === undefined && positionLocked === undefined)) {
       throw new ReplyError(400, "E_BODY_INVALID", "informe a camada, a versão e o estilo ou texto a editar");
     }
-    const patch = { ...(name !== undefined ? { name } : {}), ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}) };
+    const patch = { ...(positionLocked !== undefined ? { positionLocked } : {}), ...(name !== undefined ? { name } : {}), ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}) };
     const { layers } = await loadPreview();
     const layer = layers.get(id);
     if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada no preview");

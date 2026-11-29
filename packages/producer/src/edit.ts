@@ -192,6 +192,7 @@ export interface AuthoredLayer {
   depth: number;
   label: string;
   name: string;
+  positionLocked: boolean;
   clipId: string | null;
   style: string;
   text: ClipTextPart[];
@@ -228,17 +229,20 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
       clipId: "", attributes: { [STUDIO_LAYER_ATTR]: id },
     }));
-    return { id, ordinal, depth: startDepth + depth, label, name, clipId, style, text };
+    return { id, ordinal, depth: startDepth + depth, label, name, positionLocked: attr(node, "data-ff-position-locked") === "true", clipId, style, text };
   });
   return { html: applyReplacements(source, replacements), layers };
 }
 
-export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts"> & { style?: string; name?: string }): string {
+export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts"> & { style?: string; name?: string; positionLocked?: boolean }): string {
   const root = layerRoot(source);
   const node = root ? Array.from(layerNodes(root))[ordinal]?.node : undefined;
   const location = node?.sourceCodeLocation;
   if (!node || !location?.startTag) throw new EditError("E_CLIP_NOT_FOUND", "camada ausente no arquivo");
   const replacements: Replacement[] = [];
+  if (patch.positionLocked !== undefined) {
+    replacements.push(...attributeReplacements(source, location.startTag, location.attrs, { clipId: "", attributes: { "data-ff-position-locked": patch.positionLocked ? "true" : null } }));
+  }
   if (patch.name !== undefined) {
     if (patch.name.length > 120 || /[\x00-\x1f\x7f]/.test(patch.name)) throw new EditError("E_ATTRIBUTE_INVALID", "nome de camada inválido");
     replacements.push(...attributeReplacements(source, location.startTag, location.attrs, { clipId: "", attributes: { "data-ff-label": patch.name.trim() || null } }));

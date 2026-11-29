@@ -508,7 +508,7 @@ test("nome de camada pela interface preserva HTML, histórico e reabertura", { t
   });
 });
 
-test("fixar posição no canvas protege somente a camada escolhida durante a sessão", { timeout: 45_000 }, async (t) => {
+test("fixar posição no canvas protege somente a camada escolhida com persistência", { timeout: 45_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-position-lock-", async (dir) => {
@@ -527,13 +527,14 @@ test("fixar posição no canvas protege somente a camada escolhida durante a ses
       const choose = async (label: string) => { const id = await page.$$eval('#layerPicker option', (opts, label) => (opts.find(o => o.textContent === label) as HTMLOptionElement).value, label); await page.select('#layerPicker', id); };
       const gesture = async (x: number, y: number) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 25, y + 20, { steps: 4 }); await page.mouse.up(); };
       await choose('a');
-      await page.click('#layerPositionLock');
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST'), page.click('#layerPositionLock')]);
+      await page.waitForFunction(() => !document.querySelector('#layerPanel')!.hasAttribute('aria-busy'));
       const overlay = await (await page.$('#layerOverlay'))!.boundingBox(); assert.ok(overlay);
       const x = overlay.x + 150 * overlay.width / 1080, y = overlay.y + 150 * overlay.height / 1920;
       await gesture(x, y);
       const handle = await (await page.$('[data-corner="se"]'))!.boundingBox(); assert.ok(handle);
       await gesture(handle.x + handle.width / 2, handle.y + handle.height / 2);
-      assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal(await readFile(entry, 'utf8'), html.replace('data-duration="5"></div><div class="b"', 'data-duration="5" data-ff-position-locked="true"></div><div class="b"'));
       assert.equal(await frame.$eval('.a', el => (el as HTMLElement).style.cssText), '');
       await choose('b');
       assert.equal(await page.$eval('#layerPositionLock', el => (el as HTMLInputElement).checked), false);
@@ -551,7 +552,8 @@ test("fixar posição no canvas protege somente a camada escolhida durante a ses
       await frame.waitForFunction(() => getComputedStyle(document.querySelector('.a')!).width === '250px');
       assert.equal(await page.$eval('#layerPositionLock', el => (el as HTMLInputElement).checked), true);
       await page.waitForFunction(() => !(document.querySelector('#layerPositionLock') as HTMLInputElement).disabled);
-      await page.click('#layerPositionLock');
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST'), page.click('#layerPositionLock')]);
+      await page.waitForFunction(() => !document.querySelector('#layerPanel')!.hasAttribute('aria-busy'));
       const moved = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
       await gesture(x, y);
       assert.ok((await moved).ok());
@@ -578,10 +580,14 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((o) => o.textContent?.includes("Folha de pagamento")));
       const id = await page.$$eval("#layerPicker option", (options) => (options.find((o) => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
-      await page.click("#layerPositionLock");
+      await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
       const draft = async () => page.$eval('[data-layer-property="opacity"]', (el) => { (el as HTMLInputElement).value = "0.5"; el.dispatchEvent(new Event("input", { bubbles: true })); });
       const reload = async () => page.$eval("#player", (el) => new Promise<void>((resolve) => { el.addEventListener("load", () => resolve(), { once: true }); (el as HTMLIFrameElement).contentWindow!.location.reload(); }));
       await draft();
+      await page.click("#layerPositionLock");
+      assert.equal(await page.$eval('[data-layer-property="opacity"]', (el) => (el as HTMLInputElement).value), "0.5");
+      assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).checked), true);
       await reload();
       assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).disabled), true);
       assert.equal(await page.$eval('[data-layer-property="opacity"]', (el) => (el as HTMLInputElement).value), "0.5");
@@ -592,14 +598,16 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
       const x = overlay.x + 400 * overlay.width / 1080, y = overlay.y + 900 * overlay.height / 1920;
       const gesture = async () => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y + 10, { steps: 4 }); await page.mouse.up(); };
       await gesture();
-      assert.equal(await readFile(entry, "utf8"), ENTRY);
-      await page.click("#layerPositionLock");
+      assert.equal(await readFile(entry, "utf8"), ENTRY.replace('<small>', '<small data-ff-position-locked="true">'));
+      await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
       const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
       await gesture();
       assert.ok((await saved).ok());
       await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
       await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
-      await page.click("#layerPositionLock");
+      await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
       await draft();
       const external = (await readFile(entry, "utf8")).replace('<div class="card"', '<div>Novo elemento</div><div class="card"');
       await writeFile(entry, external);
@@ -809,6 +817,35 @@ test("espaçamento tipográfico de camada persiste no histórico e na reabertura
       await page.select("#layerPicker", id);
       assert.equal(await page.$eval('[data-layer-property="letter-spacing"]', el => (el as HTMLInputElement).value), "2px");
       assert.equal(await page.$eval('[data-layer-property="line-height"]', el => (el as HTMLInputElement).value), "1.5");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+
+test("fixar posição persiste, desfaz e reabre sem alterar HTML legado", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-lock-persist-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(e => e.textContent === "folha"));
+      const id = await page.$$eval("#layerPicker option", options => (options.find(e => e.textContent === "folha") as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
+      const [saved] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
+      assert.equal(saved.status(), 200);
+      assert.equal(await readFile(entry, "utf8"), ENTRY.replace('data-exit="apagar dur=0.2"', 'data-exit="apagar dur=0.2" data-ff-position-locked="true"'));
+      const post = (path: string) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      assert.equal((await post("/api/undo")).status, 200); assert.equal(await readFile(entry, "utf8"), ENTRY);
+      assert.equal((await post("/api/redo")).status, 200);
+      await page.reload(); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(e => e.textContent === "folha"));
+      await page.select("#layerPicker", id);
+      assert.equal(await page.$eval("#layerPositionLock", e => (e as HTMLInputElement).checked), true);
     } finally { await browser.close(); await studio.close(); }
   });
 });
