@@ -691,6 +691,7 @@ import { createLayerEditor } from "/layers.js";
     showField(fieldFadeOut, formatNumber(clip.fadeOut));
     updateFadeWarning();
     document.getElementById("quickAudioFades").hidden = !clip.editable || !clip.hasAudio;
+    document.getElementById("silenceClip").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
@@ -4110,6 +4111,12 @@ import { createLayerEditor } from "/layers.js";
     const exceeds = [fieldFadeIn, fieldFadeOut].some((field) => field.value !== "" && Number(field.value) > duration);
     document.getElementById("fadeWarning").hidden = !Number.isFinite(duration) || !exceeds;
   }
+
+  document.getElementById("silenceClip").addEventListener("click", () => {
+    fieldVolume.value = "0";
+    fieldGainDb.value = fieldGainDb.dataset.shown ?? "";
+    fieldVolume.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
   document.getElementById("quickAudioFades").addEventListener("click", () => {
     const duration = fieldDuration.value === "" ? NaN : Number(fieldDuration.value);

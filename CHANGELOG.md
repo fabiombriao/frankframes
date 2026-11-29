@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: prepara silêncio de um clip de áudio no inspetor, com aplicação e histórico existentes (EDT-136).
+
 - Studio: ajuda de atalhos acessível no editor, sem executar comandos enquanto aberta.
 
 - Studio: arraste de camadas compensa escala dos ancestrais e recusa geometria transformada não suportada.
