@@ -164,7 +164,8 @@ test("legendas recusam diretório redirecionado e undo não escreve fora do proj
     const caption = await readFile(join(dir, result.src), "utf8");
     const { readCaptionFile } = await import("@frankframes/producer");
     const cueId = readCaptionFile(caption).cues[0]!.id;
-    const edited = await post(`api/captions/${result.id}/${cueId}`, { text: "alterado" }); assert.equal(edited.status, 200, await edited.clone().text());
+    const info = await (await fetch(`${studio.url}api/captions/${result.id}`)).json() as { revision: string; compositionRevision: string };
+    const edited = await post(`api/captions/${result.id}/${cueId}`, { text: "alterado", revision: info.revision, compositionRevision: info.compositionRevision }); assert.equal(edited.status, 200, await edited.clone().text());
     const editedCaption = await readFile(join(dir, result.src), "utf8");
     await writeFile(join(outside, result.src.split("/").at(-1)), editedCaption);
     await rename(join(dir, "compositions"), join(dir, "saved-compositions"));
