@@ -171,8 +171,8 @@ function escapeAttribute(value: string): string {
 const FILL = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain";
 
 /** Marcação do clip novo; mídia visual ocupa o quadro inteiro. */
-export function mediaMarkup(kind: MediaKind, id: string, src: string, start: number, duration: number): string {
-  const common = `data-clip-id="${escapeAttribute(id)}" src="${escapeAttribute(src)}" data-start="${start}" data-duration="${duration}"`;
+export function mediaMarkup(kind: MediaKind, id: string, src: string, start: number, duration: number, offset = 0): string {
+  const common = `data-clip-id="${escapeAttribute(id)}" src="${escapeAttribute(src)}" data-start="${start}" data-duration="${duration}"${offset ? ` data-offset="${offset}"` : ""}`;
   if (kind === "audio") return `<audio ${common}></audio>`;
   if (kind === "img") return `<img ${common} alt="" style="${FILL}">`;
   return `<video ${common} style="${FILL}"></video>`;

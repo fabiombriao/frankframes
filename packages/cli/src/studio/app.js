@@ -3221,6 +3221,7 @@ import { createLayerEditor } from "/layers.js";
   const librarySelect = document.getElementById("librarySelect");
   const libraryStatus = document.getElementById("libraryStatus");
   const libraryPreview = document.getElementById("libraryPreview");
+  let libraryMedia = null, libraryIn = null, libraryOut = null;
   let libraryItems = [];
   let libraryAllItems = [];
   function updateLibraryRelink() {
@@ -3236,6 +3237,8 @@ import { createLayerEditor } from "/layers.js";
   }
   function showLibrarySource() {
     libraryPreview.replaceChildren();
+    libraryMedia = null; libraryIn = null; libraryOut = null;
+    document.getElementById("libraryRange").hidden = true;
     const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     document.getElementById("libraryInsert").disabled = !item || !item.available;
     updateLibraryRelink();
@@ -3244,10 +3247,20 @@ import { createLayerEditor } from "/layers.js";
     const media = document.createElement(item.kind === "img" ? "img" : item.kind);
     media.src = "/api/library/preview?src=" + encodeURIComponent(item.src);
     media.style.maxWidth = "240px"; media.style.maxHeight = "140px";
-    if (item.kind !== "img") media.controls = true;
+    if (item.kind !== "img") {
+      media.controls = true; libraryMedia = media;
+      document.getElementById("libraryRange").hidden = false;
+      updateLibraryRange();
+    }
     media.addEventListener("error", () => { libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
     libraryPreview.append(media);
   }
+  function updateLibraryRange() {
+    document.getElementById("libraryRangeText").textContent = "Entrada: " + (libraryIn === null ? "início" : libraryIn.toFixed(3) + " s") + " · Saída: " + (libraryOut === null ? "fim" : libraryOut.toFixed(3) + " s");
+  }
+  document.getElementById("libraryMarkIn").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryIn = libraryMedia.currentTime; updateLibraryRange(); });
+  document.getElementById("libraryMarkOut").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryOut = libraryMedia.currentTime; updateLibraryRange(); });
+  document.getElementById("libraryClearRange").addEventListener("click", () => { libraryIn = null; libraryOut = null; updateLibraryRange(); });
   function filterLibrary() {
     const query = document.getElementById("librarySearch").value.trim().toLocaleLowerCase();
     const kind = document.getElementById("libraryType").value;
@@ -3287,7 +3300,9 @@ import { createLayerEditor } from "/layers.js";
     const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     if (!item) return;
     runTool(async () => {
-      const response = await fetch("/api/library/insert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ src: item.src, start: toFrame(Math.max(0, state.playhead)) }) });
+      const range = libraryIn !== null || libraryOut !== null ? { in: libraryIn ?? 0, out: libraryOut ?? libraryMedia?.duration } : {};
+      if (Object.keys(range).length && (!Number.isFinite(range.out) || range.out <= range.in)) { libraryStatus.textContent = "Selecione uma saída posterior à entrada."; return; }
+      const response = await fetch("/api/library/insert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ src: item.src, start: toFrame(Math.max(0, state.playhead)), ...range }) });
       const payload = await readJson(response);
       if (!response.ok) { libraryStatus.textContent = payload.message || "Falha ao inserir fonte"; return; }
       applyHistory(payload.history); await refreshComposition();

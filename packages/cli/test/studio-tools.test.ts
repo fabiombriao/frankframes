@@ -783,8 +783,13 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
       assert.equal(range.headers.get("content-range"), `bytes 0-31/${videoBytes.length}`);
       assert.deepEqual(Buffer.from(await range.arrayBuffer()), videoBytes.subarray(0, 32));
       await page.select("#librarySelect", "1"); await page.waitForSelector("#libraryPreview audio");
+      await page.waitForFunction(() => (document.querySelector("#libraryPreview audio") as HTMLAudioElement | null)?.readyState! >= 1);
+      await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 0.25; });
+      await page.click("#libraryMarkIn");
+      await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 1; });
+      await page.click("#libraryMarkOut");
       await page.click("#libraryInsert"); await page.waitForFunction(() => document.querySelector("#libraryStatus")?.textContent?.includes("Fonte inserida"));
-      assert.match(await readFile(entry, "utf8"), /src="audio.wav"/);
+      assert.match(await readFile(entry, "utf8"), /src="audio.wav" data-start="0" data-duration="0.75" data-offset="0.25"/);
       assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
       assert.equal(await readFile(entry, "utf8"), original);
       assert.deepEqual(await readFile(join(dir, "audio.wav")), wav(1.5));
@@ -936,3 +941,25 @@ test("export: caminho com NUL é recusado pela API sem criar job", () =>
     assert.match(String(reply.json.message), /caractere/i);
     assert.equal(((await (await fetch(`${server.url}api/export`)).json()) as {job: unknown}).job, null);
   }));
+
+test("biblioteca insere trecho de áudio e valida limites", async () => {
+  await withTempDir("ff-library-range-", async dir => {
+    const entry = join(dir, "comp.html");
+    await mkdir(join(dir, "assets")); await writeFile(entry, HTML);
+    const audio = wav(2); await writeFile(join(dir, "assets", "audio.wav"), audio);
+    const server = await startStudio({ entry, measureLibraryMedia: async () => 2 });
+    try {
+      for (const range of [{in: -1, out: 1}, {in: 1, out: 1}, {in: 0, out: 2.1}, {in: "0", out: 1}, {in: 1}]) {
+        assert.equal((await post(`${server.url}api/library/insert`, {src: "assets/audio.wav", start: 0, ...range})).status, 400);
+        assert.equal(await readFile(entry, "utf8"), HTML);
+      }
+      assert.equal((await post(`${server.url}api/library/insert`, {src: "assets/audio.wav", start: 0, in: 0.5, out: 2})).status, 200);
+      const saved = await readFile(entry, "utf8");
+      assert.match(saved, /data-duration="1.5"[^>]*data-offset="0.5"/);
+      assert.equal((await post(`${server.url}api/undo`, {})).status, 200); assert.equal(await readFile(entry, "utf8"), HTML);
+      assert.equal((await post(`${server.url}api/redo`, {})).status, 200); assert.equal(await readFile(entry, "utf8"), saved);
+      assert.deepEqual(await readFile(join(dir, "assets", "audio.wav")), audio);
+    } finally { await server.close(); }
+    const reopened = await startStudio({entry}); try { assert.match(await readFile(entry, "utf8"), /data-offset="0.5"/); } finally { await reopened.close(); }
+  });
+});

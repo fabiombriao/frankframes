@@ -1348,11 +1348,20 @@ data: ${JSON.stringify(job)}
       try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, item.kind) : (await measureMedia(await ffprobePath(), file, item.kind)).duration; }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
     }
+    let offset = 0;
+    if (body.in !== undefined || body.out !== undefined) {
+      if (item.kind === "img" || typeof body.in !== "number" || typeof body.out !== "number" ||
+          !Number.isFinite(body.in) || !Number.isFinite(body.out) || body.in < 0 || body.out <= body.in || body.out > duration)
+        throw new ReplyError(400, "E_BODY_INVALID", "intervalo de fonte inválido");
+      offset = body.in;
+      duration = body.out - body.in;
+    }
+    if (!Number.isFinite(duration) || duration <= 0) throw new ReplyError(400, "E_MEDIA_PROBE", "duração da mídia inválida");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "composição não encontrada");
     const id = nextClipId(source);
-    const next = source.slice(0, root.index) + `\n  ${mediaMarkup(item.kind, id, src, start, duration)}\n` + source.slice(root.index);
+    const next = source.slice(0, root.index) + `\n  ${mediaMarkup(item.kind, id, src, start, duration, offset)}\n` + source.slice(root.index);
     validated(next, "a mídia deixaria o contrato inválido");
     await commit(`inserir ${src}`, source, next);
     sendJson(res, 200, { ok: true, id, duration, history: history.state() });
