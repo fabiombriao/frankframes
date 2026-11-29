@@ -817,7 +817,7 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
       await page.select("#libraryType", "");
       await page.$eval("#librarySearch", input => { (input as HTMLInputElement).value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); });
       await page.waitForSelector("#libraryPreview audio");
-      assert.match(await page.$eval("#librarySelect", select => (select as HTMLSelectElement).selectedOptions[0].textContent!), /audio\.wav/);
+      assert.match(await page.$eval("#librarySelect", select => (select as HTMLSelectElement).selectedOptions[0]?.textContent ?? ""), /audio\.wav/);
       const videoOption = await page.$$eval("#librarySelect option", options => options.find(option => option.textContent?.includes("video.webm"))?.value);
       assert.ok(videoOption);
       await page.select("#librarySelect", videoOption);

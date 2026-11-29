@@ -250,7 +250,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         assert.ok(response.ok(), await response.text());
         await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
       };
-      const initialCard = await frame.$eval(".card", el => { const r = el.getBoundingClientRect(); return [r.x, r.y]; });
+      const initialCard = await frame.$eval(".card", el => { const r = el.getBoundingClientRect(); return [r.x, r.y] as [number, number]; });
       await dragLayer(background.x, background.y, 14, 9);
       await frame.waitForFunction(([x, y]) => { const r = document.querySelector(".card")!.getBoundingClientRect(); return r.x > x + 5 && r.y > y + 3; }, {}, initialCard);
 
@@ -1021,7 +1021,7 @@ test("arrasto absoluto preserva transform animado", { timeout: 45_000 }, async (
     try {
       const page = await browser.newPage(); page.setDefaultTimeout(8000); await page.goto(studio.url);
       await page.click("#layersButton");
-      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(e => e.textContent === "fundo"));
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(e => e.textContent === "fundo"));
       const id = await page.$$eval("#layerPicker option", options => (options.find(e => e.textContent === "fundo") as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
       const overlay = await (await page.$("#layerOverlay"))!.boundingBox(); assert.ok(overlay);
