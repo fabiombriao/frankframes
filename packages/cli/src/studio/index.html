@@ -206,6 +206,7 @@
       <button id="zoomOut" type="button" class="zoom-button" title="Diminuir o zoom (-, ou Ctrl+roda)" aria-label="Diminuir o zoom">−</button>
       <button id="zoomIn" type="button" class="zoom-button" title="Aumentar o zoom (=, ou Ctrl+roda), até 1 frame = 48 px" aria-label="Aumentar o zoom">+</button>
       <button id="zoomFit" type="button" class="zoom-button zoom-fit" title="Mostrar a composição inteira">Ajustar</button>
+      <button id="addMarker" type="button" title="Adicionar marcador temporário no playhead">Adicionar marcador</button>
       <output id="zoomLevel" class="zoom-level" aria-live="polite"></output>
       <p id="endNotice" class="end-notice" role="status" aria-live="polite" hidden>
         <span id="endNoticeText"></span>
@@ -216,7 +217,7 @@
       <div id="timelineCanvas" class="timeline-canvas">
         <div class="timeline-head">
           <div class="timeline-gutter">Timeline</div>
-          <div id="ruler" class="ruler" aria-hidden="true"></div>
+          <div id="ruler" class="ruler"></div>
         </div>
         <div id="timelineBody" class="timeline-body">
           <div id="timelineRows" class="timeline-rows"></div>

@@ -1433,3 +1433,5 @@ O botão Importar aceita SRT UTF-8 com índices, tempos `HH:MM:SS,mmm` e texto. 
 No Studio, clique em um clip da timeline seleciona somente ele; Ctrl+clique (ou Command+clique) adiciona ou remove o clip da seleção e busca o quadro clicado. Escape limpa a seleção fora de campos de edição. Os clips selecionados ficam destacados; a exclusão em lote é reversível em um passo. O inspetor e as demais operações atuam no clip principal. Arrastar um clip sem modificador seleciona e move somente ele. A seleção é temporária e não altera o arquivo.
 
 O inspetor avisa quando um fade informado supera a duração explícita do clip, sem impedir o salvamento nem alterar o valor. Preview e exportação usam os mesmos campos e o mesmo mixer.
+
+No Studio, o botão **Adicionar marcador** marca o frame do playhead na régua. Clicar no marcador leva o playhead ao instante; Alt+clique ou Delete com o marcador focado o remove. Marcadores no mesmo frame não são duplicados; sobrevivem à atualização do preview durante a sessão, mas não são gravados e desaparecem ao recarregar ou reabrir o Studio (EDT-123, parcial).

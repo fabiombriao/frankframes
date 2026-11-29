@@ -983,6 +983,20 @@ textarea {
   overflow: hidden;
 }
 
+.timeline-marker {
+  position: absolute;
+  top: 1px;
+  z-index: 2;
+  width: 12px;
+  height: 14px;
+  padding: 0;
+  transform: translateX(-50%);
+  background: #ffcc4d;
+  border: 1px solid #352700;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
 .tick {
   position: absolute;
   top: 0;

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: marcadores temporários na régua, com navegação e remoção separadas (EDT-123, parcial).
+
 - Studio: invalida seleção de camada legada quando a origem muda externamente, evitando reutilizar uma posição antiga (EDT-115, parcial).
 - Studio: avisa quando o fade ultrapassa a duração do clip (EDT-136, parcial).
 
