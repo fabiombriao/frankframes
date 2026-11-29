@@ -45,23 +45,23 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
       const page = await browser.newPage();
+      await page.setViewport({ width: 1600, height: 900 });
       await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks input[type=number]');
-      await page.$eval('details.mixer-panel', el => (el as HTMLDetailsElement).open = true);
-      await page.$eval('#audioNormalization', el => (el as HTMLInputElement).click());
+      await page.click('details.mixer-panel summary');
+      await page.click('#audioNormalization');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioNormalization === false);
       await page.reload();
       await page.waitForFunction(() => (document.querySelector('#audioNormalization') as HTMLInputElement)?.checked === false);
-      await page.$eval('details.mixer-panel', el => (el as HTMLDetailsElement).open = true);
-      await page.$eval('#audioNormalization', el => (el as HTMLInputElement).click());
+      await page.click('details.mixer-panel summary');
+      await page.click('#audioNormalization');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioNormalization === true);
 
       await page.evaluate(() => {
         const gain = document.querySelector('#mixerTracks input[type=number]') as HTMLInputElement;
-        const mute = document.querySelector('#mixerTracks fieldset input[type=checkbox]') as HTMLInputElement;
         gain.value = '0.5'; gain.dispatchEvent(new Event('change'));
-        mute.click();
       });
+      await page.click('#mixerTracks fieldset input[type=checkbox]');
       await page.waitForFunction(async () => {
         const mixer = (await (await fetch('/api/composition')).json()).audioMixer?.[0];
         return mixer?.gain === 0.5 && mixer?.mute === true;
@@ -224,10 +224,11 @@ test("mute de voz no mixer restaura música na pré-escuta e participa do histó
       return level(1.4) / level(0.3);
     };
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks fieldset input[type=checkbox]');
+      await page.click('details.mixer-panel summary');
       const before = await ratio(); assert.ok(before < 0.5, String(before));
-      const boxes = await page.$$('#mixerTracks fieldset input[type=checkbox]'); assert.equal(boxes.length, 2); await page.evaluate(() => (document.querySelectorAll('#mixerTracks fieldset input[type=checkbox]')[1] as HTMLInputElement).click());
+      const boxes = await page.$$('#mixerTracks fieldset input[type=checkbox]'); assert.equal(boxes.length, 2); await boxes[1]!.click();
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.some((x: any) => x.track === 1 && x.mute));
       const after = await ratio(); assert.ok(after > 0.9 && after < 1.1, String(after));
       assert.equal((await fetch(new URL('/api/undo', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);

@@ -315,6 +315,7 @@ video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover;filter
     entry, outPath, ...pair, vram: true, gpu: "hardware", workers: 1, preset: "high",
     onProgress: (_stage, _percent, message) => { if (message !== undefined) progress.push(message); },
   });
+  t.diagnostic(`rota de vídeo: ${result.videoRoute}; ${progress.filter(message => /VRAM|NVDEC|Vulkan/.test(message)).join("; ")}`);
   assert.equal(result.frames, 12);
   assert.ok(progress.includes("Vulkan em VRAM da decodificação ao encode"));
   const { stdout } = await run(pair.ffmpeg, [
