@@ -718,7 +718,7 @@ import { createLayerEditor } from "/layers.js";
 
   /* Legendas (EDT-97): o texto de cada legenda do host selecionado, editado aqui e gravado no arquivo delas. */
 
-  const captionVisualInputs = [captionsBackground, captionsOpacity, captionsHighlight, captionsShadowColor, captionsShadowOpacity, captionsShadowBlur, captionsStrokeColor, captionsStrokeWidth, captionsColor, captionsFont, captionsFontSize, captionsTextAlign, captionsAlign];
+  const captionVisualInputs = [captionsBackground, captionsOpacity, captionsHighlight, captionsShadowColor, captionsShadowOpacity, captionsShadowBlur, captionsStrokeColor, captionsStrokeWidth, captionsColor, captionsFont, captionsFontSize, captionsTextAlign, captionsAlign, captionsBottom];
   function syncCaptionValue(input, value) {
     const saved = String(value);
     if (input.dataset.saved === undefined || input.value === input.dataset.saved) input.value = saved;
@@ -841,7 +841,7 @@ import { createLayerEditor } from "/layers.js";
       captionsFontSize.disabled = false; captionsFontSizeApply.disabled = false;
       syncCaptionValue(captionsTextAlign, payload.options.textAlign ?? "center"); captionsTextAlign.disabled = false; captionsTextAlignApply.disabled = false;
       syncCaptionValue(captionsAlign, payload.options.align ?? "center"); captionsAlign.disabled = false; captionsAlignApply.disabled = false;
-      captionsBottom.value = payload.options.bottom;
+      syncCaptionValue(captionsBottom, payload.options.bottom);
       captionsBottom.max = payload.options.height - 1;
       captionsBottom.disabled = false; captionsBottomApply.disabled = false;
       captionsPreset.disabled = false;

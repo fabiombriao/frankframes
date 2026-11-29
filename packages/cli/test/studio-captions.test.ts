@@ -1417,7 +1417,7 @@ test("Studio preserva rascunhos visuais de legenda na releitura e descarta ao tr
       await page.click('.clip-bar[data-clip-id="legendas"]');
       await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       const drafts = await page.evaluate(() => {
-        const values: Record<string, string> = { captionsColor: "#123456", captionsHighlight: "#123456", captionsFontSize: "90", captionsAlign: "left", captionsTextAlign: "left", captionsStrokeColor: "#123456", captionsStrokeWidth: "3", captionsShadowColor: "#123456", captionsShadowOpacity: "35", captionsShadowBlur: "7" };
+        const values: Record<string, string> = { captionsColor: "#123456", captionsHighlight: "#123456", captionsFontSize: "90", captionsAlign: "left", captionsTextAlign: "left", captionsBottom: "100", captionsStrokeColor: "#123456", captionsStrokeWidth: "3", captionsShadowColor: "#123456", captionsShadowOpacity: "35", captionsShadowBlur: "7" };
         const font = document.getElementById("captionsFont") as HTMLSelectElement;
         const other = Array.from(font.options).find(option => !option.disabled && option.value && option.value !== font.value);
         if (other) values.captionsFont = other.value;
