@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: ao selecionar um keyframe, mostra o quadro correspondente para revisar o foco rastreado (EDT-133).
+
 - Studio: permite repetir a pré-escuta dos efeitos sonoros sem alterar o projeto.
 
 - Studio: desloca seleção e clips vinculados um quadro com histórico e validação de revisão.

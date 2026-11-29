@@ -762,6 +762,8 @@ por painel antes de compor as demais camadas. Em `--vram`, os dois recortes são
 no Vulkan antes do encode. Painéis que mostram o mesmo arquivo com os mesmos tempos compartilham
 a decodificação quando cada painel contém um único clipe.
 
+**Studio — revisão de keyframes (EDT-133).** Ao selecionar um keyframe próprio no inspetor ou na timeline, o player busca o quadro mais próximo do tempo do ponto somado ao início do clip, limitado à duração da composição. A seleção não altera o arquivo nem o histórico; editar o foco continua sendo uma operação reversível e persistida.
+
 **Studio — inverter rostos (EDT-132).** O botão Inverter rostos troca as trajetórias e posições de origem dos dois painéis gerados pelo reenquadramento, mantendo o áudio no painel superior. A operação é uma edição única no histórico, persistida no HTML; desfazer e refazer restauram os valores anteriores. A API `POST /api/reframe/swap` exige a revisão atual e rejeita pares modificados ou não reconhecidos sem gravar.
 
 Trajetórias de câmera revisadas no inspetor podem conter pontos parciais de zoom ou foco e curvas válidas do contrato; a inversão preserva esses pontos integralmente. Propriedades que não sejam de câmera continuam sendo recusadas.

@@ -1333,6 +1333,7 @@ import { createLayerEditor } from "/layers.js";
     state.selectedKeyframe = time === null ? null : { clipId, time };
     paintKeyframeSelection();
     const clip = findClip(clipId);
+    if (clip && time !== null && clip.start !== null) seekPreview(clamp(clip.start + time, 0, maxPlayhead()), true);
     if (clip && clip.id === state.selectedId) renderKeyframes(clip);
   }
 

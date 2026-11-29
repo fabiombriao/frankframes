@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, copyFile, access } from "node:fs/promises";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { trackFaces, faceComposition } from "../../producer/src/face-tracks.ts";
@@ -78,5 +79,34 @@ test("EDT-133: revisão de foco após oclusão continua invertível e reversíve
       assert.equal((await post("/api/reframe/swap", {revision:await revision()})).status, 200);
       assert.equal(await readFile(entry, "utf8"), corrected);
     } finally { await studio.close(); }
+  });
+});
+
+test("EDT-133: selecionar foco navega ao quadro e permite corrigir com histórico e reabertura", {timeout:45000}, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const media = process.env.FRANKFRAMES_TEST_VIDEO ?? join(homedir(), "Downloads", "video-teste.mp4");
+  if (!await access(media).then(() => true, () => false)) return t.skip("mídia de aceite indisponível");
+  await withTempDir("ff-focus-ui-", async dir => {
+    const entry = join(dir, "index.html"); await writeFile(entry, original);
+    await copyFile(media, join(dir, "synthetic.mp4"));
+    let studio = await startStudio({entry});
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"));
+      await page.waitForSelector('.clip-bar[data-clip-id="rosto-superior"]');
+      await page.focus('.clip-bar[data-clip-id="rosto-superior"]'); await page.keyboard.press('Enter');
+      await page.waitForSelector('.kf-item[data-time="1"]'); await page.click('.kf-item[data-time="1"]');
+      await page.waitForFunction(() => (document.querySelector<HTMLIFrameElement>('#player')?.contentDocument?.querySelector<HTMLInputElement>('[data-ff-scrub]'))?.value === '30', {timeout:3000});
+      const focus = await page.evaluateHandle(() => [...document.querySelectorAll('.kf-detail label')].find(el => el.textContent?.includes('Foco X'))?.querySelector('input'));
+      const field = focus.asElement(); assert.ok(field); await field.click({clickCount:3}); await field.type('0.4');
+      const edit = page.waitForResponse(r => r.url().endsWith('/keyframes')); await field.press('Enter'); assert.equal((await edit).status(), 200);
+      const corrected = await readFile(entry, 'utf8'); assert.notEqual(corrected, original); assert.match(corrected, /"focusX":0\.4/);
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await readFile(entry, 'utf8'), original);
+      const redo = page.waitForResponse(r => r.url().endsWith('/api/redo')); await page.click('#redoButton'); assert.equal((await redo).status(), 200); assert.equal(await readFile(entry, 'utf8'), corrected);
+      await studio.close(); studio = await startStudio({entry}); assert.equal(await readFile(entry, 'utf8'), corrected);
+      const reopened = await (await fetch(new URL('/api/composition', studio.url))).json() as {clips: {id:string; keyframes: {time:number; focusX?:number}[]}[]};
+      assert.equal(reopened.clips.find(c => c.id === 'rosto-superior')?.keyframes.find(k => k.time === 1)?.focusX, .4);
+    } finally { await browser.close(); await studio.close(); }
   });
 });
