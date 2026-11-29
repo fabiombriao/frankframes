@@ -113,6 +113,8 @@ export interface StudioOptions {
   measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
   /** Instrumentação para testes da preparação do preview. */
   beforePreviewAudio?: () => Promise<void>;
+  /** Instrumentação isolada da detecção de cenas em testes. */
+  sceneTestHooks?: { beforeListener?: (res: ServerResponse) => Promise<void>; policy: () => Promise<"nvidia" | "cpu">; detect: (signal: AbortSignal) => Promise<{ time: number; score: number }[]> };
 }
 
 const STUDIO_DIR = fileURLToPath(new URL("./studio/", import.meta.url));
@@ -2186,7 +2188,7 @@ data: ${JSON.stringify(job)}
   };
 
   /** Sugestões por diferença entre quadros; não altera a composição. */
-  const scenes = async (clipId: string, res: ServerResponse): Promise<void> => {
+  const scenes = async (clipId: string, res: ServerResponse, signal: AbortSignal): Promise<void> => {
     const composition = loadComposition(await readLocked(entryPath, "utf8"));
     const matches = flattenClips(composition.clips).filter((item) => item.clip.id === clipId);
     if (!matches.length) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "clip não encontrado");
@@ -2201,17 +2203,19 @@ data: ${JSON.stringify(job)}
     await safeProjectFile(file);
     if (!(await stat(file).then((info) => info.isFile(), () => false)))
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Arquivo de vídeo inacessível; confira o caminho da fonte dentro da pasta da composição.");
-    const { ffmpeg } = await ffmpegPair();
+    const ffmpeg = options.sceneTestHooks ? "test" : (await ffmpegPair()).ffmpeg;
     const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
     let policy: "nvidia" | "cpu";
-    try { policy = await sceneGpuPolicy(); }
+    try { policy = await (options.sceneTestHooks?.policy ?? sceneGpuPolicy)(); }
     catch (error) {
       const message = (error as Error).message;
       throw new ReplyError(500, message.startsWith("E_SCENES_GPU_UNSUPPORTED") ? "E_SCENES_GPU_UNSUPPORTED" : "E_SCENES_GPU_PROBE", message);
     }
+    signal.throwIfAborted();
     if (policy === "nvidia") {
       try {
-        const cuts = await detectVulkanScenes(ffmpeg, { path: file, offset: clip.offset, duration: end - clip.offset });
+        const cuts = options.sceneTestHooks ? await options.sceneTestHooks.detect(signal) : await detectVulkanScenes(ffmpeg, { path: file, offset: clip.offset, duration: end - clip.offset, signal });
+        signal.throwIfAborted();
         const times = cuts.map((cut) => clip.start! + cut.time / clip.playbackRate).filter((time) => time > clip.start! && time < clip.end!);
         sendJson(res, 200, { times, route: "NVIDIA Vulkan: decodificação e análise na GPU; metadados de cortes retornam ao host" });
         return;
@@ -2221,10 +2225,11 @@ data: ${JSON.stringify(job)}
     }
     let stderr: string;
     try {
-      ({ stderr } = await promisify(execFile)(ffmpeg, ["-hide_banner", "-nostdin", "-i", file, "-an", "-vf", `trim=start=${clip.offset}:end=${end},setpts=PTS-STARTPTS,scale=160:90,select='gt(scene,0.3)',showinfo`, "-fps_mode", "passthrough", "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
+      ({ stderr } = await promisify(execFile)(ffmpeg, ["-hide_banner", "-nostdin", "-i", file, "-an", "-vf", `trim=start=${clip.offset}:end=${end},setpts=PTS-STARTPTS,scale=160:90,select='gt(scene,0.3)',showinfo`, "-fps_mode", "passthrough", "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024, signal }));
     } catch (error) {
       throw new ReplyError(500, "E_SCENES_FAILED", `Falha na análise de cenas: ${(error as Error).message}`);
     }
+    signal.throwIfAborted();
     const times = [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((match) => clip.start! + Number(match[1]) / clip.playbackRate)
       .filter((time) => time > clip.start! && time < clip.end!);
     sendJson(res, 200, { times, route: "CPU (FFmpeg; decodificação e análise em software)" });
@@ -2331,7 +2336,16 @@ data: ${JSON.stringify(job)}
         return;
       }
       const scenesMatch = /^\/api\/scenes\/([^/]+)$/.exec(pathname);
-      if (scenesMatch !== null) { await scenes(scenesMatch[1]!, res); return; }
+      if (scenesMatch !== null) {
+        await options.sceneTestHooks?.beforeListener?.(res);
+        const controller = new AbortController();
+        const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+        res.on("close", disconnected);
+        if (res.destroyed) disconnected();
+        try { await scenes(scenesMatch[1]!, res, controller.signal); }
+        finally { res.off("close", disconnected); }
+        return;
+      }
       const waveformMatch = /^\/api\/waveform\/([^/]+)$/.exec(pathname);
       if (waveformMatch !== null) {
         await waveform(waveformMatch[1]!, res);
@@ -2751,6 +2765,7 @@ data: ${JSON.stringify(job)}
   const requests = new Set<Promise<void>>();
   const server = createServer((req, res) => {
     const request = handle(req, res).catch((error: unknown) => {
+      if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy();
         return;

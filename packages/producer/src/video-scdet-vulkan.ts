@@ -2,10 +2,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
-export interface VulkanSceneOptions { path: string; offset?: number; duration?: number; threshold?: number }
+export interface VulkanSceneOptions { path: string; offset?: number; duration?: number; threshold?: number; signal?: AbortSignal }
 export interface VulkanSceneCut { time: number; score: number }
-type Runner = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
-const run: Runner = (file, args) => promisify(execFile)(file, args, { maxBuffer: 16 * 1024 * 1024 });
+type Runner = (file: string, args: string[], signal?: AbortSignal) => Promise<{ stdout: string; stderr: string }>;
+const run: Runner = (file, args, signal) => promisify(execFile)(file, args, { maxBuffer: 16 * 1024 * 1024, signal });
 
 export function vulkanSceneArgs(options: VulkanSceneOptions): string[] {
   const { path, offset = 0, duration, threshold = 10 } = options;
@@ -36,7 +36,7 @@ export function parseVulkanSceneMetadata(text: string): VulkanSceneCut[] {
 export async function detectVulkanScenes(ffmpeg: string, options: VulkanSceneOptions, runner: Runner = run): Promise<VulkanSceneCut[]> {
   const args = vulkanSceneArgs(options);
   let result: { stdout: string; stderr: string };
-  try { result = await runner(ffmpeg, args); } catch (error) { throw new Error(`E_SCDET_VULKAN: falha no dispositivo, codec ou processamento: ${String(error)}`, { cause: error }); }
+  try { result = await runner(ffmpeg, args, options.signal); } catch (error) { throw new Error(`E_SCDET_VULKAN: falha no dispositivo, codec ou processamento: ${String(error)}`, { cause: error }); }
   if (!/Device \d+ selected:.*NVIDIA/i.test(result.stderr) || !/Vulkan decoder initialization successful/i.test(result.stderr) || !/pixfmt:vulkan/i.test(result.stderr))
     throw new Error("E_SCDET_VULKAN: decodificação NVIDIA Vulkan não comprovada");
   return parseVulkanSceneMetadata(result.stdout);

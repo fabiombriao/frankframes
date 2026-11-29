@@ -30,3 +30,13 @@ test("FFV1 real: corte e intervalo relativos em taxas distintas", async (t) => {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("encaminha cancelamento ao processo Vulkan", async () => {
+  const controller = new AbortController();
+  let received: AbortSignal | undefined;
+  await detectVulkanScenes("ffmpeg", { path: "x", signal: controller.signal }, async (_file, _args, signal) => {
+    received = signal;
+    return { stdout: "", stderr: "Device 0 selected: NVIDIA\nVulkan decoder initialization successful\npixfmt:vulkan" };
+  });
+  assert.equal(received, controller.signal);
+});
