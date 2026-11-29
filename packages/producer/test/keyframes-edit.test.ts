@@ -175,3 +175,26 @@ test("mergeKeyframePoints junta volume e visuais por tempo", () => {
     { time: 1, scale: 1.2, x: 10, curve: "suave" },
   ]);
 });
+
+test("editar escala uniforme em ponto com um eixo define ambos", () => {
+  const source = editKeyframes(PLAIN, { clipId: "t", op: "add", time: 1, prop: "scaleX", value: 2 });
+  const out = editKeyframes(source, { clipId: "t", op: "edit", time: 1, prop: "scale", value: 3 });
+  assert.equal(keyframesAttr(out, "t"), '[{"time":1,"scale":3}]');
+});
+
+test("eixos independentes amostram interpolação e remoção de uniforme preserva o outro", () => {
+  const source = page(`    <div data-clip-id="t" data-start="0" data-duration="2" data-keyframes='[{"time":0,"scaleX":1,"scaleY":2},{"time":2,"scaleX":3,"scaleY":4}]'>x</div>`);
+  let out = editKeyframes(source, { clipId: "t", op: "add", time: 1, prop: "scaleX" });
+  out = editKeyframes(out, { clipId: "t", op: "add", time: 1, prop: "scaleY" });
+  assert.equal(keyframesAttr(out, "t"), '[{"time":0,"scaleX":1,"scaleY":2},{"time":1,"scaleX":2,"scaleY":3},{"time":2,"scaleX":3,"scaleY":4}]');
+  const uniform = editKeyframes(PLAIN, { clipId: "t", op: "add", time: 1, prop: "scale", value: 2 });
+  const removed = editKeyframes(uniform, { clipId: "t", op: "remove", time: 1, prop: "scaleX" });
+  assert.equal(keyframesAttr(removed, "t"), '[{"time":1,"scaleY":2}]');
+  const edited = editKeyframes(uniform, { clipId: "t", op: "edit", time: 1, prop: "scaleX", value: 3 });
+  assert.equal(keyframesAttr(edited, "t"), '[{"time":1,"scaleX":3,"scaleY":2}]');
+});
+
+test("escala uniforme sem valor recusa eixos amostrados diferentes", () => {
+  const source = page(`    <div data-clip-id="t" data-start="0" data-duration="2" data-keyframes='[{"time":0,"scaleX":2,"scaleY":0.5},{"time":2,"scaleX":2,"scaleY":0.5}]'>x</div>`);
+  assert.equal(codeOf(() => editKeyframes(source, { clipId: "t", op: "add", time: 1, prop: "scale" })), "E_KEYFRAME_PROP");
+});

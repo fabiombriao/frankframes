@@ -1274,10 +1274,11 @@ Qualquer outra falha de medição continua falhando alto.
   curve`; `scale` vale como `scaleX` + `scaleY`. Em `GET /api/composition`, `keyframes` é essa lista unificada
   (`[{time, ...props, curve?}]`, com os pontos de volume e os visuais do próprio clip fundidos por tempo) e
   `descendantKeyframeTimes` traz os tempos locais dos keyframes de elementos internos, só leitura.
+  Ao adicionar escala uniforme sem valor, o Studio recusa a operação se as escalas X e Y amostradas diferirem; o usuário pode informar um valor ou adicionar cada eixo separadamente.
   `hasKeyframes` segue sendo "tem `data-keyframes` com volume" (compatibilidade). Valores entre dois pontos
   com unidades diferentes (`clip`, `x` em `%` e `px`) ficam no valor inicial até o fim do segmento.
   O inspetor tem a seção "Keyframes" (seletor de propriedade, "Adicionar no playhead", lista de pontos, campos
-  de valor e curva, "Remover keyframe"); a timeline desenha um losango por tempo no `lane` do clip (cinza e só
+  de valor e curva, "Remover keyframe"); o seletor oferece escala uniforme e escala X e Y independentes; editar ou remover um eixo de escala uniforme preserva o outro. A timeline desenha um losango por tempo no `lane` do clip (cinza e só
   leitura para os de elementos internos). Atalhos: `K` adiciona no playhead (arredondado ao frame) a
   propriedade escolhida; arrastar um losango é `op: "move"` ao soltar (arredondado ao frame); Delete/Backspace
   com um losango selecionado é `op: "remove"` e nunca apaga o clip. A seleção é descartada ao trocar de clip e

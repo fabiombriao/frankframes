@@ -189,7 +189,7 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
         throw new EditError("E_KEYFRAME_PROP", `${prop} só vale em <img> e <video>, não em <${clip.tag}>`);
       }
       const point = findAt(points, time);
-      const taken = point === undefined ? [] : SCALE_KEYS.includes(prop) ? SCALE_KEYS.filter((key) => point[key] !== undefined) : [prop].filter((key) => point[key] !== undefined);
+      const taken = point === undefined ? [] : (prop === "scale" ? SCALE_KEYS : prop === "scaleX" || prop === "scaleY" ? ["scale", prop] : [prop]).filter((key) => point[key] !== undefined);
       if (taken.length > 0) {
         throw new EditError("E_KEYFRAME_EXISTS", `já existe ${taken.join("/")} em ${time}s no clip "${clipId}"; edite o ponto em vez de adicionar`);
       }
@@ -201,7 +201,11 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
       } else {
         const own = composition.motion[clipId]?.find((target) => target.ordinal === 0);
         const css = CSS_PROP_OF[(prop === "scale" ? "scaleX" : prop) as MotionProp];
-        const sampled = own === undefined ? undefined : sampleTracks(own, time)[css];
+        const samples = own === undefined ? undefined : sampleTracks(own, time);
+        const sampled = samples?.[css];
+        if (prop === "scale" && (sampled ?? 1) !== (samples?.[CSS_PROP_OF.scaleY] ?? 1)) {
+          throw new EditError("E_KEYFRAME_PROP", "escala X e Y diferem neste instante; informe um valor uniforme ou adicione cada eixo separadamente");
+        }
         value = sampled === undefined ? NEUTRAL[prop]! : typeof sampled === "number" ? round3(sampled) : sampled;
       }
       const target = point ?? { time };
@@ -229,7 +233,12 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
         break;
       }
       const prop = checkProp(request.prop);
-      const gone = SCALE_KEYS.includes(prop) ? SCALE_KEYS : [prop];
+      if ((prop === "scaleX" || prop === "scaleY") && point["scale"] !== undefined) {
+        point[prop === "scaleX" ? "scaleY" : "scaleX"] = point["scale"];
+        delete point["scale"];
+        break;
+      }
+      const gone = prop === "scale" ? SCALE_KEYS : [prop];
       if (!gone.some((key) => point[key] !== undefined)) {
         throw new EditError("E_KEYFRAME_NOT_FOUND", `o keyframe em ${time}s do clip "${clipId}" não tem ${prop}`);
       }
@@ -249,12 +258,22 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
         if (request.prop === undefined) throw new EditError("E_KEYFRAME_PROP", '"value" exige a propriedade ("prop") do keyframe');
         const prop = checkProp(request.prop);
         const value = checkValue(request.value);
-        const present = SCALE_KEYS.includes(prop) ? SCALE_KEYS.filter((key) => point[key] !== undefined) : [prop].filter((key) => point[key] !== undefined);
+        if ((prop === "scaleX" || prop === "scaleY") && point["scale"] !== undefined) {
+          point["scaleX"] = point["scale"];
+          point["scaleY"] = point["scale"];
+          delete point["scale"];
+        }
+        const present = (prop === "scale" ? SCALE_KEYS : [prop]).filter((key) => point[key] !== undefined);
         if (present.length === 0) {
           throw new EditError("E_KEYFRAME_NOT_FOUND", `o keyframe em ${time}s do clip "${clipId}" não tem ${prop}`);
         }
-        // `scale` editado num ponto escrito com scaleX/scaleY fica uniforme nos dois eixos.
-        for (const key of present) point[key] = value;
+        if (prop === "scale") {
+          delete point["scaleX"];
+          delete point["scaleY"];
+          point["scale"] = value;
+        } else {
+          point[prop] = value;
+        }
       }
       if (request.curve !== undefined) {
         if (request.curve === null) delete point["curve"];

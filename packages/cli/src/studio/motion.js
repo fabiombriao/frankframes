@@ -470,7 +470,9 @@ export const KEYFRAME_PROPS = [
   { prop: "opacity", label: "Opacidade" },
   { prop: "x", label: "Posição X" },
   { prop: "y", label: "Posição Y" },
-  { prop: "scale", label: "Escala" },
+  { prop: "scale", label: "Escala uniforme" },
+  { prop: "scaleX", label: "Escala X" },
+  { prop: "scaleY", label: "Escala Y" },
   { prop: "rotate", label: "Rotação" },
   { prop: "blur", label: "Desfoque" },
   { prop: "clip", label: "Recorte" },
@@ -616,10 +618,11 @@ export function renderKeyframeSection(container, clip, options) {
   if (point !== undefined) {
     const detail = element("div", "kf-detail");
     const fields = element("div", "motion-fields");
-    for (const key of Object.keys(point)) {
-      if (POINT_META.has(key) || point[key] === undefined) continue;
+    const detailPoint = point.scale === undefined ? point : { ...point, scaleX: point.scale, scaleY: point.scale };
+    for (const key of Object.keys(detailPoint)) {
+      if (POINT_META.has(key) || detailPoint[key] === undefined) continue;
       fields.append(
-        textField(propLabel(key), String(point[key]), "", locked, (text) => {
+        textField(propLabel(key), String(detailPoint[key]), "", locked, (text) => {
           const value = parseKeyframeValue(key, text);
           if (value !== null) options.onEdit({ time: point.time, prop: key, value });
         }),

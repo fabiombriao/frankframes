@@ -111,8 +111,8 @@ test("keyframeMarks junta propriedades no mesmo tempo numa marca e usa a régua 
 
 test("keyframePropsFor: volume só com áudio, zoom e foco só em imagem e vídeo", () => {
   const names = (clip: { tag: string; hasAudio?: boolean }) => keyframePropsFor(clip).map((item) => item.prop);
-  assert.deepEqual(names({ tag: "div" }), ["opacity", "x", "y", "scale", "rotate", "blur", "clip"]);
-  assert.deepEqual(names({ tag: "audio", hasAudio: true }), ["opacity", "x", "y", "scale", "rotate", "blur", "clip", "volume"]);
+  assert.deepEqual(names({ tag: "div" }), ["opacity", "x", "y", "scale", "scaleX", "scaleY", "rotate", "blur", "clip"]);
+  assert.deepEqual(names({ tag: "audio", hasAudio: true }), ["opacity", "x", "y", "scale", "scaleX", "scaleY", "rotate", "blur", "clip", "volume"]);
   assert.ok(names({ tag: "img" }).includes("zoom") && !names({ tag: "img" }).includes("volume"));
   assert.ok(names({ tag: "video", hasAudio: true }).includes("focusX") && names({ tag: "video", hasAudio: true }).includes("volume"));
 });

@@ -207,3 +207,88 @@ test("keyframes: valor fora da faixa é recusado pelo contrato", async () => {
     assert.equal(await readFile(entry, "utf8"), before);
   });
 });
+
+test("escala independente persiste por eixo e undo restaura o HTML", async () => {
+  await withStudio(async (server, entry) => {
+    const before = await readFile(entry, "utf8");
+    for (const [prop, value] of [["scaleX", 1.5], ["scaleY", 0.5]] as const) {
+      const response = await post(server, "api/clips/a/keyframes", { op: "add", time: 0.5, prop, value });
+      assert.equal(response.status, 200, await response.clone().text());
+    }
+    assert.deepEqual((await keyframesOf(server, "a")).keyframes, [{ time: 0.5, scaleX: 1.5, scaleY: 0.5 }]);
+    assert.match(await readFile(entry, "utf8"), /"scaleX":1.5,"scaleY":0.5/);
+    const edit = await post(server, "api/clips/a/keyframes", { op: "edit", time: 0.5, prop: "scaleX", value: 2 });
+    assert.equal(edit.status, 200);
+    assert.deepEqual((await keyframesOf(server, "a")).keyframes, [{ time: 0.5, scaleX: 2, scaleY: 0.5 }]);
+    assert.equal((await post(server, "api/undo", {})).status, 200);
+    assert.equal((await post(server, "api/undo", {})).status, 200);
+    assert.deepEqual((await keyframesOf(server, "a")).keyframes, [{ time: 0.5, scaleX: 1.5 }]);
+    assert.equal((await post(server, "api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), before);
+  });
+});
+
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+
+test("navegador expõe os dois eixos de um ponto uniforme", { timeout: 60000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withStudio(async (server) => {
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.goto(server.url);
+      const result = await page.evaluate(async () => {
+        const modulePath = "/motion.js";
+        const { renderKeyframeSection } = await import(modulePath);
+        const container = document.createElement("div");
+        document.body.append(container);
+        let edit: unknown;
+        renderKeyframeSection(container, { id: "a", start: 0, duration: 1, editable: true, keyframes: [{ time: 0.5, scale: 2 }] }, { playhead: 0.5, selected: 0.5, prop: "scale", onProp() {}, onAdd() {}, onSelect() {}, onRemove() {}, onEdit(value: unknown) { edit = value; } });
+        const labels = Array.from(container.querySelectorAll("label")).map(label => label.textContent);
+        const input = Array.from(container.querySelectorAll("label")).find(label => label.textContent?.includes("Escala X"))?.querySelector("input");
+        if (input) { input.value = "3"; input.dispatchEvent(new Event("change", { bubbles: true })); }
+        return { labels, edit };
+      });
+      assert.ok(result.labels.some(label => label?.includes("Escala X")));
+      assert.ok(result.labels.some(label => label?.includes("Escala Y")));
+      assert.deepEqual(result.edit, { time: 0.5, prop: "scaleX", value: 3 });
+    } finally { await browser.close(); }
+  });
+});
+
+test("preview de escala por eixo sobrevive à reabertura e undo", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-scale-visual-", async dir => {
+    const entry = join(dir, "index.html");
+    const html = `<!doctype html><html><body><div data-composition-id="main" data-width="160" data-height="90" data-fps="10" data-duration="2"><div id="box" data-clip-id="a" data-start="0" data-duration="2" data-keyframes='[{"time":0,"scaleX":1,"scaleY":0.5},{"time":2,"scaleX":1,"scaleY":0.5}]' style="width:40px;height:40px;background:red"></div></div></body></html>`;
+    await writeFile(entry, html);
+    let studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      const capture = async () => {
+        await page.goto(new URL("/preview", studio.url).href);
+        await page.waitForSelector("[data-ff-scrub]");
+        await page.$eval("[data-ff-scrub]", el => { const input = el as HTMLInputElement; input.value = "10"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+        return page.$eval("#box", el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
+      };
+      const before = await capture();
+      const refused = await post(studio, "api/clips/a/keyframes", { op: "add", time: 1, prop: "scale" });
+      assert.equal(refused.status, 400);
+      assert.equal(await readFile(entry, "utf8"), html);
+      assert.deepEqual(await capture(), before);
+      assert.equal((await post(studio, "api/clips/a/keyframes", { op: "edit", time: 0, prop: "scaleX", value: 2 })).status, 200);
+      const edited = await capture();
+      assert.ok(edited.width > before.width); assert.equal(edited.height, before.height);
+      await studio.close(); studio = await startStudio({ entry });
+      assert.deepEqual(await capture(), edited);
+      assert.equal((await post(studio, "api/clips/a/keyframes", { op: "edit", time: 0, prop: "scaleX", value: 1 })).status, 200);
+      assert.deepEqual(await capture(), before);
+      assert.equal((await post(studio, "api/undo", {})).status, 200);
+      assert.deepEqual(await capture(), edited);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
