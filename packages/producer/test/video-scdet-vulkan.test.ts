@@ -10,6 +10,7 @@ import { resolveFfmpeg } from "../src/ffmpeg.ts";
 test("rejeita falhas e metadados truncados", async () => {
   assert.throws(() => parseVulkanSceneMetadata("frame:0 pts:0 pts_time:0\nlavfi.scd.score=NaN"), /E_SCDET_VULKAN/);
   await assert.rejects(detectVulkanScenes("ffmpeg", { path: "x" }, async () => { throw new Error("sem GPU"); }), /E_SCDET_VULKAN.*sem GPU/);
+  await assert.rejects(detectVulkanScenes("ffmpeg", { path: "x" }, async () => { throw new Error("codec incompatível"); }), /E_SCDET_VULKAN.*codec incompatível/);
   await assert.rejects(detectVulkanScenes("ffmpeg", { path: "x" }, async () => ({ stdout: "", stderr: "software" })), /não comprovada/);
   await assert.rejects(detectVulkanScenes("ffmpeg", { path: "x", duration: 0 }), /opções inválidas/);
 });

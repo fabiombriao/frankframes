@@ -4,6 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: não usa CPU para detectar cenas quando há GPU incompatível ou a sondagem física falha.
 - Studio: sugere marcadores de cortes por detecção de cenas em vídeo selecionado (EDT-151).
 - Análise experimental reutilizável de cortes com decodificação e filtros Vulkan NVIDIA.
 
