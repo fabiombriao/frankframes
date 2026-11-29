@@ -1546,3 +1546,8 @@ O mixer de faixas também permite informar ganho em dB, convertido para ganho li
 **Guias do player.** O botão acessível ativa ou oculta, apenas na sessão do Studio, as margens proporcionais de 5% para ação e 10% para texto em cada borda do quadro. São referências genéricas, não garantias para plataformas específicas. As guias ficam fora do iframe da composição, não modificam o projeto ou a mídia e não integram a exportação.
 
 **Zoom do preview.** O Studio oferece Ajustar e escalas de 50%, 100% e 200% dos pixels da composição, com rolagem quando necessário. O quadro mantém a proporção e as guias e seleção acompanham a escala. A escolha vale somente na sessão e não altera projeto, mídia ou exportação.
+
+
+### Acessibilidade da seleção na timeline do Studio
+
+Cada clip é um botão que informa seu estado de seleção por `aria-pressed`. Com foco no clip, Enter ou Espaço seleciona o clip; Espaço nessa situação não inicia a reprodução. Escape limpa a seleção. Essas ações de navegação não alteram o arquivo do projeto nem o histórico.

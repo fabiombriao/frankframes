@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: seleção de clips por Espaço e estado de seleção acessível na timeline.
+
 - Studio: zoom independente do preview com rolagem e guias e seleção proporcionais.
 - Studio: volume ajustável na pré-escuta e inserção de efeitos, preservando o WAV e o histórico.
 

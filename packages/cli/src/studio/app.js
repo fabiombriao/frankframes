@@ -1177,7 +1177,9 @@ import { createLayerEditor } from "/layers.js";
 
   function updateSelectionStyles() {
     for (const bar of timelineRows.querySelectorAll(".clip-bar")) {
-      bar.classList.toggle("is-selected", state.selectedIds.has(bar.dataset.clipId));
+      const selected = state.selectedIds.has(bar.dataset.clipId);
+      bar.classList.toggle("is-selected", selected);
+      bar.setAttribute("aria-pressed", String(selected));
     }
     for (const strip of timelineRows.querySelectorAll(".ff-transition")) {
       strip.classList.toggle("is-selected", state.selectedIds.has(strip.dataset.clipId));
@@ -2251,12 +2253,13 @@ import { createLayerEditor } from "/layers.js";
     bar.dataset.clipId = clip.id;
     if (clip.start === null) bar.classList.add("is-unresolved");
     if (state.selectedIds.has(clip.id)) bar.classList.add("is-selected");
+    bar.setAttribute("aria-pressed", String(state.selectedIds.has(clip.id)));
     bar.dataset.start = formatNumber(clip.start);
     bar.dataset.duration = formatNumber(clip.duration);
     positionBar(bar, clip);
     bar.addEventListener("pointerdown", onBarPointerDown);
     bar.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
+      if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         selectClip(clip.id);
       }
@@ -3300,7 +3303,7 @@ import { createLayerEditor } from "/layers.js";
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle")) {
+    if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle")) {
       event.preventDefault();
       togglePlayback();
       return;
