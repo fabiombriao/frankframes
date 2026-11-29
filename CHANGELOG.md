@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: ação para fechar lacuna vazia antes do clip selecionado, com deslocamento sincronizado e recusas de casos inseguros.
+- Corrigida a limpeza após cancelamento CEF no Windows: o supervisor aguarda o encerramento dos subprocessos próprios.
 
 - Studio: preserva edições rápidas de legendas em ordem sem aceitar alterações externas não vistas.
 

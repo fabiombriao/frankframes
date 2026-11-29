@@ -1,8 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { basename, resolve } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, resolve } from "node:path";
 import type { Fps } from "@frankframes/contract";
 import type { Preset } from "@frankframes/encode";
 import { assetPath, startServer } from "@frankframes/engine";
@@ -12,7 +11,32 @@ import type { PageFrame } from "./layered-capture.ts";
 import { writeCefRenderPlan } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
 
-const run = promisify(execFile);
+export function runCef(executable: string, args: string[], cwd: string, timeout: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string }> {
+  signal?.throwIfAborted();
+  return new Promise((resolvePromise, reject) => {
+    const supervisor = resolve(dirname(executable), "ff-cef-supervisor.exe");
+    const child = spawn(supervisor, [executable, ...args], { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "", stderr = "", timedOut = false;
+    const cancel = () => { child.stdin.end(); };
+    const timer = setTimeout(() => { timedOut = true; cancel(); }, timeout);
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
+    child.stdout.setEncoding("utf8").on("data", (data: string) => { stdout += data; if (stdout.length > 64 << 20) cancel(); });
+    child.stderr.setEncoding("utf8").on("data", (data: string) => { stderr += data; if (stderr.length > 64 << 20) cancel(); });
+    child.stdin.on("error", () => { /* O supervisor já encerrou o pipe. */ });
+    let spawnError: Error | undefined;
+    child.on("error", (error) => { spawnError = error; });
+    child.on("close", (code) => {
+      clearTimeout(timer); signal?.removeEventListener("abort", cancel);
+      if (spawnError) return reject(spawnError);
+      if (signal?.aborted) return reject(signal.reason);
+      if (timedOut || code !== 0 || stdout.length > 64 << 20 || stderr.length > 64 << 20) {
+        return reject(Object.assign(new Error(timedOut ? "supervisor CEF excedeu o prazo" : `supervisor CEF terminou com código ${code}`), { code, stdout, stderr }));
+      }
+      resolvePromise({ stdout, stderr });
+    });
+  });
+}
 export const CEF_FRAME_LIMIT = 16_384;
 const wrapperName = "__ff_cef_render.html";
 
@@ -112,10 +136,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
     const url = new URL(wrapperName, server.url);
     const args = [url.href, viewport.width, viewport.height, total, fps.num, fps.den, mode, ...(options.startFrame === 0 ? [] : [options.startFrame])].map(String);
     try {
-      const { stdout, stderr } = await run(options.executable, args, {
-        cwd: options.directory, windowsHide: true, maxBuffer: 64 << 20,
-        timeout: Math.max(60_000, total * 300), ...(signal === undefined ? {} : { signal }),
-      });
+      const { stdout, stderr } = await runCef(options.executable, args, options.directory, Math.max(60_000, total * 300), signal);
       requireCefStartFrame(stdout, options.startFrame);
       if (process.env.FRANKFRAMES_CEF_TRACE) await writeFile(resolve(options.directory, `cef-${mode.replace(/^--/, "")}.log`), stdout + "\n" + stderr);
       return stdout.replaceAll("\r\n", "\n");

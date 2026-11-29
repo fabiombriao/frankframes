@@ -53,3 +53,13 @@ na mesma GPU. A barra usa um shader alimentado por valores numéricos. O process
 áudio e o MP4. Use `--keep` para guardar o plano e os shaders. Com `FRANKFRAMES_CEF_TRACE=1` essa
 pasta também contém os logs nativos. Composições com até 16.384 frames usam o marcador atual.
 A integração Linux depende da importação e sincronização de superfícies DMA-BUF.
+
+O build gera também `ff-cef-supervisor.exe`, que deve permanecer ao lado do helper. Ele controla
+um Job Object por execução e aguarda seus processos terminarem antes da limpeza. Para executar os
+testes Windows de cancelamento e captura GPU sintética, informe o helper compilado:
+
+```powershell
+$env:FRANKFRAMES_CEF_TEST_EXE = (Resolve-Path out/cef-probe/repro/Release/ff-cef-probe.exe).Path
+$env:FRANKFRAMES_CEF_SUPERVISOR = (Resolve-Path out/cef-probe/repro/Release/ff-cef-supervisor.exe).Path
+node --test packages/producer/test/cef-supervisor.test.ts
+```
