@@ -1505,3 +1505,34 @@ test("Studio descarta rascunho de legenda sem alterar histórico e reabre o salv
     } finally { await browser.close(); }
   });
 });
+
+
+test("atalho percorre textos visíveis sem gravar rascunhos", { timeout: 60_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const chrome = await resolveChrome();
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-2"]');
+      const field = (id: string): string => `#captionsList li[data-cue-id="${id}"] .caption-text`;
+      const before = await readFile(studio.captions, "utf8");
+      const history = (await get(`${studio.url}api/history`)).json;
+      await page.focus(field("cap-0"));
+      await page.keyboard.type(" rascunho");
+      await page.keyboard.down("Alt"); await page.keyboard.press("ArrowDown"); await page.keyboard.up("Alt");
+      assert.equal(await page.$eval(field("cap-1"), el => document.activeElement === el), true);
+      await page.keyboard.down("Alt"); await page.keyboard.press("ArrowUp"); await page.keyboard.up("Alt");
+      assert.equal(await page.$eval(field("cap-0"), el => document.activeElement === el), true);
+      assert.match(await page.$eval(field("cap-0"), el => (el as HTMLTextAreaElement).value), /rascunho/);
+      await page.type("#captionsSearch", "video");
+      await page.focus(field("cap-2"));
+      await page.keyboard.down("Alt"); await page.keyboard.press("ArrowUp"); await page.keyboard.up("Alt");
+      assert.equal(await page.$eval(field("cap-2"), el => document.activeElement === el), true);
+      assert.equal(await readFile(studio.captions, "utf8"), before);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, history);
+    } finally { await browser.close(); }
+  });
+});

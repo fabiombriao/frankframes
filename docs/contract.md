@@ -1646,3 +1646,5 @@ O grafo experimental de quadro único `experimentalVideoFrameGraph` consome os �
 **Studio — fades rápidos.** Para mídia editável com áudio, o inspetor pode preencher os dois fades com 0,5 s ou metade da duração informada, o que for menor. Duração ausente ou não positiva impede o preenchimento. A ação só prepara os campos; Aplicar grava os atributos pela edição versionada, sem alterar início, duração ou offset, e participa do histórico.
 
 **Alinhar clip ao playhead no Studio.** Com um clip editável da raiz selecionado, o controle move seu início ao quadro do playhead e desloca todos os membros do vínculo pela mesma diferença. O movimento mantém duração e offset, preserva referências de outros clips e usa revisão, validação e histórico do movimento em lote. Se algum membro não puder ser movido, a operação inteira é recusada.
+
+No texto de uma legenda, Alt + seta para cima ou para baixo move o foco para a legenda visível anterior ou seguinte, sem voltar ao início da lista. O atalho preserva rascunhos e não grava nem altera histórico ou playhead.

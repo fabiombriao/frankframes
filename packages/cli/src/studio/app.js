@@ -1131,7 +1131,15 @@ import { createLayerEditor } from "/layers.js";
     edit.className = "caption-edit";
     const input = document.createElement("textarea");
     input.rows = 2;
-    input.title = "Enter aplica; Shift+Enter insere quebra de linha";
+    input.title = "Enter aplica; Shift+Enter insere quebra de linha; Alt+setas navega entre legendas";
+    input.addEventListener("keydown", (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      const visible = panel.cues.map(cue => panel.rows.get(cue.id)).filter(row => row && !row.item.hidden);
+      const index = visible.findIndex(row => row.input === input);
+      const target = visible[index + (event.key === "ArrowDown" ? 1 : -1)];
+      event.preventDefault();
+      if (index >= 0 && target) target.input.focus();
+    });
     input.className = "caption-text";
     input.autocomplete = "off";
     input.enterKeyHint = "done";

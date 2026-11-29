@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: navega entre textos de legendas visíveis com Alt e as setas, preservando rascunhos.
+
 - Studio: alinha o início de um clip ao playhead, movendo seus vínculos em conjunto.
 
 - Studio: descarta rascunhos de texto e tempo por legenda sem alterar o histórico (EDT-130).
