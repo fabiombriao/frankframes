@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: busca de mídia ignora acentos e ordem das palavras e conserva marcas da fonte selecionada durante a filtragem.
+
 - Studio: Page Up e Page Down navegam aproximadamente um segundo na timeline, respeitando a taxa de quadros.
 
 - Studio: filtro de disponibilidade na biblioteca facilita encontrar mídias ausentes.

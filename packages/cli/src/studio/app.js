@@ -3757,14 +3757,18 @@ import { createLayerEditor } from "/layers.js";
   document.getElementById("libraryMarkOut").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryOut = libraryMedia.currentTime; updateLibraryRange(); });
   document.getElementById("libraryClearRange").addEventListener("click", () => { libraryIn = null; libraryOut = null; updateLibraryRange(); });
   function filterLibrary() {
-    const query = document.getElementById("librarySearch").value.trim().toLocaleLowerCase();
+    const normalize = text => text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const terms = normalize(document.getElementById("librarySearch").value).trim().split(/\s+/).filter(Boolean);
+    const previous = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     const kind = document.getElementById("libraryType").value;
     const folder = document.getElementById("libraryFolder").value;
     const availability = document.getElementById("libraryAvailability").value;
-    libraryItems = libraryAllItems.filter(item => (!availability || (availability === "available" ? item.available : !item.available)) && item.src.split("/").pop().toLocaleLowerCase().includes(query) && (!kind || item.kind === kind) && (!folder || item.src.startsWith(folder + "/")));
+    libraryItems = libraryAllItems.filter(item => (!availability || (availability === "available" ? item.available : !item.available)) && terms.every(term => normalize(item.src.split("/").pop()).includes(term)) && (!kind || item.kind === kind) && (!folder || item.src.startsWith(folder + "/")));
     librarySelect.replaceChildren();
     libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
-    showLibrarySource();
+    const retained = previous && libraryItems.findIndex(item => item.src === previous.src && item.kind === previous.kind && item.available === previous.available);
+    if (retained !== undefined && retained >= 0) { librarySelect.value = String(retained); updateLibraryRelink(); }
+    else showLibrarySource();
   }
   async function refreshLibrary() {
     try {
