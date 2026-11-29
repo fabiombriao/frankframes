@@ -3772,6 +3772,7 @@ import { createLayerEditor } from "/layers.js";
   const libraryStatus = document.getElementById("libraryStatus");
   const libraryPreview = document.getElementById("libraryPreview");
   let libraryMedia = null, libraryIn = null, libraryOut = null;
+  const libraryRanges = new Map();
   let libraryItems = [];
   let libraryAllItems = [];
   function updateLibraryRelink() {
@@ -3796,6 +3797,8 @@ import { createLayerEditor } from "/layers.js";
     updateLibraryRelink();
     libraryStatus.textContent = !item ? "Nenhuma mídia encontrada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
     if (!item || !item.available) return;
+    const savedRange = libraryRanges.get(item.src);
+    if (savedRange) { libraryIn = savedRange.in; libraryOut = savedRange.out; }
     const media = document.createElement(item.kind === "img" ? "img" : item.kind);
     metadata.textContent = "Carregando metadados da prévia…";
     const showMetadata = () => {
@@ -3822,9 +3825,14 @@ import { createLayerEditor } from "/layers.js";
   function updateLibraryRange() {
     document.getElementById("libraryRangeText").textContent = "Entrada: " + (libraryIn === null ? "início" : libraryIn.toFixed(3) + " s") + " · Saída: " + (libraryOut === null ? "fim" : libraryOut.toFixed(3) + " s");
   }
-  document.getElementById("libraryMarkIn").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryIn = libraryMedia.currentTime; updateLibraryRange(); });
-  document.getElementById("libraryMarkOut").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryOut = libraryMedia.currentTime; updateLibraryRange(); });
-  document.getElementById("libraryClearRange").addEventListener("click", () => { libraryIn = null; libraryOut = null; updateLibraryRange(); });
+  function saveLibraryRange() {
+    const item = libraryItems[Number(librarySelect.value)];
+    if (item) libraryRanges.set(item.src, { in: libraryIn, out: libraryOut });
+    updateLibraryRange();
+  }
+  document.getElementById("libraryMarkIn").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryIn = libraryMedia.currentTime; saveLibraryRange(); });
+  document.getElementById("libraryMarkOut").addEventListener("click", () => { if (!libraryMedia || !Number.isFinite(libraryMedia.duration)) return; libraryOut = libraryMedia.currentTime; saveLibraryRange(); });
+  document.getElementById("libraryClearRange").addEventListener("click", () => { libraryIn = null; libraryOut = null; saveLibraryRange(); });
   function filterLibrary() {
     const normalize = text => text.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const terms = normalize(document.getElementById("librarySearch").value).trim().split(/\s+/).filter(Boolean);

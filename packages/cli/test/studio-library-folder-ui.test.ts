@@ -83,3 +83,31 @@ test("busca flexível preserva a fonte e as marcas enquanto ela permanece visív
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("marcas da biblioteca sobrevivem à troca de fonte e aos filtros sem alterar projeto legado", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-library-marks-", async dir => {
+    const entry = join(dir, "index.html");
+    const original = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="legacy" data-start="0" data-duration="1" src="assets/a.wav"></audio></main>';
+    await writeFile(entry, original); await mkdir(join(dir, "assets"));
+    const wav = Buffer.alloc(44 + 32000); wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(32000, 40);
+    for (const name of ["a.wav", "b.wav"]) await writeFile(join(dir, "assets", name), wav);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2 && (document.querySelector("#libraryPreview audio") as HTMLAudioElement)?.duration === 2);
+      await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 0.5; }); await page.click("#libraryMarkIn");
+      await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 1.5; }); await page.click("#libraryMarkOut");
+      await page.select("#librarySelect", "1"); await page.waitForFunction(() => (document.querySelector("#libraryPreview audio") as HTMLAudioElement)?.duration === 2);
+      assert.match(await page.$eval("#libraryRangeText", el => el.textContent!), /Entrada: início/);
+      await page.select("#librarySelect", "0");
+      assert.match(await page.$eval("#libraryRangeText", el => el.textContent!), /Entrada: 0\.500 s · Saída: 1\.500 s/);
+      await page.type("#librarySearch", "b.wav"); await page.$eval("#librarySearch", el => { (el as HTMLInputElement).value = ""; el.dispatchEvent(new Event("input", { bubbles: true })); });
+      await page.select("#librarySelect", "0"); assert.match(await page.$eval("#libraryRangeText", el => el.textContent!), /Entrada: 0\.500 s/);
+      await page.click("#libraryClearRange"); await page.select("#librarySelect", "1"); await page.select("#librarySelect", "0");
+      assert.match(await page.$eval("#libraryRangeText", el => el.textContent!), /Entrada: início/);
+      assert.equal(await readFile(entry, "utf8"), original);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
