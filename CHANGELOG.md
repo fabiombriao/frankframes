@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- EDT-116: função de produtor para separar fundo sólido inline de texto simples, com validação conservadora e teste visual de transformação e undo.
+
 - Studio: galeria acessível de cinco modelos e geração direta de legendas, preservando transcrição para revisão (EDT-130).
 
 - Legendas: cinco modelos visuais originais em CSS editável, com margens adaptadas e seleção pela CLI.

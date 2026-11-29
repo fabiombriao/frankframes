@@ -43,6 +43,7 @@ export interface ClipPatch {
 
 /** Códigos das edições do Studio (`applyEdits`, split, trim, copy, keyframes, legendas): entram no `docs/reference/diagnostics.md`. */
 export const EDIT_ERROR_CODES = [
+  "E_BACKGROUND_UNSUPPORTED",
   "E_CLIP_NOT_FOUND",
   "E_AMBIGUOUS_CLIP",
   "E_TEXT_NOT_EDITABLE",
@@ -242,6 +243,32 @@ export function editStudioLayer(source: string, ordinal: number, patch: Pick<Cli
   if (patch.textParts) {
     replacements.push(...textReplacements(Array.from(clipTextRanges(node, false)), patch.textParts, "camada"));
   }
+  return applyReplacements(source, replacements);
+}
+
+/** Separa somente o caso verificável sem folhas de estilo ou marcação interna. Não escreve arquivos. */
+export function separateStudioBackground(source: string, ordinal: number): string {
+  const doc = parseSource(source);
+  const nodes = Array.from(walk(doc.childNodes));
+  const root = layerRoot(source);
+  const node = root && Array.from(layerNodes(root))[ordinal]?.node;
+  const loc = node?.sourceCodeLocation;
+  const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use div com texto simples, fundo hexadecimal e estilos inline suportados, sem folhas de estilo"); };
+  if (!node || node.nodeName !== "div" || !loc?.startTag || !loc.endTag ||
+      nodes.some((n) => n.nodeName === "style" || n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some((a) => a.name.startsWith("on")) || attr(n, "style")?.includes("--")) ||
+      (node.childNodes ?? []).some((n) => n.nodeName !== "#text")) return fail();
+  const style = attr(node, "style");
+  if (!style || /[{}!\\]/.test(style)) return fail();
+  const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "opacity", "transform", "transform-origin", "background-color"]);
+  const declarations = style.split(";").map((v) => v.trim()).filter(Boolean);
+  const entries = declarations.map((d) => { const i = d.indexOf(":"); return [d.slice(0, i).trim().toLowerCase(), d.slice(i + 1).trim()] as const; });
+  if (entries.some(([k, v]) => !allowed.has(k) || !v || !/^[a-zA-Z0-9#.,%() _+\-]+$/.test(v)) || new Set(entries.map(([k]) => k)).size !== entries.length) return fail();
+  const values = new Map(entries);
+  const bg = values.get("background-color");
+  if (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(bg) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
+  const retained = entries.filter(([k]) => k !== "background-color").map(([k, v]) => `${k}:${v}`).join(";");
+  const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: retained + ";isolation:isolate" } });
+  replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;background-color:${bg}"></div>` });
   return applyReplacements(source, replacements);
 }
 

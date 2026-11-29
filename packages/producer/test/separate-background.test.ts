@@ -1,0 +1,47 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { separateStudioBackground, editStudioLayer } from "../src/edit.ts";
+import { StudioHistory } from "../../cli/src/studio-history.ts";
+
+const original = `<!doctype html><div data-composition-id="main" data-root="true"><div class="title" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff;font-size:24px;animation:fade 2s">Olá mundo</div></div>`;
+
+test("separa pintura, permite mover e dimensionar sem mover texto e desfaz a transformação", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 300, height: 180, deviceScaleFactor: 1 } });
+  try {
+    const page = await browser.newPage();
+    const snapshot = async (html: string) => {
+      await page.setContent(html);
+      const boxes = await page.evaluate(() => {
+        const el = document.querySelector(".title")!;
+        const range = document.createRange(); range.selectNodeContents(el.lastChild!);
+        const rect = (r: DOMRect) => [r.x, r.y, r.width, r.height];
+        return { container: rect(el.getBoundingClientRect()), text: rect(range.getBoundingClientRect()), animation: getComputedStyle(el).animationName };
+      });
+      return { boxes, pixels: Buffer.from(await page.screenshot()) };
+    };
+    const before = await snapshot(original);
+    const separated = separateStudioBackground(original, 0);
+    const after = await snapshot(separated);
+    assert.deepEqual(after, before);
+    const changed = editStudioLayer(separated, 1, { style: "position:absolute;left:15px;top:10px;width:80px;height:40px;z-index:-1;background-color:#de4255" });
+    const moved = await snapshot(changed);
+    const backgroundBox = await page.$eval("[data-ff-background]", (el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
+    assert.deepEqual(backgroundBox, [35, 40, 80, 40]);
+    assert.deepEqual(moved.boxes, before.boxes);
+    assert.notDeepEqual(moved.pixels, before.pixels);
+    const history = new StudioHistory(); history.record("transformar fundo", "index.html", separated, changed);
+    assert.deepEqual(await snapshot(history.undo(changed)!), before);
+    assert.equal(original.includes("data-ff-background"), false);
+  } finally { await browser.close(); }
+});
+
+test("recusa CSS ou conteúdo fora do subconjunto", () => {
+  for (const source of [original.replace("background-color:#de4255", "background:linear-gradient(red,blue)"), original.replace("Olá mundo", "<b>Olá</b>"), original.replace("<!doctype html>", "<!doctype html><style>.title{padding:2px}</style>"), original.replace("font-size:24px", "padding:5px")]) {
+    assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
+  }
+});

@@ -9,6 +9,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_AUDIO_MIXER_INVALID` | erro | contrato |
 | `E_AUDIO_TRUE_PEAK` | erro | render |
 | `E_AUTHORING` | erro | render |
+| `E_BACKGROUND_UNSUPPORTED` | erro | edição |
 | `E_BATCH_INVALID` | erro | render |
 | `E_BLOCK_UNKNOWN` | erro | studio |
 | `E_BODY_INVALID` | erro | studio |
