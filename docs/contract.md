@@ -1459,6 +1459,8 @@ O inspetor identifica os fades como efeitos de áudio, em segundos; valor vazio 
 
 No Studio, **Adicionar marcador** marca o frame do playhead; clique seleciona e navega; o botão Remover marcador selecionado, Alt+clique ou Delete remove. A seleção é visual e temporária: permanece enquanto o ponto estiver visível e existir, mas não é gravada no arquivo. Os tempos em segundos ficam no atributo `data-ff-markers` da raiz, como números separados por vírgulas, sem efeito próprio no render. Abrir não grava o arquivo. A edição é atômica, usa revisão do arquivo e participa do histórico undo/redo; conflito é informado e não substitui a alteração externa. Marcadores no mesmo frame não são duplicados. Ao mudar FPS, os tempos originais são preservados; ao reduzir a duração, os pontos fora dela ficam guardados e ocultos até voltarem ao intervalo (EDT-123).
 
+Os botões **Marcador anterior** e **Próximo marcador**, ou `[` e `]` fora de campos de edição, navegam ao quadro marcado estritamente anterior ou posterior. Pontos fora da duração ficam ocultos e são ignorados; sem ponto na direção escolhida, o playhead permanece no lugar. A navegação não altera seleção nem histórico e limita o destino ao último quadro da composição, inclusive em FPS fracionário.
+
 O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara preview e quadros renderizados antes, com e após remover marcadores, em uma fixture com transparência e movimento, usando render em software.
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.
 

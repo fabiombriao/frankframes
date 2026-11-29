@@ -138,3 +138,42 @@ test("API preserva inclusão e remoção no histórico e após reabrir", async (
     } finally { await studio.close(); }
   });
 });
+
+
+test("navegação entre marcadores respeita quadros, limites e foco", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-marker-nav-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const html = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30000/1001" data-duration="2" data-ff-markers="0,0.5005,1.001,1.99,3"><div data-clip-id="a" data-start="0" data-duration="2">Teste</div></main>';
+    await writeFile(entry, html);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(studio.url);
+      await page.waitForSelector('.timeline-marker');
+      const frame = await (await page.waitForSelector('#player'))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForSelector('[data-ff-scrub]');
+      const expectFrame = async (n: number) => frame.waitForFunction((value) => (document.querySelector('[data-ff-scrub]') as HTMLInputElement)?.value === String(value), {}, n);
+      await page.$eval('.timeline-marker', (el) => (el as HTMLButtonElement).click());
+      await page.waitForSelector('.timeline-marker[aria-pressed="true"]');
+      await page.click('#markerNext'); await expectFrame(15);
+      assert.equal(await page.$eval('.timeline-marker[aria-pressed="true"]', (el) => (el as HTMLElement).dataset.markerTime), '0');
+      await page.click('#markerNext'); await expectFrame(30);
+      await page.keyboard.press(']'); await expectFrame(59);
+      await page.keyboard.press(']'); await expectFrame(59);
+      await page.keyboard.press('['); await expectFrame(30);
+      await page.click('#markerPrev'); await expectFrame(15);
+      await page.click('#markerPrev'); await expectFrame(0);
+      await page.click('#markerPrev'); await expectFrame(0);
+      await page.focus('#timecode');
+      await page.keyboard.press(']');
+      await expectFrame(0);
+      assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal(await page.$$('.timeline-marker').then((items) => items.length), 4);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

@@ -3344,6 +3344,19 @@ import { createLayerEditor } from "/layers.js";
     fitPlayer();
   }));
 
+  function navigateMarker(direction) {
+    const range = player.contentDocument?.querySelector("[data-ff-scrub]");
+    if (!range || state.total <= 0) return;
+    const current = Number(range.value);
+    const last = Math.round(maxPlayhead() * state.fps);
+    const frames = state.markers.filter((time) => time >= 0 && time < state.total)
+      .map((time) => Math.min(last, Math.round(time * state.fps)))
+      .filter((frame) => direction < 0 ? frame < current : frame > current);
+    if (frames.length) seekPreview((direction < 0 ? Math.max(...frames) : Math.min(...frames)) / state.fps, true);
+  }
+  document.getElementById("markerPrev").addEventListener("click", () => navigateMarker(-1));
+  document.getElementById("markerNext").addEventListener("click", () => navigateMarker(1));
+
   function saveMarkers(update) {
     return runTool(async () => {
       const markers = update(state.markers);
@@ -3430,6 +3443,11 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     const mod = event.ctrlKey || event.metaKey;
+    if (!mod && !event.altKey && !event.shiftKey && (event.key === "[" || event.key === "]")) {
+      event.preventDefault();
+      navigateMarker(event.key === "[" ? -1 : 1);
+      return;
+    }
     if (!mod && !event.altKey && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       stepFrame(event.key === "ArrowLeft" ? -1 : 1);

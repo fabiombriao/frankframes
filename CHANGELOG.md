@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: navegação entre marcadores por botões e atalhos de teclado.
+
 - Studio: ajuste revisionado da cor base das legendas, com undo/redo.
 - Studio: preserva espaços e quebras do texto importado de SRT durante edição e exportação (EDT-130).
 
