@@ -78,7 +78,7 @@ function styleProperty(property, element) {
   return property;
 }
 
-export function createLayerEditor({ player, button, panel, overlay, outline, save, separateBackground, dirtyChanged, showDiagnostics, selectionChanged }) {
+export function createLayerEditor({ player, button, panel, overlay, outline, save, separateBackground, duplicateLayer, dirtyChanged, showDiagnostics, selectionChanged }) {
   const picker = panel.querySelector("#layerPicker");
   const name = panel.querySelector("#layerName");
   const fields = panel.querySelector("#layerProperties");
@@ -86,6 +86,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   const raw = panel.querySelector("#layerCss");
   const apply = panel.querySelector("#layerApply");
   const separate = panel.querySelector("#layerSeparateBackground");
+  const duplicate = panel.querySelector("#layerDuplicate");
   const positionLock = panel.querySelector("#layerPositionLock");
   const inputs = new Map();
   let active = false;
@@ -127,6 +128,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     apply.disabled = !dirty || saving;
     panel.querySelector("#layerReset").disabled = !dirty || saving;
     separate.disabled = selected === null || dirty || saving;
+    duplicate.disabled = selected === null || dirty || saving;
     dirtyChanged();
   }
 
@@ -512,6 +514,14 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       pick(selected?.id ?? "");
       if (previewPending) refresh();
     }
+  });
+  duplicate.addEventListener("click", async () => {
+    if (!selected || dirty || saving) return;
+    const layer = selected;
+    saving = true;
+    setDirty(false);
+    try { await duplicateLayer({ id: layer.id, revision: layer.revision }); }
+    finally { saving = false; setDirty(false); }
   });
   separate.addEventListener("click", async () => {
     if (!selected || dirty || saving || drag) return;

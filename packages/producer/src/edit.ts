@@ -44,6 +44,7 @@ export interface ClipPatch {
 /** Códigos das edições do Studio (`applyEdits`, split, trim, copy, keyframes, legendas): entram no `docs/reference/diagnostics.md`. */
 export const EDIT_ERROR_CODES = [
   "E_BACKGROUND_UNSUPPORTED",
+  "E_LAYER_COPY_UNSUPPORTED",
   "E_CLIP_NOT_FOUND",
   "E_AMBIGUOUS_CLIP",
   "E_TEXT_NOT_EDITABLE",
@@ -256,6 +257,30 @@ export function editStudioLayer(source: string, ordinal: number, patch: Pick<Cli
     replacements.push(...textReplacements(Array.from(clipTextRanges(node, false)), patch.textParts, "camada"));
   }
   return applyReplacements(source, replacements);
+}
+
+/** Duplica somente conteúdo estático cuja inserção não altera seletores ou referências. */
+export function duplicateStudioLayer(source: string, ordinal: number): string {
+  const doc = parseSource(source);
+  const nodes = Array.from(walk(doc.childNodes));
+  const root = layerRoot(source);
+  const node = root && Array.from(layerNodes(root))[ordinal]?.node;
+  const loc = node?.sourceCodeLocation;
+  const fail = (): never => { throw new EditError("E_LAYER_COPY_UNSUPPORTED", "camada não duplicável com segurança: use conteúdo estático, posição absoluta inline e CSS com seletores simples"); };
+  if (!node || !loc?.startTag || !loc.endTag || !["div", "span", "p"].includes(node.nodeName)) return fail();
+  if (!/(?:^|;)\s*position\s*:\s*absolute\s*(?:;|$)/i.test(attr(node, "style") ?? "")) return fail();
+  if (nodes.some(n => ["script", "link", "iframe", "template", "base"].includes(n.nodeName) || n.attrs?.some(a => a.name.startsWith("on")))) return fail();
+  for (const sheet of nodes.filter(n => n.nodeName === "style")) {
+    const css = (sheet.childNodes ?? []).map(n => n.value ?? "").join("");
+    // Apenas regras por classe ou tipo, sem pseudo-classes, combinadores ou at-rules.
+    if (css.replace(/(?:\.[a-zA-Z_][\w-]*|[a-zA-Z][\w-]*)\s*\{[^{}]*\}/g, "").trim() || /(?:position|counter-reset|counter-increment|counter-set)\s*:/i.test(css)) return fail();
+  }
+  for (const child of [node, ...walk(node.childNodes)]) {
+    if (child.nodeName === "#text") continue;
+    if (!["div", "span", "p", "b", "strong", "i", "em", "small"].includes(child.nodeName) || !child.sourceCodeLocation?.startTag || !child.sourceCodeLocation?.endTag) return fail();
+    if (child.attrs?.some(a => !["class", "style", "data-ff-label"].includes(a.name))) return fail();
+  }
+  return source.slice(0, loc.endOffset) + source.slice(loc.startOffset, loc.endOffset) + source.slice(loc.endOffset);
 }
 
 /** Separa apenas os subconjuntos verificáveis de estilos inline ou classes simples. Não escreve arquivos. */

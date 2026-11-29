@@ -11,7 +11,7 @@ export { annotateCompiled, annotateTiming, mergeSubCompositions, compileComposit
 export { annotateMotion, toRuntimeSpec } from "./motion.ts";
 export type { MotionRuntimeSpec } from "./motion.ts";
 export { applyPatches, applyTransition, authoredClipText, authoredClipLabels, deleteClip, duplicateClip, editComposition, readCompositionMarkers, readCompositionFrameRange, EDIT_ERROR_CODES, EditError, splitClip, trimClipStart, explicitClipIds, locateClip, topLevelClip, referrersOf, removeRange, refSuffix } from "./edit.ts";
-export { annotateStudioLayers, editStudioLayer, separateStudioBackground, STUDIO_LAYER_ATTR } from "./edit.ts";
+export { annotateStudioLayers, duplicateStudioLayer, editStudioLayer, separateStudioBackground, STUDIO_LAYER_ATTR } from "./edit.ts";
 export { extractClipAudio } from "./edit.ts";
 export { fadeAudioTrack } from "./edit.ts";
 export { editKeyframes, mergeKeyframePoints } from "./keyframes-edit.ts";

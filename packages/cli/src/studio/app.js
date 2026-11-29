@@ -77,6 +77,13 @@ import { createLayerEditor } from "/layers.js";
       }
     },
     showDiagnostics: (diagnostics) => renderDiagnostics(layerDiagnostics, diagnostics),
+    duplicateLayer: async (changes) => {
+      const result = await mutate("POST", "/api/layers/duplicate", changes);
+      if (!result.ok) { renderDiagnostics(layerDiagnostics, result.diagnostics); return false; }
+      applyHistory(result.payload.history);
+      await refreshComposition();
+      return true;
+    },
     separateBackground: async (changes) => {
       const result = await mutate("POST", "/api/layers/separate-background", changes);
       if (!result.ok) { renderDiagnostics(layerDiagnostics, result.diagnostics); return false; }

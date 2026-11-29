@@ -34,6 +34,7 @@ import {
   applyPatches,
   applyTransition,
   annotateStudioLayers,
+  duplicateStudioLayer,
   authoredClipText,
   authoredClipLabels,
   editCaptionText,
@@ -539,7 +540,7 @@ data: ${JSON.stringify(job)}
     composition.duration.kind === "unresolved" ? null : composition.duration.seconds;
 
   /** Separa pintura de texto apenas mediante revisão e validação da composição. */
-  const separateBackground = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const separateBackground = async (req: IncomingMessage, res: ServerResponse, duplicate = false): Promise<void> => {
     const { id, revision: expected } = objectBody(await bodyJson(req));
     if (typeof id !== "string" || typeof expected !== "string") throw new ReplyError(400, "E_BODY_INVALID", "informe a camada e sua revisão");
     const { layers } = await loadPreview();
@@ -550,12 +551,12 @@ data: ${JSON.stringify(job)}
     const source = await readFile(entryPath, "utf8");
     if (expected !== sourceRevision(source) || expected !== layer.data.revision) throw new ReplyError(409, "E_HISTORY_STALE", "a camada mudou; selecione-a novamente");
     let next: string;
-    try { next = separateStudioBackground(source, layer.ordinal); }
+    try { next = duplicate ? duplicateStudioLayer(source, layer.ordinal) : separateStudioBackground(source, layer.ordinal); }
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
     await validatedTree(next, "a separação deixaria a composição inválida");
     await safeProjectFile(entryPath);
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
-    await commit("separar fundo", source, next);
+    await commit(duplicate ? "duplicar camada" : "separar fundo", source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
@@ -2342,6 +2343,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/layers") {
         await serial(() => patchLayer(req, res));
+        return;
+      }
+      if (pathname === "/api/layers/duplicate") {
+        await serial(() => separateBackground(req, res, true));
         return;
       }
       if (pathname === "/api/layers/separate-background") {
