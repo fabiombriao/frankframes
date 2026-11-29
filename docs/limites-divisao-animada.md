@@ -1,0 +1,9 @@
+# Divisão de clipes com keyframes
+
+Em 29/11/2026, a análise de EDT-120/EDT-121 confirmou que o corte individual e o vinculado ainda recusam `data-keyframes`. A cópia reinicia o tempo local e não pode receber os mesmos pontos sem alteração visual.
+
+Um corte pode coincidir com um ponto de opacidade e, ao mesmo tempo, atravessar uma interpolação de posição: cada propriedade possui sua própria trilha. A curva pertence ao ponto inicial do trecho e uma mola depende da duração original. Pontos após o fim visível também podem influenciar a interpolação anterior.
+
+Um possível subconjunto exige que o corte respeite as fronteiras de todas as propriedades e trate valores constantes e pontos fora da duração. Essa hipótese ainda precisa de prova visual e dos limites de tempo e offset; áudio automatizado continua fora do subconjunto. Nenhuma rota de GPU foi alterada.
+
+Antes de remover a recusa, comparar todos os quadros das duas metades com o original, inclusive os adjacentes ao corte e os posteriores ao último ponto, com trilhas esparsas e curvas distintas. Repetir após desfazer, refazer e reabrir, e comprovar a recusa dos casos sem equivalência. Os sete testes dirigidos executados nesta análise cobrem a recusa e o histórico existentes, não uma implementação nova.
