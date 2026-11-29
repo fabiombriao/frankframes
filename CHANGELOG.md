@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Faster Whisper: limita a saída do processo, protege mensagens sensíveis e configura bibliotecas CUDA no Linux.
+
 - Backend de transcrição: provider Faster Whisper local CUDA, com modelo e bibliotecas configurados explicitamente, execução offline isolada, timestamps de palavras e cancelamento.
 
 - Corrige a atenuação da música durante vozes sobrepostas e atualiza o cache da prévia (EDT-136).

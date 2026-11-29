@@ -17,7 +17,9 @@ test("Faster Whisper informa falhas e rejeita saída inválida", async t => {
   const dir = await tempDir(t, "ff-faster-error-"); const worker = join(dir, "worker.cjs");
   const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: process.execPath, modelPath: dir, cudaPaths: [dir], workerPath: worker } });
   await writeFile(worker, `console.error('CUDA indisponível'); process.exit(1)`);
-  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_FAILED" && e.message.includes("CUDA indisponível"));
+  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_FAILED");
+  await writeFile(worker, `console.log(JSON.stringify([{start:0,end:1,text:'a',words:[{start:1,end:1,word:'a'}]}]))`);
+  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
   await writeFile(worker, `console.log('inválido')`);
   await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
 });
@@ -37,4 +39,22 @@ test("Faster Whisper real opcional", async t => {
   const { delimiter } = await import("node:path");
   const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: FF_TEST_PYTHON, modelPath: FF_TEST_MODEL, cudaPaths: FF_TEST_CUDA_PATHS.split(delimiter) } });
   const result = await provider.transcribe(FF_TEST_AUDIO, { language: "pt" }); assert.ok(result.words?.length);
+});
+
+test("limita saída e não expõe stderr do processo", { timeout: 15000 }, async t => {
+  const dir = await tempDir(t, "ff-faster-limit-"); const worker = join(dir, "worker.cjs");
+  const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: process.execPath, modelPath: dir, cudaPaths: [dir], workerPath: worker } });
+  await writeFile(worker, `console.error('TOKEN_SECRETO'); process.exit(1)`);
+  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_FAILED" && !e.message.includes("TOKEN_SECRETO"));
+  await writeFile(worker, `process.stdout.write('x'.repeat(20 * 1024 * 1024)); setInterval(() => {}, 1000)`);
+  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
+});
+
+test("configura diretórios de bibliotecas no Linux e cancela processo que ignora SIGTERM", { timeout: 15000, skip: process.platform !== "linux" }, async t => {
+  const dir = await tempDir(t, "ff-faster-linux-"); const worker = join(dir, "worker.cjs"), marker = join(dir, "ready");
+  await writeFile(worker, `if (!process.env.LD_LIBRARY_PATH.split(':').includes(process.argv[2])) process.exit(2); process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(marker)}, 'ok'); setInterval(() => {}, 1000)`);
+  const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: process.execPath, modelPath: dir, cudaPaths: [dir], workerPath: worker } });
+  const controller = new AbortController(); const promise = provider.transcribe("x", { signal: controller.signal });
+  for (let i = 0; i < 200; i++) { if (await readFile(marker, "utf8").catch(() => "")) break; await new Promise(r => setTimeout(r, 20)); }
+  assert.equal(await readFile(marker, "utf8"), "ok"); controller.abort(); await assert.rejects(promise);
 });

@@ -27,20 +27,25 @@ export function createFasterWhisper(config: FasterWhisperConfig): Transcriber {
     const worker = config.workerPath ?? fileURLToPath(new URL("./faster-whisper-worker.py", import.meta.url));
     const raw = await new Promise<string>((done, reject) => {
       const child = spawn(config.python, [worker, resolve(config.modelPath), resolve(file), options?.language ?? ""], {
-        windowsHide: true, env: { ...process.env, PATH: [...config.cudaPaths, process.env.PATH ?? ""].join(delimiter), HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", OMP_NUM_THREADS: "2", PYTHONIOENCODING: "utf-8" }, stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true, env: { ...process.env, PATH: [...config.cudaPaths, process.env.PATH ?? ""].join(delimiter), LD_LIBRARY_PATH: [...config.cudaPaths, process.env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter), HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", OMP_NUM_THREADS: "2", PYTHONIOENCODING: "utf-8" }, stdio: ["ignore", "pipe", "pipe"],
       });
-      let stdout = "", stderr = "", failure: Error | undefined;
-      const abort = () => { child.kill(); };
+      let stdout = "", bytes = 0, overflow = false, failure: Error | undefined;
+      const abort = () => { child.kill("SIGKILL"); };
       options?.signal?.addEventListener("abort", abort, { once: true });
       if (options?.signal?.aborted) abort();
       child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-      child.stdout.on("data", chunk => { stdout += chunk; });
-      child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4000); });
+      child.stdout.on("data", (chunk: string) => {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > 16 * 1024 * 1024) { overflow = true; child.kill("SIGKILL"); }
+        else stdout += chunk;
+      });
+      child.stderr.resume();
       child.on("error", error => { failure = error; });
       child.on("close", code => {
         options?.signal?.removeEventListener("abort", abort);
         if (options?.signal?.aborted) reject(options.signal.reason);
-        else if (failure || code !== 0) reject(new TranscribeError("E_WHISPER_FAILED", `Faster Whisper falhou. Verifique Python, faster-whisper, modelo e CUDA: ${failure?.message ?? stderr.trim() ?? code}`, { cause: failure }));
+        else if (overflow) reject(new TranscribeError("E_WHISPER_OUTPUT", "Faster Whisper excedeu o limite de saída de 16 MiB."));
+        else if (failure || code !== 0) reject(new TranscribeError("E_WHISPER_FAILED", "Faster Whisper falhou. Verifique Python, faster-whisper, modelo e bibliotecas CUDA/cuDNN."));
         else done(stdout);
       });
     });
