@@ -1120,6 +1120,11 @@ import { createLayerEditor } from "/layers.js";
   captionsSearch.addEventListener("keydown", event => {
     if (event.key === "Enter") { event.preventDefault(); navigateCaption(event.shiftKey ? -1 : 1); }
   });
+  document.getElementById("captionsClearSearch").addEventListener("click", () => {
+    captionsSearch.value = "";
+    filterCaptions();
+    captionsSearch.focus();
+  });
   captionPrevious.addEventListener("click", () => navigateCaption(-1));
   captionNext.addEventListener("click", () => navigateCaption(1));
   document.getElementById("captionsReplaceAll").addEventListener("click", () => {

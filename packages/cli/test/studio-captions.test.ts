@@ -329,7 +329,16 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       assert.equal(await page.$eval(`${row("cap-0")} input[aria-label^="Início"]`, el => (el as HTMLInputElement).value), "0.2");
       assert.equal(await readFile(studio.captions, "utf8"), fileBefore);
       assert.deepEqual((await get(`${studio.url}api/history`)).json, historyBefore);
-      await page.click("#captionsSearch", { count: 3 }); await page.keyboard.press("Backspace");
+      await page.click("#captionsClearSearch");
+      assert.equal(await page.$eval("#captionsSearch", el => (el as HTMLInputElement).value), "");
+      assert.equal(await page.$eval("#captionsSearch", el => document.activeElement === el), true);
+      assert.equal(await page.$eval(row("cap-0"), el => el.classList.contains("is-current")), true);
+      assert.equal(await disabled("#captionsNext"), true);
+      assert.equal(await page.$eval(row("cap-1"), el => (el as HTMLElement).hidden), false);
+      assert.equal(await inputValue("cap-0"), "vídeo rascunho");
+      assert.equal(await page.$eval(`${row("cap-0")} input[aria-label^="Início"]`, el => (el as HTMLInputElement).value), "0.2");
+      assert.equal(await readFile(studio.captions, "utf8"), fileBefore);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, historyBefore);
       await retype("cap-0", "essa é a legneda");
       await page.click(`${row("cap-0")} input[aria-label^="Início"]`, { count: 3 });
       await page.keyboard.press("Backspace"); await page.keyboard.type("0");

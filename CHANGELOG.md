@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: limpa o filtro de legendas com um botão, preservando rascunhos (EDT-130).
+
 - Studio: reativa as faixas silenciadas do mixer em uma operação reversível (EDT-137).
 
 - Studio: aplica textos de legendas revisados em lote, em um passo reversível (EDT-130).

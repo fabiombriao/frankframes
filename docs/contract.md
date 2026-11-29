@@ -1692,3 +1692,5 @@ Durante a gravação pendente de texto de legendas, os botões de desfazer e ref
 **Edição de camadas de subcomposição.** A gravação exige exclusividade demonstrável do arquivo na árvore da composição; referências compartilhadas, inseguras, ciclos ou links físicos adicionais são recusados com `E_LAYER_SHARED`, sem gravar. A seleção e a abertura não alteram arquivos.
 
 O Studio permite aplicar todos os textos em rascunho em uma operação atômica de histórico. `POST /api/captions/<host>/batch-text` recebe `edits` com IDs distintos e textos, além das duas revisões; valida todos antes de gravar e exige exclusividade. Os tempos dos cues são preservados; a edição de palavras segue as regras de redistribuição de `editCaptionText`. Rascunhos de tempos não são aplicados pelo botão.
+
+O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e devolve o foco à busca, preservando rascunhos, playhead e histórico.
