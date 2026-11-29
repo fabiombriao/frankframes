@@ -987,8 +987,9 @@ import { createLayerEditor } from "/layers.js";
     time.title = "Levar o playhead ao início desta legenda";
     const edit = document.createElement("div");
     edit.className = "caption-edit";
-    const input = document.createElement("input");
-    input.type = "text";
+    const input = document.createElement("textarea");
+    input.rows = 2;
+    input.title = "Enter aplica; Shift+Enter insere quebra de linha";
     input.className = "caption-text";
     input.autocomplete = "off";
     input.enterKeyHint = "done";
@@ -1065,6 +1066,9 @@ import { createLayerEditor } from "/layers.js";
       if (host !== null && host.start !== null && cue !== undefined) seekPreview(host.start + cue.start);
     });
     input.addEventListener("input", () => { updateExportButton(); filterCaptions(); });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
+    });
     for (const field of [start, end, position, splitTime]) {
       field.addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });
     }

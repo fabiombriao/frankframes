@@ -434,7 +434,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         const section = document.getElementById("captionsSection")!;
         const list = document.getElementById("captionsList")!;
         return {
-          heights: Array.from(list.querySelector("li")!.querySelectorAll("button, input"), (el) => el.getBoundingClientRect().height),
+          heights: Array.from(list.querySelector("li")!.querySelectorAll("button, input, textarea"), (el) => el.getBoundingClientRect().height),
           font: parseFloat(getComputedStyle(list.querySelector("input")!).fontSize),
           scroll: getComputedStyle(list).overflowY,
           overflow: section.scrollWidth - section.clientWidth,
@@ -454,7 +454,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
 test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130)", { timeout: 180_000 }, async (t) => {
   try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
   await withStudio(async (studio, dir) => {
-    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
@@ -484,17 +484,40 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       assert.match(html, /Olá &amp; &lt;mundo&gt;/);
       const host = /data-clip-id="([^"]+)"[^>]*data-composition-src="compositions\/srt-/.exec(entry)?.[1];
       assert.ok(host);
-      const changed = await editCue(studio, host, cues[0]!.id, "  revisão & <ação>\n\n fim  ");
-      assert.equal(changed.status, 200, JSON.stringify(changed.json));
-      assert.equal((await get(`${studio.url}api/captions/${host}`)).json.cues[0].text, "  revisão & <ação>\n\n fim  ");
-      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
-      assert.equal((await get(`${studio.url}api/captions/${host}`)).json.cues[0].text, cues[0]!.text);
+      const selector = `#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-text`;
+      const original = cues[0]!.text;
+      const edited = "  revisão & <ação>\n\n fim  ";
+      assert.equal(await page.$eval(selector, el => (el as HTMLTextAreaElement).value), original);
+      await page.focus(selector);
+      await page.keyboard.down("Control"); await page.keyboard.press("A"); await page.keyboard.up("Control");
+      await page.keyboard.type("  revisão & <ação>");
+      await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
+      await page.keyboard.type(" fim  ");
+      await page.click(`#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-apply`);
+      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.dataset.serverText === value, { timeout: 15000 }, selector, edited);
+      const download = join(dir, "download"); await mkdir(download);
+      const cdp = await page.createCDPSession();
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: download });
+      await page.click("#captionsSrt");
+      const downloaded = join(download, "legendas.srt");
+      let contents = "";
+      for (let i = 0; i < 100; i++) {
+        try { contents = await readFile(downloaded, "utf8"); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
+      }
+      assert.equal(contents, `1\n00:00:01,250 --> 00:00:02,500\n${edited}\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n`);
+      await page.click("#undoButton");
+      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, original);
+      await page.click("#redoButton");
+      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
       assert.match(html, /data-fps="10\/1"/);
       const reopened = await startStudio({ entry: studio.entry });
-      try { assert.equal((await get(`${reopened.url}api/captions/${host}`)).json.cues[0].text, cues[0]!.text); } finally { await reopened.close(); }
-      await page.click("#undoButton");
-      await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="clip-1"]'), { timeout: 15000 });
-      assert.equal(await readFile(studio.entry, "utf8"), before);
+      try {
+        const second = await browser.newPage();
+        await second.goto(reopened.url, { waitUntil: "domcontentloaded" });
+        await second.click(`.clip-bar[data-clip-id="${host}"]`);
+        await second.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
+        await second.close();
+      } finally { await reopened.close(); }
     } finally { await browser.close(); }
   });
 });
