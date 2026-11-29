@@ -774,7 +774,9 @@ data: ${JSON.stringify(job)}
         const allowed = new Set(["time", "zoom", "focusX", "focusY", "curve"]);
         return Array.isArray(keys) && keys.length > 0 && keys.every(key =>
           key && typeof key === "object" && Object.keys(key).every(name => allowed.has(name)) &&
-          [key.time, key.zoom, key.focusX, key.focusY].every(Number.isFinite) && key.curve === "linear");
+          Number.isFinite(key.time) && ["zoom", "focusX", "focusY"].some(name => name in key) &&
+          ["zoom", "focusX", "focusY"].every(name => !(name in key) || Number.isFinite(key[name])) &&
+          (key.curve === undefined || typeof key.curve === "string"));
       } catch { return false; }
     };
     if (!cameraOnly(top) || !cameraOnly(bottom)) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis contêm keyframes que não são apenas de câmera.");

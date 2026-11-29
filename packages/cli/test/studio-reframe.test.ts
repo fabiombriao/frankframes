@@ -52,3 +52,31 @@ test("EDT-132: botão do Studio inverte e desfaz", {timeout:45000}, async t => {
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("EDT-133: revisão de foco após oclusão continua invertível e reversível", async () => {
+  const face = (x: number) => ({x, y:.2, width:.12, height:.25, score:.9});
+  const tracked = trackFaces([{time:0, faces:[face(.2),face(.7)]}, {time:.5, faces:[face(.7)]}, {time:1, faces:[face(.3),face(.7)]}], 16/9);
+  assert.equal(tracked.left.keys[0]!.focusX, tracked.left.keys[1]!.focusX);
+  await withTempDir("ff-review-", async dir => {
+    const entry = join(dir, "index.html");
+    const initial = faceComposition("synthetic.mp4", 12, 2, tracked);
+    await writeFile(entry, initial);
+    let studio = await startStudio({entry});
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)});
+    const revision = async () => (await (await fetch(new URL("/api/composition", studio.url))).json() as {revision:string}).revision;
+    try {
+      assert.equal((await post("/api/clips/rosto-superior/keyframes", {op:"add", time:.75, prop:"focusX", value:.4, curve:"suave"})).status, 200);
+      const corrected = await readFile(entry, "utf8");
+      assert.equal((await post("/api/reframe/swap", {revision:await revision()})).status, 200);
+      const inverted = await readFile(entry, "utf8");
+      assert.notEqual(inverted, corrected);
+      assert.equal((inverted.match(/data-has-audio="false"/g) ?? []).length, 1);
+      assert.equal((inverted.match(/data-offset="12"/g) ?? []).length, 2);
+      assert.equal((await post("/api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), corrected);
+      assert.equal((await post("/api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), inverted);
+      await studio.close(); studio = await startStudio({entry});
+      assert.equal((await post("/api/reframe/swap", {revision:await revision()})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), corrected);
+    } finally { await studio.close(); }
+  });
+});

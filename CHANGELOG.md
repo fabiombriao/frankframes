@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: permite inverter painéis após corrigir pontos parciais de foco ou suas curvas (EDT-133).
+
 - Ducking deixa de abaixar a música quando a voz está silenciada pelo ganho ou pelo mixer.
 
 - Studio: exportação explícita da seleção I/O, com CEF/Vulkan obrigatório ao escolher GPU (EDT-146).
