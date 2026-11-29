@@ -26,6 +26,7 @@ import { createLayerEditor } from "/layers.js";
   const compositionIdEl = document.getElementById("compositionId");
   const compDuration = document.getElementById("compDuration");
   const compDerived = document.getElementById("compDerived");
+  const compSizePreset = document.getElementById("compSizePreset");
   const compWidth = document.getElementById("compWidth");
   const compHeight = document.getElementById("compHeight");
   const compFps = document.getElementById("compFps");
@@ -505,6 +506,11 @@ import { createLayerEditor } from "/layers.js";
     return "Duração não resolvida: informe data-duration ou dê duração aos clips.";
   }
 
+  const sizePresets = { portrait: ["1080", "1920"], landscape: ["1920", "1080"], square: ["1080", "1080"] };
+  function syncSizePreset() {
+    compSizePreset.value = Object.keys(sizePresets).find((key) => sizePresets[key][0] === compWidth.value && sizePresets[key][1] === compHeight.value) || "custom";
+  }
+
   function fillComposition() {
     const data = state.composition;
     if (data === null) return;
@@ -515,6 +521,7 @@ import { createLayerEditor } from "/layers.js";
     compDuration.disabled = fields.derived;
     compWidth.value = fields.width;
     compHeight.value = fields.height;
+    syncSizePreset();
     compFps.value = fields.fps;
     compositionNote.textContent = compositionNoteText(data);
     compositionForm.hidden = false;
@@ -3848,6 +3855,13 @@ import { createLayerEditor } from "/layers.js";
     event.preventDefault();
     submitComposition();
   });
+  compSizePreset.addEventListener("change", () => {
+    const size = sizePresets[compSizePreset.value];
+    if (size) { compWidth.value = size[0]; compHeight.value = size[1]; }
+    state.inspectorDirty = true;
+  });
+  compWidth.addEventListener("input", syncSizePreset);
+  compHeight.addEventListener("input", syncSizePreset);
   compositionForm.addEventListener("input", () => {
     state.inspectorDirty = true;
   });

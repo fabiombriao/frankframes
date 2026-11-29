@@ -1583,3 +1583,5 @@ encerra somente o supervisor iniciado pelo render; processos externos ao job nã
 Atualize o supervisor e o helper juntos para obter confirmação de cancelamento; supervisores antigos não podem confirmá-lo.
 
 No Studio, cancelamento confirmado resulta em `canceled`. Se o encerramento CEF não for confirmado, mesmo após cancelar, o export resulta em `failed` com `E_CEF_TERMINATION`; a API inclui `error.workDir` com o diretório preservado e a interface exibe esse caminho. As demais mensagens de erro continuam sanitizadas.
+
+**Presets de quadro no Studio.** O inspetor oferece 9:16 (1080 × 1920), 16:9 (1920 × 1080), 1:1 (1080 × 1080) e Personalizado. Selecionar um preset apenas preenche largura e altura; Aplicar usa a edição e validação existentes, com desfazer/refazer. Redimensionar não reenquadra clipes nem altera CSS ou mídia; elementos podem ficar fora do quadro. A edição de dimensões existente não exige revisão de origem, portanto não garante detecção de alterações concorrentes.

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: presets de tamanho do quadro no inspetor, com aviso sobre reenquadramento.
+
 - Studio preserva o erro de encerramento CEF e informa o diretório temporário após cancelamento.
 
 - Studio: cor e opacidade do fundo de legendas geradas (EDT-130).
