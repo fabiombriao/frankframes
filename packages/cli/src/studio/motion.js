@@ -359,6 +359,14 @@ export function renderMotionSection(container, clip, presets, onChange) {
 export const DEFAULT_TRANSITION_DUR = 0.5;
 const ADJACENT_EPS = 1e-6;
 
+/** Reserva metade do menor clip curto, sem aumentar o padrão em clips longos. */
+export function initialTransitionDuration(partner, clip) {
+  if (partner?.start == null || partner.end == null || clip.start == null || clip.end == null) return DEFAULT_TRANSITION_DUR;
+  const shortest = Math.min(partner.end - partner.start, clip.end - clip.start);
+  if (!Number.isFinite(shortest) || shortest <= 0) return DEFAULT_TRANSITION_DUR;
+  return Math.min(DEFAULT_TRANSITION_DUR, Number((shortest / 2).toPrecision(12)));
+}
+
 /**
  * Clip A com o qual `clip` (B) pode ter transição: o parceiro já declarado (`motion.transition.partner`)
  * ou o irmão anterior que termina exatamente onde B começa. `null` quando não há. Só olha a raiz
@@ -413,7 +421,7 @@ export function renderTransitionSection(container, clip, clips, presets, onChang
   const list = presets.transition ?? [];
   const preset = entry === null ? null : entry.preset;
   const info = preset === null ? undefined : list.find((item) => item.name === preset);
-  const dur = entry !== null && typeof entry.dur === "number" ? entry.dur : DEFAULT_TRANSITION_DUR;
+  const dur = entry !== null && typeof entry.dur === "number" ? entry.dur : initialTransitionDuration(partner, clip);
 
   const row = element("div", "motion-row");
   row.dataset.kind = "transition";

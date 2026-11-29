@@ -1231,7 +1231,8 @@ Qualquer outra falha de medição continua falhando alto.
   diagnósticos. Todas respondem 400 e deixam o arquivo intacto; o sucesso entra no histórico (Ctrl+Z desfaz).
   O inspetor mostra a seção "Transição" só quando B já tem transição ou há um clip da raiz encostado nele, e a
   timeline desenha uma faixa hachurada de largura `dur` no começo da barra de B; clicar nela seleciona B e leva
-  à seção.
+  à seção. Ao criar, a duração inicial é 0,5 s ou metade da duração do menor dos dois clips, o que for menor;
+  o servidor continua validando a composição completa.
 
 - **Keyframes** (`POST /api/clips/<id>/keyframes`, corpo `{op, time, ...}`). Edita o `data-keyframes` (§7b)
   do próprio clip, nunca o de filhos. `time` é local ao clip (0 = início do clip), em segundos, arredondado

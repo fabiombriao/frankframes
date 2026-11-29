@@ -75,6 +75,7 @@ export interface TransitionClip {
 }
 
 export function transitionPartner(clips: TransitionClip[], clip: TransitionClip): TransitionClip | null;
+export function initialTransitionDuration(partner: TransitionClip | null, clip: TransitionClip): number;
 export function transitionParams(preset: string, params: Record<string, string>, presets: PresetItem[]): Record<string, string>;
 export function renderTransitionSection(
   container: HTMLElement,

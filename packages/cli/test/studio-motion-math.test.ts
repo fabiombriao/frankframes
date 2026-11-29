@@ -11,6 +11,7 @@ import {
   swapPreset,
   transitionParams,
   transitionPartner,
+  initialTransitionDuration,
 } from "../src/studio/motion.js";
 import { pxSpan } from "../src/studio/timeline-math.js";
 
@@ -46,6 +47,12 @@ const barOf = (id: string, start: number, end: number, extra: Record<string, unk
   parentId: null,
   motion: {},
   ...extra,
+});
+
+test("duração inicial da transição cabe nos dois clips", () => {
+  assert.equal(initialTransitionDuration(barOf("a", 0, 1), barOf("b", 1, 2)), 0.5);
+  assert.equal(initialTransitionDuration(barOf("a", 0, 0.2), barOf("b", 0.2, 1)), 0.1);
+  assert.equal(initialTransitionDuration(barOf("a", 0, 1), barOf("b", 1, 1.2)), 0.1);
 });
 
 test("transitionPartner acha o irmão que termina onde B começa, ou o parceiro declarado", () => {
