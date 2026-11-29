@@ -44,3 +44,25 @@ test("desloca seleção vinculada um quadro, desfaz, refaz e reabre", async t =>
     assert.equal(await readFile(entry, 'utf8'), moved);
   } finally { await browser.close(); await studio.close(); }
 });
+
+test("deslocamento de quadros mantém vínculos em FPS fracionário", async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-nudge-fractional-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30000/1001" data-duration="10"><div data-clip-id="a" data-ff-link-group="g" data-start="1" data-duration="2">A</div><div data-clip-id="b" data-ff-link-group="g" data-start="1" data-duration="2">B</div></main>');
+  const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage(); await page.goto(studio.url);
+    await page.locator('.clip-bar[data-clip-id="a"]').click();
+    for (let i = 0; i < 3; i++) {
+      const response = page.waitForResponse(r => r.url().endsWith('/api/clips/move-batch'));
+      await page.locator('#moveFrameRight').click();
+      assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => !(document.querySelector('#moveFrameRight') as HTMLButtonElement).disabled);
+    }
+    const composition = await (await fetch(studio.url + 'api/composition')).json() as { clips: { start: number }[] };
+    for (const clip of composition.clips) assert.ok(Math.abs(clip.start - (1 + 3 * 1001 / 30000)) < 1e-10);
+  } finally { await browser.close(); await studio.close(); }
+});
