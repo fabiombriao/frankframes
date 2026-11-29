@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: prévias dos modelos de legenda reproduzem os efeitos dos presets aplicados (EDT-130).
+- Studio: o inspetor permite editar a âncora temporal de presets de movimento.
 
 - Studio: busca de legendas navega entre resultados pelo teclado ou botões, preservando rascunhos e histórico.
 

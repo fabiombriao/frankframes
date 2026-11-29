@@ -292,7 +292,7 @@ function editingIn(container) {
 
 /**
  * Seção "Movimento" do inspetor: uma linha por tipo (Entrada, Saída, Ênfase e, em imagem ou vídeo, Câmera)
- * com o seletor de preset e os campos `dur` e `curve`. Cada mudança chama
+ * com o seletor de preset e os campos `dur`, `at` e `curve`. Cada mudança chama
  * `onChange({ attribute: "data-enter", value: "subir dur=0.8" | null })`; o servidor valida e grava.
  * `presets` é o corpo de `GET /api/motion/presets`. Áudio não tem imagem e esconde a seção.
  */
@@ -338,6 +338,9 @@ export function renderMotionSection(container, clip, presets, onChange) {
       if (info.keys.dur !== undefined) {
         const dur = info.keys.dur.default;
         fields.append(textField("dur", params.dur ?? "", dur === null ? "até o fim" : String(dur), locked, (text) => write("dur", text)));
+      }
+      if (info.keys.at !== undefined) {
+        fields.append(textField("Início (at)", params.at ?? "", String(info.keys.at.default ?? "padrão"), locked, (text) => write("at", text)));
       }
       fields.append(textField("curve", params.curve ?? "", info.keys.curve.default, locked, (text) => write("curve", text), (text) => text.replace(/\s+/g, "")));
       row.append(fields);

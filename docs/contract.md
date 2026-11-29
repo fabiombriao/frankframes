@@ -1206,6 +1206,7 @@ Qualquer outra falha de medição continua falhando alto.
   intacto na falha), e a escolha entra no histórico, então Ctrl+Z desfaz. O cliente só escreve parâmetros que
   diferem do default do preset (`subir dur=0.8`); trocar de preset preserva `dur`, `at` e `curve` que o
   novo preset aceita e descarta o resto.
+  O campo **Início (at)** permite editar a âncora temporal dos presets que a aceitam (§7b.5); vazio restaura o padrão. A validação do contrato recusa valores inválidos sem alterar o arquivo ou o histórico.
 - **Transição entre clips adjacentes** (`POST /api/clips/<id>/transition`, corpo `{preset, dur, params?}`,
   `<id>` é o clip B que entra). `preset` é o nome de um preset de transição (`dissolver`, `cortina`, `empurrar`,
   `zoom`, `iris`) ou `null` para remover; `dur` (> 0, segundos) é a sobreposição e `params` os parâmetros do
