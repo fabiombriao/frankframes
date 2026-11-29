@@ -1453,7 +1453,7 @@ Esses atalhos de navegação também funcionam com foco no conteúdo do preview,
 
 ### Efeitos sonoros do Studio
 
-O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A busca ignora maiúsculas, acentos e espaços excedentes; todas as palavras devem aparecer no nome ou categoria, em qualquer ordem. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. O controle de volume (0 a 100%) afeta a pré-escuta e o ganho do clip inserido; a cópia WAV permanece intacta e inserção e ganho são um único passo do histórico. `POST /api/media` aceita `volume` entre 0 e 1 somente para áudio. Os sons acompanham a distribuição e não exigem rede.
+O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A opção de repetir a pré-escuta começa desligada, acompanha a filtragem e não altera o clip nem o projeto. A busca ignora maiúsculas, acentos e espaços excedentes; todas as palavras devem aparecer no nome ou categoria, em qualquer ordem. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. O controle de volume (0 a 100%) afeta a pré-escuta e o ganho do clip inserido; a cópia WAV permanece intacta e inserção e ganho são um único passo do histórico. `POST /api/media` aceita `volume` entre 0 e 1 somente para áudio. Os sons acompanham a distribuição e não exigem rede.
 
 Ao iniciar a pré-escuta de um efeito, o Studio pausa as demais pré-escutas do catálogo. Alterar a busca ou a categoria interrompe a pré-escuta antes de atualizar a lista.
 

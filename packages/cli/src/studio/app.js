@@ -3136,6 +3136,10 @@ import { createLayerEditor } from "/layers.js";
     const search = document.getElementById("soundSearch");
     const category = document.getElementById("soundCategory");
     const volume = document.getElementById("soundVolume");
+    const loop = document.getElementById("soundLoop");
+    loop.addEventListener("change", () => {
+      for (const audio of list.querySelectorAll("audio")) audio.loop = loop.checked;
+    });
     volume.addEventListener("input", () => {
       document.getElementById("soundVolumeValue").textContent = Math.round(Number(volume.value) * 100) + "%";
       for (const audio of list.querySelectorAll("audio")) audio.volume = Number(volume.value);
@@ -3158,6 +3162,7 @@ import { createLayerEditor } from "/layers.js";
           const item = document.createElement("li");
           const label = document.createElement("span"); label.textContent = sound.name;
           const audio = document.createElement("audio"); audio.controls = true; audio.volume = Number(volume.value); audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);
+          audio.loop = loop.checked;
           audio.addEventListener("play", () => {
             for (const other of list.querySelectorAll("audio")) if (other !== audio) other.pause();
           });

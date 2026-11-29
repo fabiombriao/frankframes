@@ -46,7 +46,13 @@ test("busca e inserção pela interface do Studio", async t => {
     await page.goto(server.url);
     await page.waitForSelector('#soundList li');
     await page.click('.blocks-panel > details > summary');
+    assert.equal(await page.$eval('#soundLoop', el => (el as HTMLInputElement).checked), false);
+    await page.click('#soundLoop');
+    assert.equal(await page.$eval('#soundList audio', el => el.loop), true);
     await page.select('#soundCategory', 'clique');
+    assert.equal(await page.$eval('#soundList audio', el => el.loop), true);
+    await page.click('#soundLoop');
+    assert.equal(await page.$eval('#soundList audio', el => el.loop), false);
     assert.equal(await page.$$eval('#soundList li', items => items.length), 2);
     await page.type('#soundSearch', 'suave');
     assert.equal(await page.$$eval('#soundList li', items => items.length), 1);
@@ -63,6 +69,9 @@ test("busca e inserção pela interface do Studio", async t => {
     assert.equal(await audio.evaluate(el => el.volume), 0.4);
     await page.click('[aria-label="Inserir Clique suave no playhead"]');
     await page.waitForFunction(() => document.querySelector('#toolDiagnostics')?.textContent?.includes('clique-suave.wav →')) ;
+    assert.match(await readFile(entry, 'utf8'), /data-volume="0\.4"/);
+    await page.reload();
+    await page.waitForSelector('#soundList li');
     assert.match(await readFile(entry, 'utf8'), /data-volume="0\.4"/);
     assert.deepEqual(await readFile(join(dir, 'assets', 'clique-suave.wav')), await readFile('packages/cli/src/studio/sounds/clique-suave.wav'));
     await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#undoButton')?.disabled);
