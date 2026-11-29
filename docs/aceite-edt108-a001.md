@@ -1,5 +1,9 @@
 # Aceite EDT-108 — A001 pela API do Studio
 
+## Revalidação após alterações do Studio
+
+Em 29/11/2026, no checkout `15950c6`, a API do Studio exportou novamente `out/a001/index.html`, sem alterar a composição, com `standard`, AV1, `vram: true` e `strictVram: true`. O job terminou `done` e informou `cef-vulkan`, 1.357 quadros, 45,23 s e áudio presente. O SHA-256 do MP4 gerado corresponde ao de `out/a001/edt110-studio-gpu.mp4`. O resultado incluiu aviso de correção do pico verdadeiro para -1,19 dBTP. A execução ocorreu com outros trabalhos ativos e não serve como benchmark controlado; não foram coletados contadores de callbacks ou medições independentes de tráfego GPU/host, e não houve teste de reprodução no iPhone. O roteiro e a saída permanecem locais em `output/aceite-a001-studio.mjs` e `out/a001/a001-aceite-studio-1795962823553.mp4`.
+
 Em 2026-11-29, Windows 11, RTX 4060 e driver 610.88. Entrada local `C:/Users/rober/Sync/FrankFrames/frankframes/out/a001/index.html` (SHA-256 `cec783e18ee8169086f09496ef0614ecf2f2ee81b7e588721dc82e79a412dfde`), sem edição; saída e cache em `out/edt108-aceite/` e `out/edt108-assets/` deste worktree. O helper e os demais binários vieram do vendor do repositório principal por junções; cache local novo, enquanto o baseline usou cache existente. RAM livre antes da primeira rodada: aproximadamente 4,8 GiB. Não há controle de carga suficiente para concluir regressão de desempenho.
 
 O Studio foi aberto com `startStudio({entry})`. POST em `/api/export`, com `preset: "standard"`, `codec: "av1"`, `vram: true`, `strictVram: true` e destino absoluto no worktree; acompanhamento em `/api/export` e, na segunda rodada, `/api/events` (SSE). Foram duas rodadas completas: 105,17 e 105,63 s, contra mediana histórica CLI de 104,26 s (três rodadas, um worker). A API não expõe escolha de worker; condições de cache e carga diferem.
