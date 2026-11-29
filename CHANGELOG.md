@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: exportação explícita da seleção I/O, com CEF/Vulkan obrigatório ao escolher GPU (EDT-146).
+
 - Corrigida a disputa de publicação do cache de áudio do preview no Windows.
 
 - Studio: gera legendas por segmentos temporizados quando não há tempos por palavra, com aviso para karaokê.

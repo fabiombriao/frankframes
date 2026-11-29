@@ -241,3 +241,20 @@ test("export: destino existente sem overwrite é E_EXPORT_EXISTS; com overwrite 
     assert.equal(exporter.job()?.status, "done");
   });
 });
+
+test("export: intervalo validado chega ao produtor e VRAM parcial é estrita", async () => {
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: async (options) => { calls.push(options); return RESULT; } }, async (exporter) => {
+    for (const frameRange of [null, { startFrame: -1, endFrame: 2 }, { startFrame: 2, endFrame: 2 }, { startFrame: 0.5, endFrame: 2 }]) {
+      assert.equal((await rejection(exporter.start({ preset: "draft", output: "a.mp4", frameRange }))).code, "E_BODY_INVALID");
+    }
+    await exporter.start({ preset: "draft", output: "a.mp4", vram: true, frameRange: { startFrame: 3, endFrame: 8 } });
+    await exporter.idle();
+    assert.deepEqual(calls[0]?.frameRange, { startFrame: 3, endFrame: 8 });
+    assert.equal(calls[0]?.strictVram, true);
+    await exporter.start({ preset: "draft", output: "b.mp4", vram: true });
+    await exporter.idle();
+    assert.equal(calls[1]?.frameRange, undefined);
+    assert.equal(calls[1]?.strictVram, false);
+  });
+});

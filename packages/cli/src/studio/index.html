@@ -294,6 +294,10 @@
           </label>
         </div>
         <label class="text-field">
+          <span>Trecho</span>
+          <select id="exportRange"><option value="full">Composição inteira</option><option value="selection">Seleção da timeline (I/O)</option></select>
+        </label>
+        <label class="text-field">
           <span>Aceleração de vídeo</span>
           <select id="exportAcceleration" name="acceleration">
             <option value="vram">Tentar GPU e VRAM</option>
@@ -301,6 +305,7 @@
             <option value="standard">Padrão</option>
           </select>
         </label>
+        <p class="field-note">Ao exportar a seleção com GPU, CEF e Vulkan são obrigatórios; uma falha interrompe o export.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
         <label class="text-field">
           <span>Destino (relativo à pasta da composição ou caminho absoluto)</span>

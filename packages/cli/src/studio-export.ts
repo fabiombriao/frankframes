@@ -55,6 +55,7 @@ export interface ExportRequest {
   overwrite?: unknown;
   vram?: unknown;
   strictVram?: unknown;
+  frameRange?: unknown;
 }
 
 export interface ExportDefaults {
@@ -180,6 +181,14 @@ export function createExporter(options: ExporterOptions): Exporter {
     }
     if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
+    let frameRange: { startFrame: number; endFrame: number } | undefined;
+    if (request.frameRange !== undefined) {
+      const range = request.frameRange as Record<string, unknown> | null;
+      if (!range || typeof range !== "object" || !Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || (range.startFrame as number) < 0 || (range.endFrame as number) <= (range.startFrame as number)) {
+        fail("E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
+      }
+      frameRange = { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
+    }
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
@@ -254,7 +263,8 @@ export function createExporter(options: ExporterOptions): Exporter {
           codec: codec as VideoCodec,
           preset: preset as Preset,
           vram: request.vram === true,
-          strictVram: request.strictVram === true,
+          strictVram: request.strictVram === true || (frameRange !== undefined && request.vram === true),
+          ...(frameRange === undefined ? {} : { frameRange }),
           signal: abort.signal,
           onProgress: (stage, percent, message) => {
             if (current?.id !== id) return;

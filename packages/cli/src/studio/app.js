@@ -1300,7 +1300,13 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
       }
+      const selectedRange = document.getElementById("exportRange").value === "selection";
+      if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
+        renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de exportar a seleção." }]);
+        return;
+      }
       const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
+      if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (overwrite === true) body.overwrite = true;
       const result = await mutate("POST", "/api/export", body);
       if (!result.ok) {
@@ -1802,7 +1808,7 @@ import { createLayerEditor } from "/layers.js";
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
     const status = document.getElementById("rangeStatus");
-    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros; seleção temporária, não altera a exportação)";
+    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros; seleção temporária, disponível na exportação)";
     if (state.rangeIn !== null && state.rangeOut !== null) {
       const band = document.createElement("div");
       band.className = "range-band";
