@@ -46,6 +46,7 @@ test("busca e inserção pela interface do Studio", async t => {
     await page.goto(server.url);
     await page.waitForSelector('#soundList li');
     await page.click('.blocks-panel > details > summary');
+    assert.match(await page.$eval('#soundLicense', el => el.textContent), /uso livre, inclusive comercial/i);
     assert.equal(await page.$eval('#soundLoop', el => (el as HTMLInputElement).checked), false);
     await page.click('#soundLoop');
     assert.equal(await page.$eval('#soundList audio', el => el.loop), true);

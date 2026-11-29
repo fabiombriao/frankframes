@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: informa a origem e os termos de uso dos efeitos sonoros no catálogo.
+
 - Mixer: interpola o volume nos limites do clip usando pontos de automação externos ao intervalo.
 
 - Referência de diagnósticos: inclui códigos existentes do Studio, intervalos de frames e módulos de vídeo.
