@@ -29,6 +29,15 @@ export class HistoryStaleError extends Error {
   }
 }
 
+/** Snapshot inválido ou incompatível; nunca inclui conteúdo do projeto na mensagem. */
+export class HistorySnapshotError extends Error {
+  readonly code = "E_HISTORY_SNAPSHOT";
+  constructor() {
+    super("snapshot de histórico inválido ou incompatível");
+    this.name = "HistorySnapshotError";
+  }
+}
+
 /**
  * Pilha de versões completas dos arquivos escritos. Guardar o texto inteiro custa memória,
  * mas torna desfazer exato e independente do tipo de edição.
@@ -37,6 +46,37 @@ export class StudioHistory {
   private entries: Entry[] = [];
   /** Quantos passos estão aplicados; `entries.slice(cursor)` é o que dá para refazer. */
   private cursor = 0;
+
+  /** Representação independente da instância; contém dados privados do projeto. */
+  snapshot(): unknown {
+    return { version: 1, cursor: this.cursor, entries: this.entries.map((entry) => ({ ...entry })) };
+  }
+
+  /** Restaura apenas estado confirmado, sem executar ou gravar qualquer transação. */
+  static restore(snapshot: unknown, current: ReadonlyMap<string, string>): StudioHistory {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new HistorySnapshotError();
+    const data = snapshot as Record<string, unknown>;
+    if (data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > HISTORY_LIMIT ||
+        !Number.isInteger(data.cursor) || (data.cursor as number) < 0 || (data.cursor as number) > data.entries.length) throw new HistorySnapshotError();
+    const entries: Entry[] = [];
+    const chain = new Map<string, string>();
+    for (const value of data.entries) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new HistorySnapshotError();
+      const entry = value as Record<string, unknown>;
+      if (typeof entry.label !== "string" || typeof entry.file !== "string" || !entry.file ||
+          typeof entry.before !== "string" || typeof entry.after !== "string") throw new HistorySnapshotError();
+      if (chain.has(entry.file) && chain.get(entry.file) !== entry.before) throw new HistorySnapshotError();
+      chain.set(entry.file, entry.after);
+      entries.push({ label: entry.label, file: entry.file, before: entry.before, after: entry.after });
+    }
+    const history = new StudioHistory();
+    history.entries = entries;
+    history.cursor = data.cursor as number;
+    for (const file of chain.keys()) {
+      if (!current.has(file) || current.get(file) !== history.expected(file)) throw new HistoryStaleError();
+    }
+    return history;
+  }
 
   /** Conteúdo que o Studio espera no disco para `file`, ou `undefined` sem passo desse arquivo. */
   private expected(file: string): string | undefined {

@@ -1,7 +1,36 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HISTORY_LIMIT, HistoryStaleError, StudioHistory } from "../src/studio-history.ts";
+import { HISTORY_LIMIT, HistorySnapshotError, HistoryStaleError, StudioHistory } from "../src/studio-history.ts";
+
+test("snapshot restaura edição e cursor após reinício, sem executar transações", () => {
+  const history = new StudioHistory();
+  history.record("criar", "a", "", "primeiro");
+  history.record("editar", "a", "primeiro", "segundo");
+  history.record("legenda", "b", "antes", "depois");
+  assert.equal(history.undo("depois"), "antes");
+  const disk = new Map([["a", "segundo"], ["b", "antes"]]);
+  const restored = StudioHistory.restore(JSON.parse(JSON.stringify(history.snapshot())), disk);
+  assert.equal(restored.redo(disk.get("b")), "depois");
+  assert.equal(restored.undo("depois"), "antes");
+  assert.equal(restored.undo(disk.get("a")), "primeiro");
+  assert.deepEqual([...disk], [["a", "segundo"], ["b", "antes"]]);
+});
+
+test("snapshot recusa conflito, arquivo ausente e transação incompleta", () => {
+  const history = new StudioHistory();
+  history.record("edição", "a", "privado", "novo");
+  const snapshot = history.snapshot();
+  for (const disk of [new Map([["a", "externo"]]), new Map<string, string>()]) {
+    assert.throws(() => StudioHistory.restore(snapshot, disk), (error: unknown) =>
+      error instanceof HistoryStaleError && !error.message.includes("privado"));
+  }
+  assert.throws(() => StudioHistory.restore({ version: 1, cursor: 1, entries: [{ file: "a" }] }, new Map()), HistorySnapshotError);
+  assert.throws(() => StudioHistory.restore({ version: 1, cursor: 2, entries: [
+    { label: "1", file: "a", before: "a", after: "b" },
+    { label: "2", file: "a", before: "x", after: "c" },
+  ] }, new Map([["a", "c"]])), HistorySnapshotError);
+});
 
 test("histórico desfaz e refaz em ordem e descarta o futuro ao gravar", () => {
   const history = new StudioHistory();
