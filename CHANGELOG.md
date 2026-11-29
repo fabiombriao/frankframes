@@ -6,6 +6,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: permite repetir a pré-escuta dos efeitos sonoros sem alterar o projeto.
 
+- Studio: desloca seleção e clips vinculados um quadro com histórico e validação de revisão.
+
 - Studio: persiste a fixação de posição das camadas, com desfazer, refazer e reabertura.
 
 - Studio: ajusta espaçamento entre letras e altura da linha por camada, com histórico e reabertura.

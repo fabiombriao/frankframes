@@ -1476,6 +1476,7 @@ import { createLayerEditor } from "/layers.js";
     deleteButton.disabled = state.busy || deletable() === null;
     closeGapButton.disabled = state.busy || state.selectedIds.size !== 1 || deletable() === null;
     const selectedClips = [...state.selectedIds].map(findClip);
+    for (const id of ["moveFrameLeft", "moveFrameRight"]) document.getElementById(id).disabled = state.busy || !state.markerRevision || !selectedClips.length || selectedClips.some(clip => !clip || !clip.editable || clip.parentId !== null || clip.start === null);
     linkButton.disabled = state.busy || selectedClips.length < 2 || selectedClips.some((clip) => !clip || !clip.editable || clip.isSubComposition);
     unlinkButton.disabled = state.busy || !selectedClips.some((clip) => clip && clip.linkGroup);
     importButton.disabled = state.busy;
@@ -3899,6 +3900,20 @@ import { createLayerEditor } from "/layers.js";
   }
   linkButton.addEventListener("click", () => changeLinks("link"));
   unlinkButton.addEventListener("click", () => changeLinks("unlink"));
+  function moveSelectionFrame(direction) {
+    return runTool(async () => {
+      const selected = [...state.selectedIds].map(findClip);
+      const groups = new Set(selected.map(clip => clip?.linkGroup).filter(Boolean));
+      const ids = state.clips.filter(clip => state.selectedIds.has(clip.id) || (clip.linkGroup && groups.has(clip.linkGroup))).map(clip => clip.id);
+      const result = await mutate("POST", "/api/clips/move-batch", { ids, delta: direction / state.fps, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Deslocamento concluído: um quadro." }]);
+    });
+  }
+  document.getElementById("moveFrameLeft").addEventListener("click", () => moveSelectionFrame(-1));
+  document.getElementById("moveFrameRight").addEventListener("click", () => moveSelectionFrame(1));
   closeGapButton.addEventListener("click", () => runTool(async () => {
     const id = [...state.selectedIds][0];
     const result = await mutate("POST", "/api/clips/close-gap", { clipId: id, revision: state.markerRevision });
