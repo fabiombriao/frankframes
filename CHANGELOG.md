@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: busca mídia pelo caminho completo, incluindo pastas, para facilitar o relink (EDT-126).
+
 - Studio: pausa a pré-escuta de efeitos ao fechar o painel do catálogo (EDT-137).
 
 - Studio: corrige a altura dos botões de edição de legendas para uso em telas móveis.
