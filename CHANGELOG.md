@@ -17,6 +17,19 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: amplia a alça de aparo inicial para permitir seu uso ao lado de um keyframe no início do clip.
 
 - Rastreio facial mantém o foco durante oclusões e sinaliza no Studio a recuperação de um candidato distante para revisão humana (EDT-133).
+- Preserva clips e mídia em hosts externos sem `data-composition-id`, inclusive em instâncias repetidas.
+
+- Corrige destaque de vídeos e identidade de instâncias em templates no Studio.
+
+- Corrigidas referências a IDs substituídos por variáveis em subcomposições.
+
+- Corrigida a identidade e o destaque de instâncias com IDs vazios ou cercados por espaços, preservando os atributos autorais.
+
+- Corrigidos escopo de referências a descendentes, IDs automáticos locais por arquivo e confiança nos atributos internos de compilação.
+
+- Runtime de mídia aceita identidade privada por instância quando fornecida; a geração dessas identidades pelo compilador ainda está pendente.
+
+- Studio expõe identidades por instância, origem e tempos absolutos e apresenta instâncias externas em linhas somente leitura; o preview ainda rejeita IDs repetidos após expansão.
 
 - Preview e render ignoram vídeos sem faixa de áudio detectada, sem exigir atributo adicional.
 

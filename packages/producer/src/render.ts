@@ -182,7 +182,13 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   throwIfCanceled(signal, "compile");
   progress("compile", 5, entry);
   const source = await (options.readSource ?? ((file: string) => readFile(file, "utf8")))(entry);
-  const merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource, options.readSource);
+  let merged;
+  try {
+    merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource, options.readSource, true);
+  } catch (error) {
+    if (error instanceof VariableError) throw new RenderError(error.code, "compile", error.message);
+    throw error;
+  }
   warnings.push(...merged.warnings);
 
   // Variáveis entram depois de inlinar as sub-composições (um data-var dentro de uma vale igual) e antes do
@@ -197,8 +203,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     }
   }
 
-  const materialized = materializeClipIds(compiledSource);
-  const parsed = loadComposition(materialized);
+  const materialized = materializeClipIds(compiledSource, true);
+  const parsed = loadComposition(materialized, { trustedCompiled: true });
   if (!parsed.ok) {
     throw new RenderError(
       "E_CONTRACT",
@@ -246,7 +252,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     }
   }
 
-  const composition = loadComposition(materialized, { mediaDurations });
+  const composition = loadComposition(materialized, { mediaDurations, trustedCompiled: true });
   for (const { clip } of timedClips(composition)) {
     if (videoAudio.get(clip.id) === false) clip.hasAudio = false;
   }

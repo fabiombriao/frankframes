@@ -45,6 +45,21 @@ const RAW_TEXT_ELEMENTS = new Set(["script", "style"]);
 /** Os próprios marcadores nunca são alvo de troca: a variável não pode reescrever a si mesma. */
 const RESERVED_ATTRIBUTES = new Set(["data-var", "data-var-attr"]);
 
+function reservedTarget(name: string): boolean {
+  return RESERVED_ATTRIBUTES.has(name) || name.startsWith("data-ff-");
+}
+
+/** Rejeita alvos internos mesmo quando não há valores de variáveis nesta compilação. */
+export function validateReservedVariableTargets(html: string): void {
+  for (const node of walk(parseDocument(html).childNodes)) {
+    for (const part of (attr(node, "data-var-attr") ?? "").split(";")) {
+      const colon = part.lastIndexOf(":");
+      const name = colon < 0 ? "" : part.slice(0, colon).trim().toLowerCase();
+      if (reservedTarget(name)) throw invalid(`data-var-attr em ${describe(node)} não pode trocar "${name}"`, "use um atributo autoral não reservado");
+    }
+  }
+}
+
 interface TextUse {
   key: string;
   node: P5Node;
@@ -111,8 +126,8 @@ function scan(document: P5Node): Scan {
             'escreva data-var-attr="src:foto; data-duration:tempo"',
           );
         }
-        if (RESERVED_ATTRIBUTES.has(name)) {
-          throw invalid(`data-var-attr em ${describe(node)} não pode trocar "${name}"`, "troque o atributo de dados, não o marcador de variável");
+        if (reservedTarget(name)) {
+          throw invalid(`data-var-attr em ${describe(node)} não pode trocar "${name}"`, "use um atributo autoral não reservado");
         }
         if (seen.has(name)) {
           throw invalid(`data-var-attr em ${describe(node)} troca "${name}" duas vezes`, "use uma variável por atributo");

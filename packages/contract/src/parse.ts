@@ -82,6 +82,7 @@ function templateRoot(template: P5Node): P5Node {
 export interface ParseState {
   next: number;
   motion: MotionSource[];
+  trustedCompiled?: boolean;
 }
 
 function buildClip(
@@ -92,10 +93,10 @@ function buildClip(
   counter: ParseState,
 ): RawClip | undefined {
   const tag = node.nodeName;
-  const rawId = attr(node, ATTRS.clipId) ?? attr(node, ATTRS.id);
+  const rawId = (counter.trustedCompiled ? attr(node, "data-ff-instance-id") : undefined) ?? attr(node, ATTRS.clipId) ?? attr(node, ATTRS.id);
   const id = rawId && rawId.trim() !== "" ? rawId.trim() : `${tag}#${ordinal}`;
 
-  const startExpr = parseTimeExpr(attr(node, ATTRS.start), 0);
+  const startExpr = parseTimeExpr((counter.trustedCompiled ? attr(node, "data-ff-start-ref") : undefined) ?? attr(node, ATTRS.start), 0);
   if (!startExpr) {
     diagnostics.push(
       diag(CODES.START_INVALID, "error", `data-start inválido em "${id}": ${JSON.stringify(attr(node, ATTRS.start))}`, {
@@ -216,7 +217,7 @@ function buildClip(
     else diagnostics.push(diag(CODES.TRACK_INVALID, "warning", `data-track não inteiro em "${id}"; assumido 0`, { clipId: id }));
   }
 
-  const isSubComposition = has(node, ATTRS.src) || has(node, ATTRS.id);
+  const isSubComposition = has(node, ATTRS.src) || has(node, ATTRS.id) || (counter.trustedCompiled === true && attr(node, "data-ff-subcomposition") === "true");
 
   // Host de sub-composição é uma fronteira de escopo: o conteúdo dele (dentro de
   // `<template>` ou como filhos diretos) é outra composição, com tempo local.
@@ -394,8 +395,9 @@ export function collectClips(
       );
       return;
     }
-    const timed = isTimed(node);
-    const host = node !== root && isHost(node);
+    const transparent = counter.trustedCompiled && attr(node, "data-ff-template-root") === "true";
+    const timed = !transparent && isTimed(node);
+    const host = !transparent && node !== root && (isHost(node) || (counter.trustedCompiled === true && attr(node, "data-ff-subcomposition") === "true"));
     if (!timed && node !== root && !host) {
       for (const child of node.childNodes ?? []) visit(child);
       return;
@@ -433,7 +435,7 @@ function checkMotionOutsideClips(root: P5Node, diagnostics: Diagnostic[]): void 
   visit(root, true);
 }
 
-export function parseComposition(html: string): RawComposition {
+export function parseComposition(html: string, options: { trustedCompiled?: boolean } = {}): RawComposition {
   const doc = parse(html) as unknown as P5Node;
   const diagnostics: Diagnostic[] = [];
   const root = findRoot(doc);
@@ -482,7 +484,7 @@ export function parseComposition(html: string): RawComposition {
     );
   }
 
-  const state: ParseState = { next: 0, motion: [] };
+  const state: ParseState = { next: 0, motion: [], trustedCompiled: options.trustedCompiled };
   const clips = collectClips(root, root, 1, diagnostics, state);
   checkMotionOutsideClips(root, diagnostics);
 

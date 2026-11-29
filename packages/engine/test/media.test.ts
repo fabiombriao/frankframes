@@ -259,3 +259,21 @@ test("EDT-100: imagem substituta herda filtro CSS, opacidade, borda, clip-path, 
     await server.close();
   }
 });
+
+test("shim distingue instâncias de vídeo com o mesmo ID autoral", { timeout: 120_000 }, async (t) => {
+  try { await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
+  const workspace = await tempDir(t, "ff-media-instance-");
+  await writeFile(join(workspace, "index.html"), `<style>[data-clip-id="video"] { filter: brightness(0.5) }</style>
+    <video data-clip-id="video" data-ff-instance-id="first" style="width:20px;height:20px"></video>
+    <video data-clip-id="video" data-ff-instance-id="second" style="width:20px;height:20px"></video>`);
+  const orientation = { rotation: 0, mirrored: false, displayWidth: 20, displayHeight: 20 };
+  const manifest = { layered: true as const, fps: FPS, clips: ["first", "second"].map(clipId => ({ clipId, start: 0, duration: 1, offset: 0, playbackRate: 1, orientation })) };
+  const server = await startServer(workspace, { manifest });
+  const session = await openSessionFor(server, { url: server.url, viewport: { width: 100, height: 100 }, gpu: "software" });
+  try {
+    await session.seekFrame(0, FPS);
+    const result = await session.evaluate<{ ids: string[]; filters: string[] }>(`(() => ({ ids: [...document.querySelectorAll('img[data-ff-media]')].map(e => e.getAttribute('data-ff-media')), filters: [...document.querySelectorAll('img[data-ff-media]')].map(e => getComputedStyle(e).filter) }))()`);
+    assert.deepEqual(result.ids, ["first", "second"]);
+    assert.deepEqual(result.filters, ["brightness(0.5)", "brightness(0.5)"]);
+  } finally { await session.close(); await server.close(); }
+});

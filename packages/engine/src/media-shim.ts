@@ -91,7 +91,7 @@ export const MEDIA_SHIM_SOURCE = `(() => {
   const swap = () => {
     for (const clip of manifest.clips) {
       const video = [...document.querySelectorAll("video")].find(
-        (element) => element.getAttribute("data-clip-id") === clip.clipId,
+        (element) => (element.getAttribute("data-ff-instance-id") ?? element.getAttribute("data-clip-id")) === clip.clipId,
       );
       if (!video) continue;
       const style = getComputedStyle(video);
@@ -139,6 +139,10 @@ export const MEDIA_SHIM_SOURCE = `(() => {
         img.src = "/__ff_media/" + clip.dir + "/000000.jpg";
       }
       img.setAttribute("data-ff-media", clip.clipId);
+      if (video.hasAttribute("data-ff-studio-selected")) {
+        video.removeAttribute("data-ff-studio-selected");
+        img.setAttribute("data-ff-studio-selected", "");
+      }
       // A <img> substituta precisa participar da mesma janela de visibilidade.
       for (const attribute of ["data-ff-start", "data-ff-end", "data-ff-comp-start", "data-ff-motion"]) {
         const value = video.getAttribute(attribute);

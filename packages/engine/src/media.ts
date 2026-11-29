@@ -21,7 +21,7 @@ function runUntilExit(file: string, args: string[], options: { maxBuffer: number
 }
 
 export interface VideoTiming {
-  /** `data-clip-id` do `<video>` que será substituído. */
+  /** Identidade interna do `<video>`; em páginas legadas, seu `data-clip-id`. */
   clipId: string;
   /** Início do clip na composição, em segundos. */
   start: number;

@@ -88,7 +88,7 @@ export const MOTION_SOURCE = `(() => {
   // vai para essa <img> (attach), que o shim cria no primeiro seek. Sem o shim, o movimento sumiria.
   const assertShimmed = (element) => {
     const shim = window.__ffMediaShim;
-    const id = element.getAttribute("data-clip-id");
+    const id = element.getAttribute("data-ff-instance-id") ?? element.getAttribute("data-clip-id");
     if (!shim || id === null || !shim.has(id)) {
       throw new Error(
         "E_MOTION_TARGET: " + label(element) + " é <video> sem mídia fora de banda; o motion só chega ao vídeo pela <img> que o substitui" +

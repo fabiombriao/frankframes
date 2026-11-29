@@ -87,9 +87,7 @@ O inspetor do Studio permite editar ou remover os fades em segundos, preservando
 - Inline: `<template>` dentro do host **ou** filhos diretos do host. Um host de sub-composição é uma
   fronteira de escopo: o conteúdo interno é outra composição, com tempo local, e **não** vaza para a raiz.
 - Externa: `data-composition-src="card.html"`.
-- O compilador remove `data-composition-src` depois de inlinar o arquivo; por isso o host externo também leva
-  `data-composition-id` (é ele que o mantém como sub-composição, com o tempo interno isolado e a checagem de id
-  duplicado entre arquivos). Só o conteúdo da raiz interna entra no host: a classe e o `style` da raiz interna
+- O compilador remove `data-composition-src` depois de inlinar o arquivo e preserva internamente a fronteira do host, mesmo sem `data-composition-id`. Só o conteúdo da raiz interna entra no host: a classe e o `style` da raiz interna
   não são copiados, e o `<style>`/`<script>` do `<head>` do arquivo valem para a página inteira.
 - Exceção para legendas geradas com CSS assinado: ao achatar, a família de `#stage` é aplicada ao host, salvo fonte explícita no estilo do host; a regra de fonte é removida da cópia compilada para não afetar a raiz externa. O arquivo original e sua assinatura não mudam.
 - Profundidade máxima 20; ids de clip são **únicos em toda a árvore** (referências atravessam escopos).
@@ -1220,6 +1218,7 @@ Qualquer outra falha de medição continua falhando alto.
 - **Caminhos relativos** do preview resolvem contra o diretório da entrada via `<base href="/__ff_site/">`.
   Nenhum caminho com segmento começando por `.` (`.env`, `.git`) é servido.
 
+- **Identidade de instâncias** (`GET /api/composition`). A lista adicional `instances` contém `id` legado, `instanceId`, `parentInstanceId`, `origin`, `absoluteStart` e `absoluteEnd`. O identificador concatena os IDs ancestrais e o ID local, cada segmento codificado por `encodeURIComponent`, separados por `/`. A origem é o caminho do arquivo relativo à pasta da entrada, com `/`; subcomposições externas compartilhadas geram uma entrada por host. O tempo absoluto soma os inícios dos hosts ao tempo local; quando algum início ou fim necessário não está resolvido, o campo correspondente é `null`. Identificadores gerados automaticamente dependem da estrutura do documento. Referências externas inválidas, ausentes ou circulares não são expandidas. A timeline apresenta instâncias externas resolvidas em linhas somente leitura; ao selecionar uma, o preview destaca apenas o elemento cuja cadeia de IDs coincide integralmente. A seleção não habilita edição nem detecção de cenas. A expansão compilada isola os IDs de cada instância, inclusive os gerados por arquivo, mantendo a identificação usada pela API e pelo destaque. O runtime de mídia já aceita `data-ff-instance-id` como chave privada quando presente, preservando `data-clip-id` para seletores autorais; sem o atributo privado, usa o ID anterior.
 - **Composição** (`GET /api/composition`). Devolve, por clip, `track`, `kind` (`video`, `text` ou `audio`),
   `editable` e os campos de mídia (`hasAudio`, `mediaSrc`, `fadeIn`, `fadeOut`, `hasKeyframes`,
   `hasChildren`, `parentId`). Ferramentas de edição só operam em clip `editable`: de topo e com
@@ -1457,7 +1456,7 @@ muda: o valor autoral fica e os atributos abaixo são inertes.
    comentário é `E_VAR_INVALID`, e também elemento void/sem fechamento (`<img>`), `<script>` e `<style>`.
 2. **Marcar atributo.** `data-var-attr="src:foto; data-duration:tempo"` troca (ou cria) os atributos listados,
    pares `atributo:variável` separados por `;`. O valor é escapado para aspas duplas (`&`, `"`). Os próprios
-   `data-var` e `data-var-attr` não podem ser alvo, e o mesmo atributo duas vezes no mesmo elemento é
+   `data-var`, `data-var-attr` e qualquer atributo `data-ff-*` são reservados e não podem ser alvo, inclusive em subcomposições e sem valores de variáveis; o mesmo atributo duas vezes no mesmo elemento é
    `E_VAR_INVALID`.
 3. **Nome da variável.** `^[A-Za-z_][A-Za-z0-9_-]*$`. Forma inválida (na marcação ou nas `vars`) é
    `E_VAR_INVALID`.
@@ -1468,6 +1467,8 @@ muda: o valor autoral fica e os atributos abaixo são inertes.
    um `data-duration`, `data-start` ou `data-fps` trocado por variável é o valor que o contrato resolve, e
    `data-var` dentro de uma sub-composição vale como no arquivo principal. Todo o resto do arquivo (comentários,
    indentação, ordem dos atributos) fica como o autor escreveu.
+   IDs substituídos também determinam a identidade e as referências de cada instância; IDs vazios usam o ordinal
+   automático do arquivo de origem.
 6. **Erros.** `E_VAR_MISSING`, `E_VAR_UNKNOWN` e `E_VAR_INVALID` são códigos de render com `stage: "compile"`, saem em
    `render --json` e bloqueiam o render antes de abrir o Chrome. `E_BATCH_INVALID` (arquivo de lote malformado) é do
    lote, não de uma composição.
@@ -1759,3 +1760,9 @@ O CEF/Vulkan também aceita translação 2D das duas fontes de quadro inteiro, c
 `detectVulkanScenes` exige dispositivo NVIDIA Vulkan e decodificação Vulkan comprovada; falhas de dispositivo, codec ou metadados interrompem a análise. A escala é 320×180 e somente cortes acima do limiar produzem metadados. Offset e duração são em segundos; os tempos retornados são relativos ao offset solicitado. O primeiro quadro do intervalo não possui quadro anterior para comparação. Nenhum fallback para CPU é permitido.
 
 A detecção de cenas no Studio prefere NVIDIA Vulkan quando disponível; falhas de codec ou processamento são exibidas e não acionam CPU. CPU só é permitida quando a sondagem física comprova ausência de GPU; placas incompatíveis e sondagem inconclusiva geram erro. Na rota Vulkan a decodificação e os filtros operam na GPU e os metadados de cortes retornam ao host; na rota CPU os quadros são decodificados e analisados na memória do host. Os marcadores são salvos com a revisão capturada antes da análise, em uma operação desfazível.
+
+Na compilação, descendentes de subcomposições expandidas recebem `data-ff-instance-id` estável por host; referências locais são resolvidas por `data-ff-start-ref`. Os atributos autorais `data-clip-id` e `data-start` permanecem no DOM para seletores CSS e inspeção. O parser ignora esses atributos privados em HTML autoral; apenas a opção explícita `trustedCompiled` permite lê-los em saída gerada pelo compilador. O compilador descarta valores privados presentes nas fontes antes de gerar os seus. IDs automáticos seguem a ordem local de cada arquivo, e referências alcançam descendentes da mesma composição.
+
+Na identidade de clips, `data-clip-id` vazio ou formado apenas por espaços usa o ID automático; nos demais, espaços nas extremidades são removidos para a identidade interna. O atributo autoral permanece intacto na expansão e no preview, inclusive para seletores CSS.
+
+No preview do Studio, a seleção de uma instância de vídeo destaca a imagem substituta do shim, respeitando sua janela de visibilidade. A raiz de composição dentro de um template mantém sua aparência e seus atributos, mas não cria uma instância adicional nem consome um ID automático na compilação.

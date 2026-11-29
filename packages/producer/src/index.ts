@@ -7,7 +7,7 @@ export { GOLDEN_ERROR_CODES, GoldenSetMissingError, captureFrameAt, captureGolde
 export type { GoldenBlock, GoldenFrame, GoldenManifest, GoldenSet } from "./goldens.ts";
 export { resolveFfmpeg } from "./ffmpeg.ts";
 export type { FfmpegPair } from "./ffmpeg.ts";
-export { annotateCompiled, annotateTiming, mergeSubCompositions, compileComposition } from "./compile.ts";
+export { annotateCompiled, annotateTiming, mergeSubCompositions, compileComposition, MAX_DEPTH } from "./compile.ts";
 export { annotateMotion, toRuntimeSpec } from "./motion.ts";
 export type { MotionRuntimeSpec } from "./motion.ts";
 export { applyStudioClipPatch, applyPatches, applyTransition, authoredClipText, authoredClipLabels, deleteClip, duplicateClip, editComposition, readCompositionMarkers, readCompositionFrameRange, EDIT_ERROR_CODES, EditError, splitClip, trimClipStart, explicitClipIds, locateClip, topLevelClip, referrersOf, removeRange, refSuffix } from "./edit.ts";

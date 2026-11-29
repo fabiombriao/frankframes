@@ -52,6 +52,7 @@ import {
   hasCaptionMeta,
   mergeKeyframePoints,
   compileComposition,
+  MAX_DEPTH,
   prepare,
   probeVram,
   PreviewAudioError,
@@ -944,6 +945,24 @@ data: ${JSON.stringify(job)}
     const authoredText = authoredClipText(source);
     const labels = authoredClipLabels(source);
     const linkGroups = clipLinkGroups(source);
+    const instances: Array<{ id: string; instanceId: string; parentInstanceId: string | null; origin: string; absoluteStart: number | null; absoluteEnd: number | null }> = [];
+    const visitInstances = async (clips: ResolvedClip[], origin: string, path: string[], base: number | null, ancestors: string[]): Promise<void> => {
+      for (const clip of clips) {
+        const segments = [...path, clip.id];
+        const instanceId = segments.map(encodeURIComponent).join("/");
+        const absoluteStart = base === null || clip.start === undefined ? null : base + clip.start;
+        instances.push({ id: clip.id, instanceId, parentInstanceId: path.length ? path.map(encodeURIComponent).join("/") : null, origin, absoluteStart, absoluteEnd: absoluteStart === null || clip.end === undefined || clip.start === undefined ? null : absoluteStart + clip.end - clip.start });
+        await visitInstances(clip.children, origin, segments, absoluteStart, ancestors);
+        if (clip.src !== undefined) {
+          const file = subCompositionPath(clip.src);
+          if (file === undefined || ancestors.includes(file) || ancestors.length - 1 >= MAX_DEPTH) continue;
+          await safeProjectFile(file);
+          const html = await readIfPresent(file);
+          if (html !== undefined) await visitInstances(loadComposition(html).clips, relative(entryDir, file).replaceAll("\\", "/"), segments, absoluteStart, [...ancestors, file]);
+        }
+      }
+    };
+    await visitInstances(composition.clips, relative(entryDir, entryPath).replaceAll("\\", "/"), [], 0, [entryPath]);
     // Elemento próprio de cada clip (ordinal 0): é o que o inspetor edita.
     const ownMotion = new Map<string, MotionSource>();
     // Tempos (locais ao clip) dos keyframes dos descendentes: o Studio os mostra, só leitura.
@@ -969,6 +988,7 @@ data: ${JSON.stringify(job)}
       audioNormalization: composition.audioNormalization !== false,
       revision: sourceRevision(source),
       id: composition.id,
+      instances,
       fps: composition.fps,
       duration: composition.duration.kind === "unresolved" ? null : composition.duration.seconds,
       // Raiz como o arquivo a declara (inspetor de Composição): `durationKind` diz se `data-duration` manda;

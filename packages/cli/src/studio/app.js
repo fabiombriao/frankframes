@@ -193,6 +193,8 @@ import { createLayerEditor } from "/layers.js";
 
   const state = {
     clips: [],
+    instances: [],
+    selectedInstance: null,
     total: 0,
     fps: 30,
     /* Raiz como o arquivo a declara (EDT-84): id, durationKind, duration, width, height, fps, contentEnd. */
@@ -419,6 +421,8 @@ import { createLayerEditor } from "/layers.js";
     state.audioNormalization = data.audioNormalization !== false;
     state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
+    state.instances = Array.isArray(data.instances) ? data.instances : [];
+    if (!state.instances.some(item => item.instanceId === state.selectedInstance)) state.selectedInstance = null;
 
     const declared = asNumber(data.duration) ?? asNumber(data.seconds);
     const maxEnd = state.clips.reduce((max, clip) => (clip.end !== null && clip.end > max ? clip.end : max), 0);
@@ -1600,6 +1604,8 @@ import { createLayerEditor } from "/layers.js";
 
   function selectClip(id, toggle = false) {
     if (!findClip(id)) return;
+    state.selectedInstance = null;
+    highlightInstance();
     if (toggle && state.selectedIds.has(id)) {
       state.selectedIds.delete(id);
       if (state.selectedIds.size === 0) { clearInspector(); return; }
@@ -1629,6 +1635,11 @@ import { createLayerEditor } from "/layers.js";
     }
     for (const strip of timelineRows.querySelectorAll(".ff-transition")) {
       strip.classList.toggle("is-selected", state.selectedIds.has(strip.dataset.clipId));
+    }
+    for (const bar of timelineRows.querySelectorAll("[data-instance-id]")) {
+      const selected = bar.dataset.instanceId === state.selectedInstance;
+      bar.classList.toggle("is-selected", selected);
+      bar.setAttribute("aria-pressed", String(selected));
     }
     updateToolbar();
     updateLibraryRelink();
@@ -2609,6 +2620,23 @@ import { createLayerEditor } from "/layers.js";
       }
     }
     if (hasAudio) timelineRows.append(trackZone("audio"));
+    for (const instance of state.instances.filter(item => item.origin !== state.fileName && item.absoluteStart !== null && item.absoluteEnd !== null)) {
+      const row = document.createElement("div");
+      row.className = "track-row";
+      const label = document.createElement("div");
+      label.className = "row-label";
+      label.textContent = instance.origin + " · " + instance.instanceId;
+      const lane = document.createElement("div"); lane.className = "lane";
+      const sub = document.createElement("div"); sub.className = "sublane";
+      const bar = document.createElement("button"); bar.type = "button"; bar.className = "clip-bar instance-bar";
+      bar.dataset.instanceId = instance.instanceId;
+      bar.textContent = instance.id + " (somente leitura)";
+      bar.style.left = (instance.absoluteStart * state.pxPerSecond) + "px";
+      bar.style.width = (Math.max(0, instance.absoluteEnd - instance.absoluteStart) * state.pxPerSecond) + "px";
+      bar.addEventListener("click", () => { clearInspector(); state.selectedInstance = instance.instanceId; updateSelectionStyles(); highlightInstance(); });
+      sub.append(bar); lane.append(sub); row.append(label, lane); timelineRows.append(row);
+    }
+    updateSelectionStyles();
 
     timelineScroll.scrollTop = scrollTop;
     timelineScroll.scrollLeft = scrollLeft;
@@ -4237,6 +4265,31 @@ import { createLayerEditor } from "/layers.js";
     if (dragDepth === 0) setDropOverlay(false);
   });
   /* O iframe do preview engole eventos de arraste; o overlay cobre a janela assim que ele percebe um arquivo. */
+  function highlightInstance() {
+    const doc = player.contentDocument;
+    if (!doc) return;
+    doc.querySelectorAll("[data-ff-studio-selected]").forEach(el => el.removeAttribute("data-ff-studio-selected"));
+    if (!doc.getElementById("ff-studio-instance-style")) {
+      const style = doc.createElement("style"); style.id = "ff-studio-instance-style";
+      style.textContent = "[data-ff-studio-selected] { outline: 3px solid #ffcf40 !important; outline-offset: -3px !important; }";
+      doc.head.append(style);
+    }
+    if (!state.selectedInstance) return;
+    const ids = state.selectedInstance.split("/").map(decodeURIComponent);
+    const matches = [...doc.querySelectorAll("[data-ff-local-id]")].filter(el => {
+      const path = []; for (let node = el; node; node = node.parentElement) if (node.hasAttribute("data-ff-local-id")) path.unshift(node.getAttribute("data-ff-local-id"));
+      return path.length === ids.length && path.every((id, i) => id === ids[i]);
+    });
+    if (matches.length === 1) {
+      const target = matches[0];
+      const mediaId = target.getAttribute("data-ff-instance-id") ?? target.getAttribute("data-clip-id");
+      const substitute = target.tagName === "VIDEO" && mediaId !== null
+        ? [...doc.querySelectorAll("[data-ff-media]")].find(el => el.getAttribute("data-ff-media") === mediaId)
+        : null;
+      (substitute || target).setAttribute("data-ff-studio-selected", "");
+    }
+  }
+  player.addEventListener("load", highlightInstance);
   /* Camada sem efeito (EDT-44): clip visual com data-track cujo elemento é estático no preview — o z-index não vale. */
   function checkLayerEffect() {
     const doc = player.contentDocument;

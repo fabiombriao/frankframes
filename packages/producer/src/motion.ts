@@ -177,7 +177,7 @@ export function annotateMotion(document: { childNodes?: DomNode[] }, composition
   const index = (list: DomNode[] | undefined): void => {
     for (const node of list ?? []) {
       if (node.nodeName === "#text") continue;
-      const id = attrOf(node, "data-clip-id") ?? attrOf(node, "data-composition-id");
+      const id = attrOf(node, "data-ff-instance-id") ?? attrOf(node, "data-clip-id") ?? attrOf(node, "data-composition-id");
       if (id !== undefined && composition.motion[id] !== undefined) nodes.set(id, node);
       index(node.content?.childNodes);
       index(node.childNodes);

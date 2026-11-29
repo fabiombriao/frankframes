@@ -31,6 +31,8 @@ export { resolveClips, resolveDuration, withMediaDurations, timeOfFrame, frameOf
 export interface LoadOptions {
   /** Durações medidas por probe, por id de clip. Sem isso, mídia fica pendente. */
   mediaDurations?: Record<string, number>;
+  /** Aceita atributos privados somente em HTML gerado pelo compilador. */
+  trustedCompiled?: boolean;
 }
 
 /** Tolerância (s) para ruído de ponto flutuante ao comparar fim do clip com fim da composição. */
@@ -43,7 +45,7 @@ const fmtSeconds = (s: number): string => String(Number(s.toFixed(3)));
  * Falha alto: qualquer diagnóstico `error` deixa `ok: false` e o render não começa.
  */
 export function loadComposition(html: string, options: LoadOptions = {}): Composition {
-  const raw = parseComposition(html);
+  const raw = parseComposition(html, { trustedCompiled: options.trustedCompiled });
   const diagnostics: Diagnostic[] = [...raw.diagnostics];
 
   const clipsWithMedia = options.mediaDurations ? withMediaDurations(raw.clips, options.mediaDurations) : raw.clips;

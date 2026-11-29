@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { html as p5html, parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { loadComposition } from "@frankframes/contract";
-import { annotateTiming, mergeSubCompositions } from "../src/compile.ts";
+import { annotateTiming, mergeSubCompositions, compileComposition } from "../src/compile.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
 test("<template> inline vira nós reais e some do documento", async () => {
@@ -249,4 +249,71 @@ test("leitor de fontes alcança subcomposições aninhadas e propaga falhas", as
   assert.match(result.html, /aninhada/);
   assert.deepEqual(paths, [resolve(dir, "a.html"), resolve(dir, "b.html")]);
   await assert.rejects(mergeSubCompositions(entry, dir, undefined, undefined, undefined, async () => { throw new Error("leitura falhou"); }), /leitura falhou/);
+});
+
+
+test("referência de irmão resolve descendente na instância correta", async t => {
+  {
+    const dir = await tempDir(t, "ff-ref-desc-");
+    const entryHtml = '<main data-composition-id="root" data-duration="20"><div data-clip-id="a" data-composition-id="sub" data-composition-src="sub.html" data-duration="10"></div><div data-clip-id="b" data-composition-id="sub" data-composition-src="sub.html" data-start="10" data-duration="10"></div></main>';
+    await writeFile(join(dir, "sub.html"), '<main data-composition-id="sub"><div data-composition-id="inner" data-duration="3"><div data-clip-id="leaf" data-start="1" data-duration="1"></div></div><div data-clip-id="sibling" data-start="leaf" data-duration="1"></div></main>');
+    const result = await compileComposition({ entryHtml, entryDir: dir });
+    assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+    assert.deepEqual([...result.html.matchAll(/data-clip-id="sibling"[^>]*data-ff-start="(\d+)"/g)].map(m => m[1]), ["2000", "12000"]);
+  }
+});
+
+
+test("compilação descarta atributos internos escritos na fonte", async () => {
+  const entryHtml = `<main data-composition-id="root" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="2" data-ff-instance-id="fake"></div><div data-clip-id="b" data-start="a" data-duration="1" data-ff-start-ref="fake + 5"></div></main>`;
+  const result = await compileComposition({ entryHtml, entryDir: "." });
+  assert.equal(result.composition.ok, true);
+  assert.deepEqual(result.composition.clips.map(c => [c.id, c.start]), [["a", 1], ["b", 3]]);
+  assert.doesNotMatch(result.html, /data-ff-(instance-id|start-ref)/);
+});
+
+
+test("compila identidade e tempo de clips em template", async () => {
+  const result = await compileComposition({ entryDir: ".", entryHtml: `<main data-composition-id="root" data-duration="5"><div data-composition-id="host" data-start="1" data-duration="3"><template><div data-start="0.5" data-duration="1"></div></template></div></main>` });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+  assert.match(result.html, /data-clip-id="div#1"[^>]*data-ff-start="1500"[^>]*data-ff-end="2500"/);
+});
+
+test("marcador de subcomposição autoral não altera referências", async t => {
+  const dir = await tempDir(t, "ff-forged-scope-");
+  await writeFile(join(dir, "sub.html"), `<main data-composition-id="sub"><div data-composition-id="inner" data-ff-subcomposition="true" data-duration="3"><div data-clip-id="leaf" data-start="1" data-duration="1"></div></div><div data-clip-id="sibling" data-start="leaf" data-duration="1"></div></main>`);
+  const result = await compileComposition({ entryDir: dir, entryHtml: `<main data-composition-id="root" data-duration="10"><div data-composition-id="host" data-composition-src="sub.html" data-duration="5"></div></main>` });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+  assert.match(result.html, /data-clip-id="sibling"[^>]*data-ff-start="2000"/);
+  assert.equal((result.html.match(/data-ff-subcomposition="true"/g) ?? []).length, 1);
+});
+
+test("host externo sem composition-id preserva clips e mídia em cada instância", async t => {
+  const dir = await tempDir(t, "ff-anonymous-host-");
+  await writeFile(join(dir, "sub.html"), `<main data-composition-id="sub"><video data-clip-id="v" src="movie.mp4" data-start="0.5" data-duration="1"></video><div data-clip-id="next" data-start="v" data-duration="1"></div></main>`);
+  const entryHtml = `<main data-composition-id="root" data-duration="10"><div data-clip-id="a" data-composition-src="sub.html" data-start="1" data-duration="3"></div><div data-clip-id="b" data-composition-src="sub.html" data-start="5" data-duration="3"></div></main>`;
+  const result = await compileComposition({ entryHtml, entryDir: dir });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+  assert.equal(result.composition.diagnostics.some(d => d.code === "W_NESTED_START_IGNORED"), false);
+  const [a, b] = result.composition.clips;
+  assert.deepEqual([a!.id, b!.id], ["a", "b"]);
+  assert.deepEqual([a!.children.length, b!.children.length], [2, 2]);
+  assert.notEqual(a!.children[0]!.id, b!.children[0]!.id);
+  assert.deepEqual([a!.children[0]!.start, b!.children[0]!.start], [0.5, 0.5]);
+  assert.deepEqual([a!.children[1]!.start, b!.children[1]!.start], [1.5, 1.5]);
+  assert.deepEqual([...result.html.matchAll(/data-clip-id="v"[^>]*data-ff-start="(\d+)"/g)].map(m => m[1]), ["1500", "5500"]);
+  assert.deepEqual([...result.html.matchAll(/data-clip-id="next"[^>]*data-ff-start="(\d+)"/g)].map(m => m[1]), ["2500", "6500"]);
+  assert.equal(a!.children[0]!.isMedia, true);
+  assert.match(result.html, /src="movie.mp4"/);
+});
+
+
+test("host externo sem IDs autorais recebe identidade automática", async t => {
+  const dir = await tempDir(t, "ff-auto-host-");
+  await writeFile(join(dir, "sub.html"), `<main data-composition-id="sub"><audio src="a.mp3" data-start="1" data-duration="1"></audio></main>`);
+  const result = await compileComposition({ entryDir: dir, entryHtml: `<main data-composition-id="root" data-duration="5"><div data-composition-src="sub.html" data-start="2" data-duration="3"></div></main>` });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+  assert.equal(result.composition.clips[0]!.id, "div#0");
+  assert.equal(result.composition.clips[0]!.children[0]!.isMedia, true);
+  assert.match(result.html, /data-clip-id="audio#0"[^>]*data-ff-start="3000"/);
 });

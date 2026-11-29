@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
-import { VariableError, applyVariables, collectVariables, prepare } from "../src/index.ts";
+import { VariableError, applyVariables, collectVariables, compileComposition, prepare } from "../src/index.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
 const SOURCE = `<!doctype html>
@@ -129,4 +129,38 @@ test("prepare aplica as variáveis antes do contrato, inclusive em sub-composiç
     (error: { code?: string }) => error.code === "E_VAR_UNKNOWN",
   );
   t.diagnostic("prepare cobre vars, E_VAR_MISSING e E_VAR_UNKNOWN");
+});
+
+test("identidade substituída em subcomposição resolve referências por instância", async t => {
+  const dir = await tempDir(t, "ff-var-id-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, `<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-composition-id="sub" data-composition-src="sub.html" data-start="0" data-duration="4"></div><div data-clip-id="b" data-composition-id="sub" data-composition-src="sub.html" data-start="5" data-duration="4"></div></main>`);
+  await writeFile(join(dir, "sub.html"), `<main data-composition-id="sub"><style>[data-clip-id="new"]{color:red}</style><div data-start="0" data-duration="1"></div><div data-clip-id="old" data-var-attr="data-clip-id:id" data-start="0" data-duration="1"></div><div data-clip-id="next" data-start="new" data-duration="1"></div></main>`);
+  const result = await prepare({ entry, ffmpeg: "unused", ffprobe: "unused", vars: { id: "new" } });
+  assert.deepEqual([...result.compiledHtml.matchAll(/data-clip-id="next"[^>]*data-ff-start="(\d+)"/g)].map(m => m[1]), ["1000", "6000"]);
+  assert.match(result.compiledHtml, /\[data-clip-id="new"\]\{color:red\}/);
+  assert.equal((result.compiledHtml.match(/data-clip-id="div#0"/g) ?? []).length, 2);
+  await writeFile(join(dir, "sub.html"), `<main data-composition-id="sub"><div data-start="0" data-duration="1"></div><div data-clip-id="old" data-ff-auto-id="forged" data-var-attr="data-clip-id:id" data-start="0" data-duration="1"></div></main>`);
+  const empty = await prepare({ entry, ffmpeg: "unused", ffprobe: "unused", vars: { id: " " } });
+  assert.equal((empty.compiledHtml.match(/data-ff-local-id="div#1"/g) ?? []).length, 2);
+  assert.doesNotMatch(empty.compiledHtml, /data-ff-auto-id|forged/);
+});
+
+test("atributos internos não podem ser alvos de variáveis em compile ou prepare", async t => {
+  const dir = await tempDir(t, "ff-var-private-");
+  const entry = join(dir, "index.html");
+  const root = (body: string) => `<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10">${body}</main>`;
+  const forged = `<div data-clip-id="a" data-start="1" data-duration="1"></div><div data-clip-id="b" data-start="a" data-duration="1" data-var-attr="DATA-FF-START-REF:tempo"></div>`;
+  const host = `<div data-composition-id="sub" data-composition-src="sub.html" data-start="0" data-duration="5"></div>`;
+  for (const sub of [false, true]) {
+    await writeFile(entry, root(sub ? host : forged));
+    await writeFile(join(dir, "sub.html"), root(sub ? forged : ""));
+    await assert.rejects(compileComposition({ entryHtml: root(sub ? host : forged), entryDir: dir, entryPath: entry }), { code: "E_VAR_INVALID" });
+    for (const vars of [undefined, { tempo: "a + 5" }]) {
+      await assert.rejects(prepare({ entry, ffmpeg: "unused", ffprobe: "unused", vars }), { code: "E_VAR_INVALID" });
+    }
+  }
+  for (const name of ["data-ff-instance-id", "data-ff-start-ref", "data-ff-local-id", "data-ff-auto-id", "data-ff-subcomposition", "data-ff-template-root", "data-ff-start", "data-ff-end", "data-ff-comp-start", "data-ff-motion", "data-ff-unit", "data-ff-future"]) {
+    throwsVariable(() => applyVariables(`<div data-var-attr="${name}:x"></div>`, { x: "fake" }), "E_VAR_INVALID");
+  }
 });
