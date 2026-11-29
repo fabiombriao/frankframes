@@ -97,3 +97,12 @@ test("createLocal sem binário lança E_WHISPER_MISSING", async (t) => {
     (error: unknown) => hasErrorCode(error, "E_WHISPER_MISSING"),
   );
 });
+
+test("prepara áudio com FFmpeg antes de iniciar o Whisper", async (t) => {
+  const ffmpeg = join(process.cwd(), "vendor", "ffmpeg", "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+  if (!await stat(ffmpeg).then(() => true, () => false)) return t.skip("FFmpeg do projeto indisponível");
+  const dir = await tempDir(t, "ff-whisper-conversion-");
+  const transcriber = createLocal({ ffmpeg, whisperBin: join(dir, "ausente"), modelPath: join(dir, "modelo") });
+  const source = join(process.cwd(), "packages", "cli", "src", "studio", "sounds", "clique-suave.wav");
+  await assert.rejects(() => transcriber.transcribe(source), error => hasErrorCode(error, "E_WHISPER_MISSING"));
+});
