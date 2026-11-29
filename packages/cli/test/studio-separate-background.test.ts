@@ -101,3 +101,34 @@ test("Studio arrasta fundo de card CSS sem mover filhos ou irmão", { timeout: 3
     const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); await frame.waitForFunction(x => Math.abs(document.querySelector('[data-ff-background]')!.getBoundingClientRect().x - x) < 0.1, {}, before[0]![0]!);
   } finally { await browser.close(); await studio.close(); }
 });
+
+test("Studio preserva card com gradiente e animação ao separar, desfazer e reabrir", { timeout: 30000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-gradient-"); const entry = join(dir, "index.html");
+  const source = `<!doctype html><style>@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(20px)}}.card{position:absolute;z-index:0;left:20px;top:30px;width:150px;height:70px;background:linear-gradient(90deg,#ff0000,#0000ff);border:2px solid #112233;opacity:0.8;animation:slide 2s linear paused;color:#ffffff}</style><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div class="card" data-clip-id="card" data-start="0" data-duration="5"><span>Texto</span></div></main>`;
+  await writeFile(entry, source); const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage(); await page.goto(studio.url); await page.click('#layersButton');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(e => e.textContent?.includes('card')));
+    const id = await page.$$eval('#layerPicker option', es => (es.find(e => e.textContent?.includes('card')) as HTMLOptionElement).value); await page.select('#layerPicker', id);
+    const frame = (await (await page.waitForSelector('#player'))!.contentFrame())!; await frame.waitForSelector('.card');
+    const state = async () => frame.$eval('.card', e => { const rect = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }; return { clock: e.getAnimations()[0]!.currentTime, virtual: (window as any).__ff.now(), card: rect(e), box: rect(e.querySelector('span')!) }; });
+    const snapshot = async () => { const before = await state(); const pixels = Buffer.from(await (await frame.$('.card'))!.screenshot()); const after = await state(); assert.deepEqual(after, before, 'relógio ou geometria mudou durante captura'); return { pixels, ...after }; };
+    const sample = async () => { const samples = []; for (const time of [0, 1000, 1800, 1900]) { await frame.evaluate(async ms => { const ff = (window as any).__ff; ff.stopLive(); ff.seek(ms); await ff.settle(); }, time); const shot = await snapshot(); assert.equal(shot.clock, time); assert.equal(shot.virtual, time); samples.push(shot); } return samples; };
+    const beforeSamples = await sample(); assert.notDeepEqual(beforeSamples[0]!.box, beforeSamples[1]!.box);
+    const sep = page.waitForResponse(r => r.url().endsWith('/api/layers/separate-background')); await page.click('#layerSeparateBackground'); assert.equal((await sep).status(), 200); await frame.waitForSelector('[data-ff-background]'); assert.deepEqual(await sample(), beforeSamples);
+    await frame.$eval('.card', el => { el.getAnimations()[0]!.currentTime = 0; }); const before = await snapshot();
+    const overlay = await (await page.$('#layerOverlay'))!.boundingBox(); assert.ok(overlay);
+    const move = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+    await page.mouse.move(overlay.x + 140 * overlay.width / 640, overlay.y + 85 * overlay.height / 360); await page.mouse.down(); await page.mouse.move(overlay.x + 160 * overlay.width / 640, overlay.y + 95 * overlay.height / 360, { steps: 4 }); await page.mouse.up(); assert.equal((await move).status(), 200);
+    await frame.waitForFunction(() => { const r = document.querySelector('[data-ff-background]')!.getBoundingClientRect(); return r.x > 25; });
+    assert.deepEqual((await snapshot()).box, before.box);
+    const moved = await frame.$eval('[data-ff-background]', el => el.getAttribute('style'));
+    const undoMove = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undoMove).status(), 200);
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await readFile(entry, 'utf8'), source);
+    const redo = page.waitForResponse(r => r.url().endsWith('/api/redo')); await page.click('#redoButton'); assert.equal((await redo).status(), 200);
+    const redoMove = page.waitForResponse(r => r.url().endsWith('/api/redo')); await page.click('#redoButton'); assert.equal((await redoMove).status(), 200); await page.reload();
+    const reopened = (await (await page.waitForSelector('#player'))!.contentFrame())!; await reopened.waitForSelector('[data-ff-background]'); assert.equal(await reopened.$eval('.card span', e => e.textContent), 'Texto'); assert.equal(await reopened.$eval('[data-ff-background]', e => (e as HTMLElement).style.cssText), moved);
+  } finally { await browser.close(); await studio.close(); }
+});

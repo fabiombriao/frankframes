@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio separa fundos de cards com gradiente linear opaco de duas cores e animação CSS de translação suportada, preservando borda, opacidade e texto.
+
 - A sonda de GPU informa erro quando não consegue identificar o renderizador WebGL, em vez de classificá-lo como hardware.
 
 - Studio encaminha GPU de hardware ao solicitar VRAM; o produtor preserva `auto` nesse pedido.

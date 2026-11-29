@@ -100,3 +100,11 @@ test("separa fundo inline de texto com marcação simples e recusa filhos estili
   assert.match(result, /Olá <strong>mundo<\/strong>/);
   assert.throws(() => separateStudioBackground(source.replace('<strong>', '<strong style="position:relative;z-index:-2">'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
 });
+
+ test("gradiente complexo e keyframes de pintura são recusados", () => {
+  const base = `<style>@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(20px)}}.card{position:absolute;z-index:0;background:linear-gradient(90deg,#ff0000,#0000ff);animation:slide 2s}</style><main data-composition-id="c"><div class="card">Texto</div></main>`;
+  assert.match(separateStudioBackground(base, 0), /data-ff-background/);
+  for (const source of [base.replace("#ff0000", "rgba(255,0,0,0.5)"), base.replace("transform:translateX(20px)", "background:red"), base.replace("#0000ff)", "#0000ff,#ffffff)")]) {
+    assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
+  }
+});

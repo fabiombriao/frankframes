@@ -328,8 +328,10 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     let cardRule = "";
     for (const sheet of sheets) {
       const css = (sheet.childNodes ?? []).map((n) => n.value ?? "").join("");
-      const rules = Array.from(css.matchAll(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g));
-      if (css.replace(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g, "").trim()) return fail();
+      // Keyframes limitados a translateX em pixels não alteram a pintura interna.
+      const withoutKeyframes = css.replace(/@keyframes\s+[a-zA-Z_][\w-]*\s*\{\s*from\s*\{\s*transform\s*:\s*translateX\(\s*-?\d+px\s*\)\s*;?\s*\}\s*to\s*\{\s*transform\s*:\s*translateX\(\s*-?\d+px\s*\)\s*;?\s*\}\s*\}/g, "");
+      const rules = Array.from(withoutKeyframes.matchAll(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g));
+      if (withoutKeyframes.replace(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g, "").trim()) return fail();
       for (const rule of rules) {
         if (rule[1] === classes[0]) {
           if (cardRule) return fail();
@@ -341,21 +343,23 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     if (!cardRule || attr(node, "style")) return fail();
     const parts = cardRule.split(";").map((x) => x.trim()).filter(Boolean);
     const entries = parts.map((part) => { const i = part.indexOf(":"); return [part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim()] as const; });
-    const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "padding", "opacity", "transform", "transform-origin", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "background-color", "border", "box-shadow", "z-index"]);
+    const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "padding", "opacity", "transform", "transform-origin", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "background-color", "background", "border", "box-shadow", "z-index"]);
     if (entries.some(([k,v]) => !allowed.has(k) || !v || !/^[a-zA-Z0-9#.,%() _+\-]+$/.test(v)) || new Set(entries.map(([k]) => k)).size !== entries.length) return fail();
     const values = new Map(entries);
     const bg = values.get("background-color");
+    const gradient = values.get("background");
+    if (gradient && (!/^linear-gradient\(\s*\d+deg\s*,\s*#(?:[0-9a-f]{3}|[0-9a-f]{6})\s*,\s*#(?:[0-9a-f]{3}|[0-9a-f]{6})\s*\)$/i.test(gradient) || bg)) return fail();
     if (values.get("z-index") !== "0" || nodes.some((n) => n !== node && /(?:^|;)\s*z-index\s*:/i.test(attr(n, "style") ?? "")) || sheets.some((sheet) => /z-index\s*:\s*-/.test((sheet.childNodes ?? []).map((n) => n.value ?? "").join("")))) return fail();
-    if (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(bg) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
+    if ((!gradient && (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(bg))) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
     if (values.has("border") && !/^\d+px solid #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("border")!)) return fail();
     if (values.has("box-shadow") && !/^-?\d+px -?\d+px \d+px #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("box-shadow")!)) return fail();
     // Uma borda sobre fundo translúcido teria mistura diferente nas bordas.
-    if (values.has("border") && bg.length === 9 && !bg.endsWith("ff") && !bg.endsWith("FF")) return fail();
+    if (values.has("border") && bg && bg.length === 9 && !bg.endsWith("ff") && !bg.endsWith("FF")) return fail();
     const border = values.get("border");
     const size = border ? Number.parseInt(border, 10) : 0;
     const shadow = values.get("box-shadow");
-    const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background-color:transparent;isolation:isolate;border-color:transparent;box-shadow:none" } });
-    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;background-color:${bg}${border ? `;border:${border}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
+    const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background:transparent;isolation:isolate;border-color:transparent;box-shadow:none" } });
+    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;${gradient ? `background:${gradient}` : `background-color:${bg}`}${border ? `;border:${border}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
     return applyReplacements(source, replacements);
   }
   const plainTextTree = (n: P5Node): boolean => (n.childNodes ?? []).every((child) =>
