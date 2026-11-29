@@ -1584,6 +1584,8 @@ import { createLayerEditor } from "/layers.js";
   }
 
   function paintRuler() {
+    const focusedMarker = document.activeElement?.classList.contains("timeline-marker")
+      ? document.activeElement.dataset.markerTime : null;
     ruler.replaceChildren();
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
@@ -1612,6 +1614,7 @@ import { createLayerEditor } from "/layers.js";
       const marker = document.createElement("button");
       marker.type = "button";
       marker.className = "timeline-marker";
+      marker.dataset.markerTime = String(time);
       marker.style.left = time * pps + "px";
       marker.setAttribute("aria-label", "Ir ao marcador em " + time.toFixed(2) + " segundos; Alt+clique ou Delete para remover");
       marker.title = marker.getAttribute("aria-label");
@@ -1632,6 +1635,11 @@ import { createLayerEditor } from "/layers.js";
       fragment.append(marker);
     }
     ruler.append(fragment);
+    if (focusedMarker !== null) {
+      const restored = Array.from(ruler.querySelectorAll(".timeline-marker"))
+        .find((marker) => marker.dataset.markerTime === focusedMarker);
+      restored?.focus({ preventScroll: true });
+    }
   }
 
   /* Waveform (EDT-45) */

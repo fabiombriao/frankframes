@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -118,13 +118,36 @@ function validAnalysis(value: unknown): value is FaceAnalysis {
         finite(face.score) && face.score >= 0 && face.score <= 1));
 }
 
-// A identidade inclui ctime para detectar alterações mesmo quando o mtime é restaurado.
+// Amostras limitam o I/O; metadados conferidos nas duas pontas detectam corridas observáveis.
 async function sourceIdentity(input: string): Promise<string> {
   const path = await realpath(input);
-  const info = await stat(path, { bigint: true });
-  if (!info.isFile()) throw new Error("fonte da análise precisa ser um arquivo");
-  return JSON.stringify([path, String(info.dev), String(info.ino), String(info.size),
-    String(info.mtimeNs), String(info.ctimeNs)]);
+  const handle = await open(path, "r");
+  try {
+    const before = await handle.stat({ bigint: true });
+    if (!before.isFile()) throw new Error("fonte da análise precisa ser um arquivo");
+    const metadata = (info: typeof before) => JSON.stringify([String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs), String(info.ctimeNs)]);
+    const size = Number(before.size);
+    if (!Number.isSafeInteger(size)) throw new Error("fonte da análise é grande demais");
+    const length = Math.min(size, 64 * 1024);
+    const positions = [...new Set([0, Math.floor((size - length) / 2), size - length])];
+    const digest = createHash("sha256");
+    for (const position of positions) {
+      const buffer = Buffer.alloc(length);
+      let offset = 0;
+      while (offset < length) {
+        const { bytesRead } = await handle.read(buffer, offset, length - offset, position + offset);
+        if (bytesRead === 0) throw new Error("fonte mudou durante análise facial");
+        offset += bytesRead;
+      }
+      digest.update(buffer);
+    }
+    const after = await handle.stat({ bigint: true });
+    const current = await stat(path, { bigint: true });
+    if (metadata(before) !== metadata(after) || metadata(before) !== metadata(current) || await realpath(input) !== path) {
+      throw new Error("fonte mudou durante análise facial");
+    }
+    return JSON.stringify([path, metadata(before), digest.digest("hex")]);
+  } finally { await handle.close(); }
 }
 
 export function createFaceAnalyzer(deps: {
@@ -140,7 +163,7 @@ export function createFaceAnalyzer(deps: {
       throw new Error("início e duração precisam ser finitos");
     }
     const identity = await sourceIdentity(input);
-    const key = hash(Buffer.from(JSON.stringify(["face-v2", identity, extname(input).toLowerCase(), start, requestedDuration ?? null, deps.modelId])));
+    const key = hash(Buffer.from(JSON.stringify(["face-v3", identity, extname(input).toLowerCase(), start, requestedDuration ?? null, deps.modelId])));
     const file = join(cacheDir, key + ".json");
     let cached: FaceAnalysis | undefined;
     try {

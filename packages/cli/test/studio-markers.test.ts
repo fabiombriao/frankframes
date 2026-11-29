@@ -49,6 +49,9 @@ test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) 
       await frame.waitForFunction(() => (document.querySelector('[data-ff-scrub]') as HTMLInputElement)?.value === '1');
       assert.equal(await page.$$(".timeline-marker").then((items) => items.length), 1);
       await page.focus(".timeline-marker");
+      await page.$eval('#timelineScroll', (el) => el.dispatchEvent(new Event('scroll')));
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('timeline-marker')), true);
       await page.keyboard.press("Delete");
       await page.waitForFunction(() => !(document.querySelector('.timeline-marker')));
       assert.equal(await readFile(entry, 'utf8'), html);

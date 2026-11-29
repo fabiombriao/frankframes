@@ -4,6 +4,10 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Regressão visual de marcadores: compara preview e quadros renderizados com transparência e movimento (EDT-123).
+- Análise facial: detecta mudanças de mesmo tamanho nas regiões amostradas da fonte, mesmo com timestamps iguais (EDT-133).
+- Studio: preserva o foco no marcador ao redesenhar a régua, para que Delete continue funcionando (EDT-123).
+
 - Studio: marcadores persistentes na composição, com navegação, remoção, undo/redo e proteção contra conflito (EDT-123).
 
 - Studio: invalida seleção de camada legada quando a origem muda externamente, evitando reutilizar uma posição antiga (EDT-115, parcial).

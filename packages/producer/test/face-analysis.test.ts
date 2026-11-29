@@ -91,3 +91,45 @@ test("descarta cache corrompido ou expirado e preserva chamadas concorrentes", a
     assert.equal(calls, 4);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+
+test("invalida cache após alteração do mesmo tamanho com mtime restaurado", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "face-test-"));
+  try {
+    const file = join(dir, "video.mp4");
+    await writeFile(file, "original");
+    const fixed = new Date("2020-01-01T00:00:00Z");
+    await utimes(file, fixed, fixed);
+    let calls = 0;
+    const analyzer = createFaceAnalyzer({ modelId: "a", cacheDir: join(dir, "cache"), checkGpu: async () => "GPU",
+      analyze: async () => { calls++; return { aspect: 2, duration: 1, adapter: "GPU", samples: Array.from({ length: 4 }, (_, index) => ({ time: index * 0.25, faces: [] })) }; } });
+    await analyzer(file, 0, 1);
+    await writeFile(file, "alterada");
+    await utimes(file, fixed, fixed);
+    await analyzer(file, 0, 1);
+    assert.equal(calls, 2);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("rejeita todas as análises concorrentes quando a fonte muda", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "face-test-"));
+  try {
+    const file = join(dir, "video.mp4");
+    await writeFile(file, "original");
+    let release!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    let waiting = 0;
+    const analyzer = createFaceAnalyzer({ modelId: "a", cacheDir: join(dir, "cache"),
+      checkGpu: async () => { if (++waiting === 8) started(); await barrier; return "GPU"; },
+      analyze: async () => ({ aspect: 2, duration: 1, adapter: "GPU", samples: Array.from({ length: 4 }, (_, index) => ({ time: index * 0.25, faces: [] })) }) });
+    await analyzer(file, 0, 1);
+    const outcomes = Promise.allSettled(Array.from({ length: 8 }, () => analyzer(file, 0, 1)));
+    await entered;
+    await writeFile(file, "alterada");
+    release();
+    const results = await outcomes;
+    assert.ok(results.every((result) => result.status === "rejected" && /fonte mudou/.test(String(result.reason))));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
