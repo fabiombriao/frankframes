@@ -71,6 +71,7 @@ import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@f
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
+import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
 import {
   BLOCKS_DIR,
@@ -2252,7 +2253,7 @@ data: ${JSON.stringify(job)}
         const mediaHash = await hashMedia(realFile);
         try {
           controller.signal.throwIfAborted();
-          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}), ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
+          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: provider as "local" | "groq" | "openai-compatible", ...(language ? { language: language as string } : {}), ...await studioTranscribeConfig(provider as "local" | "groq" | "openai-compatible"), ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined, signal: controller.signal });
           controller.signal.throwIfAborted();
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");

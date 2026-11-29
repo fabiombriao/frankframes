@@ -72,6 +72,8 @@ depois dela é branca. Cada palavra acende no seu início e apaga no início da 
 Segmento **sem** palavras continua como veio do provedor: uma legenda por frase, sem destaque, e `maxWords` não
 se aplica.
 
+No Studio, ao escolher Groq ou OpenAI-compatible e iniciar a transcrição, as variáveis do processo têm precedência; se faltarem, o Studio lê as variáveis do provedor no `.env` do diretório em que foi iniciado. A leitura não altera o ambiente global e a mídia só é enviada após a ação de transcrever ou gerar legendas.
+
 ## Estado do modo local
 
 Na saída JSON local, entradas com mais de uma palavra são segmentos, não palavras com tempo individual. Se houver alguma entrada assim, `words` é omitido. O Studio e `captions` podem gerar legendas por frase; sem tempos individuais, o modelo karaokê não destaca cada palavra.

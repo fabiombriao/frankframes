@@ -1,0 +1,22 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { parseEnv } from "node:util";
+
+/** Lê apenas configuração de transcrição; nunca altera o ambiente do processo. */
+export async function studioTranscribeConfig(
+  provider: "local" | "groq" | "openai-compatible",
+  env: NodeJS.ProcessEnv = process.env,
+  file = resolve(process.cwd(), ".env"),
+): Promise<{ apiKey?: string; baseUrl?: string }> {
+  if (provider === "local") return {};
+  const key = provider === "groq" ? "GROQ_API_KEY" : "OPENAI_API_KEY";
+  let local: Record<string, string | undefined> = {};
+  if (!env[key] || (provider === "openai-compatible" && !env.OPENAI_BASE_URL)) {
+    try { local = parseEnv(await readFile(file, "utf8")); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  const apiKey = env[key] || local[key];
+  const baseUrl = provider === "openai-compatible" ? env.OPENAI_BASE_URL || local.OPENAI_BASE_URL : undefined;
+  return { ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}) };
+}

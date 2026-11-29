@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: lê as credenciais do provedor de transcrição no `.env` do diretório de execução quando não estão no ambiente.
+
 - Studio: ao selecionar um keyframe, mostra o quadro correspondente para revisar o foco rastreado (EDT-133).
 
 - Studio: permite repetir a pré-escuta dos efeitos sonoros sem alterar o projeto.
