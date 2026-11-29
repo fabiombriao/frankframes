@@ -49,6 +49,7 @@ const FAST_TESTS = [
   "packages/cli/test/studio-transcribe.test.ts",
   "packages/transcribe/test/timeline.test.ts",
   "packages/producer/test/separate-background.test.ts",
+  "packages/cli/test/studio-separate-background.test.ts",
   "packages/producer/test/captions-preset.test.ts",
   "packages/cli/test/temp-leaks.test.ts",
   "packages/engine/test/clock.test.ts",

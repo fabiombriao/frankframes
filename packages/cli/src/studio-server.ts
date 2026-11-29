@@ -23,6 +23,7 @@ import {
   editCaptionText,
   editKeyframes,
   editStudioLayer,
+  separateStudioBackground,
   EditError,
   explicitClipIds,
   hasCaptionMeta,
@@ -484,6 +485,27 @@ data: ${JSON.stringify(job)}
 
   const durationOf = (composition: ReturnType<typeof loadComposition>): number | null =>
     composition.duration.kind === "unresolved" ? null : composition.duration.seconds;
+
+  /** Separa pintura de texto apenas mediante revisão e validação da composição. */
+  const separateBackground = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const { id, revision: expected } = objectBody(await bodyJson(req));
+    if (typeof id !== "string" || typeof expected !== "string") throw new ReplyError(400, "E_BODY_INVALID", "informe a camada e sua revisão");
+    const { layers } = await loadPreview();
+    const layer = layers.get(id);
+    if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada");
+    if (layer.file !== entryPath) throw new ReplyError(400, "E_BACKGROUND_UNSUPPORTED", "a separação ainda não suporta subcomposições");
+    await safeProjectFile(entryPath);
+    const source = await readFile(entryPath, "utf8");
+    if (expected !== sourceRevision(source) || expected !== layer.data.revision) throw new ReplyError(409, "E_HISTORY_STALE", "a camada mudou; selecione-a novamente");
+    let next: string;
+    try { next = separateStudioBackground(source, layer.ordinal); }
+    catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+    await validatedTree(next, "a separação deixaria a composição inválida");
+    await safeProjectFile(entryPath);
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
+    await commit("separar fundo", source, next);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+  };
 
   /**
    * Mix do preview (o mesmo grafo do render). Falha do mix não derruba o vídeo: vira `{error}`
@@ -1697,6 +1719,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/layers") {
         await serial(() => patchLayer(req, res));
+        return;
+      }
+      if (pathname === "/api/layers/separate-background") {
+        await serial(() => separateBackground(req, res));
         return;
       }
       if (pathname === "/api/clips/move-batch") {

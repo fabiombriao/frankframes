@@ -31,12 +31,13 @@ function styleProperty(property, element) {
   return property;
 }
 
-export function createLayerEditor({ player, button, panel, overlay, outline, save, dirtyChanged, showDiagnostics, selectionChanged }) {
+export function createLayerEditor({ player, button, panel, overlay, outline, save, separateBackground, dirtyChanged, showDiagnostics, selectionChanged }) {
   const picker = panel.querySelector("#layerPicker");
   const fields = panel.querySelector("#layerProperties");
   const textFields = panel.querySelector("#layerTextFields");
   const raw = panel.querySelector("#layerCss");
   const apply = panel.querySelector("#layerApply");
+  const separate = panel.querySelector("#layerSeparateBackground");
   const inputs = new Map();
   let active = false;
   let dirty = false;
@@ -63,6 +64,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     dirty = value;
     apply.disabled = !dirty || saving;
     panel.querySelector("#layerReset").disabled = !dirty || saving;
+    separate.disabled = selected === null || dirty || saving;
     dirtyChanged();
   }
 
@@ -366,6 +368,21 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   panel.addEventListener("submit", submit);
   panel.querySelector("#layerReset").addEventListener("click", () => {
     if (!saving) pick(selected?.id ?? "");
+  });
+  separate.addEventListener("click", async () => {
+    if (!selected || dirty || saving || drag) return;
+    const layer = selected;
+    saving = true;
+    setDirty(false);
+    try {
+      const ok = await separateBackground({ id: layer.id, revision: layer.revision });
+      if (!ok) return;
+      selected = null;
+      saving = false;
+      await refresh();
+      const ordinal = Number(layer.id);
+      if (Number.isSafeInteger(ordinal)) pick(String(ordinal + 1));
+    } finally { saving = false; setDirty(false); }
   });
   overlay.addEventListener("pointerdown", pointerDown);
   overlay.addEventListener("pointermove", pointerMove);
