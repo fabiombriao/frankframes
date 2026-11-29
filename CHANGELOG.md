@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Cortes de mídias vinculadas fora da sobreposição preservam transições já existentes.
+
 - O diálogo de exportação abre com CEF/Vulkan obrigatório para evitar fallback automático na escolha inicial.
 
 - Infraestrutura experimental de transações e histórico para operações em vários arquivos; a duplicação independente no Studio ainda não está conectada.

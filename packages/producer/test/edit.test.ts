@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStudioClipPatch, applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
@@ -1015,5 +1015,26 @@ test("aparo de fade ancorado mantém precisão nas bordas e na extensão", () =>
     assert.equal(edge.fadeElapsed, 0);
     assert.ok(Math.abs(edge.offset - (offset - 0.3)) < 1e-12);
     assert.ok(Math.abs(edge.start! - 2) < 1e-12);
+  }
+});
+
+
+test("corte vinculado após transição preserva amostras e sincronismo", () => {
+  const source = `<main data-composition-id="main" data-duration="10"><video data-clip-id="p" src="p.mp4" data-start="0" data-duration="3"></video><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="p - 1" data-duration="5" data-offset="1" data-transition="empurrar"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="2" data-duration="5" data-offset="1"></audio><div data-clip-id="n" data-start="v + 1" data-duration="1"></div></main>`;
+  const before = loadComposition(source);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  const result = splitLinkedClips(source, {groupId:"g", at:4, newGroupId:"h", newIds:{v:"v2", a:"a2"}});
+  const after = loadComposition(result);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const id of ["p", "v"]) for (const t of [2.1, 2.5, 2.9]) {
+    const oldClip = before.clips.find(c => c.id === id)!;
+    const newClip = after.clips.find(c => c.id === id)!;
+    assert.deepEqual(sampleTracks(after.motion[id]![0]!, t - newClip.start! + (newClip.animationElapsed ?? 0)), sampleTracks(before.motion[id]![0]!, t - oldClip.start! + (oldClip.animationElapsed ?? 0)));
+  }
+  assert.equal(after.clips.find(c => c.id === "n")!.start, before.clips.find(c => c.id === "n")!.start);
+  for (const id of ["v2", "a2"]) {
+    const clip = after.clips.find(c => c.id === id)!;
+    assert.equal(clip.start, 4);
+    assert.equal(clip.offset, 3);
   }
 });

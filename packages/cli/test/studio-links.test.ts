@@ -6,6 +6,27 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 
+test("corte vinculado após transição mantém movimento e histórico", async t => {
+  const dir = await tempDir(t, "ff-links-transition-");
+  const entry = join(dir, "index.html");
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><video data-clip-id="p" src="p.mp4" data-start="0" data-duration="3"></video><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="p - 1" data-duration="5" data-offset="1" data-transition="empurrar"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="2" data-duration="5" data-offset="1"></audio></main>`;
+  await writeFile(entry, source);
+  let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as { revision: string };
+    const cut = await post("api/clips/v/split", { at: 4, revision: (await info()).revision });
+    assert.equal(cut.status, 200, await cut.clone().text());
+    const edited = await readFile(entry, "utf8");
+    const before = loadComposition(source), after = loadComposition(edited);
+    for (const t of [2.1, 2.5, 2.9]) assert.deepEqual(sampleTracks(after.motion.v![0]!, t - 2), sampleTracks(before.motion.v![0]!, t - 2));
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), edited);
+    await studio.close(); studio = await startStudio({ entry });
+    assert.equal(await readFile(entry, "utf8"), edited);
+  } finally { await studio.close(); }
+});
+
 test("corte vinculado preserva referência entre membros e histórico", async t => {
   const dir = await tempDir(t, "ff-links-internal-reference-");
   const entry = join(dir, "index.html");

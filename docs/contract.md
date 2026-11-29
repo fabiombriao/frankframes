@@ -1842,6 +1842,8 @@ O diálogo de exportação do Studio abre com CEF/Vulkan obrigatório. Se a rota
 
 A divisão simultânea de mídia simples vinculada preserva keyframes visuais, volume e fades usando a mesma janela temporal da divisão individual; trechos com referências externas ao grupo podem ser divididos novamente. Elementos externos e outros membros do grupo que referenciam o fim dos clipes cortados passam a referenciar a segunda metade para conservar seus instantes. A operação é registrada como um passo de histórico. Restrições para transições, fades com velocidade alterada e motion não comprovados continuam em vigor; uma falha não grava uma divisão parcial. Uma regressão de áudio comparou o PCM antes e depois de dois cortes em fades vinculados.
 
+Transições de mídia vinculada são preservadas quando o corte ocorre fora da sobreposição; a validação do corte individual continua recusando o corte dentro dela. Amostras da animação, tempos, offsets e histórico foram verificados; o corte dentro da sobreposição ainda precisa de implementação e validação audiovisual.
+
 Aceite local de revisão pelo Studio: em 2026-11-29, `FRANKFRAMES_IPHONE_MASTER=out/a001/a001-cef-vram.mp4 node --test packages/cli/test/studio-iphone-acceptance.test.ts`, com FFmpeg LGPL do projeto e RTX 4060, passou. O teste usa a interface, exige opt-in, confere H.264/AAC e hash do master. Não comprova reprodução em iPhone físico.
 
 A mixagem reconcilia lacunas e sobreposições nos timestamps de áudio antes da velocidade e dos efeitos: lacunas produzem silêncio e sobreposições descartam amostras. Diferenças inferiores a 1 ms ficam sujeitas à precisão do resampler. A chave do cache de prévia muda quando o grafo é atualizado.
