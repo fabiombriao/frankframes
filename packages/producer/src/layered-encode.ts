@@ -7,7 +7,7 @@ import { buildMuxArgs, buildVideoArgs } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps } from "@frankframes/contract";
-import { timeOfFrame } from "@frankframes/contract";
+import { planVideoFrames } from "./video-timing.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
 import { colorShader, encodeVulkan, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
@@ -326,7 +326,6 @@ async function buildLayeredArgs(
   const { sources, viewport, fps, directory } = options;
   const vram = options.vram === true;
   const rate = `${fps.num}/${fps.den}`;
-  const frameSeconds = fps.den / fps.num;
   const graph: string[] = [];
   const inputs: string[] = [];
   const stacked = frames.some(({ bottomVideo }) => bottomVideo !== undefined);
@@ -369,17 +368,8 @@ async function buildLayeredArgs(
           ? [] : [{ value: frame[column]!, index }]);
         return `${field}='${frameExpression(changes, "n", ({ index }) => index, ({ value }) => value)}'`;
       }).join(":");
-      const { offset, playbackRate, duration, start } = source.timing;
-      const seekFrame = Math.round(offset / frameSeconds);
-      const maxFrame = Math.max(0, Math.ceil(duration * playbackRate / frameSeconds - 1e-9) - 1);
-      const requested: Array<{ raw: number; output: number }> = [];
-      for (let frame = first; frame < end; frame += 1) {
-        const seconds = timeOfFrame(frame + (options.startFrame ?? 0), fps);
-        const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - start) * playbackRate * (fps.num / fps.den))));
-        if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
-      }
+      const { seekFrame, sourceEnd, requested } = planVideoFrames(source.timing, fps, first, end, options.startFrame ?? 0);
       const begin = requested[0]!.raw;
-      const sourceEnd = seekFrame + requested.at(-1)!.raw + 1;
       // A extração de referência aplica fps antes de -ss. O trim preserva a fase dessa grade.
       const reuse = shared && panel === 1;
       const slot = reuse ? 0 : stream++;
