@@ -7,6 +7,7 @@ import { startServer } from "../../packages/engine/src/index.ts";
 import { layeredPage } from "../../packages/producer/src/compile.ts";
 import { inspectFrame } from "../../packages/producer/src/layered-capture.ts";
 import { prepare } from "../../packages/producer/src/render.ts";
+import { cefFrameLimit } from "../../packages/producer/src/cef-render.ts";
 
 const [binary, entry, frameLimit] = process.argv.slice(2);
 if (process.platform !== "win32" || binary === undefined || entry === undefined || process.argv.length > 5) {
@@ -16,8 +17,9 @@ if (process.platform !== "win32" || binary === undefined || entry === undefined 
 
 const composition = await prepare({ entry, layered: true });
 const frames = frameLimit === undefined ? composition.totalFrames : Number(frameLimit);
-if (!Number.isInteger(frames) || frames < 1 || frames > Math.min(composition.totalFrames, 16_384)) {
-  console.error("O número de frames deve caber na duração da composição e no contador de 14 bits da sonda.");
+const helperLimit = await cefFrameLimit(resolve(binary));
+if (!Number.isInteger(frames) || frames < 1 || frames > Math.min(composition.totalFrames, helperLimit)) {
+  console.error("O número de frames deve caber na duração da composição e no limite anunciado pelo helper.");
   process.exit(2);
 }
 

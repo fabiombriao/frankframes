@@ -6,7 +6,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
+import { CEF_FRAME_LIMIT, CEF_RGB24_FRAME_LIMIT, cefFrameLimit, CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
 
 test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
@@ -165,5 +165,25 @@ test("falha no callback não esconde encerramento CEF não confirmado", async ()
     const helper = join(root, "helper.js");
     await writeFile(helper, `console.log('ready'); process.stdin.resume(); process.stdin.on('end', () => { console.error('sem marcador'); process.exit(0); });`);
     await assert.rejects(runCef(helper, [], root, 5000, undefined, () => { throw new Error('falha'); }), (error: any) => error instanceof CefTerminationError && /sem marcador/.test(error.message));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("negociação de capacidade preserva limite antigo e propaga erro e cancelamento", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-capability-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    const set = (body: string) => writeFile(helper, `console.error("FF_CEF_JOB_TERMINATED_V1"); ${body}`);
+    await set('process.exit(2)');
+    assert.equal(await cefFrameLimit(helper), CEF_FRAME_LIMIT);
+    await set('console.log("FF_CEF_MARKER_RGB24_V1")');
+    assert.equal(await cefFrameLimit(helper), CEF_RGB24_FRAME_LIMIT);
+    await set('process.exit(7)');
+    await assert.rejects(cefFrameLimit(helper), { code: 7 });
+    await set('process.stdin.resume()');
+    const controller = new AbortController();
+    const execution = cefFrameLimit(helper, controller.signal);
+    setTimeout(() => controller.abort(), 300);
+    await assert.rejects(execution, { name: "AbortError" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

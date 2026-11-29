@@ -51,7 +51,7 @@ O primeiro passe em CEF transmite só os metadados de vídeo e layout. O segundo
 para o grafo libavfilter nativo, que decodifica, compõe vídeo, vidro, gradiente e HTML e codifica AV1
 na mesma GPU. A barra usa um shader alimentado por valores numéricos. O processo principal monta o
 áudio e o MP4. Use `--keep` para guardar o plano e os shaders. Com `FRANKFRAMES_CEF_TRACE=1` essa
-pasta também contém os logs nativos. Composições com até 16.384 frames usam o marcador atual.
+pasta também contém os logs nativos. Helpers antigos limitam o trecho a 16.384 frames; o helper atualizado anuncia suporte a marcador RGB24. O limite teórico do marcador não garante que trechos próximos desse tamanho possam ser processados, pois a saída do supervisor, a memória e o tempo também impõem limites. Reconstrua e instale o helper para usar o novo protocolo.
 A integração Linux depende da importação e sincronização de superfícies DMA-BUF.
 
 O build gera também `ff-cef-supervisor.exe`, que deve permanecer ao lado do helper. Ele controla

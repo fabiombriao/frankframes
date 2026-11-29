@@ -79,6 +79,18 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
   });
 }
 export const CEF_FRAME_LIMIT = 16_384;
+export const CEF_RGB24_FRAME_LIMIT = 16_777_215;
+
+export async function cefFrameLimit(executable: string, signal?: AbortSignal): Promise<number> {
+  try {
+    const { stdout } = await runCef(executable, ["--ff-capabilities"], dirname(executable), 15_000, signal);
+    return stdout.split(/\r?\n/).includes("FF_CEF_MARKER_RGB24_V1") ? CEF_RGB24_FRAME_LIMIT : CEF_FRAME_LIMIT;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if ((error as { code?: unknown }).code === 2) return CEF_FRAME_LIMIT;
+    throw error;
+  }
+}
 const wrapperName = "__ff_cef_render.html";
 
 export function requireCefStartFrame(output: string, startFrame: number): void {
@@ -180,7 +192,10 @@ export function cefProgressLines(phase: "scan" | "encode", total: number, report
 }
 
 export async function renderCefLayers(options: CefOptions): Promise<CefStatistics> {
-  if (options.total > CEF_FRAME_LIMIT) throw new LayeredError(`CEF suporta até ${CEF_FRAME_LIMIT} frames por composição`);
+  if (options.total > CEF_FRAME_LIMIT) {
+    const limit = await cefFrameLimit(options.executable, options.signal);
+    if (options.total > limit) throw new LayeredError(`CEF suporta até ${limit} frames por composição; atualize o helper se necessário`);
+  }
   if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const { viewport, fps, total, signal } = options;
   const entryName = basename(options.entry);

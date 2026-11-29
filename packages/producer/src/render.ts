@@ -23,7 +23,7 @@ import { captureLayers, LayeredError } from "./layered-capture.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
-import { CEF_FRAME_LIMIT, CefInstallationError, CefTerminationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
+import { CEF_FRAME_LIMIT, cefFrameLimit, CefInstallationError, CefTerminationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
 
 const run = promisify(execFile);
 
@@ -418,8 +418,10 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     if (cef === undefined) return { available: false, cef: false, proof: "unavailable", reason: "executável CEF indisponível para esta plataforma" };
     if (prepared.layeredSources === undefined || prepared.layeredSources.length === 0)
       return { available: false, cef: true, proof: "unavailable", reason: "a composição não possui fontes de vídeo compatíveis com camadas" };
-    if (totalFrames > CEF_FRAME_LIMIT)
-      return { available: false, cef: true, proof: "unavailable", reason: `CEF suporta até ${CEF_FRAME_LIMIT} frames` };
+    if (totalFrames > CEF_FRAME_LIMIT) {
+      const limit = await cefFrameLimit(cef, signal);
+      if (totalFrames > limit) return { available: false, cef: true, proof: "unavailable", reason: `CEF suporta até ${limit} frames` };
+    }
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
     try {
@@ -576,8 +578,6 @@ async function renderPipeline(
     let cefRendered = false;
     let videoRoute: NonNullable<RenderResult["videoRoute"]> = layered === undefined ? "integral" : "camadas";
     if (cefExecutable !== undefined && page !== undefined && layered !== undefined && layerManifest !== undefined) {
-      if (totalFrames > CEF_FRAME_LIMIT) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture",
-        `a captura CEF suporta até ${CEF_FRAME_LIMIT} frames por composição`);
       progress("capture", 25, "CEF: inspeção de geometria e tempos");
       let cefPercent = 25;
       try {

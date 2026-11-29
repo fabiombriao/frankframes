@@ -13,6 +13,7 @@
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "vulkan-pixel-win.h"
+#include "marker.h"
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
@@ -237,9 +238,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
 
   std::array<uint8_t, 4> ExpectedPixel() const {
     if (background_pending_) return {201, 204, 43, 255};
-    return {static_cast<uint8_t>(224 - (captured_ * 7) % 128),
-            static_cast<uint8_t>(64 + captured_ / 128 % 128),
-            static_cast<uint8_t>(32 + captured_ % 128), 255};
+    return ff::FrameMarker(static_cast<uint32_t>(captured_));
   }
 
   void RequestPaint() {
@@ -345,13 +344,17 @@ int main(int argc, char** argv) {
   CefRefPtr<GpuApp> app = new GpuApp();
   const int sub = CefExecuteProcess(args, app, nullptr);
   if (sub >= 0) return sub;
+  if (argc == 2 && std::string(argv[1]) == "--ff-capabilities") {
+    std::puts("FF_CEF_MARKER_RGB24_V1");
+    return 0;
+  }
   if (argc != 7 && argc != 8 && argc != 9) {
     std::fprintf(stderr, "ff-cef-probe URL largura altura frames fps-num fps-den [cef.plan|--scan] [frame-inicial]\n");
     return 2;
   }
   const int width = std::atoi(argv[2]), height = std::atoi(argv[3]), count = std::atoi(argv[4]);
   const int num = std::atoi(argv[5]), den = std::atoi(argv[6]);
-  if (width < 4 || height < 4 || count <= 0 || count > 16384 || num <= 0 || den <= 0) return 2;
+  if (width < 4 || height < 4 || count <= 0 || static_cast<uint32_t>(count) > ff::kMarkerLimit || num <= 0 || den <= 0) return 2;
 
   const int64_t start_frame = argc == 9 ? std::strtoll(argv[8], nullptr, 10) : 0;
   if (start_frame < 0) return 2;

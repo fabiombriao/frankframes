@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O helper CEF atualizado reconhece marcadores de quadros além do limite anterior de 16.384, com negociação de capacidade e compatibilidade com helpers anteriores.
+
 - Studio e CLI acompanham os quadros inspecionados e enviados ao encoder CEF quando o helper suporta progresso.
 
 - Mixagem preserva a linha de tempo de fontes com descontinuidades nos timestamps de áudio, evitando deriva acumulada.

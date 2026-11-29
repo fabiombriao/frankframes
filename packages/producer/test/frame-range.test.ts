@@ -76,8 +76,12 @@ test("preflight VRAM considera o trecho de composição longa", { timeout: 120_0
   if (!result.available && !result.reason?.includes("CEF suporta até")) { t.skip(`GPU ou CEF indisponível: ${result.reason}`); return; }
   assert.equal(result.available, true, result.reason ?? "preflight indisponível");
   assert.equal((await probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16384 } })).available, true);
-  assert.equal((await probeVram({ entry })).available, false);
-  assert.equal((await probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16385 } })).available, false);
+  const { cefFrameLimit, resolveCefExecutable, CEF_FRAME_LIMIT } = await import("../src/cef-render.ts");
+  const helper = await resolveCefExecutable();
+  assert.ok(helper);
+  const supportsLong = await cefFrameLimit(helper) > CEF_FRAME_LIMIT;
+  assert.equal((await probeVram({ entry })).available, supportsLong);
+  assert.equal((await probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16385 } })).available, supportsLong);
   await assert.rejects(probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16401 } }), invalid);
   await assert.rejects(probeVram({ entry, frameRange: { startFrame: -1, endFrame: 1 } }), invalid);
   const controller = new AbortController(); controller.abort();
