@@ -2,9 +2,10 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, open, rename, stat, lstat, unlink, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { fileSha256, probeDuration, probeVideo } from "@frankframes/engine";
+import { fileSha256, probeDuration, probeVideo, resolveChrome } from "@frankframes/engine";
+import puppeteer from "puppeteer-core";
 import type { VideoOrientation } from "@frankframes/engine";
 
 export type MediaKind = "video" | "audio" | "img";
@@ -139,6 +140,7 @@ export async function storeMedia(
       await rename(tmp, target);
       return { file: target, src: `${dirName}/${candidate}`, created: true, sha256 };
     }
+    if ((await lstat(target)).isSymbolicLink()) { await unlink(tmp); throw new Error("destino de mídia inseguro"); }
     if ((await fileSha256(target)) === sha256) {
       await unlink(tmp);
       return { file: target, src: `${dirName}/${candidate}`, created: false, sha256 };
@@ -156,11 +158,35 @@ export interface MeasuredMedia {
 }
 
 /**
- * Mede a mídia importada com o ffprobe. Vídeo devolve também a orientação de exibição; rotação que o preview e o
+ * Valida imagens no Chromium isolado e mede áudio e vídeo com o ffprobe. Vídeo devolve também a orientação de exibição; rotação que o preview e o
  * render não aplicariam igual sobe como `MediaRotationError` (`E_MEDIA_ROTATION`), e o import deve recusar o arquivo.
  */
 export async function measureMedia(ffprobe: string, file: string, kind: MediaKind): Promise<MeasuredMedia> {
-  if (kind === "img") return { duration: IMAGE_SECONDS };
+  if (kind === "img") {
+    {
+      const mime: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+      const type = mime[extname(file).toLowerCase()];
+      if (!type) throw new Error("formato de imagem não suportado");
+      const bytes = await readFile(file);
+      const chrome = await resolveChrome();
+      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--disable-gpu"] });
+      try {
+        const page = await browser.newPage();
+        await page.setRequestInterception(true);
+        page.on("request", request => { void request.abort(); });
+        await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:">`);
+        const valid = await page.evaluate(async (data: string, type: string) => {
+          const img = new Image();
+          img.src = `data:${type};base64,${data}`;
+          try { await img.decode(); return img.naturalWidth > 0 && img.naturalHeight > 0; }
+          catch { return false; }
+        }, bytes.toString("base64"), type);
+        if (!valid) throw new Error("imagem sem quadro decodificável");
+      } finally { await browser.close(); }
+      return { duration: IMAGE_SECONDS };
+    }
+
+  }
   if (kind === "audio") {
     const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file]);
     const result = JSON.parse(stdout) as { streams?: unknown[] };

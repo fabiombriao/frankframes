@@ -1261,6 +1261,7 @@ data: ${JSON.stringify(job)}
 
     let stored: Awaited<ReturnType<typeof storeMedia>>;
     try {
+      await safeProjectFile(join(entryDir, "assets"));
       stored = await storeMedia(req, entryDir, name);
     } catch (error) {
       if (error instanceof MediaUploadError) throw new ReplyError(error.status, error.code, error.message);
@@ -1272,7 +1273,7 @@ data: ${JSON.stringify(job)}
 
     let duration = IMAGE_SECONDS;
     let orientation: VideoOrientation | undefined;
-    if (kind !== "img") {
+    {
       try {
         const measured = await measureMedia(await ffprobePath(), stored.file, kind);
         // Precisão do probe, sem arredondar: arredondar para cima encurtaria/estenderia a fonte (§9d).
@@ -1363,7 +1364,10 @@ data: ${JSON.stringify(job)}
     await safeProjectFile(file);
     const realFile = await realpath(file);
     const mediaHash = await hashMedia(realFile);
-    if (item.kind !== "img") {
+    if (item.kind === "img") {
+      try { await measureMedia(await ffprobePath(), realFile, "img"); }
+      catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível ler ${src}: ${(error as Error).message}`); }
+    } else {
       const duration = clipDuration(clip);
       if (duration === null || !Number.isFinite(duration))
         throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "duração do clip não resolvida; defina data-duration");
@@ -1406,7 +1410,11 @@ data: ${JSON.stringify(job)}
     if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
     const file = subCompositionPath(src)!;
     let duration = IMAGE_SECONDS;
-    if (item.kind !== "img") {
+    if (item.kind === "img") {
+      await safeProjectFile(file);
+      try { await measureMedia(await ffprobePath(), file, "img"); }
+      catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível ler ${src}: ${(error as Error).message}`); }
+    } else {
       try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, item.kind) : (await measureMedia(await ffprobePath(), file, item.kind)).duration; }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
     }

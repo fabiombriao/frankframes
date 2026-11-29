@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: opção de manter a proporção ao redimensionar camadas pelos cantos.
+- Corrigida a validação de imagens na importação e biblioteca (EDT-127).
 
 - Studio: composição inválida durante edição de vínculos retorna diagnóstico de contrato em vez de erro interno.
 - Correção parcial EDT-120: recusa cortes dentro de fades de áudio para evitar alterar a curva original.

@@ -155,6 +155,12 @@ test("estúdio importa imagem para assets/, reaproveita cópia idêntica e serve
     const different = await upload(server, "Logo Final ção.PNG", Buffer.concat([PNG, Buffer.from([0])]));
     assert.match(String(different.json.src), /^assets\/Logo-Final-cao-[0-9a-f]{8}\.png$/, "nome igual com conteúdo diferente não sobrescreve");
 
+    const beforeInvalid = await readFile(entry, "utf8");
+    const invalid = await upload(server, "invalida.png", Buffer.from("inválida"));
+    assert.equal(invalid.json.code, "E_MEDIA_PROBE");
+    assert.equal(await readFile(entry, "utf8"), beforeInvalid);
+    await assert.rejects(readFile(join(dir, "assets", "invalida.png")));
+
     const unsupported = await upload(server, "planilha.xlsx", Buffer.from("x"));
     assert.equal(unsupported.status, 400);
     assert.equal(unsupported.json.code, "E_MEDIA_UNSUPPORTED");
@@ -682,7 +688,7 @@ test("EDT-120: exclusão em lote é indivisível e undo restaura tudo", () =>
 test("biblioteca lista fontes, diagnostica ausência e desfaz inserção sem copiar", () =>
   withStudio(async (server, dir, entry) => {
     await mkdir(join(dir, "assets"));
-    await writeFile(join(dir, "assets", "foto.png"), "imagem");
+    await writeFile(join(dir, "assets", "foto.png"), PNG);
     const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/foto.png" data-start="0" data-duration="1"><img data-clip-id="ausente" src="assets/falta.png" data-start="0" data-duration="1"></div>\n</body>');
     await writeFile(entry, original);
     const items = await (await fetch(`${server.url}api/library`)).json() as {src:string; available:boolean}[];
@@ -691,20 +697,20 @@ test("biblioteca lista fontes, diagnostica ausência e desfaz inserção sem cop
     assert.equal((await fetch(`${server.url}api/library/preview?src=assets%2Ffoto.png`)).status, 200);
     const partial = await fetch(`${server.url}api/library/preview?src=assets%2Ffoto.png`, { headers: { range: "bytes=1-3" } });
     assert.equal(partial.status, 206);
-    assert.equal(await partial.text(), "mag");
+    assert.deepEqual(Buffer.from(await partial.arrayBuffer()), PNG.subarray(1, 4));
     assert.equal((await post(`${server.url}api/library/insert`, {src:"assets/falta.png", start:1})).status, 404);
     const inserted = await post(`${server.url}api/library/insert`, {src:"assets/foto.png", start:1});
     assert.equal(inserted.status, 200);
     assert.match(await readFile(entry, "utf8"), /src="assets\/foto.png" data-start="1" data-duration="3"/);
     assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
     assert.equal(await readFile(entry, "utf8"), original);
-    assert.equal(await readFile(join(dir, "assets", "foto.png"), "utf8"), "imagem");
+    assert.deepEqual(await readFile(join(dir, "assets", "foto.png")), PNG);
   }));
 
 test("biblioteca descobre assets não referenciados e mantém caminhos distintos", () => withStudio(async (server, dir, entry) => {
   await mkdir(join(dir, "assets", "sub"), { recursive: true });
   await writeFile(join(dir, "assets", "foto.png"), "primeira");
-  await writeFile(join(dir, "assets", "sub", "foto.png"), "segunda");
+  await writeFile(join(dir, "assets", "sub", "foto.png"), PNG);
   await writeFile(join(dir, "assets", "ignorar.txt"), "texto");
   const original = HTML.replace("</div>\n</body>", '<img src="assets/foto.png"><img src="assets/foto.png"></div>\n</body>');
   await writeFile(entry, original);
@@ -826,7 +832,8 @@ test("biblioteca preserva alteração externa durante medição", async () => {
 
 test("relink de mídia preserva a composição, valida revisão e restringe fontes", () => withStudio(async (server, dir, entry) => {
   await mkdir(join(dir, "assets"));
-  await writeFile(join(dir, "assets", "nova.png"), "nova");
+  await writeFile(join(dir, "assets", "nova.png"), PNG);
+  await writeFile(join(dir, "assets", "invalida.png"), "inválida");
   await writeFile(join(dir, "assets", "audio.mp3"), "audio");
   const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/ausente.png" data-start="0" data-duration="1" class="x"></div>\n</body>');
   await writeFile(entry, original);
@@ -835,6 +842,7 @@ test("relink de mídia preserva a composição, valida revisão e restringe font
   assert.equal((await relink("foto", "assets/nova.png", "antiga")).status, 409);
   for (const src of ["assets/audio.mp3", "assets/ausente.png", "../fora.png", "https://example.com/a.png"]) assert.notEqual((await relink("foto", src)).status, 200);
   assert.notEqual((await relink("a", "assets/nova.png")).status, 200);
+  assert.equal((await relink("foto", "assets/invalida.png")).json.code, "E_MEDIA_PROBE");
   assert.equal(await readFile(entry, "utf8"), original);
   assert.equal((await relink("foto", "assets/nova.png")).status, 200);
   const changed = original.replace('src="assets/ausente.png"', 'src="assets/nova.png"');
@@ -850,7 +858,7 @@ test("relink persiste após reabrir e recusa destino por junction externo", () =
   await withTempDir("ff-relink-outside-", async (outside) => {
     const { symlink } = await import("node:fs/promises");
     await mkdir(join(dir, "assets"));
-    await writeFile(join(dir, "assets", "nova.png"), "ok");
+    await writeFile(join(dir, "assets", "nova.png"), PNG);
     await writeFile(join(outside, "fora.png"), "fora");
     await symlink(outside, join(dir, "assets", "externo"), process.platform === "win32" ? "junction" : "dir");
     const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/externo/fora.png" data-start="0" data-duration="1"></div>\n</body>');
@@ -1030,3 +1038,27 @@ test("relink rejeita contêiner sem faixa de áudio", {timeout: 60000}, async t 
     assert.equal((await (await fetch(`${server.url}api/history`)).json() as {canUndo:boolean}).canUndo, false);
   });
 });
+
+
+test("EDT-127: SVG no upload, relink, undo e conflito", () => withStudio(async (server, dir, entry) => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
+  const uploaded = await upload(server, "figura.svg", svg);
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.json));
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), HTML);
+  assert.deepEqual(await readFile(join(dir, "assets", "figura.svg")), svg);
+  const bad = await upload(server, "invalida.svg", Buffer.from('<svg><rect></svg>'));
+  assert.equal(bad.json.code, "E_MEDIA_PROBE");
+  assert.equal(await readFile(entry, "utf8"), HTML);
+  const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/ausente.svg" data-start="0" data-duration="1"></div>\n</body>');
+  await writeFile(entry, original);
+  const revision = (await (await fetch(`${server.url}api/composition`)).json() as { revision: string }).revision;
+  const relink = (rev = revision) => post(`${server.url}api/library/relink`, { clipId: "foto", src: "assets/figura.svg", revision: rev });
+  assert.equal((await relink("antiga")).status, 409);
+  assert.equal(await readFile(entry, "utf8"), original);
+  const result = await relink();
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), original);
+  assert.deepEqual(await readFile(join(dir, "assets", "figura.svg")), svg);
+}));

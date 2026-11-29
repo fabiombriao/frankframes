@@ -3,7 +3,9 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { MediaRotationError } from "@frankframes/engine";
 import { resolveFfmpeg } from "@frankframes/producer";
@@ -60,11 +62,55 @@ test("measureMedia: imagem usa a duração padrão e áudio é medido pelo ffpro
   const pair = await ffmpegOrSkip(t);
   if (pair === undefined) return;
   const dir = await tempDir(t, "ff-media-");
-  assert.deepEqual(await measureMedia(pair.ffprobe, join(dir, "nao-lido.png"), "img"), { duration: IMAGE_SECONDS });
+  const png = join(dir, "imagem.png");
+  await run(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", "-y", png]);
+  assert.deepEqual(await measureMedia(pair.ffprobe, png, "img"), { duration: IMAGE_SECONDS });
+  await writeFile(png, "arquivo inválido");
+  await assert.rejects(measureMedia(pair.ffprobe, png, "img"));
 
   const wav = join(dir, "tom.wav");
   await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-y", wav]);
   const audio = await measureMedia(pair.ffprobe, wav, "audio");
   assert.equal(audio.orientation, undefined);
   assert.ok(audio.duration > 0.9 && audio.duration < 1.1);
+});
+
+test("measureMedia aceita SVG válido e recusa SVG inválido", async (t) => {
+  const pair = await ffmpegOrSkip(t);
+  if (!pair) return;
+  const dir = await tempDir(t, "ff-svg-");
+  const svg = join(dir, "imagem.svg");
+  await writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
+  assert.deepEqual(await measureMedia(pair.ffprobe, svg, "img"), { duration: IMAGE_SECONDS });
+  await writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>');
+  await assert.rejects(measureMedia(pair.ffprobe, svg, "img"));
+});
+
+
+test("measureMedia aceita PNG, JPEG, GIF e WebP", { timeout: 60000 }, async (t) => {
+  const pair = await ffmpegOrSkip(t);
+  if (!pair) return;
+  const dir = await tempDir(t, "ff-formats-");
+  for (const ext of ["png", "jpg", "jpeg", "gif", "webp"]) {
+    const file = join(dir, `image.${ext}`);
+    await run(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=16x16", "-frames:v", "1", "-y", file]);
+    assert.deepEqual(await measureMedia(pair.ffprobe, file, "img"), { duration: IMAGE_SECONDS }, ext);
+  }
+});
+
+
+test("SVG não carrega recursos externos durante validação", async (t) => {
+  const pair = await ffmpegOrSkip(t);
+  if (!pair) return;
+  let requests = 0;
+  const server = createServer((_req, res) => { requests++; res.end("external"); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const dir = await tempDir(t, "ff-svg-external-");
+  const file = join(dir, "imagem.svg");
+  await writeFile(file, `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="http://127.0.0.1:${address.port}/external" width="10" height="10"/></svg>`);
+  await measureMedia(pair.ffprobe, file, "img");
+  assert.equal(requests, 0);
 });
