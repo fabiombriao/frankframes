@@ -28,6 +28,8 @@ import {
   authoredClipLabels,
   editCaptionText,
   editCaptionTiming,
+  splitCaption,
+  mergeCaptions,
   editKeyframes,
   editStudioLayer,
   separateStudioBackground,
@@ -715,6 +717,23 @@ data: ${JSON.stringify(job)}
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     if (next !== html) await commit(`preset legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
+  };
+
+  const restructureCaptions = async (hostId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    if (typeof body.revision !== "string" || typeof body.compositionRevision !== "string" || typeof body.id !== "string" ||
+      !((body.op === "split" && typeof body.wordCount === "number" && (body.time === undefined || typeof body.time === "number")) || (body.op === "merge" && typeof body.secondId === "string")))
+      throw hintedError(400, "E_BODY_INVALID", "Operação e revisões inválidas.", "informe a operação e recarregue as legendas");
+    const entry = await readFile(entryPath, "utf8");
+    const { file, html } = await captionsFile(hostId);
+    if (sourceRevision(entry) !== body.compositionRevision || sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
+    await exclusiveCaption(entry, file);
+    const next = captionsStep(() => body.op === "split" ? splitCaption(html, body.id as string, body.wordCount as number, body.time as number | undefined) : mergeCaptions(html, body.id as string, body.secondId as string));
+    const composition = await validatedTree(entry, "a legenda deixaria o contrato inválido", new Map([[file, next]]));
+    await safeProjectFile(file);
+    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    await commit(`${body.op === "split" ? "dividir" : "unir"} legenda ${body.id}`, html, next, file);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
   /** `POST /api/captions/<hostId>/<cueId>` com `{text}`; ver `editCaptionText`. A árvore valida antes de gravar. */
@@ -2168,6 +2187,11 @@ data: ${JSON.stringify(job)}
       const presetMatch = /^\/api\/captions\/([^/]+)\/preset$/.exec(pathname);
       if (presetMatch !== null) {
         await serial(() => changePreset(presetMatch[1]!, req, res));
+        return;
+      }
+      const structureMatch = /^\/api\/captions\/([^/]+)\/structure$/.exec(pathname);
+      if (structureMatch !== null) {
+        await serial(() => restructureCaptions(structureMatch[1]!, req, res));
         return;
       }
       const captionMatch = /^\/api\/captions\/([^/]+)\/([^/]+)$/.exec(pathname);

@@ -812,7 +812,7 @@ export function splitCaption(html: string, cueId: string, wordCount: number, tim
   if (boundary <= start || boundary >= end || cue.words?.some((w, i) => i < wordCount ? w.fromMs < start || w.fromMs + w.forMs > boundary : w.fromMs < boundary || w.fromMs + w.forMs > end)) throw new EditError("E_ATTRIBUTE_INVALID", "Divisão incompatível com os tempos", "escolha um ponto dentro da legenda e entre palavras");
   let id = `${cue.id}-2`, n = 2;
   while (cues.some(c => c.id === id)) id = `${cue.id}-${++n}`;
-  const make = (id: string, a: number, b: number, first: number, last: number): string => renderCue({ id, start: String(a / 1000), duration: String((b-a)/1000), text: tokens.slice(first,last).join(" "), words: source.words.slice(first,last) }, options);
+  const make = (id: string, a: number, b: number, first: number, last: number): string => renderCue({ id, start: String(a / 1000), duration: String((b-a)/1000), text: tokens.slice(first,last).join(" "), words: source.words.slice(first,last).map(w => ({ ...w, at: w.fromMs / 1000 - a / 1000 })) }, options);
   return html.slice(0, cue.startOffset) + make(cue.id,start,boundary,0,wordCount) + "\n    " + make(id,boundary,end,wordCount,tokens.length) + html.slice(cue.endOffset);
 }
 
@@ -826,6 +826,6 @@ export function mergeCaptions(html: string, firstId: string, secondId: string): 
   const start = toMs(Number(a.start)), boundary = start + toMs(Number(a.duration)), end = toMs(Number(b.start)) + toMs(Number(b.duration));
   if (boundary !== toMs(Number(b.start)) || end <= boundary || (a.words === null) !== (b.words === null) || (a.words ?? []).some(w => w.fromMs < start || w.fromMs + w.forMs > boundary) || (b.words ?? []).some(w => w.fromMs < boundary || w.fromMs + w.forMs > end)) throw new EditError("E_ATTRIBUTE_INVALID", "Legendas incompatíveis para união", "use legendas contíguas do mesmo tipo com palavras dentro do intervalo");
   if (!/^\s*$/.test(html.slice(a.endOffset,b.startOffset))) throw unreadable("conteúdo entre legendas não pode ser preservado");
-  const element = renderCue({ id:a.id, start:a.start, duration:String((end-start)/1000), text:`${a.text} ${b.text}`, words:[...left.words,...right.words] },options);
+  const element = renderCue({ id:a.id, start:a.start, duration:String((end-start)/1000), text:`${a.text} ${b.text}`, words:[...left.words,...right.words].map(w => ({ ...w, at: w.fromMs / 1000 - start / 1000 })) },options);
   return html.slice(0,a.startOffset) + element + html.slice(b.endOffset);
 }

@@ -320,7 +320,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         { timeout: 15000 }, `${timingRow} input[aria-label^="${label}"]`, value);
       await setTime("Início", "1.4");
       await setTime("Fim", "3.1");
-      await page.click(`${timingRow} button:last-child`);
+      await page.click(`${timingRow} button.caption-timing-apply`);
       await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-1"] input[aria-label^="Fim"]') as HTMLInputElement)?.dataset.saved === "3.1", { timeout: 15000 });
       assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
       await page.click("#undoButton");
@@ -636,7 +636,7 @@ test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_
         await page.click(selector, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(selector, value);
       }
       const saved = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-1') && r.request().method() === 'POST');
-      await page.click(`${row} button:last-child`);
+      await page.click(`${row} button.caption-timing-apply`);
       assert.equal((await saved).status(), 200);
       const edited = await readFile(studio.captions, "utf8");
       assert.equal(readCaptionFile(edited).cues[1]!.start, 1.4);
@@ -741,3 +741,51 @@ test("Studio recusa alteração externa entre edições enfileiradas", { timeout
       assert.equal(await page.$eval('li[data-cue-id="cap-1"] .caption-text', el => (el as HTMLInputElement).value), "segunda edição");
     } finally { await browser.close(); }
   }));
+
+test("API estrutural: conflito, divisão, histórico e reabertura", () => withStudio(async (studio) => {
+  const url = `${studio.url}api/captions/legendas/structure`;
+  const info = (await get(`${studio.url}api/captions/legendas`)).json;
+  const body = { op: "split", id: "cap-0", wordCount: 2, revision: info.revision, compositionRevision: info.compositionRevision };
+  assert.equal((await send(url, { ...body, wordCount: 0 })).status, 400);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(url, body)).status, 200);
+  const split = await readFile(studio.captions, "utf8");
+  assert.deepEqual(readCaptionFile(split).cues.slice(0, 2).flatMap(c => c.words!), readCaptionFile(CAPTIONS).cues[0]!.words);
+  assert.equal((await send(url, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), split);
+  const reopened = await startStudio({ entry: studio.entry });
+  try {
+    const saved = (await get(`${reopened.url}api/captions/legendas`)).json;
+    assert.equal(saved.cues[1].id, "cap-0-2");
+    const merged = await send(`${reopened.url}api/captions/legendas/structure`, { op: "merge", id: "cap-0", secondId: "cap-0-2", revision: saved.revision, compositionRevision: saved.compositionRevision });
+    assert.equal(merged.status, 200, JSON.stringify(merged.json));
+    assert.deepEqual(readCaptionFile(await readFile(studio.captions, "utf8")).cues, readCaptionFile(CAPTIONS).cues);
+  } finally { await reopened.close(); }
+}));
+
+test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row);
+      await page.type(`${row} input[aria-label^="Dividir após"]`, "2");
+      const response = page.waitForResponse(r => r.url().endsWith('/structure') && r.request().method() === 'POST');
+      await page.click(`${row} .caption-split`);
+      assert.equal((await response).status(), 200);
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0-2"]');
+      await page.waitForSelector('#undoButton:not([disabled])');
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo'));
+      await page.click('#undoButton'); assert.equal((await undo).status(), 200);
+      await page.waitForFunction(() => !document.querySelector('#captionsList li[data-cue-id="cap-0-2"]'));
+      assert.equal(await readFile(studio.captions, 'utf8'), CAPTIONS);
+    } finally { await browser.close(); }
+  });
+});

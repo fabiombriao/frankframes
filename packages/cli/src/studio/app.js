@@ -887,7 +887,7 @@ import { createLayerEditor } from "/layers.js";
       field.addEventListener("input", updateExportButton);
     }
     const timingApply = document.createElement("button");
-    timingApply.type = "button"; timingApply.className = "caption-apply"; timingApply.textContent = "Aplicar tempos";
+    timingApply.type = "button"; timingApply.className = "caption-apply caption-timing-apply"; timingApply.textContent = "Aplicar tempos";
     timingApply.addEventListener("click", () => {
       if (!panel.revision || !panel.compositionRevision || start.value === "" || end.value === "") return;
       const body = { start: Number(start.value), end: Number(end.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
@@ -902,7 +902,40 @@ import { createLayerEditor } from "/layers.js";
     const diagnostics = document.createElement("div");
     diagnostics.className = "diagnostics";
     diagnostics.setAttribute("role", "status");
-    edit.append(input, apply, start, end, timingApply);
+    const position = document.createElement("input");
+    position.type = "number"; position.min = "1"; position.step = "1"; position.placeholder = "Após palavra nº";
+    position.setAttribute("aria-label", "Dividir após palavra da legenda " + cueId);
+    const splitTime = document.createElement("input");
+    splitTime.type = "number"; splitTime.min = "0"; splitTime.step = "0.001"; splitTime.placeholder = "Tempo de divisão (s, frases)";
+    splitTime.setAttribute("aria-label", "Tempo de divisão da legenda " + cueId);
+    const split = document.createElement("button"); split.type = "button"; split.className = "caption-split"; split.textContent = "Dividir";
+    const merge = document.createElement("button"); merge.type = "button"; merge.className = "caption-merge"; merge.textContent = "Unir à próxima";
+    const structural = (operation) => {
+      if (captionsDirty() || !panel.revision || !panel.compositionRevision) {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Aplique os rascunhos e recarregue as legendas antes de continuar." }]); return;
+      }
+      const cue = panel.cues.find(c => c.id === cueId);
+      const index = panel.cues.indexOf(cue);
+      if (operation === "split" && (!position.value || (!cue.words && !splitTime.value))) {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Informe a posição e, para frases, o tempo de divisão." }]); return;
+      }
+      if (operation === "merge" && !panel.cues[index + 1]) {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Não há próxima legenda." }]); return;
+      }
+      const body = { op: operation, id: cueId, revision: panel.revision, compositionRevision: panel.compositionRevision };
+      if (operation === "split") { body.wordCount = Number(position.value); if (!cue.words) body.time = Number(splitTime.value); }
+      else body.secondId = panel.cues[index + 1].id;
+      mutationQueue = mutationQueue.then(async () => {
+        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/structure", body);
+        if (result.payload && result.payload.history) applyHistory(result.payload.history);
+        if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
+        await refreshComposition(); reloadPreview();
+        renderDiagnostics(captionsDiagnostics, [{ severity: "info", message: operation === "split" ? "Legenda dividida." : "Legendas unidas." }]);
+      }).catch(error => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]));
+    };
+    split.addEventListener("click", () => structural("split"));
+    merge.addEventListener("click", () => structural("merge"));
+    edit.append(input, apply, start, end, timingApply, position, splitTime, split, merge);
     form.append(time, edit, diagnostics);
     item.append(form);
 
