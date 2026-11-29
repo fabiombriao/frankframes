@@ -45,6 +45,8 @@ test("exportação da seleção envia limites I/O com fim exclusivo", { timeout:
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.keyboard.press('i');
       await page.keyboard.press('o');
+      await page.waitForFunction(() => document.querySelector('#rangeStatus')?.textContent?.includes('Entrada: 0 · Saída: 0'));
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton');
       await page.select('#exportAcceleration', 'standard');
       await page.select('#exportRange', 'selection');
