@@ -1482,11 +1482,6 @@ import { createLayerEditor } from "/layers.js";
   /* Keyframes (EDT-47) */
 
   function renderKeyframes(clip) {
-    if (clip.animationElapsed > 0) {
-      keyframeSection.hidden = false;
-      keyframeSection.textContent = "Edição de keyframes indisponível após aparo.";
-      return;
-    }
     renderKeyframeSection(keyframeSection, clip, {
       playhead: state.playhead,
       selected: state.selectedKeyframe === null ? null : state.selectedKeyframe.time,
@@ -2899,7 +2894,7 @@ import { createLayerEditor } from "/layers.js";
   /* Losangos dos keyframes na faixa do clip: mesma régua da barra (px = segundos * pxPerSecond). */
   function keyframeMarkElements(clip) {
     if (clip.start === null || state.total <= 0) return [];
-    const marks = keyframeMarks(clip.animationElapsed > 0 ? { ...clip, keyframes: [], descendantKeyframeTimes: [] } : clip, (time) => pxSpan(clip.start + time, 0, state.total, state.pxPerSecond).left);
+    const marks = keyframeMarks(clip, (time) => pxSpan(clip.start + time, 0, state.total, state.pxPerSecond).left);
     const selected = state.selectedKeyframe;
     return marks.map((mark) => {
       const node = document.createElement("span");

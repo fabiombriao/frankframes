@@ -292,3 +292,36 @@ test("preview de escala por eixo sobrevive à reabertura e undo", { timeout: 600
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+
+test("timeline e frame preservados após aparos e reabertura", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-trim-kf-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    const html = `<!doctype html><html><body><div data-composition-id="main" data-width="160" data-height="90" data-fps="10" data-duration="4"><div id="box" data-clip-id="a" data-start="0" data-duration="3" data-keyframes='[{"time":0,"opacity":0.2,"curve":"suave"},{"time":2,"opacity":0.8},{"time":3,"opacity":1}]' style="width:40px;height:40px;background:red"></div></div></body></html>`;
+    await writeFile(entry, html);
+    let studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      const frame = async () => {
+        await page.goto(new URL("/preview", studio.url).href);
+        await page.waitForSelector("[data-ff-scrub]");
+        await page.$eval("[data-ff-scrub]", el => { const input = el as HTMLInputElement; input.value = "15"; input.dispatchEvent(new Event("input", { bubbles: true })); });
+        return (await page.$("#box"))!.screenshot();
+      };
+      const before = await frame();
+      assert.equal((await post(studio, "api/clips/a/trim", { start: 0.5 })).status, 200);
+      assert.equal((await post(studio, "api/clips/a/trim", { start: 1 })).status, 200);
+      assert.deepEqual(await frame(), before);
+      await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+      await page.waitForSelector('.kf-mark[data-clip-id="a"][data-time="1"]');
+      assert.equal(await page.$('.kf-mark[data-clip-id="a"][data-time="0"]'), null);
+      await studio.close(); studio = await startStudio({ entry });
+      assert.deepEqual(await frame(), before);
+      await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+      await page.waitForSelector('.kf-mark[data-clip-id="a"][data-time="1"]');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

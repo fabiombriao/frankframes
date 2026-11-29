@@ -198,3 +198,20 @@ test("escala uniforme sem valor recusa eixos amostrados diferentes", () => {
   const source = page(`    <div data-clip-id="t" data-start="0" data-duration="2" data-keyframes='[{"time":0,"scaleX":2,"scaleY":0.5},{"time":2,"scaleX":2,"scaleY":0.5}]'>x</div>`);
   assert.equal(codeOf(() => editKeyframes(source, { clipId: "t", op: "add", time: 1, prop: "scale" })), "E_KEYFRAME_PROP");
 });
+
+test("edição após aparo usa âncora original e preserva pontos externos", () => {
+  const source = page(`<div data-clip-id="t" data-start="1" data-duration="2" data-animation-elapsed="1" data-animation-duration="4" data-keyframes='[{"time":0,"opacity":0,"curve":"suave"},{"time":2,"opacity":0.5},{"time":4,"opacity":1}]'></div>`);
+  assert.equal(codeOf(() => editKeyframes(source, { clipId: "t", op: "add", time: 1, prop: "opacity", value: 1 })), "E_KEYFRAME_EXISTS");
+  const untrimmed = source.replace('data-start="1" data-duration="2" data-animation-elapsed="1" data-animation-duration="4"', 'data-start="0" data-duration="4"');
+  const sampled = JSON.parse(keyframesAttr(editKeyframes(source, { clipId: "t", op: "add", time: 0.5, prop: "opacity" }), "t")!);
+  const reference = JSON.parse(keyframesAttr(editKeyframes(untrimmed, { clipId: "t", op: "add", time: 1.5, prop: "opacity" }), "t")!);
+  assert.equal(sampled.find((point: {time: number}) => point.time === 1.5).opacity, reference.find((point: {time: number}) => point.time === 1.5).opacity);
+  const added = editKeyframes(source, { clipId: "t", op: "add", time: 0.5, prop: "x", value: 10 });
+  const moved = editKeyframes(added, { clipId: "t", op: "move", time: 0.5, to: 0.75 });
+  const edited = editKeyframes(moved, { clipId: "t", op: "edit", time: 0.75, prop: "x", value: 20 });
+  const points = JSON.parse(keyframesAttr(edited, "t")!);
+  assert.deepEqual(points.map((p: {time: number}) => p.time), [0, 1.75, 2, 4]);
+  assert.equal(points[0].curve, "suave");
+  assert.equal(points[1].x, 20);
+  assert.equal(keyframesAttr(editKeyframes(edited, { clipId: "t", op: "remove", time: 0.75 }), "t"), keyframesAttr(source, "t"));
+});

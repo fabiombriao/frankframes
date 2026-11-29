@@ -1250,7 +1250,7 @@ Qualquer outra falha de medição continua falhando alto.
 
 - **Keyframes** (`POST /api/clips/<id>/keyframes`, corpo `{op, time, ...}`). Edita o `data-keyframes` (§7b)
   do próprio clip, nunca o de filhos. `time` é local ao clip (0 = início do clip), em segundos, arredondado
-  a milissegundos; dois pontos a menos de 0,0005 s são o mesmo ponto. Operações:
+  a milissegundos; dois pontos a menos de 0,0005 s são o mesmo ponto. Após aparo, o tempo é relativo ao início visível: o servidor soma `data-animation-elapsed` para editar a âncora original e preserva os pontos fora do trecho. Na listagem, somente pontos dentro do trecho são projetados em tempo visível. Operações:
   - `add` `{time, prop, value?, curve?}`: cria o ponto (ou acrescenta a propriedade a um ponto que já existe
     naquele tempo). Sem `value`, o valor é o que a animação já produz naquele instante
     (`sampleTracks`; volume: interpolação linear dos pontos de volume, senão o `data-volume` do clip, senão 1;

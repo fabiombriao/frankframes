@@ -160,9 +160,6 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
   const composition = loadComposition(source);
   const clip = topLevelClip(composition, clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");
   const location = locateClip(source, clipId);
-  if ((clip.animationElapsed ?? 0) > 0) {
-    throw new EditError("E_KEYFRAME_PROP", `clip "${clipId}": edição de keyframes após aparo ainda não suporta a âncora de animação`);
-  }
   if (clip.start === undefined || clip.end === undefined) {
     throw new EditError("E_KEYFRAME_OUT_OF_RANGE", `clip "${clipId}" não tem início e fim resolvidos; corrija o contrato antes`);
   }
@@ -175,7 +172,7 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
         `${what} ${rounded}s fora do clip "${clipId}" (0s a ${round3(duration)}s)`,
       );
     }
-    return rounded;
+    return round3(rounded + (clip.animationElapsed ?? 0));
   };
 
   const raw = attributeOf(location.node, "data-keyframes");
