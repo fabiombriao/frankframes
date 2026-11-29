@@ -547,6 +547,9 @@ function formatTime(time) {
 export function renderKeyframeSection(container, clip, options) {
   container.hidden = clip.start === null;
   if (container.hidden || editingIn(container)) return;
+  const navigationFocus = container.contains(document.activeElement)
+    ? ["kf-previous", "kf-next"].find((name) => document.activeElement.classList.contains(name))
+    : undefined;
   container.dataset.clipId = clip.id;
   container.replaceChildren(element("h3", "motion-heading", "Keyframes"));
   const locked = clip.editable !== true;
@@ -576,7 +579,24 @@ export function renderKeyframeSection(container, clip, options) {
   row.append(select, add);
   container.append(row);
 
-  const points = clip.keyframes ?? [];
+  const points = [...(clip.keyframes ?? [])].sort((a, b) => a.time - b.time);
+  if (points.length > 0) {
+    const index = options.selected === null ? -1 : points.findIndex((point) => Math.abs(point.time - options.selected) <= SAME_TIME);
+    const navigation = element("div", "kf-navigation");
+    const previous = element("button", "kf-previous", "Keyframe anterior");
+    const next = element("button", "kf-next", "Próximo keyframe");
+    previous.type = next.type = "button";
+    previous.disabled = index === 0;
+    next.disabled = index === points.length - 1;
+    previous.addEventListener("click", () => options.onSelect(points[index < 0 ? points.length - 1 : index - 1].time));
+    next.addEventListener("click", () => options.onSelect(points[index < 0 ? 0 : index + 1].time));
+    navigation.append(previous, next);
+    container.append(navigation);
+    if (navigationFocus !== undefined) {
+      const focused = navigationFocus === "kf-previous" ? previous : next;
+      (focused.disabled ? (focused === previous ? next : previous) : focused).focus();
+    }
+  }
   const list = element("div", "kf-list");
   for (const point of points) {
     const item = element("button", "kf-item");

@@ -764,6 +764,8 @@ a decodificação quando cada painel contém um único clipe.
 
 **Studio — revisão de keyframes (EDT-133).** Ao selecionar um keyframe próprio no inspetor ou na timeline, o player busca o quadro mais próximo do tempo do ponto somado ao início do clip, limitado à duração da composição. A seleção não altera o arquivo nem o histórico; editar o foco continua sendo uma operação reversível e persistida.
 
+O inspetor oferece navegação para o keyframe próprio anterior ou próximo, em ordem de tempo. Sem seleção, os botões selecionam respectivamente o último ou o primeiro; nas extremidades o botão correspondente fica desativado. A navegação usa a mesma busca de quadro da seleção e não grava alterações.
+
 **Studio — inverter rostos (EDT-132).** O botão Inverter rostos troca as trajetórias e posições de origem dos dois painéis gerados pelo reenquadramento, mantendo o áudio no painel superior. A operação é uma edição única no histórico, persistida no HTML; desfazer e refazer restauram os valores anteriores. A API `POST /api/reframe/swap` exige a revisão atual e rejeita pares modificados ou não reconhecidos sem gravar.
 
 A inversão também recusa velocidades de reprodução diferentes entre os painéis: cada trajetória acompanha o relógio da sua mídia. A ausência de `data-playback-rate` equivale ao valor textual `1`; outras representações diferentes são recusadas conservadoramente.

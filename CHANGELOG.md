@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: navega entre keyframes de foco no inspetor para revisar os pontos da trajetória.
+
 - Studio: busca mídia pelo caminho completo, incluindo pastas, para facilitar o relink (EDT-126).
 
 - Studio: pausa a pré-escuta de efeitos ao fechar o painel do catálogo (EDT-137).
