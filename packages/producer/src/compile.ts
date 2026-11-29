@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { parse, serialize } from "parse5";
 import { loadComposition } from "@frankframes/contract";
@@ -128,6 +129,23 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
   setAttr(node, "data-ff-subcomposition", "true");
   if (root && attr(root, "data-audio-mixer") !== undefined) setAttr(node, "data-audio-mixer", attr(root, "data-audio-mixer")!);
   const inlined = [...headAssets(document), ...(root?.childNodes ?? []).map(cloneNode)];
+  // Legendas assinadas perdem a raiz #stage no achatamento. Transferir somente a fonte
+  // evita aplicar essa regra ao #stage do projeto e mantém intacto o arquivo assinado.
+  const metas = [...walk(document.childNodes)].filter((n) => n.nodeName === "meta");
+  const signature = metas.filter((n) => attr(n, "name") === "frankframes:caption-css");
+  const captionMeta = metas.filter((n) => attr(n, "name") === "frankframes:captions");
+  const styles = inlined.filter((n) => n.nodeName === "style");
+  const styleText = styles[0]?.childNodes?.[0];
+  const css = styleText?.value;
+  const family = css?.match(/^(      font-family: )("[^"\r\n]+", sans-serif;)$/m);
+  if (root && attr(root, "id") === "stage" && signature.length === 1 && captionMeta.length === 1 && styles.length === 1 && css && family &&
+      createHash("sha256").update(css).digest("hex") === attr(signature[0]!, "content")) {
+    const hostStyle = attr(node, "style") ?? "";
+    if (!/(?:^|;)\s*font(?:-family)?\s*:/i.test(hostStyle)) {
+      setAttr(node, "style", `${hostStyle}${hostStyle.trim() && !hostStyle.trim().endsWith(";") ? ";" : ""}font-family:${family[2]}`);
+    }
+    styleText!.value = css.replace(family[0], "");
+  }
 
   const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
   rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);

@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: importação SRT recusa intervalos inválidos, sobrepostos ou fora da duração da composição com diagnóstico.
+- Corrige a fonte de legendas assinadas em subcomposições no preview e no render.
 
 - Studio: solo de faixas no mixer, compartilhado por prévia e exportação.
 - Studio: seleção local de fonte do catálogo para legendas geradas (EDT-130).

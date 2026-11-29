@@ -90,6 +90,7 @@ O inspetor do Studio permite editar ou remover os fades em segundos, preservando
   `data-composition-id` (é ele que o mantém como sub-composição, com o tempo interno isolado e a checagem de id
   duplicado entre arquivos). Só o conteúdo da raiz interna entra no host: a classe e o `style` da raiz interna
   não são copiados, e o `<style>`/`<script>` do `<head>` do arquivo valem para a página inteira.
+- Exceção para legendas geradas com CSS assinado: ao achatar, a família de `#stage` é aplicada ao host, salvo fonte explícita no estilo do host; a regra de fonte é removida da cópia compilada para não afetar a raiz externa. O arquivo original e sua assinatura não mudam.
 - Profundidade máxima 20; ids de clip são **únicos em toda a árvore** (referências atravessam escopos).
 - Duração do host: `data-duration` do host; senão `data-duration` da raiz interna; senão indefinida.
 

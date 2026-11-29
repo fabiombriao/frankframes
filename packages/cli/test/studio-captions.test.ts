@@ -1140,6 +1140,17 @@ test("Studio reabre seleção de fonte local", { timeout: 180_000 }, async t => 
       const response = page.waitForResponse(r => r.url().endsWith("/font") && r.request().method() === "POST");
       await page.click("#captionsFontApply");
       assert.equal((await response).status(), 200);
+      const previewPage = await browser.newPage();
+      await previewPage.goto(`${studio.url}preview`, { waitUntil: "networkidle2" });
+      const actual = await previewPage.evaluate(async (font) => {
+        await document.fonts.ready;
+        let loaded = false;
+        document.fonts.forEach(face => { if (face.family === font && face.status === "loaded") loaded = true; });
+        return { family: getComputedStyle(document.querySelector(".caption")!).fontFamily, loaded };
+      }, family.name);
+      assert.equal(actual.family.split(",")[0]!.replaceAll('"', "").trim(), family.name);
+      assert.equal(actual.loaded, true);
+      await previewPage.close();
       await open();
       assert.equal(await page.$eval("#captionsFont", el => (el as HTMLSelectElement).value), family.name);
     } finally { await browser.close(); }

@@ -208,3 +208,28 @@ test("host de subcomposição não aplica offset nem taxa ao tempo dos filhos", 
   const annotated = annotateTiming(html, composition).html;
   assert.match(annotated, /data-clip-id="cue"[^>]*data-ff-start="3000"[^>]*data-ff-end="4000"/);
 });
+
+test("legenda assinada mantém a fonte ao achatar a raiz", async (t) => {
+  const { buildCaptionComposition, changeCaptionFont } = await import("../src/captions.ts");
+  const dir = await tempDir(t, "ff-caption-font-");
+  const source = changeCaptionFont(buildCaptionComposition([{ start: 0, end: 1, text: "Olá" }]), "Poppins", ["Poppins"]);
+  await writeFile(join(dir, "captions.html"), source);
+  const entry = `<div id="stage" data-composition-id="main" data-root="true"><div data-composition-id="host" data-composition-src="captions.html" style="position:absolute"></div></div>`;
+  const { html } = await mergeSubCompositions(entry, dir);
+  assert.match(html, /data-composition-id="host"[^>]*style="[^"]*font-family: ?&quot;Poppins&quot;, sans-serif/);
+  assert.equal(await (await import("node:fs/promises")).readFile(join(dir, "captions.html"), "utf8"), source);
+});
+
+test("fonte explícita do host e CSS não assinado são preservados", async (t) => {
+  const { buildCaptionComposition } = await import("../src/captions.ts");
+  const dir = await tempDir(t, "ff-caption-host-");
+  const source = buildCaptionComposition([{ start: 0, end: 1, text: "Olá" }], { font: "Poppins" });
+  const entry = (style: string) => `<div data-composition-id="main" data-root="true"><div data-composition-id="host" data-composition-src="captions.html" style="${style}"></div></div>`;
+  await writeFile(join(dir, "captions.html"), source);
+  const explicit = await mergeSubCompositions(entry("font-family:serif"), dir);
+  assert.match(explicit.html, /style="font-family:serif"/);
+  await writeFile(join(dir, "captions.html"), source.replace('font-family: "Poppins"', 'font-family: "Outro"'));
+  const altered = await mergeSubCompositions(entry("position:absolute"), dir);
+  assert.match(altered.html, /font-family: "Outro", sans-serif/);
+  assert.match(altered.html, /style="position:absolute"/);
+});
