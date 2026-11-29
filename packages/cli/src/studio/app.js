@@ -2988,15 +2988,14 @@ import { createLayerEditor } from "/layers.js";
 
   /* Arrasto */
 
-  /** Borda esquerda só onde o servidor aceita aparar (EDT-42): sem filhos, automação de volume nem transição. */
+  /** Borda esquerda para clips editáveis sem filhos ou automação de volume. */
   function trimmable(clip) {
     return (
       clip.editable === true &&
       clip.start !== null &&
       clip.duration !== null &&
       !clip.hasChildren &&
-      !clip.hasKeyframes &&
-      clip.motion.transition === undefined
+      !clip.hasKeyframes
     );
   }
 
@@ -3012,17 +3011,17 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     const handle = event.target instanceof Element ? event.target.closest(".resize-handle") : null;
-    if (handle || !state.selectedIds.has(clip.id)) selectClip(clip.id);
+    const startHandle = event.target instanceof Element ? event.target.closest(".resize-handle-start") : null;
+    if (handle || startHandle || !state.selectedIds.has(clip.id)) selectClip(clip.id);
     if (clip.start === null || state.total <= 0) {
       seekTimeline(event.clientX);
       return;
     }
 
-    const startHandle = event.target instanceof Element ? event.target.closest(".resize-handle-start") : null;
     drag = {
       bar,
       clip,
-      group: !handle && clip.editable && (state.selectedIds.size > 1 || clip.linkGroup) ? state.clips.filter((item) => (state.selectedIds.has(item.id) || (clip.linkGroup && item.linkGroup === clip.linkGroup)) && item.editable && item.parentId === null && item.start !== null).map((item) => ({ clip: item, start: item.start, end: item.end })) : [],
+      group: !handle && !startHandle && clip.editable && (state.selectedIds.size > 1 || clip.linkGroup) ? state.clips.filter((item) => (state.selectedIds.has(item.id) || (clip.linkGroup && item.linkGroup === clip.linkGroup)) && item.editable && item.parentId === null && item.start !== null).map((item) => ({ clip: item, start: item.start, end: item.end })) : [],
       revision: state.markerRevision,
       mode: startHandle ? "trim-start" : handle ? "resize" : "move",
       originOffset: clip.offset,

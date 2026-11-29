@@ -865,6 +865,8 @@ export function duplicateClip(source: string, request: DuplicateRequest): Duplic
       replaceAttribute(node, "data-start", seconds(at));
       if (attr(node, "data-transition") !== undefined) {
         replaceAttribute(node, "data-transition", null);
+        replaceAttribute(node, "data-transition-duration", null);
+        replaceAttribute(node, "data-transition-elapsed", null);
         warnings.push("transição não copiada");
       }
       continue;
@@ -917,7 +919,11 @@ export function deleteClip(source: string, request: DeleteRequest): string {
       throw new EditError("E_DELETE_UNSUPPORTED", `clip "${referrer.id}" não tem início resolvido; corrija o contrato antes de excluir`);
     }
     const attributes: Record<string, string | null> = { "data-start": seconds(referrer.start) };
-    if (attr(locateClip(source, referrer.id).node, "data-transition") !== undefined) attributes["data-transition"] = null;
+    if (attr(locateClip(source, referrer.id).node, "data-transition") !== undefined) {
+      attributes["data-transition"] = null;
+      attributes["data-transition-duration"] = null;
+      attributes["data-transition-elapsed"] = null;
+    }
     patches.push({ clipId: referrer.id, attributes });
   }
 
@@ -953,9 +959,20 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" não tem início e fim resolvidos; declare data-duration`);
   }
   const location = locateClip(source, clipId);
-  // A sobreposição da transição é o deslocamento de data-start; aparar a mudaria (ou a invalidaria).
-  if (attr(location.node, "data-transition") !== undefined) {
-    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" tem data-transition; remova a transição antes de aparar`);
+  const explicitIds = explicitClipIds(source);
+  const transitionPartners = composition.clips.filter(other =>
+    other.startExpr.kind === "reference" && other.startExpr.refId === clipId &&
+    (explicitIds.has(other.id)
+      ? attr(locateClip(source, other.id).node, "data-transition") !== undefined
+      : other.startExpr.offset < 0 && (composition.motion[other.id] ?? []).some(target => target.layer === true)),
+  );
+  const invadedPartner = transitionPartners.find(other => other.start !== undefined && start > other.start);
+  if (invadedPartner) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `corte invade a sobreposição com "${invadedPartner.id}"; ajuste a transição antes de aparar`);
+  }
+  const isTransition = attr(location.node, "data-transition") !== undefined;
+  if (isTransition && clip.startExpr.kind !== "reference") {
+    throw new EditError("E_TRIM_UNSUPPORTED", "transição sem parceiro resolvido");
   }
 
   const maxStart = clip.end - MIN_DURATION_SECONDS;
@@ -968,9 +985,6 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   const delta = start - clip.start;
   const motion = composition.motion[clipId] ?? [];
   if (delta !== 0 && motion.length > 0) {
-    if (composition.clips.some(other => (composition.motion[other.id] ?? []).some(target => target.layer === true))) {
-      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": transições impedem aparo seguro`);
-    }
     const elapsed = (clip.animationElapsed ?? 0) + delta;
     if (elapsed < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a animação além do início original`);
   }
@@ -989,6 +1003,16 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   } else {
     attributes["data-start"] = seconds(start);
   }
+  if (isTransition && delta !== 0 && clip.startExpr.kind === "reference") {
+    const overlap = -clip.startExpr.offset;
+    const original = clip.transitionDuration ?? overlap;
+    const elapsed = (clip.transitionElapsed ?? 0) + delta;
+    if (overlap - delta <= 1e-9 || elapsed < -1e-9) {
+      throw new EditError("E_TRIM_UNSUPPORTED", "corte fora da janela original da transição");
+    }
+    attributes["data-transition-duration"] = seconds(original);
+    attributes["data-transition-elapsed"] = seconds(Math.max(0, elapsed));
+  }
   if (media) {
     if (delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
     const offset = clip.offset + delta * clip.playbackRate;
@@ -1001,7 +1025,11 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     }
     attributes["data-offset"] = seconds(Math.max(0, offset));
   }
-  return applyPatches(source, [{ clipId, attributes }]);
+  const result = applyPatches(source, [{ clipId, attributes }]);
+  if ((isTransition || transitionPartners.length > 0) && !loadComposition(result).ok) {
+    throw new EditError("E_TRIM_UNSUPPORTED", "corte incompatível com a sobreposição ou animação existente");
+  }
+  return result;
 }
 
 /** Tolerância para dizer que A termina onde B começa (segundos). */
@@ -1120,10 +1148,10 @@ export function applyTransition(source: string, request: TransitionRequest): str
   }
 
   if (preset === null) {
-    return applyPatches(named, [{ clipId, attributes: { "data-transition": null, "data-start": reference } }]);
+    return applyPatches(named, [{ clipId, attributes: { "data-transition": null, "data-transition-duration": null, "data-transition-elapsed": null, "data-start": reference } }]);
   }
   return applyPatches(named, [
-    { clipId, attributes: { "data-start": `${reference}${refSuffix(-request.dur!)}`, "data-transition": value! } },
+    { clipId, attributes: { "data-start": `${reference}${refSuffix(-request.dur!)}`, "data-transition": value!, "data-transition-duration": null, "data-transition-elapsed": null } },
   ]);
 }
 

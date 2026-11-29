@@ -608,11 +608,13 @@ segundos. É o único movimento que escreve trilhas em dois elementos.
 ```
 
 **Representação.** O clip que entra (B) carrega `data-transition="<preset> [chave=valor ...]"` e o
-`data-start="<id de A> - <d>"` de §3. Não existe `dur`: a duração da transição **é** a sobreposição `d`, e é
+`data-start="<id de A> - <d>"` de §3. Sem referências de janela, a duração da transição é a sobreposição `d`, e é
 `data-start` quem a decide (o 0.5 s da tabela abaixo é só a sobreposição sugerida nos exemplos). `dur`
 dá `E_MOTION_PARAM` com o hint `a duração da transição é a sobreposição em data-start`; `at` e qualquer outra
 chave que o preset não tem dão `E_MOTION_PARAM` listando o que ele aceita (`curve` e as chaves da tabela). A
 gramática e `curve` são as de §7b.4; as curvas, as de §7b.11.
+
+**Janela original opcional.** B pode trazer juntos `data-transition-duration` (duração original positiva, em segundos) e `data-transition-elapsed` (tempo não negativo já decorrido no início da sobreposição visível). A soma deste tempo com a sobreposição atual não pode ultrapassar a duração original. Valores ausentes em par preservam o comportamento antigo; par incompleto, inválido ou sem `data-transition` produz `E_ANIMATION_ANCHOR_INVALID`. As curvas completas dos dois parceiros mantêm a duração original e são deslocadas para coincidir com a janela visível, inclusive com as âncoras `data-animation-elapsed` dos clips. O aparo da entrada conserva a janela original; aparar a saída dentro da sobreposição é recusado com diagnóstico identificando a entrada, que permanece intacta. Cortes que eliminam a sobreposição ou não preservam conteúdo são recusados. Alterar ou remover a transição descarta estas referências.
 
 **Validação** (`E_TRANSITION_PARTNER`, com `clipId` de B e hint `use data-start="<id-anterior> - 0.5"`):
 
@@ -624,7 +626,7 @@ Dois outros erros valem como em §7b.5: `E_MOTION_OUT_OF_RANGE` quando `d` passa
 pendente), a validação espera, como em §7b.5. `data-transition` em descendente, fora de um clip, ou junto de
 `data-split` segue §7b.2 e §7b.8 (`E_MOTION_TARGET`).
 
-**Intervalos.** `D_A` e `D_B` são as durações dos clips. A transição ocupa `[0, d]` em B e `[D_A − d, D_A]` em
+**Intervalos sem janela original.** `D_A` e `D_B` são as durações dos clips. A transição ocupa `[0, d]` em B e `[D_A − d, D_A]` em
 A, que é o mesmo trecho da linha do tempo. A duração total da composição passa a contar a partir do início
 de B: `d` segundos a menos do que dois clips em fila.
 
@@ -1312,6 +1314,8 @@ Qualquer outra falha de medição continua falhando alto.
   nenhum keyframe está selecionado; com um keyframe selecionado apaga só o keyframe. O botão fica desabilitado
   sem seleção ou com clip não editável, e após excluir a seleção é limpa.
 
+O aparo inicial do parceiro de saída é recusado quando invade a sobreposição, com diagnóstico identificando a entrada; transições entre outros clips não impedem o aparo de motion independente.
+
 - **Aparar o início** (`POST /api/clips/<id>/trim`, corpo `{start}` em segundos da timeline da raiz; arrastar a
   borda esquerda da barra, `.resize-handle-start`). Move só a borda esquerda: o fim do clip fica parado.
   Com `delta = start - início atual`, grava `data-duration = fim - start`; `data-start` vira `seconds(start)`
@@ -1324,11 +1328,10 @@ Qualquer outra falha de medição continua falhando alto.
   Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
   `start > fim - 1/60 s` ou o `data-offset` resultante ficaria negativo (a mídia não tem material antes do
   começo da fonte; a mensagem diz o início mais cedo possível); `E_TRIM_UNSUPPORTED` para clip dentro de
-  sub-composição, clip que contém outros clips, clip com keyframes de volume, clip com `data-transition` (dica
-  "remova a transição antes de aparar": aparar mudaria a sobreposição) e clip sem início e fim resolvidos (dica
+  sub-composição, clip que contém outros clips, clip com keyframes de volume, transição sem equivalência segura e clip sem início e fim resolvidos (dica
   "declare data-duration"). Sucesso devolve `{ok, id, duration, history}` e entra no histórico como
   `aparar <id>` (Ctrl+Z restaura o arquivo byte a byte). Na timeline a alça só aparece em clip editável sem
-  filhos, automação de volume nem transição; durante o arrasto a barra para em 0, na borda da fonte (mídia) e a 0,1 s do
+  filhos nem automação de volume; durante o arrasto a barra para em 0, na borda da fonte (mídia) e a 0,1 s do
   fim, e o início é arredondado ao frame. O `data-offset` é calculado pelo servidor e a Studio recarrega a
   composição ao soltar.
 

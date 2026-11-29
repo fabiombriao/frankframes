@@ -332,6 +332,27 @@ test("estúdio recusa excluir o único clip de uma raiz sem data-duration", asyn
 });
 
 // EDT-42: aparar pela borda esquerda.
+test("transição: aparo da entrada tem histórico e recusa saída sem gravar", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = HTML.replace('data-duration="2">', 'data-duration="8">').replace(
+      '<div data-clip-id="a" data-start="0" data-duration="1" class="clip">Primeiro</div>',
+      '<div data-clip-id="a" data-start="0" data-duration="4" class="clip">Primeiro</div>',
+    ).replace('data-clip-id="b" data-start="1"', 'data-clip-id="b" data-start="a - 1" data-transition="empurrar"');
+    await writeFile(entry, source, "utf8");
+    const refused = await post(`${server.url}api/clips/a/trim`, { start: 3.5 });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.json.code, "E_TRIM_UNSUPPORTED");
+    assert.equal(await readFile(entry, "utf8"), source);
+    const trimmed = await post(`${server.url}api/clips/b/trim`, { start: 3.5 });
+    assert.equal(trimmed.status, 200, JSON.stringify(trimmed.json));
+    const edited = await readFile(entry, "utf8");
+    assert.match(edited, /data-transition-elapsed="0.5"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), edited);
+  }));
+
 test("estúdio apara o início de um vídeo, mantém o fim e desfaz byte a byte", () =>
   withStudio(async (server, _dir, entry) => {
     const media = HTML.replace(

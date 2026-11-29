@@ -41,6 +41,9 @@ export interface RawClip {
   animationElapsed?: number;
   /** Duração original do clip, em segundos, se conhecida. */
   animationDuration?: number;
+  /** Janela original da transição no clip de entrada. */
+  transitionDuration?: number;
+  transitionElapsed?: number;
   /** `data-offset`: onde a mídia começa dentro da fonte. */
   offset: number;
   playbackRate: number;

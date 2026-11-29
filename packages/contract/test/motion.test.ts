@@ -1263,3 +1263,20 @@ test("transição com parceiro de id hifenizado (EDT-75) acha o clip clip-1", ()
   assert.equal(c.clips.find((x) => x.id === "clip-2")!.start, 2.5);
   assert.ok(c.motion["clip-2"], "B ganhou a trilha da transição");
 });
+
+test("janela original da transição preserva as duas trilhas no trecho comum", () => {
+  const original = pair('data-transition="empurrar curve=linear"', 'a - 1');
+  const trimmed = loadComposition(root('<div data-clip-id="a" data-start="0" data-duration="2.75"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="2.75" data-animation-elapsed="0.25" data-animation-duration="3" data-transition="empurrar curve=linear" data-transition-duration="1" data-transition-elapsed="0.25"></div>'));
+  assert.equal(trimmed.ok, true, JSON.stringify(trimmed.diagnostics));
+  for (const id of ['a', 'b']) {
+    const before = plainTrack(original, id, '--ff-x');
+    const after = plainTrack(trimmed, id, '--ff-x');
+    assert.deepEqual(after, before);
+  }
+});
+
+test("referência de transição incompleta ou fora da janela é inválida", () => {
+  for (const attrs of ['data-transition-duration="1"', 'data-transition-duration="1" data-transition-elapsed="0.8"', 'data-transition-duration="0" data-transition-elapsed="0"', 'data-transition-elapsed="0"']) {
+    assert.equal(pair(`data-transition="empurrar" ${attrs}`).ok, false, attrs);
+  }
+});

@@ -14,6 +14,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Mixer: interpola o volume nos limites do clip usando pontos de automação externos ao intervalo.
 
 - Referência de diagnósticos: inclui códigos existentes do Studio, intervalos de frames e módulos de vídeo.
+- Studio: permite aparar a entrada de transições preservando a janela das curvas e o áudio; cortes incompatíveis são recusados (EDT-121).
+
+- Studio: aparo de motion independente não é bloqueado por transições distantes; parceiro de saída recebe diagnóstico específico (EDT-121, parcial).
 
 - Studio: preserva rascunhos de palavras entre releituras e seleções, bloqueia exportação e informa conflitos de origem.
 

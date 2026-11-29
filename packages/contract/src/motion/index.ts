@@ -674,19 +674,26 @@ function planTransition(
     return "failed";
   }
 
+  const originalDuration = clip.transitionDuration ?? overlap;
+  const elapsed = clip.transitionElapsed ?? 0;
+  if (elapsed + overlap > originalDuration + EPS) {
+    error(CODES.ANIMATION_ANCHOR_INVALID, `sobreposição fora da janela original em ${where}`, "mantenha o tempo decorrido mais a sobreposição dentro da duração original da transição");
+    return "failed";
+  }
   const plan = planPreset({
     kind: "transition",
     preset,
     params: parsed.params,
     attrName,
     where,
-    D: dB,
+    D: undefined,
     planned: [],
     duration,
     error,
-    transition: { overlap, partnerStart: dA - overlap },
+    transition: { overlap: originalDuration, partnerStart: (partner.animationElapsed ?? 0) + dA - overlap - elapsed },
   });
   if (plan === "failed" || plan === "waiting") return plan;
+  plan.start = round6((clip.animationElapsed ?? 0) - elapsed);
   if (plan.partner === undefined) return { plan };
   const { start, duration: length, segments } = plan.partner;
   return { plan, partner: { id: partner.id, plan: { kind: "transition", preset, start, duration: length, segments } } };

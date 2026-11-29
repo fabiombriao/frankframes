@@ -18,9 +18,28 @@ import {
   renderPreviewAudio,
 } from "../src/preview-audio.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
-import { fadeAudioTrack } from "../src/edit.ts";
+import { fadeAudioTrack, trimClipStart } from "../src/edit.ts";
 
 const run = promisify(execFile);
+
+test("aparo de entrada em transição preserva áudio sintético restante", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-transition-audio-");
+  await writeFile(join(dir, "tone.wav"), tone(5));
+  const source = '<main data-composition-id="c" data-duration="6"><div data-clip-id="a" data-start="0" data-duration="4"></div><video data-clip-id="b" src="tone.wav" data-start="a - 1" data-duration="2" data-offset="1" data-transition="empurrar"></video></main>';
+  const edited = trimClipStart(source, { clipId: "b", start: 3.5 });
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const clips = audioClipsFor({ composition, entryDir: dir, seconds: 6 });
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 6, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  const before = await pcm(source, "before.wav"), after = await pcm(edited, "after.wav");
+  assert.ok(before.subarray(3.6 * 8000 * 2, 4.8 * 8000 * 2).equals(after.subarray(3.6 * 8000 * 2, 4.8 * 8000 * 2)));
+  assert.ok(after.subarray(3.6 * 8000 * 2, 4.8 * 8000 * 2).some(byte => byte !== 0));
+});
 
 test("fades em lote alteram as extremidades do áudio sintético", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;

@@ -443,16 +443,6 @@ test("aparar clip com data-keyframes é E_TRIM_UNSUPPORTED", () => {
   assert.equal(trimError(source, "v", 2).code, "E_TRIM_UNSUPPORTED");
 });
 
-test("aparar clip com data-transition é E_TRIM_UNSUPPORTED com dica", () => {
-  const withTransition = CHAIN.replace(
-    `<div data-clip-id="c" data-start="b + 0.5"`,
-    `<div data-clip-id="c" data-start="b - 0.5" data-transition="dissolver"`,
-  );
-  const error = trimError(withTransition, "c", 3.5);
-  assert.equal(error.code, "E_TRIM_UNSUPPORTED");
-  assert.match(error.message, /remova a transição antes de aparar/);
-});
-
 test("aparar clip aninhado, clip com filhos ou clip sem fim resolvido é E_TRIM_UNSUPPORTED", () => {
   const nested = `<div data-composition-id="main" data-root="true" data-duration="8">
   <div data-clip-id="host" data-composition-id="card" data-start="0" data-duration="4">
@@ -758,4 +748,61 @@ test("aparo preserva fades de áudio ou recusa trechos sem equivalência", () =>
   const clip = clipsOf(trimClipStart(source, { clipId: "v", start: 2 })).get("v")!;
   assert.equal(clip.fadeIn, undefined);
   assert.equal(clip.fadeOut, 1);
+});
+
+test("aparo com motion não é bloqueado por transição entre outros clips", () => {
+  const source = `<div data-composition-id="main" data-root="true" data-duration="12"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="3" data-transition="empurrar"></div><div data-clip-id="c" data-start="b + 1" data-duration="3" data-enter="surgir dur=2"></div></div>`;
+  const before = loadComposition(source);
+  const out = trimClipStart(source, { clipId: "c", start: 7 });
+  const after = loadComposition(out);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const id of ["a", "b"]) assert.deepEqual(after.motion[id], before.motion[id]);
+  assert.equal(after.clips.find(c => c.id === "b")!.start, before.clips.find(c => c.id === "b")!.start);
+  for (const time of [0.5, 1, 2]) assert.deepEqual(sampleTracks(after.motion.c![0]!, time), sampleTracks(before.motion.c![0]!, time));
+});
+
+test("aparo dos parceiros preserva janela, mídia e referências", () => {
+  const source = `<div data-composition-id="main" data-root="true" data-duration="8"><video data-clip-id="a" src="a.mp4" data-start="0" data-duration="4" data-offset="1"></video><video data-clip-id="b" src="b.mp4" data-start="a - 1" data-duration="3" data-offset="1" data-transition="empurrar"></video><div data-clip-id="c" data-start="b" data-duration="1"></div></div>`;
+  const before = loadComposition(source);
+  for (const id of ["b"]) {
+    const out = trimClipStart(source, { clipId: id, start: 3.5 });
+    const after = loadComposition(out);
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    assert.equal(after.clips.find(c => c.id === "b")!.start, 3.5);
+    assert.equal(after.clips.find(c => c.id === "b")!.offset, 1.5);
+    assert.equal(after.clips.find(c => c.id === "c")!.start, 6);
+    for (const partner of ["a", "b"]) {
+      const oldClip = before.clips.find(c => c.id === partner)!;
+      const newClip = after.clips.find(c => c.id === partner)!;
+      for (const t of [3.5, 3.75, 3.99]) {
+        assert.deepEqual(sampleTracks(after.motion[partner]![0]!, t - newClip.start!), sampleTracks(before.motion[partner]![0]!, t - oldClip.start!));
+      }
+    }
+    if (id === "b") {
+      const reopened = trimClipStart(out, { clipId: "b", start: 3 });
+      assert.equal(clipsOf(reopened).get("b")!.offset, 1);
+    } else assert.equal(trimError(out, "b", 3).code, "E_TRIM_UNSUPPORTED");
+  }
+  const error = trimError(source, "a", 3.5);
+  assert.equal(error.code, "E_TRIM_UNSUPPORTED");
+  assert.match(error.message, /sobreposição.*b/);
+  assert.equal(clipsOf(trimClipStart(source, {clipId: "a", start: 2})).get("b")!.start, 3);
+  assert.equal(trimError(source, "b", 4.1).code, "E_TRIM_UNSUPPORTED");
+});
+
+test("edição de transição descarta referências de janela anterior", () => {
+  const source = applyTransition(SOURCE, { clipId: "b", preset: "empurrar", dur: 0.5 }).replace('data-transition="empurrar"', 'data-transition="empurrar" data-transition-duration="1" data-transition-elapsed="0.25"');
+  for (const preset of [null, "dissolver"] as const) {
+    const out = applyTransition(source, { clipId: "b", preset, ...(preset ? { dur: 0.5 } : {}) });
+    assert.doesNotMatch(out, /data-transition-(duration|elapsed)/);
+    assert.equal(loadComposition(out).ok, true);
+  }
+});
+
+test("aparo protege todas as transições que referenciam o mesmo vizinho", () => {
+  const source = `<div data-composition-id="main" data-root="true" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="4"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="2" data-transition="dissolver"></div><div data-clip-id="c" data-start="a - 1" data-duration="2" data-transition="dissolver"></div></div>`;
+  assert.equal(loadComposition(source).ok, true);
+  const error = trimError(source, "a", 3.25);
+  assert.equal(error.code, "E_TRIM_UNSUPPORTED");
+  assert.match(error.message, /sobreposição.*c/);
 });

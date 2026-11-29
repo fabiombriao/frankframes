@@ -291,6 +291,21 @@ function buildClip(
     diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `data-volume-elapsed inválido em "${id}"`, { clipId: id, hint: "use segundos finitos >= 0" }));
   }
   if (volumeElapsed !== undefined) clip.volumeElapsed = volumeElapsed;
+  const transitionDurationRaw = attr(node, "data-transition-duration");
+  const transitionElapsedRaw = attr(node, "data-transition-elapsed");
+  if (transitionDurationRaw !== undefined || transitionElapsedRaw !== undefined) {
+    const transitionDuration = num(transitionDurationRaw);
+    const transitionElapsed = num(transitionElapsedRaw);
+    if (attr(node, "data-transition") === undefined || transitionDuration === undefined || transitionDuration <= 0 ||
+        transitionElapsed === undefined || transitionElapsed < 0 || transitionElapsed >= transitionDuration) {
+      diagnostics.push(diag(CODES.ANIMATION_ANCHOR_INVALID, "error", `janela original de transição inválida em "${id}"`, {
+        clipId: id, hint: "use data-transition com duração original positiva e tempo decorrido não negativo menor que ela",
+      }));
+    } else {
+      clip.transitionDuration = transitionDuration;
+      clip.transitionElapsed = transitionElapsed;
+    }
+  }
   if (volume !== undefined) clip.volume = volume;
   if (keyframes !== undefined) clip.keyframes = keyframes;
   if (role === "voice" || role === "music" || role === "sfx") clip.audioRole = role;
