@@ -1772,7 +1772,7 @@ import { createLayerEditor } from "/layers.js";
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
     const status = document.getElementById("rangeStatus");
-    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros)";
+    status.textContent = "Entrada: " + (state.rangeIn ?? "—") + " · Saída: " + (state.rangeOut ?? "—") + " (quadros; seleção temporária, não altera a exportação)";
     if (state.rangeIn !== null && state.rangeOut !== null) {
       const band = document.createElement("div");
       band.className = "range-band";
