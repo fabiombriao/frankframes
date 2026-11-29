@@ -1451,12 +1451,14 @@ textarea {
 .caption-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin: 12px 0; }
 .caption-presets label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .caption-presets input { flex: none; }
-.caption-preview { display: grid; place-items: center; min-height: 54px; flex: 1; padding: 6px; color: white; background: #313744; text-align: center; font-weight: 700; text-shadow: 0 2px 5px #000; }
-.caption-preview-box { background: #111; }
-.caption-preview-karaoke { background: #222; }
+.caption-preview { display: grid; place-items: center; min-height: 54px; flex: 1; padding: 6px; color: white; background: #313744; text-align: center; font-weight: 700; }
+.caption-sample { padding: 4px 8px; }
+.caption-sample-classic { background: transparent; text-shadow: 0 2px 5px #000, 0 0 2px #000; -webkit-text-stroke: 1px #000; }
+.caption-sample-box { background: rgba(0, 0, 0, 0.82); text-shadow: none; -webkit-text-stroke: 0 transparent; }
+.caption-sample-karaoke { background: rgba(0, 0, 0, 0.62); text-shadow: none; -webkit-text-stroke: 0 transparent; }
 .caption-preview-active { color: #ffd400; }
-.caption-preview-outline { -webkit-text-stroke: 1px #000; }
-.caption-preview-glow { text-shadow: 0 0 6px #a5d8ff; }
+.caption-sample-outline { background: transparent; text-shadow: 0 2px 3px #000; -webkit-text-stroke: 2px #000; }
+.caption-sample-glow { background: transparent; text-shadow: 0 0 8px #a5d8ff, 0 2px 4px #000; -webkit-text-stroke: 1px #172033; }
 .caption-presets input:focus-visible + .caption-preview { outline: 3px solid #8ec5ff; outline-offset: 2px; }
 .mixer-panel { padding: .4rem .75rem; }
 #mixerTracks { display: flex; flex-wrap: wrap; gap: .5rem; }

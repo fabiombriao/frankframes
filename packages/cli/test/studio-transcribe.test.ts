@@ -71,6 +71,27 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.select('#transcribeProvider', 'local');
     assert.equal(await page.$$eval('input[name="captionPreset"]', items => items.length), 5);
     assert.equal(await page.$$eval('.caption-preview-karaoke .caption-preview-active', items => items.length), 1);
+    const { CAPTION_STYLES } = await import("@frankframes/producer");
+    for (const [name, preset] of Object.entries(CAPTION_STYLES)) {
+      const actual = await page.$eval(`.caption-sample-${name}`, e => {
+        const css = getComputedStyle(e);
+        return [css.backgroundColor, css.textShadow, css.webkitTextStrokeWidth, css.webkitTextStrokeColor];
+      });
+      const expected = await page.evaluate(preset => {
+        const e = document.createElement("span");
+        e.style.background = preset.background; e.style.textShadow = preset.shadow; e.style.webkitTextStroke = preset.stroke;
+        document.body.append(e); const css = getComputedStyle(e);
+        const values = [css.backgroundColor, css.textShadow, css.webkitTextStrokeWidth, css.webkitTextStrokeColor]; e.remove(); return values;
+      }, preset);
+      assert.deepEqual(actual, expected, name);
+    }
+    const activeColor = await page.$eval('.caption-preview-active', e => getComputedStyle(e).color);
+    assert.equal(activeColor, 'rgb(255, 212, 0)');
+    await page.focus('input[name="captionPreset"][value="classic"]');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.$eval('input[name="captionPreset"]:checked', e => (e as HTMLInputElement).value), 'box');
+    const labels = await page.$$eval('input[name="captionPreset"]', inputs => inputs.map(e => (e as HTMLInputElement).labels?.[0]?.textContent?.trim() || e.getAttribute('aria-label')));
+    assert.ok(labels.every(Boolean));
     await page.click('input[name="captionPreset"][value="glow"]');
     await page.click('#generateCaptionsButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Legendas aplicadas'));
