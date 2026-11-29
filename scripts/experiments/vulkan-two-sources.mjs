@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { experimentalOpaqueVideoBlend } from '../../packages/producer/src/video-opacity-shader.ts';
 
 const ff = resolve(process.env.FFMPEG_PATH || 'vendor/ffmpeg/bin/ffmpeg.exe');
 const dir = mkdtempSync(join(tmpdir(), 'ff-vulkan-blend-'));
@@ -13,12 +14,16 @@ function run(args) {
   return result.stderr;
 }
 try {
-  writeFileSync(join(dir, 'alpha.hook'), '//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, 0.5); }\n');
+  const producerBlend = process.argv.includes('--producer-blend');
+  const blend = experimentalOpaqueVideoBlend(true, 0.5);
+  writeFileSync(join(dir, 'opacity.hook'), producerBlend ? blend.shader : '//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, 0.5); }\n');
   for (const [file, source] of [['a', 'testsrc2=size=256x256:rate=4:duration=2'], ['b', 'testsrc2=size=256x256:rate=4:duration=2,hue=h=90']]) {
     run(['-loglevel', 'error', '-f', 'lavfi', '-i', source, '-c:v', 'h264_nvenc', '-bf', '0', `${file}.mp4`]);
   }
   const decode = ['-hwaccel', 'vulkan', '-hwaccel_device', 'ffgpu', '-hwaccel_output_format', 'vulkan'];
-  const graph = '[1:v]setpts=PTS+0.5/TB,libplacebo=format=rgba:custom_shader_path=alpha.hook:disable_linear=1,format=vulkan[b];[0:v][b]libplacebo=inputs=2:w=256:h=256:format=nv12:disable_linear=1,format=vulkan[v]';
+  const graph = producerBlend
+    ? '[0:v]null[base];[1:v]setpts=PTS+0.5/TB[top];' + blend.graph + ';[out]libplacebo=format=nv12:disable_linear=1,format=vulkan[v]'
+    : '[1:v]setpts=PTS+0.5/TB,libplacebo=format=rgba:custom_shader_path=opacity.hook:disable_linear=1,format=vulkan[b];[0:v][b]libplacebo=inputs=2:w=256:h=256:format=nv12:disable_linear=1,format=vulkan[v]';
   const log = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', graph, '-map', '[v]', '-frames:v', '8', '-c:v', 'av1_vulkan', '-bf', '0', 'result.mp4']);
   assert.doesNotMatch(log, /hwdownload|auto_scale/i);
   console.log(log.split(/\r?\n/).filter(line => /Stream #| -> |fmt:|vulkan.*frame/i.test(line)).join('\n'));
