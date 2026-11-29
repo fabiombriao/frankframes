@@ -3,7 +3,7 @@ import { parse } from "parse5";
 import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -457,11 +457,13 @@ data: ${JSON.stringify(job)}
   const writeAtomic = async (target: string, content: string): Promise<void> => {
     await safeProjectFile(target);
     const tmp = join(dirname(target), `.${basename(target)}.${process.pid}.${++tmpCounter}.tmp`);
+    // Exclusividade impede truncar o original por um link ou temporário de outra operação.
+    const handle = await open(tmp, "wx");
     try {
-      await writeFile(tmp, content, "utf8");
+      try { await handle.writeFile(content, "utf8"); }
+      finally { await handle.close(); }
       await rename(tmp, target);
     } catch (error) {
-      // force: o tmp pode não existir (o writeFile falhou antes de criá-lo); outras falhas aparecem no stderr.
       await rm(tmp, { force: true }).catch((cleanupError: unknown) => warnCleanup(tmp, cleanupError));
       throw error;
     }

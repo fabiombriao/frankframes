@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: preserva arquivo e histórico quando há colisão no temporário de salvamento (EDT-125).
+
 - Studio: ao encerrar, aguarda requisições e leituras de mídia iniciadas, mesmo após a desconexão do navegador.
 
 - Studio: relink de clips de mídia pela biblioteca, com revisão e histórico; vídeo e áudio exigem duração suficiente para offset e velocidade.

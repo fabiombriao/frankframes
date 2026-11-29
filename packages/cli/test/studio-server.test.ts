@@ -392,3 +392,37 @@ test("EDT-120: descendente sem ID editável recusa movimento sem gravar", async 
     assert.equal(await readFile(entry, "utf8"), original);
   } finally { await server.close(); }
 });
+
+test("colisão no temporário preserva arquivo e histórico (EDT-125)", async (t) => {
+  const { link, unlink } = await import("node:fs/promises");
+  const dir = await tempDir(t, "ff-studio-atomic-");
+  const entry = join(dir, "comp.html");
+  await writeFile(entry, HTML);
+  const server = await startStudio({ entry });
+  const post = (path: string, body: object = {}) => fetch(`${server.url}api/${path}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const edit = () => post("clips/a", { attributes: { "data-duration": "0.5" } });
+  const tmp = join(dir, `.comp.html.${process.pid}.1.tmp`);
+  try {
+    await link(entry, tmp);
+    assert.equal((await edit()).status, 500);
+    assert.equal(await readFile(entry, "utf8"), HTML);
+    assert.equal(await readFile(tmp, "utf8"), HTML);
+    assert.equal((await (await fetch(`${server.url}api/history`)).json() as { canUndo: boolean }).canUndo, false);
+    await unlink(tmp);
+    assert.equal((await edit()).status, 200);
+    const changed = await readFile(entry, "utf8");
+    assert.notEqual(changed, HTML);
+    const undoTmp = join(dir, `.comp.html.${process.pid}.3.tmp`);
+    await link(entry, undoTmp);
+    assert.equal((await post("undo")).status, 500);
+    assert.equal(await readFile(entry, "utf8"), changed);
+    assert.equal((await (await fetch(`${server.url}api/history`)).json() as { canUndo: boolean }).canUndo, true);
+    await unlink(undoTmp);
+    assert.equal((await post("undo")).status, 200);
+    assert.equal(await readFile(entry, "utf8"), HTML);
+    assert.equal((await post("redo")).status, 200);
+    assert.equal(await readFile(entry, "utf8"), changed);
+  } finally { await server.close(); }
+});
