@@ -555,6 +555,9 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       await page.click("#redoButton");
       await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
       await page.locator("#captionsBackground").fill("#123456");
+      await page.click("#captionsReload");
+      await page.waitForFunction(() => !(document.querySelector("#captionsBackgroundApply") as HTMLButtonElement).disabled);
+      assert.equal(await page.$eval("#captionsBackground", el => (el as HTMLInputElement).value), "#123456");
       await page.locator("#captionsOpacity").fill("50");
       const backgroundResponse = page.waitForResponse(r => r.url().endsWith("/background") && r.request().method() === "POST");
       await page.click("#captionsBackgroundApply");

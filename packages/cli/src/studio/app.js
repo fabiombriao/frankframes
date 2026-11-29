@@ -733,6 +733,8 @@ import { createLayerEditor } from "/layers.js";
     if (state.captions !== null && state.captions.hostId === clip.id) return;
     /* `request` numera as leituras: resposta atrasada não pinta por cima de uma mais nova. */
     state.captions = { hostId: clip.id, cues: [], rows: new Map(), request: 0, current: null };
+    delete captionsBackground.dataset.saved;
+    delete captionsOpacity.dataset.saved;
     captionsList.replaceChildren();
     captionsPreset.value = "";
     captionsPreset.disabled = true;
@@ -805,8 +807,11 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
-      captionsBackground.value = payload.options.backgroundColor ?? "#000000";
-      captionsOpacity.value = payload.options.backgroundOpacity ?? 62;
+      for (const [input, value] of [[captionsBackground, payload.options.backgroundColor ?? "#000000"], [captionsOpacity, payload.options.backgroundOpacity ?? 62]]) {
+        const saved = String(value);
+        if (input.dataset.saved === undefined || input.value === input.dataset.saved) input.value = saved;
+        input.dataset.saved = saved;
+      }
       captionsBackground.disabled = false; captionsOpacity.disabled = false; captionsBackgroundApply.disabled = false;
       captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
