@@ -8,6 +8,27 @@ import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { TranscribeError } from "@frankframes/transcribe";
 
+test("Studio entrega a chave configurada ao provedor sem retorná-la ao navegador", async t => {
+  const dir = await tempDir(t, "ff-transcribe-env-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "a");
+  const previous = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = "credential-for-test-only";
+  const studio = await startStudio({ entry, transcribeProvider: async config => {
+    assert.equal(config?.apiKey, "credential-for-test-only");
+    return { name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [{ start: 0, end: 1, text: "oi" }] }) };
+  } });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(await response.text(), /credential-for-test-only/);
+  } finally {
+    await studio.close();
+    if (previous === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = previous;
+  }
+});
+
 test("transcrição local orienta sobre executável ausente sem expor o caminho", async (t) => {
   const dir = await tempDir(t, "ff-transcribe-missing-");
   const entry = join(dir, "index.html");
