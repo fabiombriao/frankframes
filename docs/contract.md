@@ -1435,6 +1435,8 @@ O player oferece botões e setas esquerda/direita para buscar o quadro anterior 
 
 O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
 
+O ducking considera janelas de clips com papel `voice` e ganho efetivo maior que zero. Ganho zero no clip ou mute/ganho zero da faixa elimina sua janela; o conteúdo silencioso de um clip com ganho positivo continua contando como voz. A mesma regra vale no preview e no arquivo exportado.
+
 **Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo e o Studio informa os valores da normalização padrão; não altera as opções do render ou do preview.
 
 ### Importação SRT no Studio
@@ -1514,3 +1516,4 @@ A função pura do produtor `extractClipAudio(source, { clipId, newId })` separa
 ### Exportação por intervalo no produtor
 
 `renderComposition` aceita `frameRange: { startFrame, endFrame }`, índices inteiros absolutos com início inclusivo e fim exclusivo, dentro da duração da composição. A captura usa os tempos da composição original; a saída começa no quadro zero e contém exatamente a quantidade solicitada. Os hashes retornados usam índices absolutos. O áudio é mixado, analisado e normalizado na duração integral, incluindo o ajuste de true peak do arquivo completo, antes de cortar o intervalo por amostras na taxa de saída. O PCM do trecho corresponde às amostras do master; AAC e Opus são decodificados e recodificados para o trecho, com nova verificação e eventual ajuste do true peak, portanto não são idênticos ao master decodificado. Esse processamento integral conserva o estado temporal dos filtros e exige tempo e armazenamento proporcionais à composição completa. Com `vram`, o CEF inspeciona e captura nos tempos absolutos, enquanto o grafo e a saída começam em zero; a rota exige CEF disponível e não faz fallback. A opção `layered` sem `vram` continua recusada para intervalos. Sem intervalo o comportamento permanece igual.
+

@@ -269,6 +269,15 @@ test("integração: música abaixa ~9 dB sob a voz, medido no arquivo", { timeou
   const before = await meanVolume(out, 0.05, 0.3);
   const during = await meanVolume(out, 0.8, 0.3);
   assert.ok(before - during > 6, `esperado ao menos 6 dB de queda, obtido ${(before - during).toFixed(1)} dB`);
+  const muted = join(workspace, "muted.wav");
+  await mixAudio({ ffmpeg: FFMPEG, totalSeconds: 2, outPath: muted, format: "wav", loudness: false, clips: [
+    { clipId: "music", file: music, start: 0, duration: 2, offset: 0, playbackRate: 1, volume: 1, role: "music" },
+    { clipId: "voice", file: voice, start: 0.5, duration: 1, offset: 0, playbackRate: 1, volume: 0, role: "voice" },
+  ] });
+  const mutedBefore = await meanVolume(muted, 0.05, 0.3);
+  const mutedDuring = await meanVolume(muted, 0.8, 0.3);
+  assert.ok(Math.abs(mutedBefore - mutedDuring) < 1, `voz silenciada não deve abaixar música: ${mutedBefore}, ${mutedDuring}`);
+
 });
 
 test("integração: entrega normalizada em -14 LUFS", { timeout: 300_000 }, async (t) => {

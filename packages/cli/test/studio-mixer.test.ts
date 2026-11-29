@@ -182,3 +182,39 @@ test("prévia normalizada preserva proporção de V0 e A0, histórico e reabertu
     } finally { await studio.close(); }
   });
 });
+
+test("mute de voz no mixer restaura música na pré-escuta e participa do histórico", { timeout: 120000 }, async t => {
+  const { resolveChrome } = await import("@frankframes/engine");
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const { ffmpeg } = await resolveFfmpeg();
+  const puppeteer = (await import("puppeteer-core")).default;
+  await withTempDir("ff-duck-ui-", async dir => {
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", "-y", join(dir, "music.wav")]);
+    execFileSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-y", join(dir, "voice.wav")]);
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="music" src="music.wav" data-duration="3" data-audio-role="music" data-track="0"></audio><audio data-clip-id="voice" src="voice.wav" data-start="1" data-duration="1" data-audio-role="voice" data-track="1"></audio></main></body></html>');
+    const studio = await startStudio({ entry, audioCacheDir: join(dir, "cache") });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    const ratio = async () => {
+      const html = await (await fetch(new URL('/preview', studio.url))).text();
+      const match = /window\.__ffPreviewAudio=(\{[^;]*\});/.exec(html); assert.ok(match);
+      const data = Buffer.from(await (await fetch(new URL(JSON.parse(match[1]!).src, studio.url))).arrayBuffer());
+      const pos = data.indexOf('data', 12, 'ascii'); assert.ok(pos > 0);
+      const level = (start: number) => { let sum = 0; for (let i = start * 48000; i < (start + 0.2) * 48000; i++) sum += Math.abs(data.readInt16LE(pos + 8 + i * 4)); return sum; };
+      return level(1.4) / level(0.3);
+    };
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForSelector('#mixerTracks input[type=checkbox]');
+      const before = await ratio(); assert.ok(before < 0.5, String(before));
+      const boxes = await page.$$('#mixerTracks input[type=checkbox]'); assert.equal(boxes.length, 2); await page.evaluate(() => (document.querySelectorAll('#mixerTracks input[type=checkbox]')[1] as HTMLInputElement).click());
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.some((x: any) => x.track === 1 && x.mute));
+      const after = await ratio(); assert.ok(after > 0.9 && after < 1.1, String(after));
+      assert.equal((await fetch(new URL('/api/undo', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+      assert.ok((await ratio()) < 0.5);
+      assert.equal((await fetch(new URL('/api/redo', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 200);
+      assert.ok((await ratio()) > 0.9);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

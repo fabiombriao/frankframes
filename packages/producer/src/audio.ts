@@ -224,7 +224,7 @@ export function buildAudioGraph(
   const lines: string[] = [];
   const duck = options.duck === false ? undefined : (options.duck ?? DEFAULT_DUCK);
   const voiceWindows = clips
-    .filter((clip) => clip.role === "voice")
+    .filter((clip) => clip.role === "voice" && clip.volume > 0)
     .map((clip): [number, number] => [Math.max(0, clip.start), Math.max(0, clip.start + clip.duration)]);
 
   clips.forEach((clip, index) => {
