@@ -1097,7 +1097,9 @@ Qualquer outra falha de medição continua falhando alto.
 - **Edição por camadas**. O botão "Camadas" pausa o preview e exibe a lista de elementos autorais da composição
   e dos arquivos que ela inclui. Selecionar um clip na timeline destaca sua camada. No preview, o clique pega
   o primeiro elemento visível na posição do ponteiro e Alt+clique percorre os elementos sobrepostos. Arrastar
-  move a camada e as alças nos cantos mudam largura e altura. O inspetor edita texto, fonte, dimensões,
+  move a camada e as alças nos cantos mudam largura e altura. A opção "Manter proporção ao redimensionar"
+  mantém a razão entre largura e altura inicial durante o arrasto; desligada, permite dimensões livres.
+  A opção é temporária da interface; as dimensões resultantes são salvas e participam do histórico. O inspetor edita texto, fonte, dimensões,
   cores, opacidade, bordas e as declarações CSS inline. Desligar o modo devolve o clique na imagem ao play/pausa.
   A geometria usa pixels da composição, considerando a escala do preview. O arrasto grava `transform`,
   em composição com as propriedades individuais do motion. Em um elemento com trilha de opacidade, o estilo

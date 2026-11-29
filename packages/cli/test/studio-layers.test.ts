@@ -196,7 +196,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       const page = await browser.newPage();
       page.setDefaultTimeout(8_000);
       await page.goto(studio.url);
-      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      let frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
       await frame.waitForSelector(".card[data-ff-studio-layer]");
       await frame.$eval("[data-ff-scrub]", (input) => {
@@ -239,11 +239,20 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await dragLayer(background.x, background.y, 14, 9);
       await frame.waitForFunction(() => getComputedStyle(document.querySelector(".card")!).transform !== "none");
 
+      await page.click("#layerAspectLock");
+      const beforeSize = await frame.$eval(".card", (element) => {
+        const style = getComputedStyle(element);
+        return [parseFloat(style.width), parseFloat(style.height)];
+      });
       const handle = await (await page.waitForSelector('[data-corner="se"]', { visible: true }))!.boundingBox();
       assert.ok(handle);
       await dragLayer(handle.x + handle.width / 2, handle.y + handle.height / 2, 16, 10);
       await frame.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector(".card")!).width) > 600);
-
+      const afterSize = await frame.$eval(".card", (element) => {
+        const style = getComputedStyle(element);
+        return [parseFloat(style.width), parseFloat(style.height)];
+      });
+      assert.ok(Math.abs(afterSize[0] / afterSize[1] - beforeSize[0] / beforeSize[1]) < 0.001);
       await change("background-color", "#648b24");
       await change("opacity", "0.5");
       await page.locator("#layerApply").click();
@@ -289,6 +298,10 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await frame.waitForFunction(() => document.querySelector(".block b")?.textContent === "Subcamada editada");
       assert.equal(await readFile(block, "utf8"), BLOCK.replace("Apoio", "Subcamada editada"));
       assert.doesNotMatch(await readFile(entry, "utf8"), /data-ff-studio-layer|Subcamada editada/);
+      await page.reload();
+      frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForFunction((width) => Math.abs(parseFloat(getComputedStyle(document.querySelector(".card")!).width) - width) < 0.02, {}, afterSize[0]);
     } finally {
       await browser.close();
       await studio.close();

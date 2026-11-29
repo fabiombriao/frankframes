@@ -305,8 +305,15 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     if (drag.corner !== null) {
       const west = drag.corner.includes("w");
       const north = drag.corner.includes("n");
-      const width = Math.max(1, drag.width + (west ? -dx : dx));
-      const height = Math.max(1, drag.height + (north ? -dy : dy));
+      let width = Math.max(1, drag.width + (west ? -dx : dx));
+      let height = Math.max(1, drag.height + (north ? -dy : dy));
+      if (panel.querySelector("#layerAspectLock").checked && drag.width > 0 && drag.height > 0) {
+        const dw = (west ? -dx : dx) / drag.width;
+        const dh = (north ? -dy : dy) / drag.height;
+        const factor = Math.max(1 / drag.width, 1 / drag.height, 1 + (Math.abs(dw) >= Math.abs(dh) ? dw : dh));
+        width = drag.width * factor;
+        height = drag.height * factor;
+      }
       changes.width = px(width);
       changes.height = px(height);
       tx = west ? drag.width - width : 0;
@@ -363,7 +370,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     pick(picker.value);
   });
   panel.addEventListener("input", (event) => {
-    if (event.target.matches("input, textarea")) setDirty(true);
+    if (event.target.matches("input, textarea") && event.target.id !== "layerAspectLock") setDirty(true);
   });
   panel.addEventListener("submit", submit);
   panel.querySelector("#layerReset").addEventListener("click", () => {
