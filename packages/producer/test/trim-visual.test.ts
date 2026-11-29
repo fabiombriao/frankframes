@@ -11,10 +11,32 @@ import { resolveChrome, startServer, openSessionFor } from "@frankframes/engine"
 import { loadComposition } from "@frankframes/contract";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { annotateCompiled } from "../src/compile.ts";
-import { trimClipStart } from "../src/edit.ts";
+import { splitClip, trimClipStart } from "../src/edit.ts";
 
 const fps = { num: 30, den: 1 };
 const frames = [39, 48, 57, 123, 132, 141];
+
+test("divisão fora das transições preserva os quadros visíveis", { timeout: 120_000 }, async t => {
+  try { await resolveChrome(); } catch { return t.skip("Chrome pinado indisponível"); }
+  const dir = await tempDir(t, "ff-split-transition-visual-");
+  for (const preset of ["dissolver", "empurrar"]) {
+    const source = `<!doctype html><html><head><style>body{margin:0;background:#123}.box{position:absolute;width:320px;height:180px}.a{background:#f64}.b{background:#49c}.c{background:#fc4}</style></head><body><main data-composition-id="main" data-root="true" data-duration="9"><div class="box a" data-clip-id="a" data-start="0" data-duration="3"></div><div class="box b" data-clip-id="b" data-start="a - 1" data-duration="5" data-transition="${preset}"></div><div class="box c" data-clip-id="c" data-start="b - 1" data-duration="3" data-transition="${preset}"></div></main></body></html>`;
+    const divided = splitClip(source, {clipId:"b", at:4.5, newId:"b2"});
+    const capture = async (html:string) => {
+      const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+      const server = await startServer(dir, {page:{path:"index.html",html:annotateCompiled(html,composition).html}});
+      const session = await openSessionFor(server,{url:`${server.url}index.html`,viewport:{width:320,height:180},gpu:"hardware",captureShots:3});
+      try {
+        const hashes:string[] = [];
+        for (const frame of [65,75,85,130,134,136,145,185,195,205]) { await session.seekFrame(frame,fps); hashes.push((await session.capture()).sha256); }
+        assert.deepEqual(session.pageErrors(), []); return hashes;
+      } finally { await session.close(); await server.close(); }
+    };
+    const before = await capture(source);
+    assert.deepEqual(await capture(divided), before, preset);
+    assert.notEqual(before[0],before[2]); assert.notEqual(before[7],before[9]);
+  }
+});
 
 test("aparo mantém pixels de entrada e saída no preview e na captura", { timeout: 300_000 }, async t => {
   try { await resolveChrome(); } catch { return t.skip("Chrome pinado indisponível"); }
