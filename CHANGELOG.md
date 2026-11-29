@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Backend de transcrição: provider Faster Whisper local CUDA, com modelo e bibliotecas configurados explicitamente, execução offline isolada, timestamps de palavras e cancelamento.
+
 - Corrige a atenuação da música durante vozes sobrepostas e atualiza o cache da prévia (EDT-136).
 
 - Studio: temporários remanescentes de gravações interrompidas deixam de bloquear edições por reutilização de PID e contador, preservando seus dados (EDT-125).

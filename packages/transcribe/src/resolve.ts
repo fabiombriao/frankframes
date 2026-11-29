@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { stat } from "node:fs/promises";
+import { createFasterWhisper } from "./faster-whisper.ts";
 import { createLocal } from "./local.ts";
 import { createOpenAiCompatible } from "./openai.ts";
 import { TranscribeError } from "./types.ts";
@@ -67,6 +68,10 @@ function explicit(config: ProviderConfig): Transcriber | undefined {
  * Só faz `stat` dos arquivos locais; nunca baixa nem chama installLocalModel.
  */
 export async function resolveProvider(config: ProviderConfig = {}): Promise<Transcriber> {
+  if (config.provider === "faster-whisper") {
+    if (!config.fasterWhisper) throw new TranscribeError("E_TRANSCRIBE_UNAVAILABLE", "Configure python, modelPath e cudaPaths para Faster Whisper.");
+    return withLanguage(createFasterWhisper(config.fasterWhisper), config.language);
+  }
   if (config.provider === "local") {
     const whisperBin = process.env.FRANKFRAMES_WHISPER_BIN ?? DEFAULT_WHISPER_BIN;
     const modelPath = process.env.FRANKFRAMES_WHISPER_MODEL ?? DEFAULT_WHISPER_MODEL;

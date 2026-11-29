@@ -1,3 +1,5 @@
+export { createFasterWhisper } from "./faster-whisper.ts";
+export type { FasterWhisperConfig } from "./faster-whisper.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 export { createOpenAiCompatible } from "./openai.ts";
 export type { OpenAiCompatibleConfig } from "./openai.ts";

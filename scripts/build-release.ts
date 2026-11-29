@@ -24,6 +24,7 @@ const OUT_MARKER = ".frankframes-release";
 
 /** Arquivos estáticos lidos em runtime por caminho relativo ao módulo e que não passam pelo tsc. */
 const STATIC_COPIES: Array<{ from: string; to: string }> = [
+  { from: "packages/transcribe/src/faster-whisper-worker.py", to: "packages/transcribe/src/faster-whisper-worker.py" },
   { from: "packages/cli/src/studio", to: "packages/cli/src/studio" },
   { from: "packages/cli/skill", to: "packages/cli/skill" },
   { from: "catalog/blocks", to: "catalog/blocks" },

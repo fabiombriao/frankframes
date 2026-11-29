@@ -24,7 +24,8 @@ export interface Transcriber {
 }
 
 export interface ProviderConfig {
-  provider?: "local" | "groq" | "openai-compatible";
+  provider?: "local" | "faster-whisper" | "groq" | "openai-compatible";
+  fasterWhisper?: import("./faster-whisper.ts").FasterWhisperConfig;
   /** Só para `openai-compatible`. */
   baseUrl?: string;
   apiKey?: string;
