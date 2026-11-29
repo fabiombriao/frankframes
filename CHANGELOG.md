@@ -6,6 +6,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros.
 - Studio: inverter painéis de rostos rastreados com histórico e áudio único (EDT-132).
+- Studio: a inversão de rostos recusa keyframes com propriedades além da câmera.
 
 - Studio: preserva arquivo e histórico quando há colisão no temporário de salvamento (EDT-125).
 - Studio: identifica os fades de entrada e saída como efeitos de áudio e explica como desativá-los (EDT-136).

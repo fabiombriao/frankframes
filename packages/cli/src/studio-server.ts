@@ -763,6 +763,16 @@ data: ${JSON.stringify(job)}
         ![top, bottom].every(n => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(n, "style") ?? ""))) {
       throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis foram modificados e não podem ser invertidos automaticamente.");
     }
+    const cameraOnly = (node: Node): boolean => {
+      try {
+        const keys: unknown = JSON.parse(attr(node, "data-keyframes") ?? "null");
+        const allowed = new Set(["time", "zoom", "focusX", "focusY", "curve"]);
+        return Array.isArray(keys) && keys.length > 0 && keys.every(key =>
+          key && typeof key === "object" && Object.keys(key).every(name => allowed.has(name)) &&
+          [key.time, key.zoom, key.focusX, key.focusY].every(Number.isFinite) && key.curve === "linear");
+      } catch { return false; }
+    };
+    if (!cameraOnly(top) || !cameraOnly(bottom)) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis contêm keyframes que não são apenas de câmera.");
     const patches: { start: number; end: number; text: string }[] = [];
     for (const name of ["style", "data-keyframes"]) {
       const a = top.sourceCodeLocation?.attrs?.[name]; const b = bottom.sourceCodeLocation?.attrs?.[name];

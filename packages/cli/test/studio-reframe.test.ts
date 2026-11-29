@@ -31,6 +31,10 @@ test("EDT-132: API preserva trajetórias e áudio, desfaz, refaz e reabre", asyn
       await writeFile(entry, modified);
       assert.equal((await post("/api/reframe/swap", {revision:await revision()})).status, 400);
       assert.equal(await readFile(entry, "utf8"), modified);
+      const extra = original.replace('"zoom":', '"opacity":0.5,"zoom":');
+      await writeFile(entry, extra);
+      assert.equal((await post("/api/reframe/swap", {revision:await revision()})).status, 400);
+      assert.equal(await readFile(entry, "utf8"), extra);
     } finally { await studio.close(); }
   });
 });
