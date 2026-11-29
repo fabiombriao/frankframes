@@ -3281,6 +3281,12 @@ import { createLayerEditor } from "/layers.js";
       stepFrame(event.key === "ArrowLeft" ? -1 : 1);
       return;
     }
+    if (!mod && !event.altKey && !event.shiftKey && (event.key === "Home" || event.key === "End") &&
+        !event.target.closest("button, a, [role=button], [role=slider], [role=tab], [role=menuitem]")) {
+      event.preventDefault();
+      seekPreview(event.key === "Home" ? 0 : maxPlayhead(), true);
+      return;
+    }
     const key = event.key.toLowerCase();
     if (!mod && !event.altKey && !event.shiftKey && (key === "i" || key === "o")) {
       event.preventDefault();
