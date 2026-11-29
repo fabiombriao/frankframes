@@ -2965,6 +2965,41 @@ import { createLayerEditor } from "/layers.js";
     if (!range) return;
     seekPreview(clamp((Number(range.value) + delta) / state.fps, 0, maxPlayhead()), true);
   }
+  const timecode = document.getElementById("timecode");
+  function formatTimecode(index) {
+    const nominal = Math.max(1, Math.round(state.fps));
+    const seconds = Math.floor(index / nominal);
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60, index % nominal].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+  function restoreTimecode() {
+    const range = player.contentDocument?.querySelector("[data-ff-scrub]");
+    const index = range ? Number(range.value) : Math.round(state.playhead * state.fps);
+    timecode.value = formatTimecode(index);
+    timecode.removeAttribute("aria-invalid");
+  }
+  function commitTimecode() {
+    const match = /^(\d+):(\d{2}):(\d{2}):(\d{2,})$/.exec(timecode.value.trim());
+    const nominal = Math.max(1, Math.round(state.fps));
+    if (!match || Number(match[2]) >= 60 || Number(match[3]) >= 60 || Number(match[4]) >= nominal) {
+      timecode.setAttribute("aria-invalid", "true");
+      return false;
+    }
+    const index = ((Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])) * nominal + Number(match[4]));
+    if (!Number.isSafeInteger(index)) {
+      timecode.setAttribute("aria-invalid", "true");
+      return false;
+    }
+    const bounded = Math.min(index, Math.round(maxPlayhead() * state.fps));
+    seekPreview(bounded / state.fps, true);
+    timecode.value = formatTimecode(bounded);
+    timecode.removeAttribute("aria-invalid");
+    return true;
+  }
+  timecode.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); if (commitTimecode()) timecode.blur(); }
+    if (event.key === "Escape") { event.preventDefault(); restoreTimecode(); timecode.blur(); }
+  });
+  timecode.addEventListener("blur", () => { if (!commitTimecode()) restoreTimecode(); });
   document.getElementById("framePrev").addEventListener("click", () => stepFrame(-1));
   document.getElementById("frameNext").addEventListener("click", () => stepFrame(1));
   document.getElementById("guidesToggle").addEventListener("click", (event) => {
@@ -3042,7 +3077,7 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     const mod = event.ctrlKey || event.metaKey;
-    if (!mod && !event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    if (!mod && !event.altKey && !event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       event.preventDefault();
       stepFrame(event.key === "ArrowLeft" ? -1 : 1);
       return;
@@ -3334,10 +3369,7 @@ import { createLayerEditor } from "/layers.js";
     const previous = state.playhead;
     state.playhead = state.total > 0 ? clamp(timeMs / 1000, 0, maxPlayhead()) : Math.max(0, timeMs / 1000);
     paintPlayhead();
-    const index = Math.round(state.playhead * state.fps);
-    const nominal = Math.round(state.fps);
-    const seconds = Math.floor(index / nominal);
-    document.getElementById("timecode").textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60, index % nominal].map((n) => String(n).padStart(2, "0")).join(":");
+    if (document.activeElement !== timecode) restoreTimecode();
     layerEditor.paint();
     if (state.playhead !== previous) followPlayhead();
     updateToolbar();

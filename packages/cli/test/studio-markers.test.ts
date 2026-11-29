@@ -27,7 +27,7 @@ test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) 
       assert.equal(await readFile(entry, "utf8"), html);
       await page.click("#frameNext");
       await page.waitForFunction(() => (document.querySelector('#player') as HTMLIFrameElement)?.contentDocument?.querySelector<HTMLInputElement>('[data-ff-scrub]')?.value === '1');
-      await page.waitForFunction(() => document.querySelector("#timecode")?.textContent === "00:00:00:01");
+      await page.waitForFunction(() => (document.querySelector("#timecode") as HTMLInputElement)?.value === "00:00:00:01");
       await page.click("#addMarker");
       await page.waitForSelector(".timeline-marker");
       await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#undoButton')?.disabled));

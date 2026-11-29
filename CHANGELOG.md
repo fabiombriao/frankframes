@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: seleção visual de marcador e botão para removê-lo, com histórico existente.
+- Studio: timecode editável com validação, navegação por quadro e proteção dos atalhos durante a edição.
 
 - Studio: troca de modelo de legendas existentes com revisões e histórico.
 

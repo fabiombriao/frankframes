@@ -1448,3 +1448,6 @@ textarea {
 #mixerTracks { display: flex; flex-wrap: wrap; gap: .5rem; }
 #mixerTracks fieldset { display: flex; gap: .75rem; }
 #mixerTracks input[type="number"] { width: 6rem; }
+
+#timecode { width: 8.5em; text-align: center; font: inherit; }
+#timecode[aria-invalid="true"] { outline: 2px solid #e44; }

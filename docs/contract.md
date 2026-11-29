@@ -1421,7 +1421,7 @@ muda: o valor autoral fica e os atributos abaixo são inertes.
 
 ### Studio: navegação por quadro e painéis
 
-O player oferece botões e setas esquerda/direita para buscar o quadro anterior ou seguinte, respeitando os limites da composição. O timecode exibido é não drop-frame, com base na taxa nominal arredondada. Guias podem ser ativadas no preview. Até 1120 px, Player, Inspetor, Blocos e Timeline são acessíveis por abas; a timeline conserva sua rolagem própria.
+O player oferece botões e setas esquerda/direita para buscar o quadro anterior ou seguinte, respeitando os limites da composição. O timecode exibido é não drop-frame, com base na taxa nominal arredondada. O timecode editável aceita horas:minutos:segundos:quadros; Enter busca, Escape cancela, valores além do fim param no último quadro e valores inválidos são sinalizados. Ao perder foco, uma entrada válida é aplicada e uma inválida é descartada. A edição não é sobrescrita durante a reprodução e não aciona atalhos globais. Guias podem ser ativadas no preview. Até 1120 px, Player, Inspetor, Blocos e Timeline são acessíveis por abas; a timeline conserva sua rolagem própria.
 
 ### Efeitos sonoros do Studio
 
