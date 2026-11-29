@@ -857,6 +857,7 @@ data: ${JSON.stringify(job)}
     if (roots.length !== 1 || videos.length !== 2 || !top || !bottom || attr(top, "src") !== attr(bottom, "src") || attr(bottom, "data-has-audio") !== "false") throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "A composição não contém o par de painéis de reenquadramento suportado.");
     if (!roots[0]!.childNodes?.includes(top) || !roots[0]!.childNodes?.includes(bottom) ||
         ["data-start", "data-duration", "data-offset"].some(name => attr(top, name) !== attr(bottom, name)) ||
+        (attr(top, "data-playback-rate") ?? "1") !== (attr(bottom, "data-playback-rate") ?? "1") ||
         attr(top, "data-has-audio") === "false" || attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
         ![top, bottom].every(n => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(n, "style") ?? ""))) {
       throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis foram modificados e não podem ser invertidos automaticamente.");

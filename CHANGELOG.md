@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: recusa inversão de rostos quando os painéis têm velocidades de reprodução diferentes, preservando as trajetórias e o arquivo.
+
 - Studio: prepara silêncio de um clip de áudio no inspetor, com aplicação e histórico existentes (EDT-136).
 
 - Studio: ajuda de atalhos acessível no editor, sem executar comandos enquanto aberta.

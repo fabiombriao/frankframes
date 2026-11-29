@@ -766,6 +766,8 @@ a decodificação quando cada painel contém um único clipe.
 
 **Studio — inverter rostos (EDT-132).** O botão Inverter rostos troca as trajetórias e posições de origem dos dois painéis gerados pelo reenquadramento, mantendo o áudio no painel superior. A operação é uma edição única no histórico, persistida no HTML; desfazer e refazer restauram os valores anteriores. A API `POST /api/reframe/swap` exige a revisão atual e rejeita pares modificados ou não reconhecidos sem gravar.
 
+A inversão também recusa velocidades de reprodução diferentes entre os painéis: cada trajetória acompanha o relógio da sua mídia. A ausência de `data-playback-rate` equivale ao valor textual `1`; outras representações diferentes são recusadas conservadoramente.
+
 Trajetórias de câmera revisadas no inspetor podem conter pontos parciais de zoom ou foco e curvas válidas do contrato; a inversão preserva esses pontos integralmente. Propriedades que não sejam de câmera continuam sendo recusadas.
 
 **Reenquadramento de podcast (EDT-107).** `frankframes reframe <vídeo> -o <pasta>` gera uma

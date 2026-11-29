@@ -110,3 +110,18 @@ test("EDT-133: selecionar foco navega ao quadro e permite corrigir com históric
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("EDT-131: inversão recusa painéis com velocidades diferentes sem gravar", async () => {
+  await withTempDir("ff-face-rate-", async dir => {
+    const entry = join(dir, "index.html");
+    const changed = original.replace('data-clip-id="rosto-inferior"', 'data-clip-id="rosto-inferior" data-playback-rate="2"');
+    await writeFile(entry, changed);
+    const studio = await startStudio({entry});
+    try {
+      const composition = await (await fetch(new URL('/api/composition', studio.url))).json() as {revision:string};
+      const response = await fetch(new URL('/api/reframe/swap', studio.url), {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({revision:composition.revision})});
+      assert.equal(response.status, 400);
+      assert.equal(await readFile(entry, 'utf8'), changed);
+    } finally { await studio.close(); }
+  });
+});
