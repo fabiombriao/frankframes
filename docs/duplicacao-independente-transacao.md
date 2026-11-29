@@ -1,5 +1,9 @@
 # Duplicação independente de subcomposição — EDT-114 a EDT-118
 
+## Auditoria de protótipo — rejeitado
+
+Um protótipo isolado de journal foi rejeitado: a troca de um diretório validado por uma junction antes da publicação permitiu escrever fora do projeto. Recuperações simultâneas também disputaram a publicação sem exclusão mútua. A revalidação por caminho não elimina essa corrida. Os testes em Windows reproduziram esses defeitos e verificaram recuperação após encerramento de subprocesso; não comprovam durabilidade em falta de energia. O protótipo não foi integrado. A implementação futura precisa impedir esses casos e validar adulterações concorrentes antes do uso no Studio.
+
 ## Estado e limite
 
 A duplicação atual copia o host e mantém `data-composition-src` compartilhado (contrato EDT-43). Ela não cria uma instância independente. `StudioHistory` guarda somente versões textuais de um arquivo em memória; `writeAtomic` troca um arquivo por vez. Portanto, encadear cópia de diretório, alteração do host e `history.record` não é uma transação: interrupção ou conflito pode deixar arquivos órfãos, referência incompleta ou undo incapaz de restaurar o conjunto. Não conectar esse fluxo à interface até existir recuperação testada.
