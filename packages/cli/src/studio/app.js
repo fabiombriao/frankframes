@@ -3052,11 +3052,12 @@ import { createLayerEditor } from "/layers.js";
   const libraryStatus = document.getElementById("libraryStatus");
   const libraryPreview = document.getElementById("libraryPreview");
   let libraryItems = [];
+  let libraryAllItems = [];
   function showLibrarySource() {
     libraryPreview.replaceChildren();
-    const item = libraryItems[Number(librarySelect.value)];
+    const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     document.getElementById("libraryInsert").disabled = !item || !item.available;
-    libraryStatus.textContent = !item ? "Nenhuma fonte referenciada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
+    libraryStatus.textContent = !item ? "Nenhuma mídia encontrada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
     if (!item || !item.available) return;
     const media = document.createElement(item.kind === "img" ? "img" : item.kind);
     media.src = "/api/library/preview?src=" + encodeURIComponent(item.src);
@@ -3065,20 +3066,29 @@ import { createLayerEditor } from "/layers.js";
     media.addEventListener("error", () => { libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
     libraryPreview.append(media);
   }
+  function filterLibrary() {
+    const query = document.getElementById("librarySearch").value.trim().toLocaleLowerCase();
+    const kind = document.getElementById("libraryType").value;
+    libraryItems = libraryAllItems.filter(item => item.src.split("/").pop().toLocaleLowerCase().includes(query) && (!kind || item.kind === kind));
+    librarySelect.replaceChildren();
+    libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
+    showLibrarySource();
+  }
   async function refreshLibrary() {
     try {
       const response = await fetch("/api/library", { cache: "no-store" });
       if (!response.ok) throw new Error("HTTP " + response.status);
-      libraryItems = await response.json(); librarySelect.replaceChildren();
-      libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
-      showLibrarySource();
+      libraryAllItems = await response.json();
+      filterLibrary();
     } catch (error) { libraryStatus.textContent = "Falha ao carregar biblioteca: " + error.message; }
   }
   document.getElementById("libraryButton").addEventListener("click", () => { libraryPanel.hidden = !libraryPanel.hidden; if (!libraryPanel.hidden) refreshLibrary(); });
   document.getElementById("libraryRefresh").addEventListener("click", refreshLibrary);
+  document.getElementById("librarySearch").addEventListener("input", filterLibrary);
+  document.getElementById("libraryType").addEventListener("change", filterLibrary);
   librarySelect.addEventListener("change", showLibrarySource);
   document.getElementById("libraryInsert").addEventListener("click", () => {
-    const item = libraryItems[Number(librarySelect.value)];
+    const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     if (!item) return;
     runTool(async () => {
       const response = await fetch("/api/library/insert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ src: item.src, start: toFrame(Math.max(0, state.playhead)) }) });

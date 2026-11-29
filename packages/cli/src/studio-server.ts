@@ -2,7 +2,7 @@
 import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
-import { lstat, mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -1138,6 +1138,24 @@ data: ${JSON.stringify(job)}
     const clips = flattenClips(loadComposition(source).clips);
     const sources = [...new Set(clips.map(({ clip }) => clip.mediaSrc).filter((src): src is string => typeof src === "string"))];
     const root = await realpath(entryDir);
+    // Não seguir symlinks na descoberta evita ciclos e travessia para fora de assets.
+    const scan = async (folder: string, prefix: string): Promise<void> => {
+      let entries;
+      try { entries = await readdir(folder, { withFileTypes: true }); }
+      catch (error) {
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return;
+        throw error;
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+        const src = `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) await scan(join(folder, entry.name), src);
+        else if (entry.isFile() && mediaKind(src) && !sources.includes(src)) sources.push(src);
+      }
+    };
+    const assets = join(entryDir, "assets");
+    try { if ((await lstat(assets)).isDirectory()) await scan(assets, "assets"); }
+    catch (error) { if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
     return Promise.all(sources.map(async (src) => {
       const kind = mediaKind(src);
       const path = subCompositionPath(src);

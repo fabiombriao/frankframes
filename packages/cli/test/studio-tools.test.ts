@@ -699,6 +699,23 @@ test("biblioteca lista fontes, diagnostica ausência e desfaz inserção sem cop
     assert.equal(await readFile(join(dir, "assets", "foto.png"), "utf8"), "imagem");
   }));
 
+test("biblioteca descobre assets não referenciados e mantém caminhos distintos", () => withStudio(async (server, dir, entry) => {
+  await mkdir(join(dir, "assets", "sub"), { recursive: true });
+  await writeFile(join(dir, "assets", "foto.png"), "primeira");
+  await writeFile(join(dir, "assets", "sub", "foto.png"), "segunda");
+  await writeFile(join(dir, "assets", "ignorar.txt"), "texto");
+  const original = HTML.replace("</div>\n</body>", '<img src="assets/foto.png"><img src="assets/foto.png"></div>\n</body>');
+  await writeFile(entry, original);
+  const items = await (await fetch(`${server.url}api/library`)).json() as {src:string; available:boolean}[];
+  assert.equal(items.filter(i => i.src === "assets/foto.png").length, 1);
+  assert.equal(items.find(i => i.src === "assets/sub/foto.png")?.available, true);
+  assert.equal(items.some(i => i.src.endsWith(".txt")), false);
+  assert.equal((await fetch(`${server.url}api/library/preview?src=assets%2Fsub%2Ffoto.png`, { headers: { Range: "bytes=0-2" } })).status, 206);
+  assert.equal((await post(`${server.url}api/library/insert`, {src:"assets/sub/foto.png", start:1})).status, 200);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), original);
+}));
+
 test("biblioteca serve intervalos, sufixos e arquivos vazios", () => withStudio(async (server, dir, entry) => {
   await writeFile(join(dir, "sample.png"), Buffer.from("abcdef"));
   await writeFile(join(dir, "empty.png"), Buffer.alloc(0));
@@ -724,7 +741,11 @@ test("biblioteca bloqueia caminho externo e symlink externo", async (t) => withS
   await writeFile(external, PNG);
   try {
     try { await symlink(external, join(dir, "link.png"), "file"); } catch (error) { if (!["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; t.skip("sistema não permite criar symlink"); return; }
+    await mkdir(join(dir, "assets"));
+    await symlink(external, join(dir, "assets", "externo.png"), "file");
     await writeFile(entry, HTML.replace("</div>\n</body>", '<img src="../ff-outside-library.png"><img src="link.png"></div>\n</body>'));
+    const items = await (await fetch(`${server.url}api/library`)).json() as {src:string}[];
+    assert.equal(items.some(i => i.src === "assets/externo.png"), false);
     for (const src of ["../ff-outside-library.png", "link.png"]) {
       const response = await fetch(`${server.url}api/library/preview?src=${encodeURIComponent(src)}`);
       assert.equal(response.status, 404);
@@ -746,6 +767,14 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
     try {
       const page = await browser.newPage(); await page.goto(server.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2);
+      await page.waitForSelector("#libraryPreview video");
+      await page.type("#librarySearch", "AUDIO");
+      assert.equal(await page.$$eval("#librarySelect option", options => options.length), 1);
+      await page.select("#libraryType", "video");
+      assert.equal(await page.$$eval("#librarySelect option", options => options.length), 0);
+      assert.equal(await page.$eval("#libraryInsert", button => (button as HTMLButtonElement).disabled), true);
+      await page.select("#libraryType", "");
+      await page.$eval("#librarySearch", input => { (input as HTMLInputElement).value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); });
       await page.waitForSelector("#libraryPreview video");
       await page.waitForFunction(() => (document.querySelector("#libraryPreview video") as HTMLVideoElement | null)?.readyState! >= 1);
       const videoBytes = await readFile(join(dir, "video.webm"));

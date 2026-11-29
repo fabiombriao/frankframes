@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: biblioteca descobre mídias locais em assets e oferece busca por nome e tipo (EDT-126).
+
 - Studio: separa fundo inline simples da camada selecionada com revisão e desfazer (EDT-116, parcial).
 
 - EDT-116: função de produtor para separar fundo sólido inline de texto simples, com validação conservadora e teste visual de transformação e undo.
