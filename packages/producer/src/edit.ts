@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
+import { MAX_VOLUME_SEGMENTS } from "./audio.ts";
 import { ATTRS, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 
@@ -738,18 +739,22 @@ export function splitClip(source: string, request: SplitRequest): string {
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
-  if ((attr(locateClip(source, clipId).node, "data-keyframes") !== undefined || attr(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined)) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O clip permanece intacto`);
+  const originalNode = locateClip(source, clipId).node;
+  const motionNames = ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-transition", "data-split", "data-unit"];
+  if (Array.from(walk([originalNode])).some(node => motionNames.some(name => attr(node, name) !== undefined) ||
+      (node !== originalNode && attr(node, "data-keyframes") !== undefined))) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem motion ou keyframes em descendentes; divisão não comprovada`);
   }
-  // Cada metade herdaria o motion inteiro: a entrada repetiria no corte e a saída nunca chegaria.
-  if (composition.motion[clip.id] !== undefined) {
-    throw new EditError(
-      "E_SPLIT_UNSUPPORTED",
-      `clip "${clipId}" tem atributos de motion (data-enter/exit/emphasis); remova-os antes de dividir`,
-    );
+  // A transição de saída pertence ao parceiro e não pode ser deslocada para o corte.
+  if (composition.clips.some(other => other.startExpr.kind === "reference" && other.startExpr.refId === clipId &&
+      explicitClipIds(source).has(other.id) && attr(locateClip(source, other.id).node, "data-transition") !== undefined)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" participa de transição; divisão não comprovada`);
   }
   if (clip.start === undefined || clip.end === undefined) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" não tem início e fim resolvidos`);
+  }
+  if ((clip.keyframes?.length ?? 0) > MAX_VOLUME_SEGMENTS - 2) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": curva de volume pode ser reamostrada de forma diferente após divisão; reduza os pontos antes de dividir`);
   }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
     throw new EditError(
@@ -762,6 +767,7 @@ export function splitClip(source: string, request: SplitRequest): string {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade ainda não preserva o áudio`);
   }
 
+  if (clip.keyframes !== undefined) source = migrateVolumeKeyframes(source, clipId, "separate");
   const location = locateClip(source, clipId);
   // Quem referencia o clip precisa ter id no arquivo para ser reescrito.
   const referrers = referrersOf(all, new Set([clipId]), source, "E_SPLIT_UNSUPPORTED");
@@ -773,6 +779,11 @@ export function splitClip(source: string, request: SplitRequest): string {
     "data-duration": seconds(clip.end - at),
     "data-fade-in": null,
   };
+  if (composition.motion[clipId] !== undefined) {
+    copyAttributes["data-animation-elapsed"] = seconds((clip.animationElapsed ?? 0) + first);
+    copyAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+  }
+  if (clip.keyframes !== undefined) copyAttributes["data-volume-elapsed"] = seconds((clip.volumeElapsed ?? 0) + first);
   if (clip.tag === "video" || clip.tag === "audio") copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
   const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes }]);
 
@@ -781,12 +792,19 @@ export function splitClip(source: string, request: SplitRequest): string {
   const separator = /^[ \t]*$/.test(lead) ? `\n${lead}` : "";
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
-  const patches: ClipPatch[] = [{ clipId, attributes: { "data-duration": seconds(first), "data-fade-out": null } }];
+  const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
+  if (composition.motion[clipId] !== undefined) {
+    firstAttributes["data-animation-elapsed"] = seconds(clip.animationElapsed ?? 0);
+    firstAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+  }
+  const patches: ClipPatch[] = [{ clipId, attributes: firstAttributes }];
   for (const referrer of referrers) {
     const offset = referrer.startExpr.kind === "reference" ? referrer.startExpr.offset : 0;
     patches.push({ clipId: referrer.id, attributes: { "data-start": `${newId}${refSuffix(offset)}` } });
   }
-  return applyPatches(inserted, patches);
+  const result = applyPatches(inserted, patches);
+  if (!loadComposition(result).ok) throw new EditError("E_SPLIT_UNSUPPORTED", "divisão resultaria em composição inválida");
+  return result;
 }
 
 export interface DuplicateRequest {
@@ -981,6 +999,9 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
+  if (delta !== 0 && (clip.keyframes?.length ?? 0) > MAX_VOLUME_SEGMENTS - 2) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": curva de volume pode ser reamostrada de forma diferente após aparo ou extensão; reduza os pontos antes de editar`);
+  }
   if (delta !== 0 && clip.keyframes !== undefined) {
     if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
     source = migrateVolumeKeyframes(source, clipId, "separate");

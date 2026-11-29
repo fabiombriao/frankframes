@@ -1154,13 +1154,13 @@ Qualquer outra falha de medição continua falhando alto.
   16:9 ou 9:16. Editar largura/altura pelo inspetor de Composição muda o player na hora (`player-fit.js`, lógica pura).
   Clicar na imagem do preview alterna play e pausa pelo mesmo controle da barra do player.
 - **Dividir** (`POST /api/clips/<id>/split {at, revision?}`). A interface captura a revisão junto ao alvo e ao playhead. Quando fornecida, a revisão deve corresponder ao arquivo lido; clientes legados podem omiti-la no corte individual. Antes de gravar, o servidor relê o arquivo e recusa mudanças externas. Essa última leitura seguida de rename não constitui CAS atômico: uma gravação externa entre ambas ainda pode ser sobrescrita. Só para clip de topo com `data-clip-id` explícito, sem
-  `data-keyframes`, atributos de motion (§7b) nem filhos (`E_SPLIT_UNSUPPORTED`), e com `at` a mais de 1 ms das bordas
+  presets de motion (§7b), transições, keyframes em descendentes nem filhos (`E_SPLIT_UNSUPPORTED`), e com `at` a mais de 1 ms das bordas
   (`E_SPLIT_OUT_OF_RANGE`). Cortes dentro de `data-fade-in` ou `data-fade-out` são recusados com
   `E_SPLIT_UNSUPPORTED`, pois ainda não preservam a fase da curva de áudio. A primeira metade fica com `data-duration = at − início` e perde o
   `data-fade-out`; a cópia entra logo depois com `data-start="<id>"` (começa onde a primeira termina),
   o resto da duração, sem `data-fade-in` e, em vídeo/áudio, `data-offset` avançado em
   `(at − início) × data-playback-rate`. Clips que referenciavam o fim do original passam a referenciar a
-  cópia, então nada mais na timeline se move. Com `data-keyframes`, inclusive em membros vinculados, o diagnóstico informa que interpolação e pontos ainda não são preservados; a recusa não altera o arquivo nem o histórico. Uma implementação futura precisa preservar trilhas independentes, curvas e molas dependentes da duração, volume linear, o valor no corte e pontos fora do intervalo visível.
+  cópia, então nada mais na timeline se move. No corte individual, keyframes próprios conservam todos os pontos e suas curvas originais nas duas metades, inclusive pontos fora da janela. A duração e âncora visual originais são preservadas; a âncora de volume avança na segunda metade, e volume legado misto é separado. Como a mixagem reamostra janelas com mais de 32 pontos incluindo as bordas, divisão e aparo ou extensão inicial recusam conservadoramente curvas com mais de 30 pontos de volume, inclusive fora da janela, com `E_SPLIT_UNSUPPORTED` ou `E_TRIM_UNSUPPORTED`. A recusa preserva arquivo e histórico; a mixagem de projetos existentes permanece inalterada. Cortes de membros vinculados com automação continuam recusados. Presets, transições e keyframes de descendentes ainda são recusados; a recusa não altera o arquivo nem o histórico.
 - **Desfazer/refazer** (`POST /api/undo`, `POST /api/redo`, `GET /api/history`). O histórico guarda até
   200 versões completas de arquivo, só em memória, e some quando o Studio fecha. Cada passo guarda **qual arquivo**
   mudou (a entrada ou o arquivo de uma legenda, EDT-97), e desfazer/refazer restauram aquele arquivo. Se ele mudou

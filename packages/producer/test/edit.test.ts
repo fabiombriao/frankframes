@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
+import { keyframeExpression } from "../src/audio.ts";
 import { annotateCompiled } from "../src/compile.ts";
 
 const SOURCE = `<!doctype html>
@@ -97,9 +98,63 @@ test("split recusa corte fora do clip e clip inexistente", () => {
   assert.throws(() => splitClip(SPLIT_SOURCE, { clipId: "v", at: 2, newId: "after" }), (error: unknown) => error instanceof EditError && error.code === "E_AMBIGUOUS_CLIP");
 });
 
-test("split recusa clip com automação de volume", () => {
-  const source = SPLIT_SOURCE.replace('data-fade-in="0.5"', `data-keyframes='[{"time":0,"volume":1}]'`);
-  assert.throws(() => splitClip(source, { clipId: "v", at: 2, newId: "x" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED");
+test("split preserva keyframes visuais e volume nas janelas e após aparo e extensão", () => {
+  const source = `<!doctype html><html><body><div data-composition-id="main" data-root="true"><video data-clip-id="v" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-keyframes='[{"time":0,"x":0,"volume":0.2},{"time":2,"x":100,"volume":0.8},{"time":6,"x":200,"volume":1}]'></video></div></body></html>`;
+  const before = loadComposition(source);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  const split = splitClip(source, { clipId: "v", at: 3, newId: "v2" });
+  const check = (text: string, id: string, times: number[]) => {
+    const after = loadComposition(text);
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    const clip = after.clips.find(c => c.id === id)!;
+    for (const time of times) {
+      assert.deepEqual(sampleTracks(after.motion[id]![0]!, time - clip.start! + (clip.animationElapsed ?? 0)), sampleTracks(before.motion.v![0]!, time - 1));
+    }
+    assert.deepEqual(clip.keyframes, before.clips[0]!.keyframes);
+    assert.equal(clip.volumeElapsed ?? 0, clip.start! - 1);
+  };
+  check(split, "v", [1.5, 2.9]);
+  check(split, "v2", [3.1, 4.5]);
+  const trimmed = trimClipStart(split, { clipId: "v2", start: 3.5 });
+  check(trimmed, "v2", [3.6, 4.5]);
+  const extended = trimClipStart(trimmed, { clipId: "v2", start: 3 });
+  check(extended, "v2", [3.1, 4.5]);
+});
+
+test("split preserva amostras lineares de volume no limite, aparo e extensão", () => {
+  const source = `<!doctype html><main data-composition-id="c" data-duration="8"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+  // Oráculo independente: interpolação linear dos pontos autorais em tempo absoluto.
+  const expected = (t: number) => 0.2 + (t - 1) * 0.2;
+  const sample = (text: string, id: string, t: number) => {
+    const result = loadComposition(text);
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    const clip = result.clips.find(c => c.id === id)!;
+    const points = clip.keyframes!;
+    const local = t - clip.start! + (clip.volumeElapsed ?? 0);
+    const expression = keyframeExpression(points, clip.end! - clip.start!, clip.volumeElapsed ?? 0).expression;
+    assert.ok(expression);
+    // Avalia a expressão gerada com operadores independentes do interpolador do produto.
+    const evaluate = new Function("t", "lt", "iff", `return ${expression.replace(/\bif\(/g, "iff(")}`);
+    assert.ok(local >= 0);
+    return evaluate(t - clip.start!, (a: number, b: number) => a < b, (condition: boolean, a: number, b: number) => condition ? a : b) as number;
+  };
+  const split = splitClip(source, {clipId: "a", at: 3, newId: "b"});
+  for (const [id, t] of [["a", 1.5], ["a", 3], ["b", 3], ["b", 4.5]] as const)
+    assert.ok(Math.abs(sample(split, id, t) - expected(t)) < 1e-9);
+  const trimmed = trimClipStart(split, {clipId: "b", start: 3.5});
+  assert.ok(Math.abs(sample(trimmed, "b", 3.75) - expected(3.75)) < 1e-9);
+  const extended = trimClipStart(trimmed, {clipId: "b", start: 3});
+  assert.ok(Math.abs(sample(extended, "b", 3) - expected(3)) < 1e-9);
+});
+
+test("curva longa recusa divisão, aparo e extensão sem alterar a fonte", () => {
+  const points = Array.from({ length: 40 }, (_, i) => ({ time: i / 10, volume: i % 2 ? 1 : 0 }));
+  const source = `<!doctype html><main data-composition-id="c" data-duration="8"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-volume-elapsed="0.5" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  const clip = loadComposition(source).clips[0]!;
+  assert.ok(keyframeExpression(clip.keyframes!, 4, 0.5).dropped > 0);
+  assert.throws(() => splitClip(source, { clipId: "a", at: 3, newId: "b" }), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED" && /reamostr/.test(e.message));
+  for (const start of [1.5, 0.5]) assert.throws(() => trimClipStart(source, { clipId: "a", start }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED" && /reamostr/.test(e.message));
+  assert.equal(loadComposition(source).clips[0]!.keyframes!.length, 40);
 });
 
 test("split recusa cortes dentro de fades de áudio", () => {

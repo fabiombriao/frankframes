@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Divisão individual preserva keyframes visuais e de volume; curvas densas que podem mudar a mixagem são recusadas no corte e no aparo.
+
 - CEF/Vulkan compõe translação 2D de duas fontes, com opacidade por quadro e exportação parcial; cenários não suportados são recusados.
 
 - Studio: amplia a alça de aparo inicial para permitir seu uso ao lado de um keyframe no início do clip.

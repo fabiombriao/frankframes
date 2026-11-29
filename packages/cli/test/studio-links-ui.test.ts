@@ -136,3 +136,35 @@ test("EDT-120 aparo esquerdo vinculado pela timeline mantém offsets e históric
     assert.deepEqual(geometry[0], geometry[1]);
   } finally { await browser.close(); await studio.close(); }
 });
+
+
+test("interface divide automação, desfaz, refaz e reabre", async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-split-keyframes-ui-");
+  const entry = join(dir, "index.html");
+  const source = `<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-keyframes='[{"time":0,"volume":0},{"time":4,"volume":1}]'></audio></main>`;
+  await writeFile(entry, source);
+  await copyFile("packages/cli/src/studio/sounds/clique-suave.wav", join(dir, "a.wav"));
+  let studio = await startStudio({entry});
+  const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
+  const read = async () => (await import("node:fs/promises")).readFile(entry, "utf8");
+  try {
+    const page = await browser.newPage(); await page.goto(studio.url);
+    await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+    await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"), {timeout: 20000});
+    await page.locator('.clip-bar[data-clip-id="a"]').click();
+    await page.focus("#timecode"); await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control"); await page.keyboard.type("00:00:03:00"); await page.keyboard.press("Enter");
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#splitButton')!.disabled);
+    const cut = page.waitForResponse(r => r.url().endsWith('/api/clips/a/split'));
+    await page.click('#splitButton'); assert.equal((await cut).status(), 200);
+    const saved = await read(); assert.notEqual(saved, source); assert.match(saved, /data-volume-elapsed="2"/);
+    await page.waitForSelector('#undoButton:not([disabled])');
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await read(), source);
+    await page.waitForSelector('#redoButton:not([disabled])');
+    const redo = page.waitForResponse(r => r.url().endsWith('/api/redo')); await page.click('#redoButton'); assert.equal((await redo).status(), 200); assert.equal(await read(), saved);
+    await studio.close(); studio = await startStudio({entry});
+    await page.goto(studio.url); await page.waitForFunction(() => document.querySelectorAll('.clip-bar').length === 2);
+    assert.equal(await read(), saved);
+  } finally { await browser.close(); await studio.close(); }
+});
