@@ -82,3 +82,9 @@ $filter = "hwupload,libplacebo=custom_shader_path='" + ($shaderPath -replace '\\
 & 'C:/Users/rober/Sync/FrankFrames/frankframes/vendor/ffmpeg/bin/ffmpeg.exe' -hide_banner -loglevel error -init_hw_device vulkan=ffgpu:NVIDIA -filter_hw_device ffgpu -f lavfi -i 'testsrc2=size=64x64:rate=4:duration=1' -vf $filter -c:v av1_vulkan -frames:v 1 -f null -
 Remove-Item -LiteralPath $shaderPath
 ```
+
+### Avaliação da sincronização CEF — 29/11/2026
+
+No checkout `7727b1e`, com RTX 4060 e driver 610.88, um recorte dos quadros 0–29 do A001 foi renderizado com VRAM estrita, GPU de hardware, um worker e AV1. Uma execução levou 16,295 s no total; o resumo CEF indicou 3,427 s, 30 texturas, 30 quadros e zero callbacks de software. O resultado informou `cef-vulkan`. É uma única linha de base, sem comparação visual nem medição posterior; os indicadores não excluem cópias internas do driver.
+
+A cópia D3D11, o keyed mutex, o `Flush` e a leitura de marcadores precedem a aceitação do quadro. Os marcadores detectam pintura atrasada e alfa incorreto. Não foi comprovado que alterar essas operações preserve sincronização e pixels. Antes de otimizar, testar quadros atrasados, alfa e equivalência visual e comparar execuções sequenciais com a mesma entrada e rota estrita.
