@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: filtro de pastas e subpastas na biblioteca, combinado com nome e tipo.
+
 - Studio: nomear camadas da composição principal com histórico e persistência.
 
 - Studio: ação para fechar lacuna vazia antes do clip selecionado, com deslocamento sincronizado e recusas de casos inseguros.

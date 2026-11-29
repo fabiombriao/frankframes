@@ -3380,7 +3380,8 @@ import { createLayerEditor } from "/layers.js";
   function filterLibrary() {
     const query = document.getElementById("librarySearch").value.trim().toLocaleLowerCase();
     const kind = document.getElementById("libraryType").value;
-    libraryItems = libraryAllItems.filter(item => item.src.split("/").pop().toLocaleLowerCase().includes(query) && (!kind || item.kind === kind));
+    const folder = document.getElementById("libraryFolder").value;
+    libraryItems = libraryAllItems.filter(item => item.src.split("/").pop().toLocaleLowerCase().includes(query) && (!kind || item.kind === kind) && (!folder || item.src.startsWith(folder + "/")));
     librarySelect.replaceChildren();
     libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
     showLibrarySource();
@@ -3390,6 +3391,16 @@ import { createLayerEditor } from "/layers.js";
       const response = await fetch("/api/library", { cache: "no-store" });
       if (!response.ok) throw new Error("HTTP " + response.status);
       libraryAllItems = await response.json();
+      const folderSelect = document.getElementById("libraryFolder");
+      const selectedFolder = folderSelect.value;
+      const folders = new Set();
+      for (const item of libraryAllItems) {
+        const parts = item.src.split("/"); parts.pop();
+        while (parts.length) { folders.add(parts.join("/")); parts.pop(); }
+      }
+      folderSelect.replaceChildren(new Option("Todas as pastas", ""));
+      for (const folder of [...folders].sort((a, b) => a.localeCompare(b, "pt-BR"))) folderSelect.add(new Option(folder, folder));
+      if (folders.has(selectedFolder)) folderSelect.value = selectedFolder;
       filterLibrary();
     } catch (error) { libraryStatus.textContent = "Falha ao carregar biblioteca: " + error.message; }
   }
@@ -3397,6 +3408,7 @@ import { createLayerEditor } from "/layers.js";
   document.getElementById("libraryRefresh").addEventListener("click", refreshLibrary);
   document.getElementById("librarySearch").addEventListener("input", filterLibrary);
   document.getElementById("libraryType").addEventListener("change", filterLibrary);
+  document.getElementById("libraryFolder").addEventListener("change", filterLibrary);
   librarySelect.addEventListener("change", showLibrarySource);
   document.getElementById("libraryRelink").addEventListener("click", () => {
     const clip = findClip(state.selectedId);
