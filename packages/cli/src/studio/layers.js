@@ -5,6 +5,7 @@ const PROPERTIES = [
   ["color", "Cor do texto"],
   ["background-color", "Cor de fundo"],
   ["opacity", "Opacidade (0 a 1)"],
+  ["visibility", "Visibilidade"],
   ["width", "Largura", "px"],
   ["height", "Altura", "px"],
   ["transform", "Transformação (CSS)"],
@@ -55,8 +56,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   for (const [property, title, unit] of PROPERTIES) {
     const label = document.createElement("label");
     label.textContent = title;
-    const input = document.createElement("input");
-    input.type = "text";
+    const input = document.createElement(property === "visibility" ? "select" : "input");
+    if (property === "visibility") {
+      input.add(new Option("Usar estilo da composição", ""));
+      input.add(new Option("Visível", "visible"));
+      input.add(new Option("Oculta", "hidden"));
+    } else input.type = "text";
     input.spellcheck = false;
     input.dataset.layerProperty = property;
     label.append(input);
@@ -116,7 +121,16 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       return label;
     }));
     for (const [property, { input }] of inputs) {
-      input.defaultValue = style.getPropertyValue(styleProperty(property, element));
+      const current = style.getPropertyValue(styleProperty(property, element));
+      if (property === "visibility") {
+        input.querySelector("[data-custom]")?.remove();
+        if (current && ![...input.options].some((option) => option.value === current)) {
+          const option = new Option("Valor existente: " + current, current);
+          option.dataset.custom = "true";
+          input.add(option);
+        }
+      }
+      input.defaultValue = current;
       input.value = input.defaultValue;
     }
     raw.defaultValue = selected?.style ?? "";
@@ -404,7 +418,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     else locked.delete(selected.id);
   });
   panel.addEventListener("input", (event) => {
-    if (event.target.matches("input, textarea") && event.target.id !== "layerAspectLock" && event.target.id !== "layerPositionLock") setDirty(true);
+    if (event.target.matches("input, textarea, select[data-layer-property]") && event.target.id !== "layerAspectLock" && event.target.id !== "layerPositionLock") setDirty(true);
   });
   panel.addEventListener("submit", submit);
   panel.querySelector("#layerReset").addEventListener("click", () => {

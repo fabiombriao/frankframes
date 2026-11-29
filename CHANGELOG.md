@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: controle de visibilidade de camadas com desfazer e refazer.
+
 - Studio: preserva como rascunho as alterações de campos feitas durante a aplicação de uma camada.
 
 - Studio: limita a memória e o tempo de retenção de transcrições pendentes, orientando nova transcrição quando expirarem.

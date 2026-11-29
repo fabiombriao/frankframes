@@ -648,3 +648,33 @@ test("edição durante gravação continua como rascunho após recarga", { timeo
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("visibilidade de camada legada persiste com undo, redo e reabertura", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-visibility-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 }); page.setDefaultTimeout(5000); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      await page.select('[data-layer-property="visibility"]', "hidden");
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST").catch(() => null);
+      await page.locator("#layerApply").click(); assert.equal((await saved)?.status(), 200);
+      assert.match(await readFile(entry, "utf8"), /visibility:\s*hidden/);
+      for (const [action, hidden] of [["undo", false], ["redo", true]] as const) {
+        assert.equal((await fetch(`${studio.url}api/${action}`, { method: "POST" })).status, 200);
+        assert.equal(/visibility:\s*hidden/.test(await readFile(entry, "utf8")), hidden);
+      }
+      await page.reload(); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      await page.select("#layerPicker", id);
+      assert.equal(await page.$eval('[data-layer-property="visibility"]', el => (el as HTMLSelectElement).value), "hidden");
+      assert.equal(await readFile(join(dir, "bloco.html"), "utf8"), BLOCK);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
