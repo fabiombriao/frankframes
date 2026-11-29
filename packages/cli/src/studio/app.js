@@ -363,6 +363,7 @@ import { createLayerEditor } from "/layers.js";
     state.fileName = baseName(data.entry ?? data.file ?? data.fileName ?? data.id);
     state.fps = normalizeFps(data.fps);
     state.markers = Array.isArray(data.markers) ? data.markers : [];
+    state.audioMixer = Array.isArray(data.audioMixer) ? data.audioMixer : [];
     state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
 
@@ -1308,6 +1309,7 @@ import { createLayerEditor } from "/layers.js";
       if (result.payload.changed === false) return;
       state.inspectorDirty = false;
       await refreshComposition();
+      reloadPreview();
     });
   }
 
@@ -1899,6 +1901,7 @@ import { createLayerEditor } from "/layers.js";
     timelineEmpty.hidden = true;
 
     const rows = trackRows(state.clips);
+    renderMixer(rows);
     const hasVisual = rows.some((row) => row.group === "visual");
     const hasAudio = rows.some((row) => row.group === "audio");
     if (hasVisual) timelineRows.append(trackZone("visual"));
@@ -1915,6 +1918,38 @@ import { createLayerEditor } from "/layers.js";
     timelineScroll.scrollTop = scrollTop;
     timelineScroll.scrollLeft = scrollLeft;
     scheduleWaveforms();
+  }
+
+  function renderMixer(rows) {
+    const container = document.getElementById("mixerTracks");
+    container.replaceChildren();
+    const audible = rows.filter(row => row.clips.some(clip => clip.hasAudio));
+    if (!audible.length) container.textContent = "Nenhuma faixa com áudio conhecido.";
+    for (const row of audible) {
+      const current = state.audioMixer.find(item => item.group === row.group && item.track === row.track) || { group: row.group, track: row.track, gain: 1, mute: false };
+      const field = document.createElement("fieldset");
+      const legend = document.createElement("legend"); legend.textContent = "Faixa " + row.label;
+      const label = document.createElement("label"); label.textContent = "Ganho linear ";
+      const gain = document.createElement("input"); gain.type = "number"; gain.min = "0"; gain.step = "0.1"; gain.value = current.gain; label.append(gain);
+      const muteLabel = document.createElement("label"); const mute = document.createElement("input"); mute.type = "checkbox"; mute.checked = current.mute; muteLabel.append(mute, " Silenciar");
+      const save = () => {
+        const value = gain.valueAsNumber;
+        if (!Number.isFinite(value) || value < 0) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe ganho finito não negativo." }]); return; }
+        const muted = mute.checked;
+        return runTool(async () => {
+          const revision = state.markerRevision;
+          const mixer = state.audioMixer.filter(item => item.group !== row.group || item.track !== row.track);
+          mixer.push({ group: row.group, track: row.track, gain: value, mute: muted });
+          const result = await mutate("POST", "/api/composition", { audioMixer: mixer, revision });
+          if (result.payload?.history) applyHistory(result.payload.history);
+          renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
+          await refreshComposition();
+          if (result.ok) reloadPreview();
+        });
+      };
+      gain.addEventListener("change", save); mute.addEventListener("change", save);
+      field.append(legend, label, muteLabel); container.append(field);
+    }
   }
 
   /* Zona "+ nova faixa": solta aqui, o clip ganha a próxima faixa do grupo (acima da maior, ou abaixo da última de áudio). */

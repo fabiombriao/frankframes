@@ -1438,3 +1438,7 @@ textarea {
 .caption-preview-outline { -webkit-text-stroke: 1px #000; }
 .caption-preview-glow { text-shadow: 0 0 6px #a5d8ff; }
 .caption-presets input:focus-visible + .caption-preview { outline: 3px solid #8ec5ff; outline-offset: 2px; }
+.mixer-panel { padding: .4rem .75rem; }
+#mixerTracks { display: flex; flex-wrap: wrap; gap: .5rem; }
+#mixerTracks fieldset { display: flex; gap: .75rem; }
+#mixerTracks input[type="number"] { width: 6rem; }

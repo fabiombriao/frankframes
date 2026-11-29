@@ -699,6 +699,7 @@ data: ${JSON.stringify(job)}
     return {
       entry: entryPath,
       markers: readCompositionMarkers(source),
+      audioMixer: composition.audioMixer ?? [],
       revision: sourceRevision(source),
       id: composition.id,
       fps: composition.fps,
@@ -814,6 +815,11 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (body.audioMixer !== undefined) {
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição antes de editar o mixer");
+      if (!Array.isArray(body.audioMixer)) throw new ReplyError(400, "E_BODY_INVALID", "mixer precisa ser uma lista");
+      patch.audioMixer = body.audioMixer;
+    }
     if (body.markers !== undefined) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição antes de editar marcadores");
       if (!Array.isArray(body.markers) || body.markers.some((n: unknown) => typeof n !== "number" || !Number.isFinite(n) || n < 0)) throw new ReplyError(400, "E_BODY_INVALID", "marcadores inválidos");

@@ -15,6 +15,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: valida mídia durante transcrição, divide legendas e protege caminhos de saída.
 
 - Studio: aplica palavras transcritas como legendas editáveis, com confirmação explícita, tempos do clip e desfazer (EDT-130).
+- Studio: mixer funcional de ganho e mute por faixa, com revisão, histórico e preview (EDT-137).
 
 - Transcrição: converte palavras da fonte em trechos editáveis da timeline, com recorte e validação (EDT-130, parcial).
 - Mixer de áudio por faixa na composição: ganho e mute compartilhados por preview e exportação (EDT-137).

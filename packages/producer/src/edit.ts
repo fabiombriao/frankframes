@@ -393,6 +393,7 @@ export interface CompositionPatch {
   /** `"30"` ou racional exato `"30000/1001"`; o contrato valida. */
   fps?: string;
   markers?: number[];
+  audioMixer?: unknown;
 }
 
 /**
@@ -424,6 +425,7 @@ export function editComposition(source: string, patch: CompositionPatch): string
     if (!Array.isArray(patch.markers) || patch.markers.some((n) => !Number.isFinite(n) || n < 0)) throw new EditError("E_ATTRIBUTE_INVALID", "marcadores inválidos");
     attributes["data-ff-markers"] = patch.markers.length ? patch.markers.join(",") : null;
   }
+  if (patch.audioMixer !== undefined) attributes["data-audio-mixer"] = JSON.stringify(patch.audioMixer);
   if (Object.keys(attributes).length === 0) {
     throw new EditError("E_ATTRIBUTE_INVALID", "nenhum campo da composição para editar (duration, width, height, fps)");
   }
