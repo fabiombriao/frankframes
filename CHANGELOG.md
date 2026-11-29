@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: zoom independente do preview com rolagem e guias e seleção proporcionais.
+- Studio: volume ajustável na pré-escuta e inserção de efeitos, preservando o WAV e o histórico.
 
 - Studio: guias opcionais de ação e texto proporcionais ao quadro, com ativação por teclado.
 

@@ -1592,7 +1592,7 @@ import { createLayerEditor } from "/layers.js";
     return copyClip("duplicate", clip.id);
   }
 
-  function importFiles(files) {
+  function importFiles(files, volume = null) {
     const list = Array.from(files);
     if (!list.length) return mutationQueue;
     return runTool(async () => {
@@ -1606,7 +1606,7 @@ import { createLayerEditor } from "/layers.js";
         let response;
         try {
           response = await fetch(
-            "/api/media?name=" + encodeURIComponent(file.name) + "&start=" + encodeURIComponent(String(start)),
+            "/api/media?name=" + encodeURIComponent(file.name) + "&start=" + encodeURIComponent(String(start)) + (volume === null ? "" : "&volume=" + encodeURIComponent(String(volume))),
             { method: "POST", cache: "no-store", body: file, headers: { accept: "application/json" } },
           );
           payload = await readJson(response);
@@ -2815,6 +2815,11 @@ import { createLayerEditor } from "/layers.js";
     const list = document.getElementById("soundList");
     const search = document.getElementById("soundSearch");
     const category = document.getElementById("soundCategory");
+    const volume = document.getElementById("soundVolume");
+    volume.addEventListener("input", () => {
+      document.getElementById("soundVolumeValue").textContent = Math.round(Number(volume.value) * 100) + "%";
+      for (const audio of list.querySelectorAll("audio")) audio.volume = Number(volume.value);
+    });
     try {
       const response = await fetch("/api/sounds");
       if (!response.ok) throw new Error("HTTP " + response.status);
@@ -2831,14 +2836,14 @@ import { createLayerEditor } from "/layers.js";
           if (!terms.every(term => searchable.includes(term))) continue;
           const item = document.createElement("li");
           const label = document.createElement("span"); label.textContent = sound.name;
-          const audio = document.createElement("audio"); audio.controls = true; audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);
+          const audio = document.createElement("audio"); audio.controls = true; audio.volume = Number(volume.value); audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);
           const button = document.createElement("button"); button.type = "button"; button.textContent = "Inserir"; button.setAttribute("aria-label", "Inserir " + sound.name + " no playhead");
           button.addEventListener("click", async () => {
             try {
               const response = await fetch(audio.src);
               if (!response.ok) throw new Error("HTTP " + response.status);
               const blob = await response.blob();
-              importFiles([new File([blob], sound.file, { type: "audio/wav" })]);
+              importFiles([new File([blob], sound.file, { type: "audio/wav" })], Number(volume.value));
             } catch (error) { status.textContent = "Falha ao carregar som: " + error.message; }
           });
           item.append(label, audio, button); list.append(item);

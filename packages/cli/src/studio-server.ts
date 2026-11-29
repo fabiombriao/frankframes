@@ -1304,6 +1304,10 @@ data: ${JSON.stringify(job)}
     const start = Number(url.searchParams.get("start") ?? "0");
     if (!Number.isFinite(start) || start < 0) throw new ReplyError(400, "E_BODY_INVALID", '"start" precisa ser número >= 0');
 
+    const volumeParam = url.searchParams.get("volume");
+    const volume = volumeParam === null ? null : Number(volumeParam);
+    if (volumeParam !== null && (kind !== "audio" || volumeParam.trim() === "" || !Number.isFinite(volume) || volume! < 0 || volume! > 1))
+      throw new ReplyError(400, "E_BODY_INVALID", '"volume" precisa ser número entre 0 e 1 para áudio');
     const source = await readFile(entryPath, "utf8");
     const root = findRootClose(source);
     if (root === null) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
@@ -1343,7 +1347,7 @@ data: ${JSON.stringify(job)}
     }
 
     const id = nextClipId(source);
-    const markup = `\n  ${mediaMarkup(kind, id, stored.src, start, duration)}\n`;
+    const markup = `\n  ${mediaMarkup(kind, id, stored.src, start, duration).replace("<audio ", volume === null ? "<audio " : `<audio data-volume="${volume}" `)}\n`;
     const next = source.slice(0, root.index) + markup + source.slice(root.index);
     try {
       validated(next, "a mídia nova deixaria o contrato inválido");
