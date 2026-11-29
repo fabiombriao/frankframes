@@ -7,6 +7,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: marcação temporária de entrada e saída em quadros, com atalhos I/O e indicação na régua (EDT-123).
 
 - Studio: destino de exportação com caractere NUL retorna erro de validação claro, sem iniciar job.
+- Studio: separa fundos de cards com filhos e CSS de classe no subconjunto seguro, preservando irmãos e histórico (EDT-116).
 
 - Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros.
 - Studio: inverter painéis de rostos rastreados com histórico e áudio único (EDT-132).

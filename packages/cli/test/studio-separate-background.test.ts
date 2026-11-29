@@ -62,3 +62,26 @@ test("Studio separa fundo simples e permite desfazer", { timeout: 30_000 }, asyn
     assert.equal(await readFile(entry, "utf8"), source);
   } finally { await browser.close(); await studio.close(); }
 });
+
+
+test("Studio arrasta fundo de card CSS sem mover filhos ou irmão", { timeout: 30000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-card-drag-"); const entry = join(dir, "index.html");
+  const source = `<!doctype html><html><head><style>.card{position:absolute;z-index:0;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;border:2px solid #112233;box-shadow:2px 3px 4px #000000;color:#ffffff}.sibling{position:absolute;left:250px;top:30px}</style></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div class="card" data-clip-id="card" data-start="0" data-duration="5"><span>Gestão</span></div><div class="sibling">irmão</div></main></body></html>`;
+  await writeFile(entry, source); const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage(); page.setDefaultTimeout(4000); await page.goto(studio.url); await page.click('#layersButton');
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(e => e.textContent?.includes('card')));
+    const id = await page.$$eval('#layerPicker option', es => (es.find(e => e.textContent?.includes('card')) as HTMLOptionElement).value); await page.select('#layerPicker', id);
+    const sep = page.waitForResponse(r => r.url().endsWith('/api/layers/separate-background')); await page.click('#layerSeparateBackground'); assert.equal((await sep).status(), 200);
+    const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame); await frame.waitForSelector('[data-ff-background]');
+    const boxes = () => frame.$$eval('.card span,.sibling,[data-ff-background]', es => es.map(e => { const r = e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; }));
+    const before = await boxes(); const overlay = await (await page.$('#layerOverlay'))!.boundingBox(); assert.ok(overlay);
+    const pending = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST', { timeout: 5000 });
+    await page.mouse.move(overlay.x + 140 * overlay.width / 640, overlay.y + 85 * overlay.height / 360); await page.mouse.down(); await page.mouse.move(overlay.x + 160 * overlay.width / 640, overlay.y + 95 * overlay.height / 360, { steps: 4 }); await page.mouse.up(); assert.equal((await pending).status(), 200);
+    await frame.waitForFunction(x => document.querySelector('[data-ff-background]')!.getBoundingClientRect().x > x + 5, {}, before[0]![0]!);
+    const after = await boxes(); assert.deepEqual(after.slice(1), before.slice(1));
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); await frame.waitForFunction(x => Math.abs(document.querySelector('[data-ff-background]')!.getBoundingClientRect().x - x) < 0.1, {}, before[0]![0]!);
+  } finally { await browser.close(); await studio.close(); }
+});

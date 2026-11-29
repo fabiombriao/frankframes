@@ -247,17 +247,50 @@ export function editStudioLayer(source: string, ordinal: number, patch: Pick<Cli
   return applyReplacements(source, replacements);
 }
 
-/** Separa somente o caso verificável sem folhas de estilo ou marcação interna. Não escreve arquivos. */
+/** Separa apenas os subconjuntos verificáveis de estilos inline ou classes simples. Não escreve arquivos. */
 export function separateStudioBackground(source: string, ordinal: number): string {
   const doc = parseSource(source);
   const nodes = Array.from(walk(doc.childNodes));
   const root = layerRoot(source);
   const node = root && Array.from(layerNodes(root))[ordinal]?.node;
   const loc = node?.sourceCodeLocation;
-  const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use div com texto simples, fundo hexadecimal e estilos inline suportados, sem folhas de estilo"); };
+  const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use fundo hexadecimal e estilos suportados; CSS de classe exige uma classe, regras simples e position com z-index:0"); };
   if (!node || node.nodeName !== "div" || !loc?.startTag || !loc.endTag ||
-      nodes.some((n) => n.nodeName === "style" || n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some((a) => a.name.startsWith("on")) || attr(n, "style")?.includes("--")) ||
-      (node.childNodes ?? []).some((n) => n.nodeName !== "#text")) return fail();
+      nodes.some((n) => n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some((a) => a.name.startsWith("on")) || attr(n, "style")?.includes("--"))) return fail();
+  const sheets = nodes.filter((n) => n.nodeName === "style");
+  if (sheets.length) {
+    const classes = (attr(node, "class") ?? "").split(/\s+/).filter(Boolean);
+    if (classes.length !== 1) return fail();
+    let cardRule = "";
+    for (const sheet of sheets) {
+      const css = (sheet.childNodes ?? []).map((n) => n.value ?? "").join("");
+      const rules = Array.from(css.matchAll(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g));
+      if (css.replace(/\.([a-zA-Z_][\w-]*)\s*\{([^{}]*)\}/g, "").trim()) return fail();
+      for (const rule of rules) {
+        if (rule[1] === classes[0]) {
+          if (cardRule) return fail();
+          cardRule = rule[2]!;
+        }
+      }
+    }
+    // O subconjunto evita cascata ambígua e propriedades que pintam fora da caixa interna.
+    if (!cardRule || attr(node, "style")) return fail();
+    const parts = cardRule.split(";").map((x) => x.trim()).filter(Boolean);
+    const entries = parts.map((part) => { const i = part.indexOf(":"); return [part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim()] as const; });
+    const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "padding", "opacity", "transform", "transform-origin", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "background-color", "border", "box-shadow", "z-index"]);
+    if (entries.some(([k,v]) => !allowed.has(k) || !v || !/^[a-zA-Z0-9#.,%() _+\-]+$/.test(v)) || new Set(entries.map(([k]) => k)).size !== entries.length) return fail();
+    const values = new Map(entries);
+    const bg = values.get("background-color");
+    if (values.get("z-index") !== "0" || nodes.some((n) => n !== node && /(?:^|;)\s*z-index\s*:/i.test(attr(n, "style") ?? "")) || sheets.some((sheet) => /z-index\s*:\s*-/.test((sheet.childNodes ?? []).map((n) => n.value ?? "").join("")))) return fail();
+    if (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(bg) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
+    if (values.has("border") && !/^\d+(?:\.\d+)?px solid #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("border")!)) return fail();
+    // Uma borda sobre fundo translúcido teria mistura diferente nas bordas.
+    if (values.has("border") && bg.length === 9 && !bg.endsWith("ff") && !bg.endsWith("FF")) return fail();
+    const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background-color:transparent;isolation:isolate" } });
+    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;background-color:${bg}"></div>` });
+    return applyReplacements(source, replacements);
+  }
+  if ((node.childNodes ?? []).some((n) => n.nodeName !== "#text")) return fail();
   const style = attr(node, "style");
   if (!style || /[{}!\\]/.test(style)) return fail();
   const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "opacity", "transform", "transform-origin", "background-color"]);

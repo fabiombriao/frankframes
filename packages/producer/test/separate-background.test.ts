@@ -45,3 +45,25 @@ test("recusa CSS ou conteúdo fora do subconjunto", () => {
     assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
   }
 });
+
+
+test("card de classe com filhos e irmão preserva pixels e permite mover fundo", async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const source = `<!doctype html><style>.card{position:absolute;z-index:0;left:20px;top:20px;width:150px;height:70px;padding:5px;background-color:#de4255;border:2px solid #112233;box-shadow:3px 4px 5px #000000;color:#ffffff;opacity:0.8}.label{font-size:20px}.sibling{position:absolute;left:210px;top:30px;background-color:#00ff00}</style><main data-composition-id="c"><div class="card"><span class="label">Gestão</span><b> do Vídeo</b></div><div class="sibling">irmão</div></main>`;
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 320, height: 180 } });
+  try {
+    const page = await browser.newPage();
+    const snapshot = async (html: string) => { await page.setContent(html); return { pixels: Buffer.from(await page.screenshot()), boxes: await page.$$eval('.card,.label,.sibling', els => els.map(el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })) }; };
+    const before = await snapshot(source);
+    const separated = separateStudioBackground(source, 0);
+    assert.deepEqual(await snapshot(separated), before);
+    const moved = editStudioLayer(separated, 1, { style: 'position:absolute;left:15px;top:10px;width:100px;height:50px;z-index:-1;background-color:#de4255' });
+    const afterMove = await snapshot(moved);
+    assert.deepEqual(afterMove.boxes, before.boxes);
+    assert.notDeepEqual(afterMove.pixels, before.pixels);
+    const history = new StudioHistory(); history.record('mover', 'index.html', separated, moved);
+    assert.deepEqual(await snapshot(history.undo(moved)!), before);
+    assert.throws(() => separateStudioBackground(source.replace('.label{', '.card span{'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
+  } finally { await browser.close(); }
+});
