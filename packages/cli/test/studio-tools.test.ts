@@ -675,3 +675,115 @@ test("EDT-120: exclusão em lote é indivisível e undo restaura tudo", () =>
     assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
     assert.equal(await readFile(entry, "utf8"), after);
   }));
+
+
+test("biblioteca lista fontes, diagnostica ausência e desfaz inserção sem copiar", () =>
+  withStudio(async (server, dir, entry) => {
+    await mkdir(join(dir, "assets"));
+    await writeFile(join(dir, "assets", "foto.png"), "imagem");
+    const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/foto.png" data-start="0" data-duration="1"><img data-clip-id="ausente" src="assets/falta.png" data-start="0" data-duration="1"></div>\n</body>');
+    await writeFile(entry, original);
+    const items = await (await fetch(`${server.url}api/library`)).json() as {src:string; available:boolean}[];
+    assert.equal(items.find(i => i.src === "assets/foto.png")?.available, true);
+    assert.equal(items.find(i => i.src === "assets/falta.png")?.available, false);
+    assert.equal((await fetch(`${server.url}api/library/preview?src=assets%2Ffoto.png`)).status, 200);
+    const partial = await fetch(`${server.url}api/library/preview?src=assets%2Ffoto.png`, { headers: { range: "bytes=1-3" } });
+    assert.equal(partial.status, 206);
+    assert.equal(await partial.text(), "mag");
+    assert.equal((await post(`${server.url}api/library/insert`, {src:"assets/falta.png", start:1})).status, 404);
+    const inserted = await post(`${server.url}api/library/insert`, {src:"assets/foto.png", start:1});
+    assert.equal(inserted.status, 200);
+    assert.match(await readFile(entry, "utf8"), /src="assets\/foto.png" data-start="1" data-duration="3"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), original);
+    assert.equal(await readFile(join(dir, "assets", "foto.png"), "utf8"), "imagem");
+  }));
+
+test("biblioteca serve intervalos, sufixos e arquivos vazios", () => withStudio(async (server, dir, entry) => {
+  await writeFile(join(dir, "sample.png"), Buffer.from("abcdef"));
+  await writeFile(join(dir, "empty.png"), Buffer.alloc(0));
+  await writeFile(entry, HTML.replace("</div>\n</body>", '<img src="sample.png"><img src="empty.png"></div>\n</body>'));
+  const url = `${server.url}api/library/preview?src=sample.png`;
+  const suffix = await fetch(url, { headers: { Range: "bytes=-2" } });
+  assert.equal(suffix.status, 206); assert.equal(await suffix.text(), "ef");
+  assert.equal(suffix.headers.get("content-range"), "bytes 4-5/6");
+  const part = await fetch(url, { headers: { Range: "bytes=1-3" } });
+  assert.equal(await part.text(), "bcd");
+  for (const range of ["bytes=9-", "bytes=3-1", "bytes=-0", "bytes=0-1,3-4"]) assert.equal((await fetch(url, { headers: { Range: range } })).status, 416);
+  const empty = `${server.url}api/library/preview?src=empty.png`;
+  assert.equal((await fetch(empty)).status, 200);
+  assert.equal((await fetch(empty, { headers: { Range: "bytes=-1" } })).status, 416);
+}));
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { symlink } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+
+test("biblioteca bloqueia caminho externo e symlink externo", async (t) => withStudio(async (server, dir, entry) => {
+  const external = join(dir, "..", "ff-outside-library.png");
+  await writeFile(external, PNG);
+  try {
+    try { await symlink(external, join(dir, "link.png"), "file"); } catch (error) { if (!["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; t.skip("sistema não permite criar symlink"); return; }
+    await writeFile(entry, HTML.replace("</div>\n</body>", '<img src="../ff-outside-library.png"><img src="link.png"></div>\n</body>'));
+    for (const src of ["../ff-outside-library.png", "link.png"]) {
+      const response = await fetch(`${server.url}api/library/preview?src=${encodeURIComponent(src)}`);
+      assert.equal(response.status, 404);
+      assert.notEqual((await post(`${server.url}api/library/insert`, {src, start: 0})).status, 200);
+    }
+  } finally { const { unlink } = await import("node:fs/promises"); await unlink(external); }
+}));
+
+test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  let ffmpeg: Awaited<ReturnType<typeof resolveFfmpeg>>;
+  try { chrome = await resolveChrome(); ffmpeg = await resolveFfmpeg(); } catch (error) { t.skip(`dependência indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, dir, entry) => {
+    execFileSync(ffmpeg.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=c=black:s=32x32:r=2:d=1", "-c:v", "libvpx", "-y", join(dir, "video.webm")]);
+    await writeFile(join(dir, "audio.wav"), wav(1.5));
+    const original = HTML.replace("</div>\n</body>", '<video src="video.webm" data-has-audio="false" data-start="0" data-duration="1"></video><audio src="audio.wav" data-start="0" data-duration="1"></audio></div>\n</body>');
+    await writeFile(entry, original);
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    try {
+      const page = await browser.newPage(); await page.goto(server.url); await page.click("#libraryButton");
+      await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2);
+      await page.waitForSelector("#libraryPreview video");
+      await page.waitForFunction(() => (document.querySelector("#libraryPreview video") as HTMLVideoElement | null)?.readyState! >= 1);
+      const videoBytes = await readFile(join(dir, "video.webm"));
+      const range = await fetch(`${server.url}api/library/preview?src=video.webm`, { headers: { Range: "bytes=0-31" } });
+      assert.equal(range.status, 206);
+      assert.equal(range.headers.get("content-range"), `bytes 0-31/${videoBytes.length}`);
+      assert.deepEqual(Buffer.from(await range.arrayBuffer()), videoBytes.subarray(0, 32));
+      await page.select("#librarySelect", "1"); await page.waitForSelector("#libraryPreview audio");
+      await page.click("#libraryInsert"); await page.waitForFunction(() => document.querySelector("#libraryStatus")?.textContent?.includes("Fonte inserida"));
+      assert.match(await readFile(entry, "utf8"), /src="audio.wav"/);
+      assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), original);
+      assert.deepEqual(await readFile(join(dir, "audio.wav")), wav(1.5));
+    } finally { await browser.close(); }
+  });
+});
+
+test("biblioteca preserva alteração externa durante medição", async () => {
+  await withTempDir("ff-library-conflict-", async (dir) => {
+    const entry = join(dir, "comp.html");
+    const original = HTML.replace("</div>\n</body>", '<audio src="audio.wav" data-start="0" data-duration="1"></audio></div>\n</body>');
+    await writeFile(entry, original);
+    await writeFile(join(dir, "audio.wav"), wav(1));
+    let entered!: () => void;
+    let release!: () => void;
+    const measuring = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const server = await startStudio({ entry, measureLibraryMedia: async () => { entered(); await gate; return 1; } });
+    try {
+      const pending = post(`${server.url}api/library/insert`, { src: "audio.wav", start: 1 });
+      await measuring;
+      const external = original.replace("Segundo", "Editado externamente");
+      await writeFile(entry, external);
+      release();
+      const result = await pending;
+      assert.equal(result.status, 409);
+      assert.equal(result.json.code, "E_EDIT_CONFLICT");
+      assert.equal(await readFile(entry, "utf8"), external);
+    } finally { release(); await server.close(); }
+  });
+});

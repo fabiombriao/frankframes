@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { watch } from "node:fs";
+import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -74,6 +74,8 @@ export interface StudioOptions {
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
   transcribeProvider?: typeof resolveProvider;
+  /** Permite controlar a medição da biblioteca em testes. */
+  measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
 }
 
 const STUDIO_DIR = fileURLToPath(new URL("./studio/", import.meta.url));
@@ -1067,6 +1069,54 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, id, src: stored.src, kind, duration, orientation, reused: !stored.created, history: history.state() });
   };
 
+  // Fontes declaradas na composição principal; caminhos externos e ocultos não são expostos.
+  const library = async () => {
+    const source = await readFile(entryPath, "utf8");
+    const clips = flattenClips(loadComposition(source).clips);
+    const sources = [...new Set(clips.map(({ clip }) => clip.mediaSrc).filter((src): src is string => typeof src === "string"))];
+    const root = await realpath(entryDir);
+    return Promise.all(sources.map(async (src) => {
+      const kind = mediaKind(src);
+      const path = subCompositionPath(src);
+      let available = false;
+      if (path && kind) {
+        try {
+          const actual = await realpath(path);
+          available = inside(root, relative(root, actual)) !== undefined && (await stat(actual)).isFile();
+        } catch (error) {
+          if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        }
+      }
+      return { src, kind: kind ?? null, available };
+    }));
+  };
+
+  const insertLibrary = async (req: IncomingMessage, res: ServerResponse) => {
+    const body = objectBody(await bodyJson(req));
+    const src = body.src;
+    const start = body.start;
+    if (typeof src !== "string" || typeof start !== "number" || !Number.isFinite(start) || start < 0)
+      throw new ReplyError(400, "E_BODY_INVALID", "fonte e início inválidos");
+    const source = await readFile(entryPath, "utf8");
+    const item = (await library()).find((entry) => entry.src === src);
+    if (!item || !item.kind) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "fonte não suportada ou não listada");
+    if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
+    const file = subCompositionPath(src)!;
+    let duration = IMAGE_SECONDS;
+    if (item.kind !== "img") {
+      try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, item.kind) : (await measureMedia(await ffprobePath(), file, item.kind)).duration; }
+      catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
+    }
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    const root = findRootClose(source);
+    if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "composição não encontrada");
+    const id = nextClipId(source);
+    const next = source.slice(0, root.index) + `\n  ${mediaMarkup(item.kind, id, src, start, duration)}\n` + source.slice(root.index);
+    validated(next, "a mídia deixaria o contrato inválido");
+    await commit(`inserir ${src}`, source, next);
+    sendJson(res, 200, { ok: true, id, duration, history: history.state() });
+  };
+
   const split = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
@@ -1402,6 +1452,40 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "GET") {
+      if (pathname === "/api/library") {
+        sendJson(res, 200, await library());
+        return;
+      }
+      if (pathname === "/api/library/preview") {
+        const src = url.searchParams.get("src") ?? "";
+        const item = (await library()).find((entry) => entry.src === src);
+        if (!item?.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
+        const file = subCompositionPath(src)!;
+        const size = (await stat(file)).size;
+        const range = req.headers.range;
+        let start = 0; let end = size - 1;
+        if (range !== undefined) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          const first = match?.[1] ?? ""; const last = match?.[2] ?? "";
+          const n = Number(first); const m = Number(last);
+          if (!match || size === 0 || (!first && !last) || (first && (!Number.isSafeInteger(n) || n >= size)) || (last && !Number.isSafeInteger(m)) || (!first && m === 0) || (first && last && m < n)) {
+            res.writeHead(416, { "Content-Range": `bytes */${size}` }); res.end(); return;
+          }
+          if (!first) start = Math.max(0, size - m);
+          else { start = n; if (last) end = Math.min(end, m); }
+        }
+        res.writeHead(range ? 206 : 200, {
+          "Content-Type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
+          "Content-Length": Math.max(0, end - start + 1), "Accept-Ranges": "bytes",
+          ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),
+        });
+        if (size === 0) { res.end(); return; }
+        const stream = createReadStream(file, { start, end });
+        stream.on("error", (error) => res.destroy(error));
+        res.on("close", () => stream.destroy());
+        stream.pipe(res);
+        return;
+      }
       if (pathname === "/api/layers") {
         const { layers } = await loadPreview();
         const ordered = [...layers.values()].map((layer) => layer.data)
@@ -1610,6 +1694,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/blocks") {
         await serial(() => insertBlock(req, res));
+        return;
+      }
+      if (pathname === "/api/library/insert") {
+        await serial(() => insertLibrary(req, res));
         return;
       }
       if (pathname === "/api/media") {

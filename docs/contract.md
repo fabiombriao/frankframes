@@ -1452,3 +1452,9 @@ Clips com descendentes autorais podem ser expandidos na timeline. Cada linha rep
 ### Studio: nomes de clips (EDT-117)
 
 Clips de topo com ID explícito podem receber `data-ff-label`, texto autoral opcional exibido na timeline e editado no inspetor. Vazio remove o atributo; sem nome, a timeline usa o ID. A edição exige a revisão exibida, preserva IDs e tempos, escapa o valor no HTML e integra undo/redo. Revisão vencida recusa a alteração.
+
+### Biblioteca local do Studio (incremento EDT-126)
+
+A biblioteca lista fontes de mídia referenciadas pelos clips da composição principal, identifica as indisponíveis e permite selecionar e pré-visualizar fontes locais acessíveis dentro da pasta do projeto. A inserção no playhead referencia o arquivo original, sem copiá-lo, mede áudio e vídeo com o mesmo probe da importação e usa três segundos para imagens. A operação valida o contrato e integra o histórico de desfazer/refazer; fonte ausente ou não suportada não altera a composição. A prévia depende dos formatos suportados pelo navegador. Busca, pastas, fontes não referenciadas, relink, pontos de entrada/saída e substituição permanecem fora deste incremento.
+
+A prévia da biblioteca aceita um único intervalo `bytes`, incluindo sufixo; intervalos inválidos ou impossíveis recebem 416 com o tamanho do arquivo. A inserção recusa com `E_EDIT_CONFLICT` se a composição mudar durante a medição. Caminhos externos, ocultos e symlinks que apontam para fora do projeto não ficam disponíveis.

@@ -15,6 +15,7 @@
     <div class="toolbar" role="toolbar" aria-label="Edição">
       <button id="importButton" type="button" class="tool-button" title="Importar mídia ou sub-composição no playhead; SRT usa os tempos do arquivo">Importar</button>
       <input id="importInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.mov,.mkv,.m4a,.opus,.flac,.html,.htm,.srt,text/html">
+      <button id="libraryButton" type="button" class="tool-button">Biblioteca</button>
       <button id="insertRectangleButton" type="button" class="tool-button">Inserir retângulo</button>
       <button id="insertTextButton" type="button" class="tool-button" title="Criar um texto simples editável no playhead (não é um bloco do catálogo)">Inserir texto</button>
       <button id="compositionButton" type="button" class="tool-button" title="Editar a composição: duração, largura, altura e fps da raiz">Composição</button>
@@ -40,6 +41,13 @@
   </header>
 
   <nav class="panel-switcher" aria-label="Painéis"><button type="button" data-panel="player">Player</button><button type="button" data-panel="inspector">Inspetor</button><button type="button" data-panel="blocks">Blocos</button><button type="button" data-panel="timeline">Timeline</button></nav>
+  <section id="libraryPanel" hidden aria-label="Biblioteca de mídia">
+    <h2>Biblioteca de mídia</h2>
+    <button id="libraryRefresh" type="button">Atualizar</button>
+    <select id="librarySelect" aria-label="Fonte"></select>
+    <button id="libraryInsert" type="button">Inserir no playhead</button>
+    <p id="libraryStatus" role="status"></p><div id="libraryPreview"></div>
+  </section>
   <main class="workspace">
     <section id="playerPanel" class="panel player-panel" aria-label="Player">
       <div id="playerFrame" class="player-frame">

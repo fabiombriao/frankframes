@@ -2972,6 +2972,48 @@ import { createLayerEditor } from "/layers.js";
     nudgeSelected(event.key === "ArrowRight" ? 1 : -1);
   });
 
+  const libraryPanel = document.getElementById("libraryPanel");
+  const librarySelect = document.getElementById("librarySelect");
+  const libraryStatus = document.getElementById("libraryStatus");
+  const libraryPreview = document.getElementById("libraryPreview");
+  let libraryItems = [];
+  function showLibrarySource() {
+    libraryPreview.replaceChildren();
+    const item = libraryItems[Number(librarySelect.value)];
+    document.getElementById("libraryInsert").disabled = !item || !item.available;
+    libraryStatus.textContent = !item ? "Nenhuma fonte referenciada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
+    if (!item || !item.available) return;
+    const media = document.createElement(item.kind === "img" ? "img" : item.kind);
+    media.src = "/api/library/preview?src=" + encodeURIComponent(item.src);
+    media.style.maxWidth = "240px"; media.style.maxHeight = "140px";
+    if (item.kind !== "img") media.controls = true;
+    media.addEventListener("error", () => { libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
+    libraryPreview.append(media);
+  }
+  async function refreshLibrary() {
+    try {
+      const response = await fetch("/api/library", { cache: "no-store" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      libraryItems = await response.json(); librarySelect.replaceChildren();
+      libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
+      showLibrarySource();
+    } catch (error) { libraryStatus.textContent = "Falha ao carregar biblioteca: " + error.message; }
+  }
+  document.getElementById("libraryButton").addEventListener("click", () => { libraryPanel.hidden = !libraryPanel.hidden; if (!libraryPanel.hidden) refreshLibrary(); });
+  document.getElementById("libraryRefresh").addEventListener("click", refreshLibrary);
+  librarySelect.addEventListener("change", showLibrarySource);
+  document.getElementById("libraryInsert").addEventListener("click", () => {
+    const item = libraryItems[Number(librarySelect.value)];
+    if (!item) return;
+    runTool(async () => {
+      const response = await fetch("/api/library/insert", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ src: item.src, start: toFrame(Math.max(0, state.playhead)) }) });
+      const payload = await readJson(response);
+      if (!response.ok) { libraryStatus.textContent = payload.message || "Falha ao inserir fonte"; return; }
+      applyHistory(payload.history); await refreshComposition();
+      if (payload.id && findClip(payload.id)) selectClip(payload.id);
+      libraryStatus.textContent = "Fonte inserida no playhead.";
+    });
+  });
   importButton.addEventListener("click", () => importInput.click());
   importInput.addEventListener("change", () => {
     const files = Array.from(importInput.files ?? []);
