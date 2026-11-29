@@ -43,6 +43,8 @@ export interface AudioClip {
   volume: number;
   fadeIn?: number;
   fadeOut?: number;
+  fadeElapsed?: number;
+  fadeDuration?: number;
   /** Configuração autoral da faixa, também identifica o cache do preview. */
   mixerTrack?: { gain: number; mute: boolean };
   /** Tempo decorrido da automação de volume. */
@@ -284,9 +286,13 @@ export function buildAudioGraph(
   const inputs: string[] = [];
   const lines: string[] = [];
   const duck = options.duck === false ? undefined : (options.duck ?? DEFAULT_DUCK);
+  if (clips.some(clip => clip.fadeDuration !== undefined && (clip.keyframes?.length || clip.volumeExtensionKeyframes?.length || clip.playbackRate !== 1))) {
+    throw new Error("E_SPLIT_UNSUPPORTED: automação ou velocidade com janela de fade dividida não comprovada");
+  }
   const voiceWindows = clips
     .filter((clip) => clip.role === "voice" && clip.volume > 0)
     .map((clip): [number, number] => [Math.max(0, clip.start), Math.max(0, clip.start + clip.duration)]);
+
 
   clips.forEach((clip, index) => {
     inputs.push(clip.file);
@@ -305,7 +311,7 @@ export function buildAudioGraph(
 
     // `atrim` é no tempo da fonte: acelerar consome `duration * rate` segundos.
     const chain = [
-      `atrim=start=${fmt(offset)}:duration=${fmt(duration * rate)}`,
+      `atrim=start=${fmt(offset - (clip.fadeElapsed ?? 0))}:duration=${fmt(clip.fadeDuration ?? (duration * rate))}`,
       "asetpts=PTS-STARTPTS",
     ];
     chain.push(...atempoChain(rate));
@@ -322,7 +328,7 @@ export function buildAudioGraph(
     }
 
     if (duck !== undefined && clip.role === "music" && voiceWindows.length > 0) {
-      const applied = duckExpression(voiceWindows, Math.max(0, clip.start), duration, duck);
+      const applied = duckExpression(voiceWindows, clip.fadeDuration !== undefined ? clip.start - (clip.fadeElapsed ?? 0) : Math.max(0, clip.start), clip.fadeDuration ?? duration, duck);
       if (applied.expression !== null) chain.push(applied.expression);
       if (applied.windows > 24) warnings.push(`clip "${clip.clipId}": ${applied.windows} janelas de ducking`);
     }
@@ -331,7 +337,7 @@ export function buildAudioGraph(
       chain.push(`afade=t=in:st=0:d=${fmt(clip.fadeIn)}`);
     }
     if (clip.fadeOut !== undefined && clip.fadeOut > 0) {
-      let fadeStart = duration - clip.fadeOut;
+      let fadeStart = (clip.fadeDuration ?? duration) - clip.fadeOut;
       if (fadeStart < 0) {
         warnings.push(
           `clip "${clip.clipId}": fadeOut ${fmt(clip.fadeOut)}s maior que a duração ${fmt(duration)}s; st ajustado para 0`,
@@ -341,7 +347,9 @@ export function buildAudioGraph(
       chain.push(`afade=t=out:st=${fmt(fadeStart)}:d=${fmt(clip.fadeOut)}`);
     }
 
-    chain.push(`aresample=${sampleRate}`, `adelay=${delaySamples}S:all=1`, "asetpts=N/SR/TB", "apad");
+    chain.push(`aresample=${sampleRate}`);
+    if (clip.fadeDuration !== undefined) chain.push(`atrim=start=${fmt(clip.fadeElapsed ?? 0)}:duration=${fmt(duration)}`, "asetpts=PTS-STARTPTS");
+    chain.push(`adelay=${delaySamples}S:all=1`, "asetpts=N/SR/TB", "apad");
     lines.push(`[${index}:a]${chain.join(",")}[a${index}]`);
   });
 

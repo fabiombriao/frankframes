@@ -51,6 +51,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       ...(clip.volumeWindowStart !== undefined ? { volumeWindowStart: clip.volumeWindowStart, volumeWindowDuration: clip.volumeWindowDuration } : {}),
       ...(clip.fadeIn !== undefined ? { fadeIn: clip.fadeIn } : {}),
       ...(clip.fadeOut !== undefined ? { fadeOut: clip.fadeOut } : {}),
+      ...(clip.fadeDuration !== undefined ? { fadeDuration: clip.fadeDuration, fadeElapsed: clip.fadeElapsed } : {}),
     });
   }
   return clips;

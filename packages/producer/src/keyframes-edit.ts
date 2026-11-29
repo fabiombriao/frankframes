@@ -192,6 +192,8 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
 export function editKeyframes(source: string, request: KeyframeRequest, volumeAnchor?: number): string {
   const { clipId } = request;
   const initialNode = locateClip(source, clipId).node;
+  if (attributeOf(initialNode, "data-fade-duration") !== undefined && request.op === "add" && request.prop === "volume")
+    throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
   const inferLegacy = attributeOf(initialNode, "data-volume-keyframes") === undefined && attributeOf(initialNode, "data-volume-window-start") !== undefined && request.op === "move" && request.track === undefined;
   const legacyClip = inferLegacy ? loadComposition(source).clips.find(clip => clip.id === clipId) : undefined;
   const legacyPoint = inferLegacy ? findAt(readRaw(attributeOf(initialNode, "data-keyframes"), clipId), request.time + (legacyClip?.volumeElapsed ?? 0)) : undefined;

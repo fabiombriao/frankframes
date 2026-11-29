@@ -1,4 +1,5 @@
 import { editKeyframes } from "../src/keyframes-edit.ts";
+import { audioClipsFor } from "../src/preview-audio.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
@@ -883,4 +884,88 @@ test("PCM: extensão preserva janela histórica menor que meio microssegundo", {
     buffers.push(await readFile(raw));
   }
   assert.equal(buffers[0]!.readInt16LE(0), buffers[1]!.readInt16LE(0));
+});
+
+
+test("PCM de vídeo com áudio mantém fades após split dentro das rampas", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-video-fade-");
+  const file = join(dir, "source.mp4");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=size=16x16:rate=10:duration=4", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", "-y", file]);
+  const original = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" data-start="0" data-duration="4" src="source.mp4" data-fade-in="2" data-fade-out="2"></video></main>`;
+  const split = splitClip(splitClip(original, {clipId:"a", at:1, newId:"b"}), {clipId:"b", at:3, newId:"c"});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [original, split].entries()) {
+    const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 4});
+    assert.equal(clips.length, i ? 3 : 1);
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips, totalSeconds:4, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  assert.equal(buffers[0]!.length, buffers[1]!.length);
+  for (let i = 0; i < buffers[0]!.length; i += 2) {
+    const delta = Math.abs(buffers[0]!.readInt16LE(i) - buffers[1]!.readInt16LE(i));
+    assert.ok(delta <= 2, `amostra ${i/2}: diferença ${delta}`);
+  }
+});
+
+test("janela de fade não recusa papel sem par de ducking", () => {
+  const anchored = clip({clipId:'a', file:'a.wav', duration:1, fadeDuration:2, fadeElapsed:0, fadeIn:1});
+  assert.doesNotThrow(() => buildAudioGraph([anchored, clip({clipId:'v', file:'v.wav', role:'voice'})], 4));
+  assert.doesNotThrow(() => buildAudioGraph([{...anchored, role:'music'}], 4));
+});
+
+test("ducking aceita música ancorada com voz audível sobreposta", () => {
+  const music = clip({clipId:'m', file:'m.wav', role:'music', duration:1, fadeDuration:2, fadeElapsed:0, fadeIn:1});
+  const voice = clip({clipId:'v', file:'v.wav', role:'voice', start:0.5, duration:1});
+  assert.doesNotThrow(() => buildAudioGraph([music, voice], 4));
+  assert.doesNotThrow(() => buildAudioGraph([music, {...voice, start:2}], 4));
+  assert.doesNotThrow(() => buildAudioGraph([music, {...voice, volume:0}], 4));
+  assert.doesNotThrow(() => buildAudioGraph([music, voice], 4, 1, {duck:false}));
+});
+
+
+test("PCM preserva ducking e fades de música dividida sob voz", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-duck-fade-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.4|0.4:s=48000:d=4", "-y", file]);
+  const original = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="4" src="source.wav" data-audio-role="music" data-fade-in="2" data-fade-out="2"></audio><audio data-clip-id="v" data-start="0.5" data-duration="3" src="source.wav" data-audio-role="voice"></audio></main>`;
+  const split = splitClip(splitClip(original, {clipId:"a", at:1, newId:"b"}), {clipId:"b", at:3, newId:"c"});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [original, split].entries()) {
+    const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 4});
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips, totalSeconds:4, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  assert.equal(buffers[0]!.length, buffers[1]!.length);
+  for (let i = 0; i < buffers[0]!.length; i += 2) {
+    const delta = Math.abs(buffers[0]!.readInt16LE(i) - buffers[1]!.readInt16LE(i));
+    assert.ok(delta <= 2, `amostra ${i/2}: diferença ${delta}`);
+  }
+});
+
+test("PCM preserva ducking com duas vozes e música iniciada em 2s", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-duck-fade-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.4|0.4:s=48000:d=8", "-y", file]);
+  const original = `<main data-composition-id="c" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="4" src="source.wav" data-audio-role="music" data-fade-in="2" data-fade-out="2"></audio><audio data-clip-id="v" data-start="2.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio><audio data-clip-id="v2" data-start="4.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio></main>`;
+  const split = splitClip(splitClip(original, {clipId:"a", at:3, newId:"b"}), {clipId:"b", at:5, newId:"c"});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [original, split].entries()) {
+    const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 8});
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips, totalSeconds:8, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  assert.equal(buffers[0]!.length, buffers[1]!.length);
+  for (let i = 0; i < buffers[0]!.length; i += 2) {
+    const delta = Math.abs(buffers[0]!.readInt16LE(i) - buffers[1]!.readInt16LE(i));
+    assert.ok(delta <= 2, `amostra ${i/2}: diferença ${delta}`);
+  }
 });

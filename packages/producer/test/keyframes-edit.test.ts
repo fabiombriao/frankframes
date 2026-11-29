@@ -300,3 +300,14 @@ test("editar ponto de curva densa mantém a janela original", () => {
   assert.equal(clip.volumeWindowDuration, 4);
   assert.equal(clip.keyframes![20]!.volume, 0.9);
 });
+
+test("automação de volume não torna inválida janela de fade dividida", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="2"></audio></main>';
+  assert.throws(() => editKeyframes(source, {clipId:'a', op:'add', time:0.5, prop:'volume', value:0.5}), /fade/i);
+});
+
+test("clip de vídeo ancorado continua aceitando edição visual", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><video data-clip-id="v" src="x.mp4" data-duration="1" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="2"></video></main>';
+  const result = editKeyframes(source, {clipId:'v', op:'add', time:0.5, prop:'opacity', value:0.5});
+  assert.match(result, /opacity/);
+});

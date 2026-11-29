@@ -209,6 +209,17 @@ function buildClip(
     }
   }
 
+  const fadeElapsedRaw = attr(node, "data-fade-elapsed"), fadeDurationRaw = attr(node, "data-fade-duration");
+  let fadeElapsed: number | undefined, fadeDuration: number | undefined;
+  if (fadeElapsedRaw !== undefined || fadeDurationRaw !== undefined) {
+    const elapsed = num(fadeElapsedRaw), duration = num(fadeDurationRaw);
+    const authored = num(attr(node, "data-duration"));
+    const offset = num(attr(node, "data-offset")) ?? 0;
+    if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 || offset + 1e-9 < elapsed || (num(attr(node, "data-playback-rate")) ?? 1) !== 1) {
+      diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `âncora de fade inválida em "${id}"`, { clipId: id, hint: "informe janela original válida, offset suficiente e velocidade 1" }));
+    } else { fadeElapsed = elapsed; fadeDuration = duration; }
+  }
+
   const rawTrack = attr(node, ATTRS.track);
   let track = 0;
   if (rawTrack !== undefined) {
@@ -342,6 +353,7 @@ function buildClip(
   if (role === "voice" || role === "music" || role === "sfx") clip.audioRole = role;
   if (fadeIn !== undefined && fadeIn > 0) clip.fadeIn = fadeIn;
   if (fadeOut !== undefined && fadeOut > 0) clip.fadeOut = fadeOut;
+  if (fadeDuration !== undefined) { clip.fadeElapsed = fadeElapsed; clip.fadeDuration = fadeDuration; }
   const src = attr(node, ATTRS.src);
   if (src) clip.src = src;
   const mediaSrc = attr(node, "src");

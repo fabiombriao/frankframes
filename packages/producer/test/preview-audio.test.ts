@@ -18,9 +18,35 @@ import {
   renderPreviewAudio,
 } from "../src/preview-audio.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
-import { fadeAudioTrack, trimClipStart } from "../src/edit.ts";
+import { fadeAudioTrack, trimClipStart, splitClip } from "../src/edit.ts";
 
 const run = promisify(execFile);
+
+test("divisão dentro de fades preserva PCM variável em cortes sucessivos", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const { ffmpeg } = pair;
+  const dir = await tempDir(t, "ff-split-fade-");
+  const wav = tone(2);
+  for (let i = 0; i < 16000; i++) wav.writeInt16LE(Math.round(12000 * Math.sin(2 * Math.PI * (180 * i / 8000 + 200 * (i / 8000) ** 2))), 44 + i * 2);
+  await writeFile(join(dir, "tone.wav"), wav);
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 2 }), totalSeconds: 2, outPath, format: "wav", loudness: false });
+    return (await run(ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  for (const attrs of ['data-fade-in="0.8"', 'data-fade-out="0.8"', 'data-fade-in="0.8" data-fade-out="0.8"']) {
+    const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="tone.wav" data-duration="2" ${attrs}></audio></main>`;
+    let split = splitClip(source, { clipId: "a", at: 0.4, newId: "b" });
+    split = splitClip(split, { clipId: "b", at: 1.6, newId: "c" });
+    assert.deepEqual(await pcm(split, "split.wav"), await pcm(source, "whole.wav"));
+  }
+  const base = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="tone.wav" data-duration="2" data-fade-in="0.8"></audio></main>';
+  for (const extra of ['data-playback-rate="1.5"', `data-volume-keyframes='[{"time":0,"volume":1}]'`]) {
+    assert.throws(() => splitClip(base.replace('data-fade-in=', `${extra} data-fade-in=`), { clipId: "a", at: 0.4, newId: "b" }), /não comprovado/);
+  }
+});
 
 test("aparo de entrada em transição preserva áudio sintético restante", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
@@ -493,4 +519,16 @@ test("preview e render recusam inclinação de volume não representável", () =
   const composition = compositionOf(`<audio data-clip-id="a" src="a.wav" data-duration="3" data-volume-keyframes='[{"time":0,"volume":0},{"time":1e-310,"volume":1}]'></audio>`, 3);
   const clips = audioClipsFor({composition, entryDir: resolve("."), seconds:3});
   assert.throws(() => buildAudioGraph(clips, 3), /E_AUDIO_KEYFRAME_RANGE/);
+});
+
+test("fades em lote recusam janela ancorada", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1" data-fade-in="0.8" data-fade-elapsed="0" data-fade-duration="2"></audio></main>';
+  assert.throws(() => fadeAudioTrack(source, 0, 0.5, 0), /incompatível/);
+});
+
+test("keyframe visual em vídeo ancorado permite mixagem", () => {
+  const html = `<main data-composition-id="c" data-duration="2"><video data-clip-id="v" src="x.mp4" data-duration="1" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="2" data-keyframes='[{"time":0.5,"opacity":0.5}]'></video></main>`;
+  const composition = loadComposition(html);
+  assert.equal(composition.ok, true);
+  assert.doesNotThrow(() => buildAudioGraph(audioClipsFor({composition, entryDir:'.', seconds:2}), 2));
 });

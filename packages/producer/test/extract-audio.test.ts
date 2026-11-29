@@ -43,3 +43,10 @@ test("solo impede separação com mensagem clara", () => {
   const input = source.replace('data-root="true"', `data-root="true" data-audio-mixer='[{"group":"audio","track":9,"gain":1,"mute":false,"solo":true}]'`);
   assert.throws(() => extractClipAudio(input, { clipId: "v", newId: "new" }), /desative o solo/i);
 });
+
+test("extração preserva janela de fade de vídeo dividido", () => {
+  const input = '<main data-composition-id="c" data-duration="2"><video data-clip-id="v" src="x.mp4" data-duration="1" data-offset="1" data-fade-in="2" data-fade-elapsed="1" data-fade-duration="2"></video></main>';
+  const before = audioClipsFor({composition: loadComposition(input), entryDir: '.', seconds: 2});
+  const after = audioClipsFor({composition: loadComposition(extractClipAudio(input, {clipId:'v', newId:'a'})), entryDir: '.', seconds: 2});
+  assert.equal(buildAudioGraph(before, 2).filter, buildAudioGraph(after, 2).filter);
+});

@@ -61,6 +61,8 @@ export interface RawClip {
   fadeIn?: number;
   /** Fade de saída, em segundos. */
   fadeOut?: number;
+  fadeElapsed?: number;
+  fadeDuration?: number;
   /** Faixa visual ou de áudio. */
   track: number;
   isMedia: boolean;

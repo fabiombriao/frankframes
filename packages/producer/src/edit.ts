@@ -471,15 +471,29 @@ export function applyPatches(source: string, patches: ClipPatch[]): string {
 
 /** Preserva os relógios autorais quando uma edição altera a borda final. */
 export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
+  const applyChecked = (next: ClipPatch): string => {
+    const result = applyPatches(source, [next]);
+    const clip = flatten(loadComposition(result).clips).find(item => item.id === patch.clipId);
+    const node = findClips(parseSource(result), patch.clipId)[0];
+    if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined &&
+        (clip.playbackRate !== 1 || clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": âncora de fade incompatível com automação de volume ou velocidade`);
+    }
+    return result;
+  };
   const attrs = patch.attributes;
-  if (!attrs || !Object.hasOwn(attrs, "data-duration")) return applyPatches(source, [patch]);
+  if (attrs && ["data-duration", "data-offset", "data-playback-rate", "data-fade-in", "data-fade-out", "data-fade-duration", "data-fade-elapsed", "data-keyframes", "data-volume-keyframes", "data-audio-role"].some(key => Object.hasOwn(attrs, key))) {
+    const clip = flatten(loadComposition(source).clips).find(item => item.id === patch.clipId);
+    if (clip?.fadeDuration !== undefined) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": edição incompatível com âncora de fade`);
+  }
+  if (!attrs || !Object.hasOwn(attrs, "data-duration")) return applyChecked(patch);
   const composition = loadComposition(source);
   const all = flatten(composition.clips);
   const clip = all.find(item => item.id === patch.clipId);
-  if (!clip) return applyPatches(source, [patch]);
+  if (!clip) return applyChecked(patch);
   const nextDuration = attrs["data-duration"];
   const oldDuration = clip.start !== undefined && clip.end !== undefined ? clip.end - clip.start : undefined;
-  if (nextDuration !== null && nextDuration !== undefined && oldDuration !== undefined && Number(nextDuration) === oldDuration) return applyPatches(source, [patch]);
+  if (nextDuration !== null && nextDuration !== undefined && oldDuration !== undefined && Number(nextDuration) === oldDuration) return applyChecked(patch);
   const hasMotion = (composition.motion[clip.id] ?? []).length > 0;
   const hasVolume = clip.keyframes?.some(point => point.volume !== undefined) === true;
   if ((hasMotion || hasVolume) && Object.hasOwn(attrs, "data-start")) {
@@ -497,7 +511,7 @@ export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
     preserved["data-volume-window-duration"] = seconds(oldDuration!);
   }
   if (hasMotion) preserved["data-animation-duration"] = seconds(clip.animationDuration ?? oldDuration!);
-  return applyPatches(source, [{ ...patch, attributes: preserved }]);
+  return applyChecked({ ...patch, attributes: preserved });
 }
 
 /** Menor pedaço que um split pode deixar de cada lado, em segundos. */
@@ -702,7 +716,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
-  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-volume", "data-fade-in", "data-fade-out", "data-audio-role", "data-track"];
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-audio-role", "data-track"];
   const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
   const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
@@ -729,7 +743,7 @@ export function fadeAudioTrack(source: string, track: number, fadeIn: number, fa
   const links = clipLinkGroups(source);
   const numericTime = (value: string | undefined) => value !== undefined && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value));
   for (const clip of clips) {
-    if (!ids.has(clip.id) || links.has(clip.id) || clip.isSubComposition || clip.children.length || clip.keyframes !== undefined || composition.motion[clip.id] !== undefined) return fail();
+    if (clip.fadeDuration !== undefined || !ids.has(clip.id) || links.has(clip.id) || clip.isSubComposition || clip.children.length || clip.keyframes !== undefined || composition.motion[clip.id] !== undefined) return fail();
     const node = locateClip(source, clip.id).node;
     if (videoIds && !replaceExisting && ((attr(node, "data-fade-in") !== undefined && Number(attr(node, "data-fade-in")) !== fadeIn) || (attr(node, "data-fade-out") !== undefined && Number(attr(node, "data-fade-out")) !== fadeOut))) return fail();
     const start = attr(node, "data-start");
@@ -793,9 +807,17 @@ export function splitClip(source: string, request: SplitRequest): string {
       `corte em ${seconds(at)}s fora do clip "${clipId}" (${seconds(clip.start)}s a ${seconds(clip.end)}s)`,
     );
   }
-  if ((clip.fadeIn !== undefined && at < clip.start + clip.fadeIn) ||
-      (clip.fadeOut !== undefined && at > clip.end - clip.fadeOut)) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade ainda não preserva o áudio`);
+  const elapsed = clip.fadeElapsed ?? 0;
+  const originalDuration = clip.fadeDuration ?? (clip.end - clip.start);
+  const insideFade = (clip.fadeIn !== undefined && elapsed + at - clip.start < clip.fadeIn) ||
+    (clip.fadeOut !== undefined && elapsed + at - clip.start > Math.max(0, originalDuration - clip.fadeOut));
+  const needsWindow = insideFade || clip.fadeDuration !== undefined ||
+    (clip.fadeOut !== undefined && at - clip.start < clip.fadeOut) ||
+    (clip.fadeIn !== undefined && clip.end - at < clip.fadeIn);
+  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (clip.fadeIn !== undefined || clip.fadeOut !== undefined) &&
+    clip.playbackRate === 1 && clip.keyframes === undefined && clip.volumeExtensionKeyframes === undefined;
+  if ((insideFade || clip.fadeDuration !== undefined) && !anchored) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade com velocidade ou automação: comportamento não comprovado`);
   }
 
   if (clip.keyframes !== undefined) source = migrateVolumeKeyframes(source, clipId, "separate");
@@ -813,6 +835,11 @@ export function splitClip(source: string, request: SplitRequest): string {
     "data-transition-duration": null,
     "data-transition-elapsed": null,
   };
+  if (anchored) {
+    copyAttributes["data-fade-in"] = attr(originalNode, "data-fade-in") ?? null;
+    copyAttributes["data-fade-elapsed"] = seconds(elapsed + first);
+    copyAttributes["data-fade-duration"] = seconds(originalDuration);
+  }
   if (composition.motion[clipId] !== undefined) {
     copyAttributes["data-animation-elapsed"] = seconds((clip.animationElapsed ?? 0) + first);
     copyAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
@@ -831,6 +858,11 @@ export function splitClip(source: string, request: SplitRequest): string {
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
   const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
+  if (anchored) {
+    firstAttributes["data-fade-out"] = attr(originalNode, "data-fade-out") ?? null;
+    firstAttributes["data-fade-elapsed"] = seconds(elapsed);
+    firstAttributes["data-fade-duration"] = seconds(originalDuration);
+  }
   if (composition.motion[clipId] !== undefined) {
     firstAttributes["data-animation-elapsed"] = seconds(clip.animationElapsed ?? 0);
     firstAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
@@ -1010,6 +1042,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   if (!Number.isFinite(start)) throw new EditError("E_TRIM_OUT_OF_RANGE", "início precisa ser número");
   const composition = loadComposition(source);
   const clip = topLevelClip(composition, clipId, "E_TRIM_UNSUPPORTED", "apare no arquivo dela");
+  if (clip.fadeDuration !== undefined) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo de janela de fade dividida ainda não comprovado`);
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" contém outros clips; aparar deslocaria a sub-timeline`);
   }

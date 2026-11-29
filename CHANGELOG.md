@@ -4,6 +4,10 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio recusa a criação de âncora de fade incompatível com automação de volume ou velocidade antes de gravar.
+
+- Cortes em fades de áudio preservam a janela original quando suportados; combinações sem equivalência comprovada são recusadas.
+
 - CEF/Vulkan permite quadros com uma fonte antes e depois da sobreposição de vídeos com translação, preservando a recusa de recortes sem sobreposição.
 
 - Corrigida a detecção de IDs autorais duplicados quando uma variável atribui o mesmo valor do ID automático.

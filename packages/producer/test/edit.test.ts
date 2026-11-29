@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { annotateCompiled } from "../src/compile.ts";
@@ -913,4 +913,33 @@ test("aparo preserva transição e automação de volume no mesmo vídeo", () =>
   assert.equal(clip.transitionElapsed, 0.5);
   assert.equal(clip.volumeElapsed, 0.5);
   assert.deepEqual(clip.keyframes, [{ time: 0, volume: 0 }, { time: 2, volume: 1 }]);
+});
+
+ test("edição recusa mudanças incompatíveis com âncora de fade", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1" data-offset="0" data-fade-in="1" data-fade-elapsed="0" data-fade-duration="2"></audio></main>';
+  for (const attributes of [{"data-duration":"3"}, {"data-offset":"1"}, {"data-playback-rate":"2"}] as Array<Record<string, string>>) {
+    assert.throws(() => applyStudioClipPatch(source, {clipId:"a", attributes}), /âncora/);
+  }
+});
+
+test("corte fora do fade não cria âncora desnecessária", () => {
+  const source = '<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="x.wav" data-duration="4" data-fade-in="1" data-fade-out="1"></audio></main>';
+  const result = splitClip(source, {clipId:'a', at:2, newId:'b'});
+  assert.doesNotMatch(result, /data-fade-(elapsed|duration)/);
+});
+
+ test("patch recusa âncora de fade incompatível no estado resultante", () => {
+  const anchors = {"data-fade-elapsed":"0", "data-fade-duration":"2"};
+  for (const extra of [
+    `data-volume-keyframes='[{"time":0,"volume":0.5}]'`,
+    `data-keyframes='[{"time":0,"volume":0.5}]'`,
+    `data-playback-rate="2"`,
+    `data-volume-keyframes='[{"time":0,"volume":0.5}]' data-volume-window-start="0" data-volume-window-duration="1" data-volume-extension-keyframes='[{"time":2,"volume":1}]'`,
+  ]) {
+    const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1" ${extra}></audio></main>`;
+    assert.throws(() => applyStudioClipPatch(source, {clipId:"a", attributes:anchors}), /E_TRIM_UNSUPPORTED|âncora/);
+  }
+  const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1"></audio></main>`;
+  assert.throws(() => applyStudioClipPatch(source, {clipId:"a", attributes:{...anchors, "data-volume-keyframes":'[{"time":0,"volume":1}]'}}), /E_TRIM_UNSUPPORTED|âncora/);
+  assert.doesNotThrow(() => applyStudioClipPatch(source, {clipId:"a", attributes:anchors}));
 });
