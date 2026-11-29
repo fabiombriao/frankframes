@@ -285,8 +285,8 @@ export function createExporter(options: ExporterOptions): Exporter {
             ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
         });
       } catch (error) {
-        // O pipeline converte qualquer falha posterior ao abort em E_CANCELED; aqui basta o sinal.
-        if (abort.signal.aborted) publish({ status: "canceled", message: "export cancelado" });
+        const failure = error as { code?: string; name?: string } | null;
+        if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) publish({ status: "canceled", message: "export cancelado" });
         else publish({ status: "failed", error: toErrorPayload(error) });
       }
     })();

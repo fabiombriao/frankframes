@@ -1581,3 +1581,5 @@ O supervisor CEF limita a espera pelo encerramento do processo e do job. Ele con
 `FF_CEF_JOB_TERMINATED_V1`. Para migração, supervisor antigo sem marcador é aceito somente após fechamento normal com código 0, sem cancelamento, prazo esgotado ou outra interrupção. Sem confirmação nos demais casos, o produtor reporta `E_CEF_TERMINATION` e preserva o diretório temporário. O watchdog
 encerra somente o supervisor iniciado pelo render; processos externos ao job não são atingidos.
 Atualize o supervisor e o helper juntos para obter confirmação de cancelamento; supervisores antigos não podem confirmá-lo.
+
+No Studio, cancelamento confirmado resulta em `canceled`. Se o encerramento CEF não for confirmado, mesmo após cancelar, o export resulta em `failed` com `E_CEF_TERMINATION`; a API inclui `error.workDir` com o diretório preservado e a interface exibe esse caminho. As demais mensagens de erro continuam sanitizadas.

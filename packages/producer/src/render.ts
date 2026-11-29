@@ -559,7 +559,7 @@ async function renderPipeline(
         cefRendered = true;
         videoRoute = "cef-vulkan";
       } catch (error) {
-        if (error instanceof CefTerminationError) { preserveCefWorkDir = true; throw new CefTerminationError(`${error.message}; diretório de trabalho: ${workDir}`); }
+        if (error instanceof CefTerminationError) { preserveCefWorkDir = true; throw new CefTerminationError(`${error.message}; diretório de trabalho preservado`, workDir); }
         if (error instanceof LayeredError) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", error.message);
         throw new RenderError("E_ENCODE", "capture", (error as Error).message);
       }

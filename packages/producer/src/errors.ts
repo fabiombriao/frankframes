@@ -2,7 +2,7 @@
 import type { Diagnostic } from "@frankframes/contract";
 
 /** Códigos que podem sair em `render --json`. Allowlist: nunca derivado da mensagem. */
-export const RENDER_ERROR_CODES = ["E_CONTRACT", "E_MEDIA_PROBE", "E_MEDIA_ROTATION", "E_DURATION", "E_MOTION_RUNTIME", "E_FONT_LOAD", "E_BROWSER_CLOSED", "E_BROWSER_TIMEOUT", "E_CANCELED", "E_VAR_MISSING", "E_VAR_UNKNOWN", "E_VAR_INVALID", "E_BATCH_INVALID", "E_LAYERED_UNSUPPORTED", "E_ENCODE", "E_AUDIO_TRUE_PEAK", "E_INTERNAL"] as const;
+export const RENDER_ERROR_CODES = ["E_CONTRACT", "E_MEDIA_PROBE", "E_MEDIA_ROTATION", "E_DURATION", "E_MOTION_RUNTIME", "E_FONT_LOAD", "E_BROWSER_CLOSED", "E_BROWSER_TIMEOUT", "E_CANCELED", "E_CEF_TERMINATION", "E_VAR_MISSING", "E_VAR_UNKNOWN", "E_VAR_INVALID", "E_BATCH_INVALID", "E_LAYERED_UNSUPPORTED", "E_ENCODE", "E_AUDIO_TRUE_PEAK", "E_INTERNAL"] as const;
 export type RenderCode = (typeof RENDER_ERROR_CODES)[number];
 
 export interface ErrorPayload {
@@ -11,6 +11,7 @@ export interface ErrorPayload {
   stage: string | null;
   /** Mensagem sem caminho absoluto nem URL — seguro para log de cliente. */
   message: string;
+  workDir?: string;
   diagnostics: Array<{ code: string; severity: string; clipId: string | null }>;
 }
 
@@ -23,13 +24,14 @@ export function sanitizeMessage(text: string): string {
 }
 
 export function toErrorPayload(error: unknown): ErrorPayload {
-  const candidate = error as { code?: string; stage?: string; message?: string; diagnostics?: Diagnostic[] };
+  const candidate = error as { code?: string; stage?: string; message?: string; diagnostics?: Diagnostic[]; workDir?: unknown };
   const code = RENDER_ERROR_CODES.includes(candidate.code as RenderCode) ? (candidate.code as RenderCode) : "E_INTERNAL";
   return {
     ok: false,
     code,
     stage: typeof candidate.stage === "string" ? candidate.stage : null,
     message: sanitizeMessage(candidate.message ?? String(error)),
+    ...(code === "E_CEF_TERMINATION" && typeof candidate.workDir === "string" ? { workDir: candidate.workDir } : {}),
     diagnostics: (candidate.diagnostics ?? []).map((item) => ({
       code: item.code,
       severity: item.severity,

@@ -13,6 +13,8 @@ import type { LayeredSource } from "./layered-encode.ts";
 
 export class CefTerminationError extends Error {
   readonly code = "E_CEF_TERMINATION";
+  readonly workDir?: string;
+  constructor(message: string, workDir?: string) { super(message); this.workDir = workDir; }
 }
 
 export function requireCefTermination(code: number | null, stderr: string, forced: boolean, cwd: string, interrupted = false): void {
@@ -37,6 +39,7 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
         forced = true;
         child.kill(); child.unref();
         child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+        clearTimeout(timer);
         signal?.removeEventListener("abort", cancel);
         reject(new CefTerminationError(`prazo de encerramento CEF esgotado; temporários preservados em ${cwd}; ${stderr.slice(-4000)}`));
       }, 12000);

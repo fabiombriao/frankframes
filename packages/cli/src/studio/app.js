@@ -1441,7 +1441,7 @@ import { createLayerEditor } from "/layers.js";
   function exportJobDiagnostics(job) {
     if (job.status === "failed" && job.error) {
       const items = [
-        { severity: "error", message: job.error.code + (job.error.stage ? " (" + job.error.stage + ")" : "") + ": " + job.error.message },
+        { severity: "error", message: job.error.code + (job.error.stage ? " (" + job.error.stage + ")" : "") + ": " + job.error.message + (job.error.workDir ? " · Diretório preservado: " + job.error.workDir : "") },
       ];
       for (const item of job.error.diagnostics || []) {
         items.push({ severity: item.severity === "warning" ? "warning" : "error", message: item.code + (item.clipId ? " [" + item.clipId + "]" : "") });

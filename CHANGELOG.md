@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio preserva o erro de encerramento CEF e informa o diretório temporário após cancelamento.
+
 - Studio: cor e opacidade do fundo de legendas geradas (EDT-130).
 - CEF: preserva temporários quando o encerramento do job não é confirmado e limita esperas de cancelamento.
 

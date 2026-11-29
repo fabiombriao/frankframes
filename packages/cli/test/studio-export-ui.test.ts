@@ -141,3 +141,27 @@ test("cópia do caminho concluído informa sucesso e falhas sem manter estado an
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+
+test("interface exibe erro CEF e diretório preservado", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-error-ui-", async dir => {
+    const entry = join(dir, "index.html"), workDir = join(dir, "work dir");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, render: options => new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("encerramento não confirmado"), { code: "E_CEF_TERMINATION", workDir })), { once: true });
+    }) } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard'); await page.click('#exportStart');
+      await page.waitForFunction(() => document.querySelector('#exportCancel') && !(document.querySelector('#exportCancel') as HTMLButtonElement).disabled);
+      await page.click('#exportCancel');
+      await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('E_CEF_TERMINATION'));
+      const text = await page.$eval('#exportDiagnostics', el => el.textContent || '');
+      assert.match(text, /encerramento não confirmado/); assert.ok(text.includes(workDir));
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

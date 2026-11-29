@@ -89,6 +89,7 @@ export interface StudioServer {
 
 export interface StudioOptions {
   entry: string;
+  exportOptions?: Omit<import("./studio-export.ts").ExporterOptions, "entry" | "onEvent">;
   port?: number;
   /** Cache dos mixes de preview; padrão `cache/preview-audio` do FRANKFRAMES_HOME. */
   audioCacheDir?: string;
@@ -422,6 +423,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
 
   /** Export do arquivo salvo (EDT-46). O progresso chega aos navegadores como `event: export`. */
   const exporter = createExporter({
+    ...options.exportOptions,
     entry: entryPath,
     onEvent: (job) => {
       for (const client of clients) client.write(`event: export

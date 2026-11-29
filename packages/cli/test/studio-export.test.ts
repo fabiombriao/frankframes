@@ -1,10 +1,11 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { EncodePolicyError } from "@frankframes/encode";
 import type { FfmpegPair, RenderOptions, RenderResult } from "@frankframes/producer";
+import { startStudio } from "../src/studio-server.ts";
 import { ExportError, createExporter } from "../src/studio-export.ts";
 import type { ExportJob, ExporterOptions } from "../src/studio-export.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -29,7 +30,7 @@ function holdUntilAbort(seen: { signal?: AbortSignal; calls: number }): (options
     seen.calls += 1;
     seen.signal = options.signal;
     return new Promise<RenderResult>((_resolve, reject) => {
-      options.signal?.addEventListener("abort", () => reject(new Error("render cancelado")), { once: true });
+      options.signal?.addEventListener("abort", () => reject(new DOMException("render cancelado", "AbortError")), { once: true });
     });
   };
 }
@@ -274,5 +275,46 @@ test("export: leitura indisponível não inventa tamanho e gera aviso", async ()
     assert.equal(exporter.job()?.status, "done");
     assert.equal(exporter.job()?.result?.sizeBytes, null);
     assert.ok(exporter.job()?.warnings.some(w => w.includes("Não foi possível medir")));
+  });
+});
+
+test("export: encerramento CEF não confirmado após cancelamento permanece failed", async () => {
+  await withExporter({ render: (options) => new Promise((_resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("encerramento não confirmado; diretório de trabalho: C:\\temp\\work dir"), { code: "E_CEF_TERMINATION", workDir: "C:\\temp\\work dir" })), { once: true });
+  }) }, async (exporter, _dir, events) => {
+    await exporter.start({ preset: "draft", output: "a.mp4" });
+    await exporter.cancel();
+    assert.equal(exporter.job()?.status, "failed");
+    assert.equal(exporter.job()?.error?.code, "E_CEF_TERMINATION");
+    assert.equal(exporter.job()?.error?.workDir, "C:\\temp\\work dir");
+    assert.equal(events.at(-1)?.status, "failed");
+  });
+});
+
+
+test("API: cancelamento com encerramento CEF não confirmado informa diretório preservado", async () => {
+  await withTempDir("ff-export-api-", async dir => {
+    const entry = join(dir, "comp.html"), workDir = join(dir, "work dir");
+    await mkdir(workDir); await writeFile(join(workDir, "marker"), "preservado"); await writeFile(entry, HTML);
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => PAIR, guard: async () => {}, render: options => new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("encerramento não confirmado"), { code: "E_CEF_TERMINATION", workDir })), { once: true });
+    }) } });
+    try {
+      const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      assert.equal((await post("api/export", { preset: "draft", output: "a.mp4" })).status, 202);
+      assert.equal((await post("api/export/cancel", {})).status, 200);
+      const { job } = await (await fetch(new URL("api/export", studio.url))).json() as { job: ExportJob };
+      assert.equal(job.status, "failed"); assert.equal(job.error?.code, "E_CEF_TERMINATION");
+      assert.match(job.error?.message ?? "", /encerramento não confirmado/); assert.equal(job.error?.workDir, workDir);
+      assert.equal(await readFile(join(workDir, "marker"), "utf8"), "preservado");
+    } finally { await studio.close(); }
+  });
+});
+
+
+test("export: erro comum após cancelamento não é mascarado", async () => {
+  await withExporter({ render: options => new Promise((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new Error("falha real")), { once: true })) }, async exporter => {
+    await exporter.start({ preset: "draft", output: "a.mp4" }); await exporter.cancel();
+    assert.equal(exporter.job()?.status, "failed"); assert.match(exporter.job()?.error?.message ?? "", /falha real/);
   });
 });
