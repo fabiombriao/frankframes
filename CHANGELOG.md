@@ -8,7 +8,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: separar fundo inline também em texto com marcação simples sem atributos, preservando a estrutura textual.
 
-- Studio: deslocamento em lote de legendas simples, com limites do host e histórico.
+- Studio: deslocamento em lote de legendas simples e karaokê com tempos por palavra, limites do host e histórico; motion permanece recusado.
 
 - Studio: navega entre textos de legendas visíveis com Alt e as setas, preservando rascunhos.
 

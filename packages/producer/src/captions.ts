@@ -914,13 +914,13 @@ export function editCaptionText(html: string, cueId: string, text: string): stri
   return html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
 }
 
-/** Desloca apenas cues simples, sem reserializar texto nem estilo. */
+/** Desloca cues e atrasos de palavras reconhecidos, sem reserializar texto nem estilo. */
 export function shiftCaptions(html: string, delta: number, lower: number, upper: number): string {
   if (![delta, lower, upper].every(Number.isFinite) || Math.abs(delta * 1000 - Math.round(delta * 1000)) > 1e-7 || lower < 0 || upper < lower)
     throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento inválido", "informe segundos com até três casas decimais e um host válido");
   const { options, cues } = parseCaptions(html);
-  if (options.motion || cues.some(cue => cue.words !== null))
-    throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento em lote não suporta karaokê ou motion", "use legendas simples sem tempos por palavra ou motion");
+  if (options.motion)
+    throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento em lote não suporta motion", "remova o motion antes de deslocar");
   const nodes = [...elementsOf(parse(html) as unknown as HtmlNode)];
   if (nodes.some(node => node.nodeName === "script" || ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-transition", "data-keyframes", "data-split", "data-unit"].some(name => attributeOf(node, name) !== undefined)))
     throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento em lote não suporta motion", "remova o motion ou use legendas simples");
@@ -940,7 +940,12 @@ export function shiftCaptions(html: string, delta: number, lower: number, upper:
       throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento deixa legenda fora do host", "ajuste o deslocamento para manter todas as legendas dentro do host");
     const pattern = /(\sdata-start\s*=\s*)(["'])([^"']*)\2/gi;
     if ([...tag.matchAll(pattern)].length !== 1) throw unreadable("atributo data-start não suportado");
-    const updated = delta === 0 ? element : tag.replace(pattern, (_all, prefix: string, quote: string) => `${prefix}${quote}${startMs / 1000}${quote}`) + element.slice(tagEnd + 1);
+    const wordPattern = /animation-delay:(\d+\.\d{3})s,(\d+\.\d{3})s/g;
+    const matches = [...element.matchAll(wordPattern)];
+    if (matches.length !== (cue.words?.length ?? 0) || cue.words?.some((word, i) => word.fromMs !== Math.round(Number(matches[i]?.[1]) * 1000) || word.fromMs + word.forMs !== Math.round(Number(matches[i]?.[2]) * 1000) || word.fromMs < Math.round(Number(cue.start) * 1000) || word.fromMs + word.forMs > Math.round((Number(cue.start) + Number(cue.duration)) * 1000)))
+      throw unreadable(`legenda ${cue.id}: tempos de palavras ambíguos ou fora da legenda`);
+    const shiftedElement = element.replace(wordPattern, (_all, from: string, end: string) => `animation-delay:${cssSeconds(Math.round(Number(from) * 1000) + Math.round(delta * 1000))},${cssSeconds(Math.round(Number(end) * 1000) + Math.round(delta * 1000))}`);
+    const updated = delta === 0 ? element : tag.replace(pattern, (_all, prefix: string, quote: string) => `${prefix}${quote}${startMs / 1000}${quote}`) + shiftedElement.slice(tagEnd + 1);
     result = result.slice(0, cue.startOffset) + updated + result.slice(cue.endOffset);
   }
   return result;

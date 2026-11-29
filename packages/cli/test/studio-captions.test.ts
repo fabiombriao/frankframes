@@ -1562,17 +1562,37 @@ test("deslocamento em lote valida limites e revisões e é um passo de históric
     await writeFile(studio.captions, plain.replace('class="caption"', 'class="caption" data-enter="fade"'));
     const motion = (await get(`${studio.url}api/captions/legendas`)).json;
     assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: motion.revision, compositionRevision: motion.compositionRevision })).status, 400);
-    await writeFile(studio.captions, CAPTIONS);
+    const karaokeSource = buildCaptionComposition([segment(0.5, "essa é a legenda"), segment(2, "outra frase")], { width: 1080, height: 1920, fps: 10 });
+    await writeFile(studio.captions, karaokeSource);
     const karaoke = (await get(`${studio.url}api/captions/legendas`)).json;
-    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: karaoke.revision, compositionRevision: karaoke.compositionRevision })).status, 400);
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { delta: -1, revision: karaoke.revision, compositionRevision: karaoke.compositionRevision })).status, 400);
+    const moved = await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: karaoke.revision, compositionRevision: karaoke.compositionRevision });
+    assert.equal(moved.status, 200, JSON.stringify(moved.json));
+    const saved = await readFile(studio.captions, "utf8");
+    const beforeWords = readCaptionFile(karaokeSource).cues.flatMap(c => c.words ?? []);
+    const afterWords = readCaptionFile(saved).cues.flatMap(c => c.words ?? []);
+    assert.deepEqual(afterWords, beforeWords.map(w => ({ ...w, start: (Math.round(w.start * 1000) + 100) / 1000, end: (Math.round(w.end * 1000) + 100) / 1000 })));
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), karaokeSource);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), saved);
+    const reopened = await startStudio({ entry: studio.entry });
+    try { assert.deepEqual((await get(`${reopened.url}api/captions/legendas`)).json.cues, readCaptionFile(saved).cues); } finally { await reopened.close(); }
+    const ambiguous = karaokeSource.replace('animation-delay:0.500s', 'animation-delay:0.100s');
+    await writeFile(studio.captions, ambiguous);
+    const invalid = (await get(`${studio.url}api/captions/legendas`)).json;
+    const rejected = await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: invalid.revision, compositionRevision: invalid.compositionRevision });
+    assert.equal(rejected.status, 400);
+    assert.ok(rejected.json.code);
+    assert.equal(await readFile(studio.captions, "utf8"), ambiguous);
   });
 });
 
 
-test("Studio aplica deslocamento de legendas simples", { timeout: 60000 }, async t => {
+test("Studio aplica deslocamento de legendas karaoke", { timeout: 60000 }, async t => {
   try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
   await withStudio(async studio => {
-    await writeFile(studio.captions, buildCaptionComposition([{ start: 0.5, end: 1, text: "Olá" }], { width: 1080, height: 1920, fps: 10 }));
+    await writeFile(studio.captions, buildCaptionComposition([segment(0.5, "Olá mundo")], { width: 1080, height: 1920, fps: 10 }));
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
@@ -1583,6 +1603,7 @@ test("Studio aplica deslocamento de legendas simples", { timeout: 60000 }, async
       await page.$eval('#captionsShift', el => { (el as HTMLInputElement).value = '0.25'; });
       await page.click('#captionsShiftApply');
       await page.waitForFunction(async url => (await (await fetch(url)).json()).cues[0].start === 0.75, {}, `${studio.url}api/captions/legendas`);
+      assert.equal((await get(`${studio.url}api/captions/legendas`)).json.cues[0].words[0].start, 0.75);
       await page.reload();
       assert.equal((await get(`${studio.url}api/captions/legendas`)).json.cues[0].start, 0.75);
     } finally { await browser.close(); }
