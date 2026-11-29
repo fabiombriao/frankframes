@@ -6,6 +6,25 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 
+test("corte vinculado rejeitado no segundo membro não altera projeto nem histórico", async t => {
+  const dir = await tempDir(t, "ff-links-atomic-failure-");
+  const entry = join(dir, "index.html");
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="0" data-duration="4"></audio><audio data-clip-id="b" data-ff-link-group="g" src="b.wav" data-start="0" data-duration="4" data-playback-rate="1.5" data-fade-in="3"></audio></main>`;
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const initial = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
+    const cut = await post("api/clips/a/split", { at: 1, revision: initial.revision });
+    assert.equal(cut.status, 400, await cut.clone().text());
+    assert.equal(await readFile(entry, "utf8"), source);
+    const after = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
+    assert.equal(after.revision, initial.revision);
+    await post("api/undo", {});
+    assert.equal(await readFile(entry, "utf8"), source);
+  } finally { await studio.close(); }
+});
+
 test("cortes vinculados sucessivos com fades preservam histórico", async t => {
   const dir = await tempDir(t, "ff-links-fades-");
   const entry = join(dir, "index.html");
