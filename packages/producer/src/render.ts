@@ -214,6 +214,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   const mediaDurations: Record<string, number> = {};
   // Todo `<video>` é sondado, com ou sem `data-duration`: a orientação de exibição (EDT-86) vale para a extração.
   const videoProbes = new Map<string, VideoProbe>();
+  const videoAudio = new Map<string, boolean>();
   for (const clip of flat) {
     if (clip.mediaSrc === undefined) continue;
     if (clip.tag !== "video" && clip.tag !== "audio") continue;
@@ -224,6 +225,12 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       if (clip.tag === "video") {
         const info = await probeVideo(ffprobe, file, signal);
         videoProbes.set(clip.id, info);
+        if (clip.hasAudio === true) {
+          const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file], signal !== undefined ? { signal } : {});
+          const streams: unknown = (JSON.parse(stdout) as { streams?: unknown }).streams;
+          if (!Array.isArray(streams)) throw new Error("resposta de streams de áudio inválida");
+          videoAudio.set(clip.id, streams.length > 0);
+        }
         if (clip.authoredDuration === undefined) mediaDurations[clip.id] = info.duration;
       } else {
         mediaDurations[clip.id] = await probeDuration(ffprobe, file, signal);
@@ -238,6 +245,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   }
 
   const composition = loadComposition(materialized, { mediaDurations });
+  for (const { clip } of timedClips(composition)) {
+    if (videoAudio.get(clip.id) === false) clip.hasAudio = false;
+  }
   if (!composition.ok) {
     throw new RenderError("E_CONTRACT", "probe", "contrato inválido após ajustar a duração da mídia", composition.diagnostics);
   }

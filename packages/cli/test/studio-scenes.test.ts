@@ -80,3 +80,31 @@ test("botão de cenas salva, desfaz e reabre marcadores em mídia real", async (
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("preview distingue vídeo mudo de vídeo com áudio após reabertura", async t => {
+  const { ffmpeg } = await resolveFfmpeg();
+  await withTempDir("ff-preview-stream-", async dir => {
+    for (const sound of [false, true]) {
+      const args = ["-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=1", ...(sound ? ["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "aac"] : []), "-c:v", "libopenh264", join(dir, sound ? "sound.mp4" : "silent.mp4")];
+      const result = spawnSync(ffmpeg, args); assert.equal(result.status, 0, result.stderr.toString());
+    }
+    const entry = join(dir, "index.html");
+    for (const sound of [false, true]) {
+      await writeFile(entry, `<main data-composition-id="test" data-width="160" data-height="90" data-fps="10" data-duration="1"><video src="${sound ? "sound" : "silent"}.mp4" data-duration="1"></video></main>`);
+      for (let i = 0; i < 2; i++) {
+        const studio = await startStudio({ entry, audioCacheDir: join(dir, "cache") });
+        try {
+          const response = await fetch(new URL("preview", studio.url));
+          const html = await response.text(); assert.equal(response.status, 200); assert.doesNotMatch(html, /window\.__ffPreviewAudio=\{[^;]*E_PREVIEW_AUDIO/);
+          const match = html.match(/\/__ff_audio\/[0-9a-f]{64}\.wav/);
+          assert.equal(!!match, sound);
+          if (match) {
+            const wav = await fetch(new URL(match[0], studio.url)); assert.equal(wav.status, 200);
+            const decoded = spawnSync(ffmpeg, ["-v", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "pipe:1"], { input: Buffer.from(await wav.arrayBuffer()) });
+            assert.equal(decoded.status, 0, decoded.stderr.toString()); assert.ok(decoded.stdout.some(byte => byte !== 0), "o mix contém som");
+          }
+        } finally { await studio.close(); }
+      }
+    }
+  });
+});

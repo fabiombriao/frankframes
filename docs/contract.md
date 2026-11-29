@@ -1062,6 +1062,8 @@ próximo. Teclado (setas, Home, End) segue o controle nativo. A conta é pura (`
 playhead só anda depois de um Play. Recarga pelo próprio Studio (`location.reload()` depois de uma edição) continua
 restaurando instante e estado de play como descrito acima; só a abertura é pausada.
 
+Vídeos sem `data-has-audio="false"` são sondados na preparação: apenas streams de áudio existentes entram no mix do preview e da exportação. O atributo é opcional; `false` desativa o áudio mesmo quando existe. Falhas de sondagem e mídia ausente continuam sendo erros.
+
 **Áudio no preview** é o mesmo mix do render (mesmo grafo: volume, fades, `data-offset`,
 `data-playback-rate` com tom preservado, `data-keyframes`, ducking de `music` sob `voice` e loudnorm de
 entrega), feito pelo FFmpeg em WAV e guardado em `cache/preview-audio/<sha256>.wav`. A publicação é atômica e exclusiva: mixes concorrentes nunca sobrescrevem um WAV existente; o arquivo reutilizado deve ser WAV regular e completo, senão o erro é informado. A chave só muda quando
