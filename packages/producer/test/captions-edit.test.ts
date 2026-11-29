@@ -65,6 +65,10 @@ test("a meta guarda as opções de layout resolvidas e a leitura devolve as lege
     maxLines: 3,
     bottom: 154,
     highlight: "#ff2d55",
+    backgroundColor: "#000000",
+    backgroundOpacity: 62,
+    strokeColor: "#000000",
+    strokeWidth: 0,
     maxWords: 4,
     motion: { enter: "subir dur=0.3" },
   });
