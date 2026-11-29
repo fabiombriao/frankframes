@@ -601,7 +601,7 @@ import { createLayerEditor } from "/layers.js";
       const result = await response.json();
       if (request === transcribeRequest && state.selectedId === clipId) {
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
-        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId }; transcribeApply.hidden = false; if (generate) { cancelTranscription.hidden = true; await applyTranscription(style); } }
+        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId, segmentOnly: !result.words?.length && result.segments?.length > 0 }; if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra."; transcribeApply.hidden = false; if (generate) { cancelTranscription.hidden = true; await applyTranscription(style); } }
       }
     } catch (error) {
       if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = "Falha ao solicitar transcrição.";
@@ -612,13 +612,14 @@ import { createLayerEditor } from "/layers.js";
 
   async function applyTranscription(style) {
     if (!transcription || state.selectedId !== transcription.clipId) return;
+    const segmentOnly = transcription.segmentOnly;
     transcribeApply.disabled = true;
     transcribeResult.textContent = "Aplicando legendas…";
     try {
       const result = await mutate("POST", "/api/transcribe/apply", { ...transcription, style });
       if (!result.ok) { transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido"); return; }
       applyHistory(result.payload.history); transcription = null; transcribeApply.hidden = true;
-      await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas.";
+      await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas." + (segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "");
     } catch (error) { transcribeResult.textContent = "Falha ao aplicar: " + error.message; }
     finally { transcribeApply.disabled = false; }
   }

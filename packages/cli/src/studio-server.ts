@@ -376,7 +376,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   });
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
 
-  const pendingTranscriptions = new Map<string, { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> }>();
+  const pendingTranscriptions = new Map<string, { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> }>();
   const clients = new Set<ServerResponse>();
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
@@ -1988,7 +1988,7 @@ data: ${JSON.stringify(job)}
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           const token = crypto.randomUUID();
-          pendingTranscriptions.set(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, words: result.words ?? [] });
+          pendingTranscriptions.set(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
           sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision: sourceRevision(transcriptionSource) });
         } catch (error) {
           if (error instanceof ReplyError) throw error;
@@ -2006,6 +2006,13 @@ data: ${JSON.stringify(job)}
           if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file || await hashMedia(pending.file) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
           const clip = loadComposition(source).clips.find(item => item.id === clipId);
           if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");
+          if (!pending.words.length && pending.segments.length) {
+            const segments = wordsToTimeline(pending.segments.map(segment => ({ word: segment.text, start: segment.start, end: segment.end })), { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
+            if (!segments.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhum segmento está dentro do trecho selecionado.");
+            await insertCaptions(segments.map(segment => ({ start: segment.start, end: segment.end, text: segment.word })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
+            pendingTranscriptions.delete(token as string);
+            return;
+          }
           if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "A transcrição não contém palavras com tempo.");
           const words = wordsToTimeline(pending.words, { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
           if (!words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhuma palavra está dentro do trecho selecionado.");

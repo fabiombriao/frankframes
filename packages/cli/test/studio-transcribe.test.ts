@@ -34,7 +34,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "a"); await writeFile(join(dir, "v.mp4"), "v");
   let release!: () => void; const pending = new Promise<void>(resolve => { release = resolve; });
   let calls = 0; let failUi = false;
-  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [], words: [{ word: "Vídeo", start: 0, end: 0.5 }] }; } }) });
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [{ text: "Vídeo pronto", start: 0, end: 0.5 }], words: [] }; } }) });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--disable-gpu"] });
   try {
     const post = (body: object) => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -59,10 +59,11 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Vídeo pronto/);
     assert.equal(await readFile(entry, 'utf8'), html);
     assert.match(await page.$eval('#transcribeProvider', e => e.textContent!), /Groq \(remoto\)/);
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /karaokê não terá destaque por palavra/);
     assert.equal(await page.$eval('#transcribeApply', e => (e as HTMLElement).hidden), false);
     await page.click('#transcribeApply');
     await page.waitForFunction(() => /Legendas aplicadas|Falha ao aplicar/.test(document.querySelector('#transcribeResult')?.textContent || ''));
-    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Legendas aplicadas/);
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Legendas aplicadas.*karaokê não terá destaque por palavra/);
     assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
     await page.reload(); await page.waitForSelector('.clip-bar[data-clip-id="v"]');
     assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
@@ -195,4 +196,25 @@ test("EDT-130 valida e aplica cada modelo nas duas orientações", async (t) => 
       } finally { await studio.close(); }
     }
   }
+});
+
+test("segmentos de áudio são recortados na timeline e reversíveis", async (t) => {
+  const dir = await tempDir(t, "ff-segments-"); const entry = join(dir, "index.html");
+  const html = `<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="2" data-offset="1" data-playback-rate="2" src="a.wav"></audio></div>`;
+  await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "audio");
+  let segments = [{start: 0, end: 2, text: "Primeira frase"}, {start: 4, end: 6, text: "Última frase"}];
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({name: "fake", transcribe: async () => ({provider: "fake", text: "texto", segments, words: []})}) });
+  const post = (path: string, body: object) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+  const transcribe = async () => (await (await post("api/transcribe", {clipId: "a", provider: "local"})).json()) as any;
+  try {
+    const token = await transcribe(); const applied = await post("api/transcribe/apply", {...token, style: "karaoke"});
+    assert.equal(applied.status, 200, await applied.clone().text()); const result = await applied.json() as any;
+    const { readCaptionFile } = await import("@frankframes/producer"); const cues = readCaptionFile(await readFile(join(dir, result.src), "utf8")).cues;
+    assert.deepEqual(cues.map(c => [c.start, c.end, c.text, c.words]), [[2, 2.5, "Primeira frase", null], [3.5, 4, "Última frase", null]]);
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), html);
+    segments = [{start: 5, end: 6, text: "fora"}]; const outside = await post("api/transcribe/apply", await transcribe()); assert.equal(outside.status, 400); assert.match(await outside.text(), /trecho/);
+    segments = [{start: 6, end: 5, text: "inválido"}]; assert.notEqual((await post("api/transcribe/apply", await transcribe())).status, 200); assert.equal(await readFile(entry, "utf8"), html);
+    segments = [{start: 1, end: 2, text: "fala"}]; const stale = await transcribe(); await writeFile(join(dir, "a.wav"), "mudou"); assert.equal((await post("api/transcribe/apply", stale)).status, 409);
+    const revision = await transcribe(); await writeFile(entry, html + " "); assert.equal((await post("api/transcribe/apply", revision)).status, 409);
+  } finally { await studio.close(); }
 });
