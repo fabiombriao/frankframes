@@ -70,5 +70,6 @@ export function captionsSrt(cues, base, duration) {
 }
 
 export function captionMatches(text, query) {
-  return text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  const normalize = (value) => value.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  return normalize(text).includes(normalize(query.trim()));
 }

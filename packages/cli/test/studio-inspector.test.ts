@@ -108,6 +108,9 @@ test("EDT-130: SRT preserva texto e desloca tempos locais pelo início do host",
 test("EDT-130: busca ignora maiúsculas sem alterar o texto", () => {
   assert.equal(captionMatches("Olá Mundo", " MUNDO "), true);
   assert.equal(captionMatches("Olá Mundo", "outra"), false);
+  assert.equal(captionMatches("Ação e coração", "ACAO"), true);
+  assert.equal(captionMatches("Acao", "ação"), true);
+  assert.equal(captionMatches("Coração", "coracaoz"), false);
   assert.equal(captionMatches("Olá Mundo", ""), true);
 });
 

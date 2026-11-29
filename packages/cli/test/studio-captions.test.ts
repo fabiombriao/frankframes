@@ -317,7 +317,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.click(`${row("cap-0")} input[aria-label^="Início"]`, { count: 3 });
       await page.keyboard.press("Backspace");
       await page.keyboard.type("0.2");
-      await page.type("#captionsSearch", "vídeo");
+      await page.type("#captionsSearch", "video");
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelector('#captionsList li[data-cue-id="cap-0"]')?.classList.contains("is-current"));
       await page.keyboard.press("Enter");
