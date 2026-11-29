@@ -258,6 +258,21 @@ function buildClip(
   };
   const authored = duration ?? nestedDuration;
   if (authored !== undefined) clip.authoredDuration = authored;
+  const elapsedRaw = attr(node, "data-animation-elapsed");
+  const originalRaw = attr(node, "data-animation-duration");
+  const elapsed = num(elapsedRaw);
+  const original = num(originalRaw);
+  if ((elapsedRaw !== undefined && (elapsed === undefined || elapsed < 0)) ||
+      (originalRaw !== undefined && (original === undefined || original < 0)) ||
+      (elapsed !== undefined && elapsed > 0 && original === undefined) ||
+      (original !== undefined && ((elapsed ?? 0) > original ||
+        (authored !== undefined && (elapsed ?? 0) + authored > original + 1e-9)))) {
+    diagnostics.push(diag(CODES.ANIMATION_ANCHOR_INVALID, "error", `âncora de animação inválida em "${id}"`, {
+      clipId: id, hint: "use segundos finitos >= 0; informe a duração original e mantenha o intervalo visível dentro dela",
+    }));
+  }
+  if (elapsed !== undefined) clip.animationElapsed = elapsed;
+  if (original !== undefined) clip.animationDuration = original;
   if (volume !== undefined) clip.volume = volume;
   if (keyframes !== undefined) clip.keyframes = keyframes;
   if (role === "voice" || role === "music" || role === "sfx") clip.audioRole = role;

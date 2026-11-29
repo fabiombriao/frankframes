@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
-import { loadComposition } from "@frankframes/contract";
+import { loadComposition, sampleTracks } from "@frankframes/contract";
+import { annotateCompiled } from "../src/compile.ts";
 
 const SOURCE = `<!doctype html>
 <html><body>
@@ -471,11 +472,38 @@ test("aparar clip aninhado, clip com filhos ou clip sem fim resolvido é E_TRIM_
   assert.equal(trimError(TRIM, "nope", 2).code, "E_CLIP_NOT_FOUND");
 });
 
-test("aparar clip com movimento próprio ou interno é bloqueado para não reiniciar a animação", () => {
+test("aparar clip com motion preserva duração e âncora em cortes sucessivos", () => {
   const source = TRIM.replace(`<div data-clip-id="a" data-start="6"`, `<div data-clip-id="a" data-enter="surgir" data-start="6"`);
-  assert.equal(trimError(source, "a", 7).code, "E_TRIM_UNSUPPORTED");
+  const out = trimClipStart(source, { clipId: "a", start: 7 });
+  assert.match(out, /data-animation-elapsed="1"/);
+  assert.match(out, /data-animation-duration="2"/);
+  assert.equal(clipsOf(out).get("a")!.animationElapsed, 1);
+  const again = trimClipStart(out, { clipId: "a", start: 7.5 });
+  assert.equal(clipsOf(again).get("a")!.animationElapsed, 1.5);
+  assert.equal(trimError(again, "a", 5).code, "E_TRIM_UNSUPPORTED");
   const child = TRIM.replace(`data-duration="2">a</div>`, `data-duration="2"><span data-enter="surgir">a</span></div>`);
-  assert.equal(trimError(child, "a", 7).code, "E_TRIM_UNSUPPORTED");
+  assert.equal(clipsOf(trimClipStart(child, { clipId: "a", start: 7 })).get("a")!.animationElapsed, 1);
+});
+
+test("aparo mantém as trilhas e a montagem de motion nos instantes remanescentes", () => {
+  const source = `<div data-composition-id="main" data-root="true" data-duration="8"><div data-clip-id="a" data-start="1" data-duration="6" data-enter="surgir dur=2" data-exit="apagar dur=2">x</div></div>`;
+  const trimmed = trimClipStart(source, { clipId: "a", start: 2 });
+  const before = loadComposition(source), after = loadComposition(trimmed);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const time of [1, 1.5, 3, 5.9]) {
+    assert.deepEqual(sampleTracks(before.motion.a![0]!, time), sampleTracks(after.motion.a![0]!, time));
+  }
+  const spec = (html: string, composition: typeof before) => {
+    const encoded = /data-ff-motion="([^"]+)"/.exec(annotateCompiled(html, composition).html)![1]!;
+    return JSON.parse(encoded.replaceAll("&quot;", '"').replaceAll("&amp;", "&"));
+  };
+  assert.deepEqual(spec(trimmed, after), spec(source, before));
+});
+
+test("aparo recusa keyframes em descendente sem reescrever os pontos", () => {
+  const source = TRIM.replace(`data-duration="2">a</div>`, `data-duration="2"><span data-keyframes='[{"time":0,"opacity":0},{"time":1,"opacity":1}]'>a</span></div>`);
+  assert.equal(trimError(source, "a", 7).code, "E_TRIM_UNSUPPORTED");
 });
 
 test("aparar sem mudar nada devolve o arquivo idêntico", () => {

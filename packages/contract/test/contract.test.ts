@@ -328,3 +328,29 @@ test("W_CLIP_PAST_END não dispara no limite, com tolerância de ponto flutuante
   );
   assert.equal(nested.diagnostics.some((d) => d.code === CODES.CLIP_PAST_END), false, "filho de sub-composição fica de fora");
 });
+
+
+test("âncora de animação preserva valores e define legado", () => {
+  const c = loadComposition(root(`<div data-clip-id="a" data-start="0" data-duration="2" data-animation-elapsed="1" data-animation-duration="4"></div><div data-clip-id="b" data-start="2" data-duration="3"></div>`));
+  assert.equal(c.ok, true);
+  assert.deepEqual(c.clips.map(x => [x.animationElapsed, x.animationDuration]), [[1, 4], [0, 3]]);
+  const unknown = loadComposition(root(`<div data-start="0"></div>`, 'data-duration="5"'));
+  assert.ok(unknown.clips[0]);
+  assert.equal(unknown.clips[0].animationElapsed, 0);
+  assert.equal(unknown.clips[0].animationDuration, undefined);
+});
+
+test("âncora de animação rejeita números e intervalos inválidos", () => {
+  for (const attrs of ['data-animation-elapsed=""', 'data-animation-elapsed="NaN"', 'data-animation-elapsed="-1"', 'data-animation-duration="Infinity"', 'data-animation-duration="-1"', 'data-animation-elapsed="1"', 'data-animation-elapsed="3" data-animation-duration="4"', 'data-animation-duration="1"']) {
+    const c = loadComposition(root(`<div data-start="0" data-duration="2" ${attrs}></div>`));
+    assert.equal(c.ok, false, attrs);
+    assert.ok(c.diagnostics.some(d => d.code === CODES.ANIMATION_ANCHOR_INVALID), attrs);
+  }
+});
+
+test("âncora também valida duração de mídia conhecida após probe", () => {
+  const html = root(`<video data-clip-id="v" data-start="0" data-animation-elapsed="1" data-animation-duration="4"></video>`, 'data-duration="8"');
+  const result = loadComposition(html, { mediaDurations: { v: 4 } });
+  assert.equal(result.ok, false);
+  assert.ok(result.diagnostics.some(d => d.code === CODES.ANIMATION_ANCHOR_INVALID));
+});

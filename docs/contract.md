@@ -68,6 +68,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | Atributo | Regra |
 |---|---|
 | `data-clip-id` | identidade estável, alvo de `data-start`; padrão `<tag>#<n>` |
+| `data-animation-elapsed` / `data-animation-duration` | Segundos finitos não negativos: tempo decorrido no início visível e duração original do motion. Decorrido positivo exige duração explícita; o intervalo visível deve caber nela, inclusive após probe. Valores inválidos geram `E_ANIMATION_ANCHOR_INVALID`. O motion usa a duração original e sua origem antecede o início visível pelo tempo decorrido. |
 | `data-offset` | instante dentro da fonte, segundos ≥ 0. **Nome único** para esse conceito |
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
@@ -1306,8 +1307,9 @@ Qualquer outra falha de medição continua falhando alto.
   (início absoluto) ou `"<ref>"` + o deslocamento antigo somado a `delta` (início por referência); em
   `<video>`/`<audio>`, `data-offset` avança `delta × data-playback-rate` (o quadro que estava sob o novo início
   continua sob ele; `data-fade-in` não muda). Como o fim não muda, quem começa no fim do clip
-  (`data-start="<id>"`) não se move. Enquanto não houver preservação da fase, alterações de início de clips
-  com motion no próprio clip ou em descendentes são recusadas. Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
+  (`data-start="<id>"`) não se move. Motion preserva duração e fase por meio da âncora de animação; extensão
+  anterior ao início original, keyframes e transições são recusados quando não há equivalência segura.
+  Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
   `start > fim - 1/60 s` ou o `data-offset` resultante ficaria negativo (a mídia não tem material antes do
   começo da fonte; a mensagem diz o início mais cedo possível); `E_TRIM_UNSUPPORTED` para clip dentro de
   sub-composição, clip que contém outros clips, clip com `data-keyframes`, clip com `data-transition` (dica

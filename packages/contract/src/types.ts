@@ -37,6 +37,10 @@ export interface RawClip {
   startExpr: TimeExpr;
   /** `data-duration`; ausente = desconhecida (nunca estimada). */
   authoredDuration?: number;
+  /** Tempo de animação decorrido antes do início visível, em segundos. */
+  animationElapsed?: number;
+  /** Duração original do clip, em segundos, se conhecida. */
+  animationDuration?: number;
   /** `data-offset`: onde a mídia começa dentro da fonte. */
   offset: number;
   playbackRate: number;
@@ -179,6 +183,7 @@ export interface RawComposition {
 }
 
 export interface ResolvedClip extends RawClip {
+  animationElapsed: number;
   /** Segundos desde o início da composição. `undefined` se não resolvível. */
   start?: number;
   end?: number;

@@ -156,7 +156,7 @@ function rewriteSplit(owner: string, element: DomNode, target: MotionTarget): Do
 function absoluteStarts(clips: Composition["clips"], base: number, into: Map<string, number>): void {
   for (const clip of clips) {
     const start = base + (clip.start ?? 0);
-    into.set(clip.id, start);
+    into.set(clip.id, start - (clip.animationElapsed ?? 0));
     absoluteStarts(clip.children, start, into);
   }
 }

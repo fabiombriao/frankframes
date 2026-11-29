@@ -141,7 +141,7 @@ export function resolveMotion(
       diagnostics.push(diag(code, "error", message, { clipId: source.clipId, hint }));
     };
     const where = `"${source.clipId}" (${source.tag}${source.own ? "" : ", descendente"})`;
-    const D = clip.start !== undefined && clip.end !== undefined ? clip.end - clip.start : undefined;
+    const D = clip.animationDuration ?? (clip.start !== undefined && clip.end !== undefined ? clip.end - clip.start : undefined);
 
     // Alvos inválidos (§7b.2) deixam o elemento inteiro de fora.
     let invalid = false;

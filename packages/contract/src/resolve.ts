@@ -103,7 +103,12 @@ export function resolveClips(clips: RawClip[], diagnostics: Diagnostic[]): Resol
   const build = (list: RawClip[]): ResolvedClip[] =>
     list.map((clip) => {
       const start = startOf(clip.id);
-      const resolved: ResolvedClip = { ...clip, children: build(clip.children) };
+      const resolved: ResolvedClip = { ...clip, animationElapsed: clip.animationElapsed ?? 0, animationDuration: clip.animationDuration ?? clip.authoredDuration, children: build(clip.children) };
+      if (clip.animationDuration !== undefined && clip.authoredDuration !== undefined &&
+          (clip.animationElapsed ?? 0) + clip.authoredDuration > clip.animationDuration + 1e-9 &&
+          !diagnostics.some(d => d.code === CODES.ANIMATION_ANCHOR_INVALID && d.clipId === clip.id)) {
+        diagnostics.push(diag(CODES.ANIMATION_ANCHOR_INVALID, "error", `âncora de animação inválida em "${clip.id}"`, { clipId: clip.id, hint: "mantenha o intervalo visível dentro da duração original" }));
+      }
       if (start !== undefined) {
         resolved.start = start;
         if (clip.authoredDuration !== undefined) resolved.end = start + clip.authoredDuration;

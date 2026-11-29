@@ -5,7 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: rejeita arquivos alternativos de vocabulário inválidos na descoberta de modelos locais Faster Whisper (EDT-130).
-- Studio: bloqueia aparo que reiniciaria motion do clip ou de descendentes (EDT-121, proteção parcial).
+- Studio: preserva fase e duração originais do motion ao aparar clips; keyframes e transições inseguras seguem bloqueados (EDT-121).
 
 - Studio: base versionada para restaurar histórico com validação de conteúdo e rejeição de conflitos; ainda não integrada à persistência em disco (EDT-125, parcial).
 

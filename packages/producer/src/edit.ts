@@ -935,8 +935,8 @@ export interface TrimStartRequest {
 /**
  * Apara o clip pela borda esquerda: o início vai para `start` e o fim fica onde estava. Em vídeo/áudio
  * `data-offset` avança `delta × data-playback-rate` (o trecho cortado é o começo da fonte); `data-start`
- * por referência continua referência, só muda o deslocamento. Clips com motion são recusados enquanto
- * sua fase não puder ser preservada. Como o fim não muda, quem referencia o clip não se move.
+ * por referência continua referência, só muda o deslocamento. Motion mantém sua âncora original.
+ * Como o fim não muda, quem referencia o clip não se move.
  */
 export function trimClipStart(source: string, request: TrimStartRequest): string {
   const { clipId, start } = request;
@@ -966,8 +966,14 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
-  if (delta !== 0 && (composition.motion[clipId]?.length ?? 0) > 0) {
-    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" tem movimento; aparar ainda não preserva a fase da animação`);
+  const motion = composition.motion[clipId] ?? [];
+  if (delta !== 0 && motion.length > 0) {
+    if ([location.node, ...walk(location.node.childNodes)].some(node => attr(node, "data-keyframes") !== undefined) ||
+        composition.clips.some(other => (composition.motion[other.id] ?? []).some(target => target.layer === true))) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": keyframes ou transições impedem aparo seguro`);
+    }
+    const elapsed = (clip.animationElapsed ?? 0) + delta;
+    if (elapsed < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a animação além do início original`);
   }
   const media = clip.tag === "video" || clip.tag === "audio";
   if (media && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
@@ -975,6 +981,10 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
   const attributes: Record<string, string | null> = { "data-duration": seconds(clip.end - start) };
+  if (delta !== 0 && motion.length > 0) {
+    attributes["data-animation-elapsed"] = seconds(Math.max(0, (clip.animationElapsed ?? 0) + delta));
+    attributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+  }
   if (clip.startExpr.kind === "reference") {
     attributes["data-start"] = `${clip.startExpr.refId}${refSuffix(clip.startExpr.offset + delta)}`;
   } else {
