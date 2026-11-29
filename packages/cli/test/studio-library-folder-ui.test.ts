@@ -21,11 +21,16 @@ test("biblioteca filtra pastas e subpastas junto com nome e tipo sem alterar o p
     try {
       const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll('#libraryFolder option').length >= 4);
+      assert.equal(await page.$eval("#libraryCount", el => el.textContent), "5 de 5 mídias");
       await page.select("#libraryFolder", "assets/viagem");
       const options = () => page.$$eval("#librarySelect option", els => els.map(el => el.textContent));
       assert.deepEqual((await options()).sort(), ["assets/viagem/foto.png", "assets/viagem/praia/mar.png", "assets/viagem/som.mp3", "assets/viagem/ausente.png (indisponível)"].sort());
       await page.select("#libraryType", "img"); await page.type("#librarySearch", "mar");
       assert.deepEqual(await options(), ["assets/viagem/praia/mar.png"]);
+      assert.equal(await page.$eval("#libraryCount", el => el.textContent), "1 de 5 mídias");
+      await page.type("#librarySearch", " inexistente");
+      assert.equal(await page.$eval("#libraryCount", el => el.textContent), "0 de 5 mídias");
+      await page.$eval("#librarySearch", el => { (el as HTMLInputElement).value = "mar"; el.dispatchEvent(new Event("input", { bubbles: true })); });
       const refreshed = page.waitForResponse(r => r.url().endsWith("/api/library") && r.status() === 200);
       await page.click("#libraryRefresh"); await refreshed;
       await page.waitForFunction(() => (document.querySelector('#libraryFolder') as HTMLSelectElement).value === 'assets/viagem' && document.querySelectorAll('#librarySelect option').length === 1);
@@ -45,6 +50,7 @@ test("biblioteca filtra pastas e subpastas junto com nome e tipo sem alterar o p
       assert.equal(await page.$eval("#libraryType", el => (el as HTMLSelectElement).value), "");
       assert.equal(await page.$eval("#libraryAvailability", el => (el as HTMLSelectElement).value), "");
       assert.equal((await options()).length, 5);
+      assert.equal(await page.$eval("#libraryCount", el => el.textContent), "5 de 5 mídias");
       assert.equal(await readFile(entry, "utf8"), original);
     } finally { await browser.close(); await studio.close(); }
   });

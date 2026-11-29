@@ -3957,6 +3957,7 @@ import { createLayerEditor } from "/layers.js";
     const folder = document.getElementById("libraryFolder").value;
     const availability = document.getElementById("libraryAvailability").value;
     libraryItems = libraryAllItems.filter(item => (!availability || (availability === "available" ? item.available : !item.available)) && terms.every(term => normalize(item.src).includes(term)) && (!kind || item.kind === kind) && (!folder || item.src.startsWith(folder + "/")));
+    document.getElementById("libraryCount").textContent = libraryItems.length + " de " + libraryAllItems.length + " mídias";
     librarySelect.replaceChildren();
     libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
     const retained = previous && libraryItems.findIndex(item => item.src === previous.src && item.kind === previous.kind && item.available === previous.available);
