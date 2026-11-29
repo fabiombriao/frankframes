@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: troca de modelo de legendas existentes com revisões e histórico.
+
 - Studio: biblioteca descobre mídias locais em assets e oferece busca por nome e tipo (EDT-126).
 - Studio: API para aplicar preset ao host de legendas exclusivo, com revisão, validação e histórico.
 

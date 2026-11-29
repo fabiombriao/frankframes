@@ -494,3 +494,55 @@ test("API preset: recusa symlink para fora do projeto", () =>
     assert.equal(response.status, 400);
     assert.equal(await readFile(outside, "utf8"), CAPTIONS);
   }));
+
+test("Studio troca modelo preservando cues e permite desfazer e refazer", { timeout: 180_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsPreset") as HTMLSelectElement).disabled);
+      const initial = await readFile(studio.captions, "utf8");
+      const cues = readCaptionFile(initial).cues;
+      await page.select("#captionsPreset", "box");
+      await page.click("#captionsPresetApply");
+      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
+      const changed = await readFile(studio.captions, "utf8");
+      assert.notEqual(changed, initial);
+      assert.deepEqual(readCaptionFile(changed).cues, cues);
+      await page.click("#undoButton");
+      await page.waitForFunction(() => !(document.getElementById("redoButton") as HTMLButtonElement).disabled);
+      assert.equal(await readFile(studio.captions, "utf8"), initial);
+      const redo = page.waitForResponse((response) => response.url().endsWith("/api/redo") && response.request().method() === "POST");
+      await page.click("#redoButton");
+      assert.equal((await redo).status(), 200);
+      assert.equal(await readFile(studio.captions, "utf8"), changed);
+      assert.deepEqual(readCaptionFile(changed).cues, cues);
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("Studio mostra recusa de CSS manual e mantém as legendas", { timeout: 180_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const manual = (await readFile(studio.captions, "utf8")).replace("background: transparent", "background: red");
+    await writeFile(studio.captions, manual, "utf8");
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsPreset") as HTMLSelectElement).disabled);
+      await page.select("#captionsPreset", "box");
+      await page.click("#captionsPresetApply");
+      await page.waitForFunction(() => (document.getElementById("captionsDiagnostics")!.textContent ?? "").includes("E_CAPTIONS"));
+      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent!), /CSS|alterad/i);
+      assert.equal(await readFile(studio.captions, "utf8"), manual);
+    } finally { await browser.close(); }
+  });
+});

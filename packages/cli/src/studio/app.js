@@ -92,6 +92,8 @@ import { createLayerEditor } from "/layers.js";
   const inspectorDiagnostics = document.getElementById("inspectorDiagnostics");
   const captionsSection = document.getElementById("captionsSection");
   const captionsStatus = document.getElementById("captionsStatus");
+  const captionsPreset = document.getElementById("captionsPreset");
+  const captionsPresetApply = document.getElementById("captionsPresetApply");
   const captionsDiagnostics = document.getElementById("captionsDiagnostics");
   const captionsList = document.getElementById("captionsList");
   const captionsSearch = document.getElementById("captionsSearch");
@@ -681,6 +683,9 @@ import { createLayerEditor } from "/layers.js";
     /* `request` numera as leituras: resposta atrasada não pinta por cima de uma mais nova. */
     state.captions = { hostId: clip.id, cues: [], rows: new Map(), request: 0, current: null };
     captionsList.replaceChildren();
+    captionsPreset.value = "";
+    captionsPreset.disabled = true;
+    captionsPresetApply.disabled = true;
     renderDiagnostics(captionsDiagnostics, []);
     captionsStatus.hidden = false;
     captionsStatus.textContent = "carregando";
@@ -709,6 +714,9 @@ import { createLayerEditor } from "/layers.js";
     const panel = state.captions;
     if (panel === null) return;
     panel.request += 1;
+    panel.revision = null;
+    captionsPreset.disabled = true;
+    captionsPresetApply.disabled = true;
     const request = panel.request;
     const stale = () => state.captions !== panel || panel.request !== request;
     try {
@@ -716,6 +724,9 @@ import { createLayerEditor } from "/layers.js";
       const payload = await readJson(response);
       if (stale()) return;
       if (!response.ok) {
+        panel.revision = null;
+        captionsPreset.disabled = true;
+        captionsPresetApply.disabled = true;
         renderCaptions(panel, []);
         const diagnostics = normalizeDiagnostics(payload);
         renderDiagnostics(
@@ -724,6 +735,10 @@ import { createLayerEditor } from "/layers.js";
         );
         return;
       }
+      panel.revision = payload.revision;
+      panel.compositionRevision = payload.compositionRevision;
+      captionsPreset.disabled = false;
+      captionsPresetApply.disabled = !captionsPreset.value;
       renderDiagnostics(captionsDiagnostics, []);
       renderCaptions(panel, arrayOrEmpty(payload.cues));
     } catch (error) {
@@ -763,6 +778,38 @@ import { createLayerEditor } from "/layers.js";
     paintCurrentCaption();
     updateExportButton();
   }
+
+  document.getElementById("captionsReload").addEventListener("click", () => loadCaptions());
+  captionsPreset.addEventListener("change", () => { captionsPresetApply.disabled = !captionsPreset.value; });
+  captionsPresetApply.addEventListener("click", () => {
+    const panel = state.captions;
+    const preset = captionsPreset.value;
+    if (!panel || !preset || !panel.revision || !panel.compositionRevision) return;
+    const revision = panel.revision;
+    const compositionRevision = panel.compositionRevision;
+    captionsPresetApply.disabled = true;
+    captionsPreset.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/preset", {
+        preset, revision, compositionRevision,
+      });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) {
+        renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload));
+        // Uma revisão recusada não deve ser reutilizada; a próxima seleção exige releitura.
+        panel.revision = null;
+        captionsPreset.disabled = true;
+        captionsPresetApply.disabled = true;
+        return;
+      }
+      captionsPreset.value = "";
+      await refreshComposition();
+      reloadPreview();
+    }).catch((error) => {
+      if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao trocar modelo: " + error.message }]);
+    });
+  });
 
   function filterCaptions() {
     if (state.captions === null) return;
