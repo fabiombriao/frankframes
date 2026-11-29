@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -97,4 +97,20 @@ test("alinhamento preserva cues e opções e protege CSS", () => {
   }
   assert.throws(() => changeCaptionAlignment(original, "invalid"));
   assert.throws(() => changeCaptionAlignment(original.replace("margin-inline: auto", "margin-inline: 1px"), "left"));
+});
+
+
+test("alinhamento interno altera apenas text-align no CSS e preserva opções", () => {
+  const original = changeCaptionAlignment(buildCaptionComposition(segments), "right");
+  let html = original;
+  for (const align of ["left", "center", "right"]) {
+    html = changeCaptionTextAlignment(html, align);
+    assert.deepEqual(readCaptionFile(html).cues, readCaptionFile(original).cues);
+    assert.deepEqual(readCaptionFile(html).options, { ...readCaptionFile(original).options, textAlign: align });
+    assert.equal(html.match(/<style>([\s\S]*?)<\/style>/)![1]!.replace(`text-align: ${align}`, "text-align: center"), original.match(/<style>([\s\S]*?)<\/style>/)![1]);
+    assert.equal(readCaptionFile(changeCaptionPreset(html, "glow")).options.textAlign, align);
+    assert.equal(changeCaptionTextAlignment(html, align), html);
+  }
+  assert.throws(() => changeCaptionTextAlignment(original, "bad"));
+  assert.throws(() => changeCaptionTextAlignment(original.replace("text-align: center", "text-align: left"), "left"));
 });

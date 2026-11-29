@@ -106,6 +106,8 @@ import { createLayerEditor } from "/layers.js";
   const captionsFontApply = document.getElementById("captionsFontApply");
   const captionsFontSize = document.getElementById("captionsFontSize");
   const captionsFontSizeApply = document.getElementById("captionsFontSizeApply");
+  const captionsTextAlign = document.getElementById("captionsTextAlign");
+  const captionsTextAlignApply = document.getElementById("captionsTextAlignApply");
   const captionsAlign = document.getElementById("captionsAlign");
   const captionsAlignApply = document.getElementById("captionsAlignApply");
   const captionsBottom = document.getElementById("captionsBottom");
@@ -772,6 +774,7 @@ import { createLayerEditor } from "/layers.js";
     captionsFont.disabled = true; captionsFontApply.disabled = true;
     captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
     captionsBottom.disabled = true; captionsBottomApply.disabled = true;
+    captionsTextAlign.disabled = true; captionsTextAlignApply.disabled = true;
     captionsAlign.disabled = true; captionsAlignApply.disabled = true;
     const request = panel.request;
     const stale = () => state.captions !== panel || panel.request !== request;
@@ -811,6 +814,7 @@ import { createLayerEditor } from "/layers.js";
       captionsFontSize.value = payload.options.fontSize;
       captionsFontSize.max = Math.min(payload.options.width, payload.options.height);
       captionsFontSize.disabled = false; captionsFontSizeApply.disabled = false;
+      captionsTextAlign.value = payload.options.textAlign ?? "center"; captionsTextAlign.disabled = false; captionsTextAlignApply.disabled = false;
       captionsAlign.value = payload.options.align ?? "center"; captionsAlign.disabled = false; captionsAlignApply.disabled = false;
       captionsBottom.value = payload.options.bottom;
       captionsBottom.max = payload.options.height - 1;
@@ -929,6 +933,21 @@ import { createLayerEditor } from "/layers.js";
     }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar tamanho: " + error.message }]); });
   });
 
+
+  captionsTextAlignApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision) return;
+    const align = captionsTextAlign.value;
+    const revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsTextAlign.disabled = true; captionsTextAlignApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/text-align", { align, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar alinhamento: " + error.message }]); });
+  });
 
   captionsAlignApply.addEventListener("click", () => {
     const panel = state.captions;

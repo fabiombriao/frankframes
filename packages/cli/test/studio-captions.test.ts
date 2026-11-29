@@ -1267,3 +1267,52 @@ test("Studio alinha a caixa e reabre a seleção", { timeout: 180000 }, async t 
     } finally { await browser.close(); }
   });
 });
+
+
+test("alinhamento interno revisionado preserva SRT e histórico", () => withStudio(async studio => {
+  const { captionsSrt } = await import("../src/studio/inspector.js");
+  const before = await get(`${studio.url}api/captions/legendas`);
+  const body = { align: "left", revision: before.json.revision, compositionRevision: before.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/text-align`, { ...body, align: "bad" })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/text-align`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  const after = await get(`${studio.url}api/captions/legendas`);
+  assert.equal(after.json.options.textAlign, "left");
+  assert.equal(captionsSrt(after.json.cues, 0.5, 4.5), captionsSrt(before.json.cues, 0.5, 4.5));
+  assert.equal((await send(`${studio.url}api/captions/legendas/text-align`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+  await writeFile(studio.captions, saved.replace("text-align: left", "text-align: right"));
+  const custom = await get(`${studio.url}api/captions/legendas`);
+  assert.equal ( (await send(`${studio.url}api/captions/legendas/text-align`, { align: "right", revision: custom.json.revision, compositionRevision: custom.json.compositionRevision })).status, 400);
+}));
+
+test("Studio alinha texto multilinha sem mover a caixa e reabre", { timeout: 180000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsTextAlign") as HTMLSelectElement).disabled); };
+      await open();
+      let box: unknown;
+      for (const align of ["left", "center", "right"]) {
+        await page.select("#captionsTextAlign", align);
+        const response = page.waitForResponse(r => r.url().endsWith("/text-align") && r.request().method() === "POST");
+        await page.click("#captionsTextAlignApply");
+        assert.equal((await response).status(), 200);
+        await page.waitForFunction(() => !(document.getElementById("captionsTextAlignApply") as HTMLButtonElement).disabled);
+        const probe = await browser.newPage();
+        await probe.setContent(await readFile(studio.captions, "utf8"));
+        const result = await probe.$eval(".caption", el => { el.innerHTML = "Primeira linha longa<br>Segunda"; const r = el.getBoundingClientRect(); return { align: getComputedStyle(el).textAlign, box: [r.x, r.y, r.width, r.height] }; });
+        assert.equal(result.align, align);
+        if (box) assert.deepEqual(result.box, box); else box = result.box;
+        await probe.close();
+      }
+      await open();
+      assert.equal(await page.$eval("#captionsTextAlign", el => (el as HTMLSelectElement).value), "right");
+    } finally { await browser.close(); }
+  });
+});

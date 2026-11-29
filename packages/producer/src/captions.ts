@@ -267,6 +267,7 @@ export interface CaptionLayout {
   maxLines: number;
   bottom: number;
   align?: "left" | "center" | "right";
+  textAlign?: "left" | "center" | "right";
   highlight: string;
   textColor?: string;
   backgroundColor?: string;
@@ -485,6 +486,11 @@ export function changeCaptionAlignment(html: string, align: string): string {
   return changeCaptionVisual(html, undefined, undefined, undefined, undefined, undefined, undefined, align as "left" | "center" | "right");
 }
 
+export function changeCaptionTextAlignment(html: string, align: string): string {
+  if (!["left", "center", "right"].includes(align)) throw new EditError("E_ATTRIBUTE_INVALID", "Alinhamento inválido", "escolha left, center ou right");
+  return changeCaptionVisual(html, undefined, undefined, undefined, undefined, undefined, undefined, undefined, align as "left" | "center" | "right");
+}
+
 export function changeCaptionPosition(html: string, bottom: number): string {
   return changeCaptionVisual(html, undefined, bottom);
 }
@@ -539,7 +545,7 @@ export function changeCaptionFont(html: string, font: string, allowed: readonly 
   return changeCaptionVisual(html, undefined, undefined, undefined, undefined, font);
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string, background?: { color: string; opacity: number }, align?: "left" | "center" | "right"): string {
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string, background?: { color: string; opacity: number }, align?: "left" | "center" | "right", textAlign?: "left" | "center" | "right"): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -561,6 +567,12 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
     const found = pattern.exec(css);
     if (!found || found[2] !== margins[options.align ?? "center"]) throw unreadable("alinhamento incompatível");
     css = css.replace(pattern, (_whole, prefix) => prefix + margins[align] + ";");
+  }
+  if (textAlign !== undefined) {
+    const pattern = /^(      text-align: )(left|center|right);$/m;
+    const found = pattern.exec(css);
+    if (!found || found[2] !== (options.textAlign ?? "center")) throw unreadable("alinhamento de texto incompatível");
+    css = css.replace(pattern, (_whole, prefix) => prefix + textAlign + ";");
   }
   if (font !== undefined) {
     const pattern = /^(      font-family: ")([^"\r\n]+)(", sans-serif;)$/m;
@@ -608,7 +620,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff", backgroundColor: "#000000", backgroundOpacity: target.background === "transparent" ? 0 : Math.round(Number(/, ([\d.]+)\)/.exec(target.background)![1]) * 100) } : {}), ...(background ? { backgroundColor: background.color, backgroundOpacity: background.opacity } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(align !== undefined ? { align } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff", backgroundColor: "#000000", backgroundOpacity: target.background === "transparent" ? 0 : Math.round(Number(/, ([\d.]+)\)/.exec(target.background)![1]) * 100) } : {}), ...(background ? { backgroundColor: background.color, backgroundOpacity: background.opacity } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(align !== undefined ? { align } : {}), ...(textAlign !== undefined ? { textAlign } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
@@ -664,6 +676,7 @@ function readLayout(raw: string): CaptionLayout {
     ![layout.width, layout.height, layout.fontSize, layout.maxChars, layout.maxLines, layout.maxWords].every(positive) ||
     !Number.isFinite(layout.bottom) ||
     (layout.align !== undefined && !["left", "center", "right"].includes(layout.align)) ||
+    (layout.textAlign !== undefined && !["left", "center", "right"].includes(layout.textAlign)) ||
     typeof layout.highlight !== "string" ||
     (layout.font !== undefined && typeof layout.font !== "string") ||
     (layout.textColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.textColor)) ||

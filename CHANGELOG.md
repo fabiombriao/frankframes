@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: alinhamento interno do texto de legendas independente da posição da caixa.
+
 - Studio: presets de tamanho do quadro no inspetor, com aviso sobre reenquadramento.
 - Studio: alinhamento horizontal da caixa de legendas geradas, com histórico e proteção de CSS (EDT-130).
 
