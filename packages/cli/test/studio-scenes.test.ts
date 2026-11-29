@@ -108,3 +108,56 @@ test("preview distingue vídeo mudo de vídeo com áudio após reabertura", asyn
     }
   });
 });
+import { mkdir, symlink } from "node:fs/promises";
+
+test("cenas rejeitam mídia em junction para fora do projeto", async () => {
+  await withTempDir("ff-scenes-escape-", async base => {
+    const project = join(base, "project"), outside = join(base, "outside");
+    await mkdir(project); await mkdir(outside);
+    await writeFile(join(outside, "source.mp4"), "external");
+    await symlink(outside, join(project, "link"), process.platform === "win32" ? "junction" : "dir");
+    const entry = join(project, "index.html");
+    await writeFile(entry, '<main data-composition-id="c" data-duration="3"><video data-clip-id="v" data-duration="2" src="link/source.mp4"></video></main>');
+    const studio = await startStudio({ entry });
+    try {
+      const response = await fetch(new URL('/api/scenes/v', studio.url));
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { code: string }).code, 'E_PATH_UNSAFE');
+    } finally { await studio.close(); }
+  });
+});
+
+test("cenas rejeitam IDs homônimos em composições distintas", async () => {
+  await withTempDir("ff-scenes-ambiguous-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="c" data-duration="8"><div data-composition-id="a" data-start="0" data-duration="3"><video data-clip-id="v" data-duration="2" src="source.mp4"></video></div><div data-composition-id="b" data-start="4" data-duration="3"><video data-clip-id="v" data-duration="2" src="source.mp4"></video></div></main>');
+    const studio = await startStudio({ entry });
+    try {
+      const response = await fetch(new URL('/api/scenes/v', studio.url));
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { code: string }).code, 'E_SCENES_UNSUPPORTED');
+    } finally { await studio.close(); }
+  });
+});
+
+test("cenas recusam fontes homônimas em subcomposições quando não há origem segura", async () => {
+  await withTempDir("ff-scenes-nested-", async dir => {
+    for (const name of ['a', 'b']) {
+      await mkdir(join(dir, name));
+      await writeFile(join(dir, name, 'source.mp4'), name);
+      await writeFile(join(dir, name, 'index.html'), `<main data-composition-id="${name}" data-duration="3"><video data-clip-id="${name}video" data-duration="2" src="source.mp4"></video></main>`);
+    }
+    const entry = join(dir, 'index.html');
+    await writeFile(entry, '<main data-composition-id="c" data-duration="8"><div data-composition-id="a" data-composition-src="a/index.html" data-start="0" data-duration="3"><video data-clip-id="avideo" data-duration="2" src="source.mp4"></video></div><div data-composition-id="b" data-composition-src="b/index.html" data-start="4" data-duration="3"><video data-clip-id="bvideo" data-duration="2" src="source.mp4"></video></div></main>');
+    const studio = await startStudio({ entry });
+    try {
+      for (const id of ['avideo', 'bvideo']) {
+        const response = await fetch(new URL(`/api/scenes/${id}`, studio.url));
+        assert.equal(response.status, 400);
+        const body = await response.json() as { code: string; message: string };
+        assert.equal(body.code, 'E_SCENES_UNSUPPORTED');
+        assert.match(body.message, /subcomposição/);
+      }
+    } finally { await studio.close(); }
+  });
+});

@@ -2142,13 +2142,19 @@ data: ${JSON.stringify(job)}
   /** Sugestões por diferença entre quadros; não altera a composição. */
   const scenes = async (clipId: string, res: ServerResponse): Promise<void> => {
     const composition = loadComposition(await readLocked(entryPath, "utf8"));
-    const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
-    if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "clip não encontrado");
+    const matches = flattenClips(composition.clips).filter((item) => item.clip.id === clipId);
+    if (!matches.length) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "clip não encontrado");
+    if (matches.length !== 1 || matches[0]!.parentId !== null)
+      throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Não é possível identificar com segurança a fonte e o tempo de um clip em subcomposição ou com ID duplicado. Use um vídeo de topo com ID único.");
+    const clip = matches[0]!.clip;
     if (clip.tag.toLowerCase() !== "video" || !clip.mediaSrc || clip.start === undefined || clip.end === undefined || !(clip.end > clip.start) || !(clip.playbackRate > 0))
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Selecione um vídeo com intervalo resolvido.");
     const relative = clip.mediaSrc;
     const file = /^[a-z][a-z0-9+.-]+:/i.test(relative) || relative.split(/[\\/]/).some((part) => part.startsWith(".")) ? undefined : inside(entryDir, relative);
     if (!file) throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "A fonte precisa estar dentro da pasta da composição.");
+    await safeProjectFile(file);
+    if (!(await stat(file).then((info) => info.isFile(), () => false)))
+      throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Arquivo de vídeo inacessível; confira o caminho da fonte dentro da pasta da composição.");
     const { ffmpeg } = await ffmpegPair();
     const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
     let policy: "nvidia" | "cpu";
