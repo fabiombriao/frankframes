@@ -1257,7 +1257,7 @@ data: ${JSON.stringify(job)}
       } catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
       if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
       await safeProjectFile(file);
-      if (await realpath(file) !== realFile || await hashMedia(realFile) !== mediaHash)
+      if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
       const required = clip.offset + duration * clip.playbackRate;
       if (!Number.isFinite(required) || measured < required)
