@@ -333,6 +333,12 @@ D conhecida:
 - Se um movimento começa num valor diferente do que estava parado, o salto é aplicado e o contrato avisa
   com `W_MOTION_JUMP`.
 
+### Automação de volume separada
+
+No próprio clip, `data-volume-keyframes` aceita um array JSON de pontos `{time, volume}` com os mesmos limites numéricos e de quantidade de `data-keyframes`. Sua ordem e pontos duplicados são preservados em `clip.keyframes` para o mixer. Não aceita propriedades visuais ou curva. Usá-lo junto com pontos de volume em `data-keyframes` é erro `E_KEYFRAME_INVALID`; pontos visuais podem coexistir. O formato legado misto continua válido. Aparar clips com automação de volume continua bloqueado.
+
+A função pura `migrateVolumeKeyframes(source, clipId, direction)` do produtor separa (`separate`) ou reúne (`merge`) as trilhas preservando seus valores e comportamento, inclusive ordem e duplicatas de volume; a representação textual pode mudar. O editor usa essa conversão para o formato separado e recusa edição quando a automação está fora de ordem ou tem tempos duplicados, pois sua edição canônica não preservaria esses pontos.
+
 ### 7b.7 Keyframes visuais (`data-keyframes`)
 
 `data-keyframes` é um array JSON de pontos, no clip ou em qualquer descendente. O mesmo atributo carrega o

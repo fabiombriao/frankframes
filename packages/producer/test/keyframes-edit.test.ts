@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evaluateCurve, loadComposition } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
-import { EditError } from "../src/edit.ts";
-import { editKeyframes, mergeKeyframePoints } from "../src/keyframes-edit.ts";
+import { EditError, trimClipStart } from "../src/edit.ts";
+import { editKeyframes, mergeKeyframePoints, migrateVolumeKeyframes } from "../src/keyframes-edit.ts";
 
 const page = (clips: string): string => `<!doctype html>
 <html><body>
@@ -231,4 +231,37 @@ test("âncora deslocada preserva automação de áudio e recusa alterações de 
   assert.deepEqual(after, original);
   assert.deepEqual(keyframeExpression(after!, 2), keyframeExpression(original!, 2));
   assert.match(keyframesAttr(edited, "v")!, /"time":2,"volume":0.8,"opacity":0.7/);
+});
+
+
+test("migração preserva pontos mistos e ordem e duplicatas de volume", () => {
+  const source = page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" data-keyframes='[{"time":2,"volume":0.3,"x":10,"curve":"ease"},{"time":0,"volume":1},{"time":2,"volume":0.7}]'></video>`);
+  const before = loadComposition(source);
+  const separated = migrateVolumeKeyframes(source, "v", "separate");
+  const after = loadComposition(separated);
+  assert.equal(after.ok, true);
+  assert.deepEqual(after.clips[0]?.keyframes, before.clips[0]?.keyframes);
+  assert.deepEqual(after.motion, before.motion);
+  const restored = loadComposition(migrateVolumeKeyframes(separated, "v", "merge"));
+  assert.deepEqual(restored.clips[0]?.keyframes, before.clips[0]?.keyframes);
+  assert.deepEqual(restored.motion, before.motion);
+});
+
+test("atributo independente rejeita conflito e propriedades visuais", () => {
+  const clip = (attrs: string) => loadComposition(page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" ${attrs}></video>`));
+  assert.equal(clip(`data-keyframes='[{"time":0,"volume":1}]' data-volume-keyframes='[{"time":0,"volume":1}]'`).ok, false);
+  assert.equal(clip(`data-volume-keyframes='[{"time":0,"volume":1,"x":2}]'`).ok, false);
+  assert.equal(clip(`data-keyframes='[{"time":0,"x":2}]' data-volume-keyframes='[{"time":0,"volume":1}]'`).ok, true);
+});
+
+test("editor preserva trilha independente ao editar visual", () => {
+  const source = page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" data-volume-keyframes='[{"time":0,"volume":1}]'></video>`);
+  const result = editKeyframes(source, {clipId:"v", op:"add", time:1, prop:"x", value:10});
+  assert.deepEqual(loadComposition(result).clips[0]?.keyframes, [{time:0, volume:1}]);
+  assert.match(result, /data-volume-keyframes/);
+});
+
+test("aparo continua bloqueado com volume separado", () => {
+  const source = page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" data-volume-keyframes='[{"time":0,"volume":1}]'></video>`);
+  assert.equal(codeOf(() => trimClipStart(source, {clipId:"v", start:1})), "E_TRIM_UNSUPPORTED");
 });

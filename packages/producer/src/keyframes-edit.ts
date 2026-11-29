@@ -140,6 +140,38 @@ function volumeAt(points: RawPoint[], fallback: number, time: number): number {
   return a.volume + ((b.volume - a.volume) * (time - a.time)) / (b.time - a.time);
 }
 
+/** Separa ou reúne as trilhas sem ordenar nem juntar pontos de volume. */
+export function migrateVolumeKeyframes(source: string, clipId: string, direction: "separate" | "merge"): string {
+  const node = locateClip(source, clipId).node;
+  const legacy = attributeOf(node, "data-keyframes");
+  const separate = attributeOf(node, "data-volume-keyframes");
+  const parse = (raw: string | undefined): RawPoint[] => {
+    if (raw === undefined) return [];
+    let value: unknown;
+    try { value = JSON.parse(raw); } catch { throw new EditError("E_ATTRIBUTE_INVALID", "keyframes inválidos"); }
+    if (!Array.isArray(value) || value.some(p => !p || typeof p !== "object" || Array.isArray(p))) throw new EditError("E_ATTRIBUTE_INVALID", "keyframes inválidos");
+    return value as RawPoint[];
+  };
+  const points = parse(legacy);
+  const volumes = parse(separate);
+  if (volumes.some(p => !("volume" in p) || Object.keys(p).some(k => k !== "time" && k !== "volume")) || (separate !== undefined && points.some(p => "volume" in p))) throw new EditError("E_ATTRIBUTE_INVALID", "trilhas de volume conflitantes ou inválidas");
+  if (direction === "separate") {
+    if (separate !== undefined) return source;
+    const visual: RawPoint[] = [];
+    const audio: RawPoint[] = [];
+    for (const point of points) {
+      if ("volume" in point) audio.push({ time: point.time, volume: point.volume });
+      const rest = { ...point }; delete rest.volume;
+      if (Object.keys(rest).some(k => k !== "time" && k !== "curve")) visual.push(rest);
+      else if (!("volume" in point)) visual.push(rest);
+    }
+    if (audio.length === 0) return source;
+    return applyPatches(source, [{ clipId, attributes: { "data-keyframes": visual.length ? JSON.stringify(visual) : null, "data-volume-keyframes": JSON.stringify(audio) }, singleQuoted: ["data-keyframes", "data-volume-keyframes"] }]);
+  }
+  if (separate === undefined) return source;
+  return applyPatches(source, [{ clipId, attributes: { "data-keyframes": JSON.stringify([...points, ...volumes]), "data-volume-keyframes": null }, singleQuoted: ["data-keyframes"] }]);
+}
+
 /**
  * Edita `data-keyframes` do próprio clip (a escrita é canônica: pontos por tempo, chaves em ordem fixa, JSON sem
  * espaços entre aspas simples; sem pontos, o atributo some). `time` é local ao clip, em segundos, arredondado ao
@@ -157,6 +189,13 @@ function volumeAt(points: RawPoint[], fallback: number, time: number): number {
  */
 export function editKeyframes(source: string, request: KeyframeRequest): string {
   const { clipId } = request;
+  const separated = attributeOf(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined;
+  if (separated) {
+    const migrated = migrateVolumeKeyframes(source, clipId, "merge");
+    const volume = loadComposition(migrated).clips.find(item => item.id === clipId)?.keyframes ?? [];
+    if (volume.some((point, index) => index > 0 && point.time - volume[index - 1]!.time <= SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
+    return migrateVolumeKeyframes(editKeyframes(migrated, request), clipId, "separate");
+  }
   const composition = loadComposition(source);
   const clip = topLevelClip(composition, clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");
   const location = locateClip(source, clipId);

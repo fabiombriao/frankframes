@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: informa a origem e os termos de uso dos efeitos sonoros no catálogo.
+- Contrato e Studio: automação de volume em `data-volume-keyframes`, com migração reversível e compatibilidade com pontos mistos legados; aparo segue bloqueado.
 
 - Mixer: interpola o volume nos limites do clip usando pontos de automação externos ao intervalo.
 

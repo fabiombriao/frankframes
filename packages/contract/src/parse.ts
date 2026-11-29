@@ -171,7 +171,19 @@ function buildClip(
     rawKeyframes !== undefined && rawKeyframes.trim() !== ""
       ? parseKeyframes(rawKeyframes, { clipId: id, own: true, tag, diagnostics })
       : undefined;
-  const keyframes = ownKeyframes !== undefined && ownKeyframes.volume.length > 0 ? ownKeyframes.volume : undefined;
+  const rawVolumeKeyframes = attr(node, "data-volume-keyframes");
+  const separateVolume = rawVolumeKeyframes !== undefined && rawVolumeKeyframes.trim() !== ""
+    ? parseKeyframes(rawVolumeKeyframes, { clipId: id, own: true, tag, diagnostics }) : undefined;
+  if (rawVolumeKeyframes !== undefined) {
+    let valid = false;
+    try {
+      const points: unknown = JSON.parse(rawVolumeKeyframes);
+      valid = Array.isArray(points) && points.every((point: unknown) => typeof point === "object" && point !== null && !Array.isArray(point) && Object.keys(point).every(key => key === "time" || key === "volume") && "volume" in point);
+    } catch { /* diagnóstico abaixo */ }
+    if (!valid || (ownKeyframes?.volume.length ?? 0) > 0) diagnostics.push(diag(CODES.KEYFRAME_INVALID, "error", `data-volume-keyframes inválido ou conflitante em "${id}"`, { clipId: id, hint: "use somente time e volume e remova volume de data-keyframes" }));
+  }
+  const volumePoints = separateVolume?.volume ?? ownKeyframes?.volume ?? [];
+  const keyframes = volumePoints.length > 0 ? volumePoints : undefined;
 
   const role = attr(node, "data-audio-role");
   if (role !== undefined && !["voice", "music", "sfx"].includes(role)) {

@@ -665,7 +665,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const node = location.node;
   if (clip.tag !== "video" || clip.hasAudio !== true || !clip.mediaSrc || !attr(node, "src")) return fail("clip precisa ser vídeo com src e áudio habilitado");
   if (clip.isSubComposition || clip.children.length > 0 || (node.childNodes ?? []).some((child) => child.nodeName !== "#text" || (child.value ?? "").trim() !== "")) return fail("vídeo com filhos não é suportado");
-  if (attr(node, "data-keyframes") !== undefined) return fail("vídeo com keyframes não é suportado");
+  if ((attr(node, "data-keyframes") !== undefined || attr(node, "data-volume-keyframes") !== undefined)) return fail("vídeo com keyframes não é suportado");
   if (composition.audioMixer?.some((item) => item.solo === true)) return fail("desative o solo no mixer antes de separar o áudio");
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
@@ -702,7 +702,7 @@ export function fadeAudioTrack(source: string, track: number, fadeIn: number, fa
     if (videoIds && !replaceExisting && ((attr(node, "data-fade-in") !== undefined && Number(attr(node, "data-fade-in")) !== fadeIn) || (attr(node, "data-fade-out") !== undefined && Number(attr(node, "data-fade-out")) !== fadeOut))) return fail();
     const start = attr(node, "data-start");
     const duration = attr(node, "data-duration");
-    if ((start !== undefined && !numericTime(start)) || ["data-end", "data-offset"].some(name => attr(node, name) !== undefined && !numericTime(attr(node, name))) || !numericTime(duration) || fadeIn > Number(duration) || fadeOut > Number(duration) || attr(node, "data-keyframes") !== undefined || (node.childNodes ?? []).some(n => n.nodeName !== "#text" || (n.value ?? "").trim() !== "")) return fail();
+    if ((start !== undefined && !numericTime(start)) || ["data-end", "data-offset"].some(name => attr(node, name) !== undefined && !numericTime(attr(node, name))) || !numericTime(duration) || fadeIn > Number(duration) || fadeOut > Number(duration) || (attr(node, "data-keyframes") !== undefined || attr(node, "data-volume-keyframes") !== undefined) || (node.childNodes ?? []).some(n => n.nodeName !== "#text" || (n.value ?? "").trim() !== "")) return fail();
   }
   const next = applyPatches(source, clips.map(clip => ({ clipId: clip.id, attributes: { "data-fade-in": String(fadeIn), "data-fade-out": String(fadeOut) } })));
   if (!loadComposition(next).ok) return fail();
@@ -737,7 +737,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
-  if (attr(locateClip(source, clipId).node, "data-keyframes") !== undefined) {
+  if ((attr(locateClip(source, clipId).node, "data-keyframes") !== undefined || attr(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined)) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O clip permanece intacto`);
   }
   // Cada metade herdaria o motion inteiro: a entrada repetiria no corte e a saída nunca chegaria.
@@ -1221,7 +1221,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
     const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
     const node = locateClip(source, id).node;
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.isSubComposition || clip.children.length || (node.childNodes ?? []).some(child => child.nodeName !== "#text" || (child.value ?? "").trim())) return fail(`clip "${id}" não é mídia simples`);
-    if (attr(node, "data-keyframes") !== undefined) return fail(`clip "${id}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O grupo permanece intacto`);
+    if ((attr(node, "data-keyframes") !== undefined || attr(node, "data-volume-keyframes") !== undefined)) return fail(`clip "${id}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O grupo permanece intacto`);
     if (clip.startExpr.kind === "reference" || clip.keyframes !== undefined || composition.motion[id] !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined || attr(node, "data-transition") !== undefined) return fail(`clip "${id}" usa referência, automação ou atributo não comprovado`);
   }
   let result = source;
