@@ -24,6 +24,7 @@ import {
   editStudioLayer,
   EditError,
   explicitClipIds,
+  locateClip,
   hasCaptionMeta,
   mergeKeyframePoints,
   compileComposition,
@@ -660,6 +661,7 @@ data: ${JSON.stringify(job)}
       ),
       clips: flattenClips(composition.clips).map(({ clip, parentId }) => ({
         id: clip.id,
+        label: parentId === null && explicit.has(clip.id) ? locateClip(source, clip.id).node.attrs?.find((a) => a.name === "data-ff-label")?.value ?? null : null,
         tag: clip.tag,
         start: clip.start ?? null,
         duration: clipDuration(clip),
@@ -720,6 +722,10 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-label")) {
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+      if (!explicitClipIds(source).has(clipId) || !loadComposition(source).clips.some((clip) => clip.id === clipId)) throw new ReplyError(400, "E_CLIP_NOT_FOUND", "nome editável apenas em clip de topo com ID explícito");
+    }
     let next: string;
     try {
       next = applyPatches(source, [patch]);

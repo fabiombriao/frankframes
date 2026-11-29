@@ -42,6 +42,8 @@ import { createLayerEditor } from "/layers.js";
   const inspectorEmpty = document.getElementById("inspectorEmpty");
   const clipTagEl = document.getElementById("clipTag");
   const clipIdEl = document.getElementById("clipId");
+  const fieldLabel = document.getElementById("fieldLabel");
+  let inspectorRevision = null;
   const fieldStart = document.getElementById("fieldStart");
   const fieldDuration = document.getElementById("fieldDuration");
   const fieldOffset = document.getElementById("fieldOffset");
@@ -246,6 +248,7 @@ import { createLayerEditor } from "/layers.js";
     const role = raw.role ?? raw.audioRole;
     return {
       id: typeof raw.id === "string" && raw.id ? raw.id : "clip-" + index,
+      label: typeof raw.label === "string" ? raw.label : null,
       tag: typeof raw.tag === "string" && raw.tag ? raw.tag : "div",
       start,
       duration,
@@ -580,6 +583,10 @@ import { createLayerEditor } from "/layers.js";
     compositionForm.hidden = true;
     clipTagEl.textContent = clip.tag;
     clipIdEl.textContent = clip.id;
+    inspectorRevision = state.markerRevision;
+    fieldLabel.value = clip.label ?? "";
+    fieldLabel.defaultValue = fieldLabel.value;
+    fieldLabel.disabled = !clip.editable;
     showField(fieldStart, formatNumber(clip.start));
     showField(fieldDuration, formatNumber(clip.duration));
     showField(fieldOffset, formatNumber(clip.offset));
@@ -1463,6 +1470,7 @@ import { createLayerEditor } from "/layers.js";
       })),
     );
     const attributes = changes.attributes;
+    if (fieldLabel.value !== fieldLabel.defaultValue) attributes["data-ff-label"] = fieldLabel.value || null;
     if (fieldGainDb.value !== fieldGainDb.dataset.shown) {
       const db = Number(fieldGainDb.value);
       const gain = 10 ** (db / 20);
@@ -1498,7 +1506,7 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
 
-    const body = { attributes };
+    const body = { attributes, revision: inspectorRevision };
     if (textParts.length > 0) body.textParts = textParts;
 
     applyButton.disabled = true;
@@ -1946,7 +1954,7 @@ import { createLayerEditor } from "/layers.js";
 
     const title = document.createElement("span");
     title.className = "bar-name";
-    title.textContent = clip.id;
+    title.textContent = clip.label || clip.id;
     bar.append(title);
     if (state.layerWarnings.has(clip.id)) {
       const warn = document.createElement("span");

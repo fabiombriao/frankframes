@@ -1448,3 +1448,7 @@ Clips com descendentes autorais podem ser expandidos na timeline. Cada linha rep
 ### Transcrição de fonte no Studio (EDT-130, primeiro passo)
 
 `POST /api/transcribe` recebe `{clipId, provider, language?}`: o ID identifica um clip de áudio ou vídeo com áudio da composição; `provider` é `local`, `groq` ou `openai-compatible`, e é obrigatório; provedores remotos recebem a mídia somente após escolha explícita. O idioma é opcional (código de letras e hífens). OpenAI-compatible usa `OPENAI_BASE_URL` e `OPENAI_API_KEY` do ambiente. A fonte deve ser um arquivo local dentro da pasta da composição, inclusive após resolver links; caminhos absolutos, segmentos ocultos e traversal são recusados. O provedor é resolvido sem download. A resposta inclui `clipId`, `provider`, `text`, `segments` e `words` (lista vazia quando indisponível), com tempos referentes à fonte inteira. Erros incluem código e mensagem; falhas de provedor são sanitizadas. O botão no inspetor solicita a transcrição explicitamente e mostra texto legível, progresso e falhas; respostas de seleção anterior são descartadas. A interface identifica provedores remotos e não altera a composição. Aplicar legendas sincronizadas é uma etapa futura.
+
+### Studio: nomes de clips (EDT-117)
+
+Clips de topo com ID explícito podem receber `data-ff-label`, texto autoral opcional exibido na timeline e editado no inspetor. Vazio remove o atributo; sem nome, a timeline usa o ID. A edição exige a revisão exibida, preserva IDs e tempos, escapa o valor no HTML e integra undo/redo. Revisão vencida recusa a alteração.

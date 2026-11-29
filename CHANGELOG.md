@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: nomes autorais de clips de topo na timeline e no inspetor, com histórico e revisão (EDT-117).
+
 - Studio: movimento em lote preserva tempos e referências também nos descendentes, ou recusa a edição atomicamente (EDT-120).
 - Studio: movimentos em lote preservam referências relativas e os tempos de clips fora da seleção, inclusive em cadeias (EDT-120).
 - Studio: expande componentes existentes de clips na timeline e os seleciona no editor de camadas (EDT-116, parcial).
