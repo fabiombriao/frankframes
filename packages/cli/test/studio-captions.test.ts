@@ -263,6 +263,51 @@ test("API: o que se valida é o arquivo como vai ficar, não o que está no disc
     assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS.replace(">legneda<", ">legenda<"));
   }));
 
+test("busca de legendas acessível e rascunho no viewport estreito (EDT-130)", { timeout: 60_000 }, async (t) => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 320, height: 700 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('[data-panel="timeline"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.click('[data-panel="inspector"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
+      const row = '#captionsList li[data-cue-id="cap-0"] .caption-text';
+      await page.click(row, { count: 3 });
+      await page.keyboard.type('rascunho video');
+      const before = await readFile(studio.captions, 'utf8');
+      const history = (await get(`${studio.url}api/history`)).json;
+      await page.type('#captionsSearch', 'video');
+      const controls = await page.evaluate(() => {
+        const search = document.querySelector('#captionsSearch') as HTMLInputElement;
+        const clear = document.querySelector('#captionsClearSearch') as HTMLButtonElement;
+        const panel = document.querySelector('.inspector-panel')!.getBoundingClientRect();
+        return [search, clear].map(el => {
+          const rect = el.getBoundingClientRect();
+          return { name: el === search ? search.labels?.[0]?.textContent : el.textContent, left: rect.left, right: rect.right, height: rect.height, panelLeft: panel.left, panelRight: panel.right };
+        });
+      });
+      assert.deepEqual(controls.map(c => c.name?.trim()), ['Buscar legendas', 'Limpar busca']);
+      for (const c of controls) {
+        assert.ok(c.left >= c.panelLeft && c.right <= c.panelRight, JSON.stringify(c));
+        assert.ok(c.height >= 44, JSON.stringify(c));
+      }
+      await page.focus('#captionsSearch');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.$eval('#captionsClearSearch', el => document.activeElement === el), true);
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#captionsSearch', el => document.activeElement === el && (el as HTMLInputElement).value === ''), true);
+      assert.equal(await page.$eval(row, el => (el as HTMLInputElement).value), 'rascunho video');
+      assert.equal(await page.$eval('#captionsList li[data-cue-id="cap-1"]', el => (el as HTMLElement).hidden), false);
+      assert.equal(await readFile(studio.captions, 'utf8'), before);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, history);
+    } finally { await browser.close(); }
+  });
+});
+
 test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; trocar palavras e navegar pela lista (EDT-97)", { timeout: 180_000 }, async (t) => {
   try {
     await resolveChrome();

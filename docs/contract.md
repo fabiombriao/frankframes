@@ -1693,4 +1693,6 @@ Durante a gravação pendente de texto de legendas, os botões de desfazer e ref
 
 O Studio permite aplicar todos os textos em rascunho em uma operação atômica de histórico. `POST /api/captions/<host>/batch-text` recebe `edits` com IDs distintos e textos, além das duas revisões; valida todos antes de gravar e exige exclusividade. Os tempos dos cues são preservados; a edição de palavras segue as regras de redistribuição de `editCaptionText`. Rascunhos de tempos não são aplicados pelo botão.
 
+A busca e o botão de limpeza cabem no painel estreito e têm altura mínima de 44 px para toque.
+
 O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e devolve o foco à busca, preservando rascunhos, playhead e histórico.
