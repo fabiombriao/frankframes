@@ -1596,6 +1596,8 @@ Cada clip é um botão que informa seu estado de seleção por `aria-pressed`. C
 
 No painel de legendas, a busca ignora acentos e maiúsculas, filtra também rascunhos; Enter e Shift+Enter ou os botões percorrem resultados circularmente e posicionam o player no início aplicado da legenda na timeline. A busca não grava nem cria histórico.
 
+Os campos e botões de cada legenda têm altura mínima de 44 pixels CSS para interação em telas móveis.
+
 O Studio permite ajustar a distância da legenda à borda inferior em pixels inteiros, de zero até a altura do quadro menos um. `GET /api/captions/<host>` inclui `options`; `POST /api/captions/<host>/position` recebe `bottom` e as duas revisões. A operação conserva cues e modelo, atualiza CSS e metadados assinados, valida a árvore, exige exclusividade e participa do histórico. CSS alterado ou adicional e arquivos sem assinatura são recusados. A posição não garante que legendas longas caibam no quadro; a prévia permite conferir o resultado. O caminho de renderização e GPU não é alterado.
 
 **Snapshot de cópia no Studio.** Ctrl+C captura no servidor o HTML e os metadados do clip no instante da cópia; Ctrl+V insere uma cópia no playhead com ID novo e uma etapa de undo. Alterar ou excluir o original não altera o snapshot. Este primeiro recorte aceita apenas div de topo com texto simples, duração numérica, atributos de tempo, faixa e estilo inline; usa cópia por referência para vínculos, subcomposições, descendentes, atributos adicionais, dependências de estilo ou script e composição com style, script ou link, informando o usuário. O snapshot dura apenas enquanto o servidor estiver aberto. Duplicar continua seguindo o comportamento anterior. O caminho de GPU não é alterado.

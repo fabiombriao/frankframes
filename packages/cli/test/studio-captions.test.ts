@@ -461,7 +461,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
           overflow: section.scrollWidth - section.clientWidth,
         };
       });
-      assert.ok(sizes.heights.length === 10 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
+      assert.ok(sizes.heights.length === 11 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
       assert.ok(sizes.font >= 16, "abaixo de 16px o celular dá zoom ao focar");
       assert.equal(sizes.scroll, "auto");
       assert.ok(sizes.overflow <= 0, JSON.stringify(sizes));

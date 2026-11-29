@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: corrige a altura dos botões de edição de legendas para uso em telas móveis.
+
 - Studio: recusa aparo vinculado que perderia precisão temporal ou deslocaria descendentes (EDT-120).
 - Studio: substituição textual literal em rascunhos de legendas, para revisão antes de salvar (EDT-130).
 
