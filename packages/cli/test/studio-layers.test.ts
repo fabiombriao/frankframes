@@ -261,11 +261,16 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         return style.opacity === "0.5" && style.backgroundColor === "rgb(100, 139, 36)";
       });
       const historyKey = async (redo = false) => {
+        const loaded = frame!.waitForNavigation({ waitUntil: "load" });
         await page.keyboard.down("Control");
         if (redo) await page.keyboard.down("Shift");
         await page.keyboard.press("z");
         if (redo) await page.keyboard.up("Shift");
         await page.keyboard.up("Control");
+        await loaded;
+        frame = await (await page.waitForSelector("#player"))!.contentFrame();
+        assert.ok(frame);
+        await frame.waitForSelector("[data-ff-scrub]");
       };
       await page.focus("#layerPicker");
       await historyKey();
@@ -361,6 +366,88 @@ test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { ti
       }, {}, result.id);
       assert.match(await readFile(entry, "utf8"), new RegExp(`data-clip-id="${result.id}" data-start="4" data-duration="1"`));
       assert.ok(edited.includes('data-clip-id="folha"'), "entrada anterior preservada");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", { timeout: 90_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-aspect-lock-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const source = `<!doctype html><style>body{margin:0}.target{position:absolute;left:100px;top:500px;width:600px;height:240px;background:#345}.sibling{position:absolute;left:180px;top:850px;width:120px;height:40px;background:red}</style><main data-composition-id="aspect" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="target" data-clip-id="target" data-start="0" data-duration="5" data-enter="erguer dur=0.4"></div><div class="sibling" data-clip-id="sibling" data-start="0" data-duration="5"></div></main>`;
+    await writeFile(entry, source);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(studio.url);
+      let frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForSelector("[data-ff-scrub]");
+      await frame.$eval("[data-ff-scrub]", (el) => { (el as HTMLInputElement).value = "60"; el.dispatchEvent(new Event("input")); });
+      await page.click("#layersButton");
+      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some((o) => o.textContent === "target"));
+      const selectTarget = async () => {
+        const value = await page.$$eval("#layerPicker option", (options) => (options.find((o) => o.textContent === "target") as HTMLOptionElement).value);
+        await page.select("#layerPicker", value);
+        assert.equal(await page.$eval("#layerPicker", (el) => (el as HTMLSelectElement).value), value);
+        await page.waitForSelector('[data-corner="se"]', { visible: true });
+      };
+      await selectTarget();
+      await page.click("#layerAspectLock");
+      const boxes = () => frame!.evaluate(() => Object.fromEntries(["target", "sibling"].map((id) => {
+        const el = document.querySelector(`[data-clip-id="${id}"]`)!;
+        const r = el.getBoundingClientRect();
+        return [id, [r.x, r.y, r.width, r.height]];
+      })));
+      const motion = () => frame!.evaluate(() => document.querySelector('[data-clip-id="target"]')!.getAnimations().map((animation) => (animation.effect as KeyframeEffect).getKeyframes()));
+      const beforeMotion = await motion();
+      assert.ok(beforeMotion.length > 0, "elemento possui animação");
+      const before = await boxes();
+      let last = before;
+      for (const corner of ["se", "sw", "ne", "nw"]) {
+        await selectTarget();
+        const handle = await (await page.waitForSelector(`[data-corner="${corner}"]`, { visible: true }))!.boundingBox();
+        assert.ok(handle);
+        const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+        await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(handle.x + handle.width / 2 + (corner.includes("w") ? -14 : 14), handle.y + handle.height / 2 + (corner.includes("n") ? -8 : 8), { steps: 4 });
+        await page.mouse.up();
+        assert.ok((await saved).ok());
+        await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
+        await frame.waitForFunction((width) => document.querySelector('[data-clip-id="target"]')!.getBoundingClientRect().width > width + 1, {}, last.target![2]);
+        const current = await boxes();
+        assert.ok(Math.abs(current.target![2] / current.target![3] - 2.5) < 0.002, corner);
+        assert.deepEqual(current.sibling, before.sibling);
+        const fixedX = corner.includes("w") ? 1 : 0;
+        const fixedY = corner.includes("n") ? 1 : 0;
+        assert.ok(Math.abs((current.target![0] + fixedX * current.target![2]) - (last.target![0] + fixedX * last.target![2])) < 0.1, `${corner} âncora x`);
+        assert.ok(Math.abs((current.target![1] + fixedY * current.target![3]) - (last.target![1] + fixedY * last.target![3])) < 0.1, `${corner} âncora y`);
+        assert.deepEqual(await motion(), beforeMotion);
+        last = current;
+      }
+      const edited = await readFile(entry, "utf8");
+      assert.match(edited, /data-enter="erguer dur=0\.4"/);
+      const history = async (action: string) => {
+        const result = await page.evaluate(async (a) => fetch(`/api/${a}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.json()), action);
+        assert.equal(result.changed, true);
+      };
+      for (let i = 0; i < 4; i++) await history("undo");
+      assert.equal(await readFile(entry, "utf8"), source);
+      for (let i = 0; i < 4; i++) await history("redo");
+      assert.equal(await readFile(entry, "utf8"), edited);
+      await page.reload();
+      frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
+      await frame.waitForSelector("[data-ff-scrub]");
+      await frame.$eval("[data-ff-scrub]", (el) => { (el as HTMLInputElement).value = "60"; el.dispatchEvent(new Event("input")); });
+      await frame.waitForFunction((width) => Math.abs(document.querySelector('[data-clip-id="target"]')!.getBoundingClientRect().width - width) < 0.1, {}, last.target![2]);
+      const reopened = await boxes();
+      assert.deepEqual(await motion(), beforeMotion);
+      for (const id of ["target", "sibling"]) for (let i = 0; i < 4; i++) assert.ok(Math.abs(reopened[id]![i] - last[id]![i]) < 0.1, `${id} ${i}`);
     } finally { await browser.close(); await studio.close(); }
   });
 });
