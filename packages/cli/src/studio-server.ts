@@ -1296,7 +1296,7 @@ data: ${JSON.stringify(job)}
         if (!m || Number(m[2]) > 59 || Number(m[3]) > 59) throw new ReplyError(400, "E_SRT_INVALID", "tempo SRT inválido");
         return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
       };
-      const segments = text.split(/\n[ \t]*\n(?=\d+\n\d{2,}:\d{2}:\d{2},\d{3}[ \t]+-->)/).map((block) => {
+      const segments = text.split(/\n[ \t]*\n(?=\d+\n[^\n]*-->)/).map((block) => {
         const lines = block.split("\n");
         if (!/^\d+$/.test(lines[0] ?? "")) throw new ReplyError(400, "E_SRT_INVALID", "índice SRT inválido");
         const match = /^(\d{2,}:\d{2}:\d{2},\d{3})[ \t]+-->[ \t]+(\d{2,}:\d{2}:\d{2},\d{3})$/.exec(lines[1] ?? "");

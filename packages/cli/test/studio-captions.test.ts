@@ -465,6 +465,12 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       await input.uploadFile(bad);
       await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("inválid"));
       assert.equal(await readFile(studio.entry, "utf8"), before);
+      const badSecond = join(dir, "bad-second.srt");
+      await writeFile(badSecond, "1\n00:00:00,000 --> 00:00:01,000\nPrimeira\n\n2\ntempo inválido --> 00:00:02,000\nSegunda\n");
+      const badResponse = page.waitForResponse(r => r.url().includes("/api/media?") && r.request().method() === "POST");
+      await input.uploadFile(badSecond);
+      assert.equal((await badResponse).status(), 400);
+      assert.equal(await readFile(studio.entry, "utf8"), before);
       const file = join(dir, "legendas.srt");
       await writeFile(file, "1\r\n00:00:01,250 --> 00:00:02,500\r\n  Olá & <mundo>  \r\n\r\n ação\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,750\r\nSegunda legenda\r\n");
       await input.uploadFile(file);
