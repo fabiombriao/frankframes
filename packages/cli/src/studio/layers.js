@@ -3,6 +3,8 @@ const MARKER = "data-ff-studio-layer";
 const PROPERTIES = [
   ["text-align", "Alinhamento do texto"],
   ["font-size", "Tamanho da fonte", "px"],
+  ["letter-spacing", "Espaçamento entre letras", "px"],
+  ["line-height", "Altura da linha"],
   ["color", "Cor do texto"],
   ["background-color", "Cor de fundo"],
   ["opacity", "Opacidade (0 a 1)"],

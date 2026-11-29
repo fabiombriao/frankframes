@@ -773,3 +773,42 @@ test("formatação de texto por camada preserva vizinhos e suporta histórico e 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("espaçamento tipográfico de camada persiste no histórico e na reabertura", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-spacing-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const original = ENTRY.replace('<small>Folha', '<small style="--custom: yes">Folha');
+    await writeFile(entry, original); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 }); page.setDefaultTimeout(5000);
+      await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      await page.$eval('[data-layer-property="line-height"]', el => { (el as HTMLInputElement).value = "-2"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+      await page.click("#layerApply");
+      await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("inválido"));
+      assert.equal(await readFile(entry, "utf8"), original);
+      for (const [property, value] of [["letter-spacing", "2"], ["line-height", "1.5"]]) {
+        await page.$eval(`[data-layer-property="${property}"]`, (el, value) => { (el as HTMLInputElement).value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
+      }
+      assert.equal(await readFile(entry, "utf8"), original);
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.locator("#layerApply").click(); assert.equal((await saved).status(), 200);
+      const result = await readFile(entry, "utf8");
+      assert.match(result, /letter-spacing: 2px/); assert.match(result, /line-height: 1\.5/);
+      assert.match(result, /--custom: yes/); assert.ok(result.includes('<p><em>+</em> custo fixo</p>'));
+      assert.equal((await fetch(`${studio.url}api/undo`, { method: "POST" })).status, 200); assert.equal(await readFile(entry, "utf8"), original);
+      assert.equal((await fetch(`${studio.url}api/redo`, { method: "POST" })).status, 200); assert.equal(await readFile(entry, "utf8"), result);
+      await page.reload(); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      await page.select("#layerPicker", id);
+      assert.equal(await page.$eval('[data-layer-property="letter-spacing"]', el => (el as HTMLInputElement).value), "2px");
+      assert.equal(await page.$eval('[data-layer-property="line-height"]', el => (el as HTMLInputElement).value), "1.5");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

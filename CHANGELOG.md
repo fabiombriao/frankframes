@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: ajusta espaçamento entre letras e altura da linha por camada, com histórico e reabertura.
+
 - Studio: atualiza os tempos de legenda confirmados antes de permitir navegação ou exportação com dados antigos.
 
 - Studio: orienta como configurar o executável local do Whisper quando ele está ausente.
