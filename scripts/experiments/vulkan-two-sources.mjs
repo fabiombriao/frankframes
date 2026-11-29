@@ -69,6 +69,12 @@ try {
       const pts = process.argv.includes('--negative-pts') ? 'N/(2*TB)' : 'N/(4*TB)';
       sequenceGraph = `[0:v]trim=start_frame=2:end_frame=6,setpts=${pts}[base];[1:v]trim=start_frame=${start}:end_frame=${start + 4},setpts=N/(4*TB),libplacebo=format=rgba:colorspace=gbr:range=pc:disable_linear=1:custom_shader_path=continuous.hook[foreground];[base][foreground]libplacebo=inputs=2:format=rgba:colorspace=gbr:range=pc:disable_linear=1:dithering=none,libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]`;
     }
+    if (process.argv.includes('--timed-xfade')) {
+      const start = process.argv.includes('--negative-sequence-time') ? 0 : 1;
+      const offset = process.argv.includes('--negative-sequence-alpha') ? '0' : '0.25';
+      const pts = process.argv.includes('--negative-pts') ? 'N/(2*TB)' : 'N/(4*TB)';
+      sequenceGraph = `[0:v]trim=start_frame=2:end_frame=6,setpts=${pts}+${offset}/TB[base];[1:v]trim=start_frame=${start}:end_frame=${start + 4},setpts=N/(4*TB)+${offset}/TB[top];[base][top]xfade_vulkan=transition=fade:duration=1:offset=0,setpts=PTS-${offset}/TB[v]`;
+    }
     const sequenceLog = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', sequenceGraph, '-map', '[v]', '-fps_mode', 'passthrough', '-c:v', 'av1_vulkan', '-bf', '0', 'sequence.mp4']);
     assert.doesNotMatch(sequenceLog, /hwdownload|hwupload|auto_scale/i);
     assert.equal((sequenceLog.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);

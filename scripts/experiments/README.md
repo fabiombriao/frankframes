@@ -44,3 +44,18 @@ node --test scripts/experiments/vulkan-continuous.test.mjs
 ```
 
 O teste passa quando reproduz o obstáculo e os controles; executar `node scripts/experiments/vulkan-two-sources.mjs --producer-blend --continuous` diretamente termina com erro de comparação de cor. O experimento não verifica animação real do navegador, VFR, seek ou equivalência de produção.
+
+### Transição Vulkan por tempo (EDT-140)
+
+Em 29/11/2026, testou-se `xfade_vulkan=transition=fade:duration=1:offset=0` como alternativa ao contador do shader. As duas fontes Vulkan são selecionadas com os mesmos índices da prova anterior; seus PTS recebem deslocamento de 0,25 s antes do filtro e a saída é deslocada de volta. A expectativa é alfa 0,25, 0,50, 0,75 e 1, com PTS 0, 0,25, 0,5 e 0,75 s. O grafo tem tamanho constante e um encoder AV1 Vulkan; as fontes são codificadas sequencialmente com NVENC. O FFmpeg fixado tem SHA-256 `B70E75DE18CE17C53D228BCE738C661E1B351145C49847401F5D8D3DD2D26087`.
+
+Resultado: os quatro PTS esperados foram observados, mas os erros RGB médios foram 28,25, 27,37, 25,75 e 23,36, acima do limite 12. Esta configuração não demonstra a rampa desejada; não foi isolado se o filtro normaliza o tempo inicial, se há diferença de fórmula ou de cor, ou outra causa. Os controles que alteram deslocamento de tempo/opacidade e índice também são rejeitados pela comparação; como a prova principal falha, eles não estabelecem sensibilidade independente. O controle de PTS alterado é rejeitado. A verificação usa amostras reduzidas e codificação com perdas; o log exclui `hwdownload`, `hwupload` e `auto_scale` no grafo, não cópias internas do driver. Esta transição fixa também não transporta valores arbitrários de opacidade. Nenhuma rota de produção foi ativada.
+
+Reprodução, com GPU disponível e pelo menos 1,5 GB livres:
+
+```powershell
+$env:FFMPEG_PATH='C:/Users/rober/Sync/FrankFrames/frankframes/vendor/ffmpeg/bin/ffmpeg.exe'
+node --test scripts/experiments/vulkan-timed-xfade.test.mjs
+```
+
+O teste passa ao reproduzir a falha e os controles, não indica sucesso visual. Para observar os erros individuais, execute `node scripts/experiments/vulkan-two-sources.mjs --producer-blend --timed-xfade`; o comando deve terminar com erro de comparação.
