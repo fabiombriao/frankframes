@@ -1859,7 +1859,7 @@ import { createLayerEditor } from "/layers.js";
     return runTool(async () => {
       const ids = [...state.selectedIds];
       const result = ids.length > 1
-        ? await mutate("POST", "/api/clips/delete-batch", { ids })
+        ? await mutate("POST", "/api/clips/delete-batch", { ids, revision: state.markerRevision })
         : await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/delete", {});
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {

@@ -1893,6 +1893,13 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
     }
     const source = await readFile(entryPath, "utf8");
+    const groups = clipLinkGroups(source);
+    const selected = new Set<string>(ids);
+    const linked = [...selected].filter(id => groups.has(id));
+    if (linked.length && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    for (const id of linked) {
+      if (linkedClipMembers(source, groups.get(id)!).some(member => !selected.has(member))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "Selecione todos os membros do vínculo.");
+    }
     let next = source;
     try {
       for (const id of ids as string[]) next = deleteClip(next, { clipId: id });
@@ -1900,10 +1907,10 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
-    preserveLinkedTiming(source, next);
+    preserveLinkedTiming(linked.length ? unlinkClips(source, linked) : source, next);
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
-    await commit(`excluir ${ids.length} clips`, source, next);
+    await commit(`excluir ${ids.length} clips`, source, next, entryPath, linked.length > 0);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), history: history.state() });
   };
 

@@ -51,7 +51,7 @@ test("EDT-120 impede mutações assimétricas e cópias vinculadas", async t => 
     const info = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
     for (const [path, body] of [
       ["api/clips/a", { attributes: { "data-playback-rate": "2" } }],
-      ["api/clips/a/delete", {}], ["api/clips/delete-batch", { ids: ["a", "b"] }],
+      ["api/clips/a/delete", {}], ["api/clips/delete-batch", { ids: ["a"], revision: info.revision }],
       ["api/clips/a/duplicate", {}], ["api/clips/a/paste", { at: 7 }],
       ["api/clips/a/extract-audio", { revision: info.revision }],
     ] as const) {
@@ -111,5 +111,33 @@ test("EDT-120 corte e movimento vinculados são atômicos e preservam vizinhos",
     assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), movedSource);
     await studio.close(); studio = await startStudio({ entry });
     assert.equal(await readFile(entry, "utf8"), movedSource);
+  } finally { await studio.close(); }
+});
+
+
+test("EDT-120 exclusão de vínculo completo mantém vizinhos, revisão e histórico", async t => {
+  const dir = await tempDir(t, "ff-linked-delete-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4"></audio><div data-clip-id="neighbor" data-start="v + 1" data-duration="1"></div></main>';
+  await writeFile(entry, source);
+  let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; start: number}[]};
+    const initial = await info();
+    assert.equal((await post("api/clips/delete-batch", {ids: ["v"], revision: initial.revision})).status, 400);
+    assert.equal((await post("api/clips/delete-batch", {ids: ["v", "a"], revision: "stale"})).status, 409);
+    assert.equal(await readFile(entry, "utf8"), source);
+    const response = await post("api/clips/delete-batch", {ids: ["v", "a"], revision: initial.revision});
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = await info();
+    assert.deepEqual(result.clips.map(c => [c.id, c.start]), [["neighbor", 6]]);
+    const deleted = await readFile(entry, "utf8");
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), deleted);
+    await studio.close(); studio = await startStudio({ entry });
+    assert.deepEqual((await info()).clips.map(c => [c.id, c.start]), [["neighbor", 6]]);
   } finally { await studio.close(); }
 });
