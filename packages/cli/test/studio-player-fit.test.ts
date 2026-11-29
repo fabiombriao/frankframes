@@ -235,7 +235,7 @@ test("EDT-128: painéis e avanço por quadro em telas estreitas", { timeout: 60_
         await frame.waitForSelector("[data-ff-scrub]");
         await page.click("#frameNext");
         await frame.waitForFunction(() => (document.querySelector("[data-ff-scrub]") as HTMLInputElement).value === "1");
-        await page.waitForFunction(() => document.getElementById("timecode")!.textContent === "00:00:00:01");
+        await page.waitForFunction(() => (document.getElementById("timecode") as HTMLInputElement).value === "00:00:00:01");
         await page.click("#framePrev");
         await frame.waitForFunction(() => (document.querySelector("[data-ff-scrub]") as HTMLInputElement).value === "0");
         if (width <= 1120) {
