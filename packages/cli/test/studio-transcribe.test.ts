@@ -247,7 +247,7 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
             const clock = (window as any).__ff; clock.stopLive(); await clock.seek(time);
             const el = document.querySelector('[data-clip-id$="-cap-0"]') as HTMLElement;
             const root = document.querySelector('[data-composition-id="x"]') as HTMLElement;
-            if (!el || !root) throw new Error(JSON.stringify({cue: !!el, root: !!root, clips: [...document.querySelectorAll("[data-clip-id]")].map(e => e.getAttribute("data-clip-id"))}));
+            if (!el || !root) throw new Error(JSON.stringify({cue: !!el, root: !!root, clips: Array.from(document.querySelectorAll("[data-clip-id]")).map(e => e.getAttribute("data-clip-id"))}));
             const rect = el.getBoundingClientRect(), bounds = root.getBoundingClientRect();
             return { visible: getComputedStyle(el).visibility, x: (rect.left + rect.right) / 2 - bounds.left, bottom: bounds.bottom - rect.bottom, width: bounds.width, height: bounds.height };
           }, ms);
