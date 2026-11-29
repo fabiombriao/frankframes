@@ -1210,6 +1210,16 @@ data: ${JSON.stringify(job)}
   };
 
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
+  const measureImageRequest = async (file: string, res: ServerResponse): Promise<Awaited<ReturnType<typeof measureMedia>>> => {
+    const controller = new AbortController();
+    const closed = () => { if (!res.writableFinished) controller.abort(); };
+    res.once("close", closed);
+    try {
+      if (res.destroyed) controller.abort();
+      return await measureMedia(await ffprobePath(), file, "img", controller.signal);
+    } finally { res.removeListener("close", closed); }
+  };
+
   const importMedia = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const name = url.searchParams.get("name") ?? "";
     if (extname(name).toLowerCase() === ".srt") {
@@ -1275,7 +1285,7 @@ data: ${JSON.stringify(job)}
     let orientation: VideoOrientation | undefined;
     {
       try {
-        const measured = await measureMedia(await ffprobePath(), stored.file, kind);
+        const measured = kind === "img" ? await measureImageRequest(stored.file, res) : await measureMedia(await ffprobePath(), stored.file, kind);
         // Precisão do probe, sem arredondar: arredondar para cima encurtaria/estenderia a fonte (§9d).
         duration = measured.duration;
         orientation = measured.orientation;
@@ -1365,7 +1375,7 @@ data: ${JSON.stringify(job)}
     const realFile = await realpath(file);
     const mediaHash = await hashMedia(realFile);
     if (item.kind === "img") {
-      try { await measureMedia(await ffprobePath(), realFile, "img"); }
+      try { await measureImageRequest(realFile, res); }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível ler ${src}: ${(error as Error).message}`); }
     } else {
       const duration = clipDuration(clip);
@@ -1412,7 +1422,7 @@ data: ${JSON.stringify(job)}
     let duration = IMAGE_SECONDS;
     if (item.kind === "img") {
       await safeProjectFile(file);
-      try { await measureMedia(await ffprobePath(), file, "img"); }
+      try { await measureImageRequest(file, res); }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível ler ${src}: ${(error as Error).message}`); }
     } else {
       try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, item.kind) : (await measureMedia(await ffprobePath(), file, item.kind)).duration; }

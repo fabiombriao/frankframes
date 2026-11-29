@@ -5,6 +5,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: opção de manter a proporção ao redimensionar camadas pelos cantos.
+- Studio: valida imagens em fluxo, com concorrência limitada e cancelamento, sem desativar a GPU.
+
 - Corrigida a validação de imagens na importação e biblioteca (EDT-127).
 
 - Studio: composição inválida durante edição de vínculos retorna diagnóstico de contrato em vez de erro interno.

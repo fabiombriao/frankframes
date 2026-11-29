@@ -1,8 +1,9 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, open, rename, stat, lstat, unlink, readFile } from "node:fs/promises";
+import { mkdir, open, rename, stat, lstat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileSha256, probeDuration, probeVideo, resolveChrome } from "@frankframes/engine";
 import puppeteer from "puppeteer-core";
@@ -161,31 +162,78 @@ export interface MeasuredMedia {
  * Valida imagens no Chromium isolado e mede áudio e vídeo com o ffprobe. Vídeo devolve também a orientação de exibição; rotação que o preview e o
  * render não aplicariam igual sobe como `MediaRotationError` (`E_MEDIA_ROTATION`), e o import deve recusar o arquivo.
  */
-export async function measureMedia(ffprobe: string, file: string, kind: MediaKind): Promise<MeasuredMedia> {
+// Serializa os Chromiums: cada validação fecha seu processo, inclusive ao cancelar.
+let imageQueue: Promise<void> = Promise.resolve();
+
+export async function measureMedia(ffprobe: string, file: string, kind: MediaKind, signal?: AbortSignal): Promise<MeasuredMedia> {
   if (kind === "img") {
-    {
+    const previous = imageQueue;
+    let release!: () => void;
+    imageQueue = new Promise<void>(resolve => { release = resolve; });
+    let acquired = false;
+    try {
+      if (signal) {
+        signal.throwIfAborted();
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, { once: true });
+          previous.then(() => { signal.removeEventListener("abort", abort); resolve(); });
+          if (signal.aborted) abort();
+        });
+      } else await previous;
+      acquired = true;
+      signal?.throwIfAborted();
       const mime: Record<string, string> = { ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
       const type = mime[extname(file).toLowerCase()];
       if (!type) throw new Error("formato de imagem não suportado");
-      const bytes = await readFile(file);
-      const chrome = await resolveChrome();
-      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--disable-gpu"] });
+      const handle = await open(file, "r");
+      const token = `/${randomUUID()}`;
+      const server = createServer((req, res) => {
+        if (req.method !== "GET" || req.url !== token) { res.writeHead(404).end(); return; }
+        res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff" });
+        const stream = handle.createReadStream({ autoClose: false, start: 0 });
+        stream.on("error", error => res.destroy(error));
+        res.on("close", () => stream.destroy());
+        stream.pipe(res);
+      });
+      let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
+      const controller = new AbortController();
+      const abort = () => controller.abort(signal?.reason);
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      const timer = setTimeout(() => controller.abort(new Error("tempo esgotado ao validar imagem")), 30_000);
       try {
+        await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("servidor de imagem indisponível");
+        const url = `http://127.0.0.1:${address.port}${token}`;
+        controller.signal.throwIfAborted();
+        const chrome = await resolveChrome();
+        browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, signal: controller.signal });
         const page = await browser.newPage();
         await page.setRequestInterception(true);
-        page.on("request", request => { void request.abort(); });
-        await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:">`);
-        const valid = await page.evaluate(async (data: string, type: string) => {
+        page.on("request", request => { void (request.url() === url ? request.continue() : request.abort()); });
+        await page.setContent(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src http://127.0.0.1:${address.port}">`);
+        const valid = await page.evaluate(async (src: string) => {
           const img = new Image();
-          img.src = `data:${type};base64,${data}`;
+          img.src = src;
           try { await img.decode(); return img.naturalWidth > 0 && img.naturalHeight > 0; }
           catch { return false; }
-        }, bytes.toString("base64"), type);
+        }, url);
+        controller.signal.throwIfAborted();
         if (!valid) throw new Error("imagem sem quadro decodificável");
-      } finally { await browser.close(); }
-      return { duration: IMAGE_SECONDS };
-    }
-
+        return { duration: IMAGE_SECONDS };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        try { if (browser) await browser.close(); }
+        finally {
+          server.closeAllConnections();
+          await new Promise<void>((resolve, reject) => server.close(error => error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING" ? reject(error) : resolve()));
+          await handle.close();
+        }
+      }
+    } finally { if (acquired) release(); else void previous.then(release); }
   }
   if (kind === "audio") {
     const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file]);

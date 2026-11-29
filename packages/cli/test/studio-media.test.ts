@@ -114,3 +114,18 @@ test("SVG não carrega recursos externos durante validação", async (t) => {
   await measureMedia(pair.ffprobe, file, "img");
   assert.equal(requests, 0);
 });
+
+
+test("validação concorrente encerra após cancelamento e continua atendendo", { timeout: 30000 }, async (t) => {
+  const dir = await tempDir(t, "ff-image-cancel-");
+  const file = join(dir, "image.svg");
+  await writeFile(file, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+  const controller = new AbortController();
+  const first = measureMedia("", file, "img", controller.signal);
+  const second = measureMedia("", file, "img");
+  setTimeout(() => controller.abort(), 100);
+  await assert.rejects(first);
+  assert.deepEqual(await second, { duration: IMAGE_SECONDS });
+  const already = AbortSignal.abort();
+  await assert.rejects(measureMedia("", file, "img", already));
+});
