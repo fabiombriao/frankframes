@@ -507,3 +507,55 @@ test("nome de camada pela interface preserva HTML, histórico e reabertura", { t
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("fixar posição no canvas protege somente a camada escolhida durante a sessão", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-position-lock-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const html = `<!doctype html><style>body{margin:0}.a,.b{position:absolute;top:100px;width:200px;height:200px;background:red}.a{left:100px}.b{left:500px}</style><main data-composition-id="x" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="a" data-clip-id="a" data-start="0" data-duration="5"></div><div class="b" data-clip-id="b" data-start="0" data-duration="5"></div></main>`;
+    await writeFile(entry, html);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      const frame = await (await page.waitForSelector("#player"))!.contentFrame(); assert.ok(frame);
+      await frame.waitForSelector('.a[data-ff-studio-layer]');
+      await page.click('#layersButton');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent === 'a'));
+      const choose = async (label: string) => { const id = await page.$$eval('#layerPicker option', (opts, label) => (opts.find(o => o.textContent === label) as HTMLOptionElement).value, label); await page.select('#layerPicker', id); };
+      const gesture = async (x: number, y: number) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 25, y + 20, { steps: 4 }); await page.mouse.up(); };
+      await choose('a');
+      await page.click('#layerPositionLock');
+      const overlay = await (await page.$('#layerOverlay'))!.boundingBox(); assert.ok(overlay);
+      const x = overlay.x + 150 * overlay.width / 1080, y = overlay.y + 150 * overlay.height / 1920;
+      await gesture(x, y);
+      const handle = await (await page.$('[data-corner="se"]'))!.boundingBox(); assert.ok(handle);
+      await gesture(handle.x + handle.width / 2, handle.y + handle.height / 2);
+      assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal(await frame.$eval('.a', el => (el as HTMLElement).style.cssText), '');
+      await choose('b');
+      assert.equal(await page.$eval('#layerPositionLock', el => (el as HTMLInputElement).checked), false);
+      const response = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+      await gesture(overlay.x + 550 * overlay.width / 1080, y);
+      assert.ok((await response).ok());
+      await page.waitForFunction(() => !document.querySelector('#layerPanel')!.hasAttribute('aria-busy'));
+      await choose('a');
+      assert.equal(await page.$eval('#layerPositionLock', el => (el as HTMLInputElement).checked), true);
+      await page.$eval('[data-layer-property="width"]', el => { (el as HTMLInputElement).value = '250'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      const edited = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+      await page.click('#layerApply');
+      assert.ok((await edited).ok());
+      await page.waitForFunction(() => !document.querySelector('#layerPanel')!.hasAttribute('aria-busy'));
+      await frame.waitForFunction(() => getComputedStyle(document.querySelector('.a')!).width === '250px');
+      assert.equal(await page.$eval('#layerPositionLock', el => (el as HTMLInputElement).checked), true);
+      await page.waitForFunction(() => !(document.querySelector('#layerPositionLock') as HTMLInputElement).disabled);
+      await page.click('#layerPositionLock');
+      const moved = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+      await gesture(x, y);
+      assert.ok((await moved).ok());
+      assert.match(await readFile(entry, 'utf8'), /translate\(/);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
