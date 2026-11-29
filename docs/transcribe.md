@@ -74,7 +74,7 @@ se aplica.
 
 ## Estado do modo local
 
-Na saída JSON local, entradas com mais de uma palavra são segmentos, não palavras com tempo individual. Se houver alguma entrada assim, `words` é omitido: o Studio exige tempos por palavra e recusa aplicar essa transcrição, enquanto `captions` pode gerar legendas por frase.
+Na saída JSON local, entradas com mais de uma palavra são segmentos, não palavras com tempo individual. Se houver alguma entrada assim, `words` é omitido. O Studio e `captions` podem gerar legendas por frase; sem tempos individuais, o modelo karaokê não destaca cada palavra.
 
 O binário do `whisper.cpp` **não é embarcado**: o projeto não publica binário pré-compilado no release
 (`whisper-bin-x64.zip` responde 404) e compilar exige MSVC/CMake na máquina do usuário. Duas saídas,
