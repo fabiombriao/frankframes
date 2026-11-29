@@ -328,11 +328,41 @@ test("keyframes: interpolação e teto de 32 segmentos", async () => {
   assert.equal(applied.segments, 2);
   assert.equal(applied.dropped, 0);
   assert.match(applied.expression!, /0\.2/);
+  assert.equal(applied.expression, "if(lt(t,1),1+-0.8*(t-0),if(lt(t,2),0.2+0.8*(t-1),1))");
+  assert.deepEqual(keyframeExpression([], 2), { expression: null, segments: 0, dropped: 0 });
+  assert.equal(keyframeExpression([{ time: -1, volume: 0.4 }], 2).expression, "if(lt(t,2),0.4+0*(t-0),0.4)");
+  assert.equal(keyframeExpression([{ time: -1, volume: 0 }, { time: 0, volume: 0.3 }, { time: 2, volume: 0.7 }, { time: 3, volume: 1 }], 2).expression, "if(lt(t,2),0.3+0.2*(t-0),0.7)");
 
   const many = Array.from({ length: 80 }, (_, index) => ({ time: index * 0.1, volume: 0.4 + (index % 5) * 0.1 }));
   const capped = keyframeExpression(many, 7.9);
   assert.ok(capped.dropped > 0, "acima do teto precisa descartar pontos");
   assert.ok(capped.segments <= MAX_VOLUME_SEGMENTS, `segmentos: ${capped.segments}`);
+});
+
+test("PCM: automação interpola pontos externos e mantém trechos internos", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-volume-boundaries-");
+  const source = join(dir, "constant.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=2", "-y", source]);
+  const cases = [
+    { points: [[-1, 0], [2, 0.9]], expected: [0.33, 0.45, 0.57] },
+    { points: [[-1, 0], [0.5, 0.9], [2, 0]], expected: [0.66, 0.9, 0.66] },
+    { points: [[-2, 0.1], [-1, 0.4]], expected: [0.4, 0.4, 0.4] },
+    { points: [[2, 0.7], [3, 0.9]], expected: [0.7, 0.7, 0.7] },
+    { points: [[0.2, 0.3], [0.8, 0.9]], expected: [0.3, 0.6, 0.9] },
+  ];
+  for (const [i, item] of cases.entries()) {
+    const outPath = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    const keyframes = item.points.map(([time, volume]) => ({ time: time!, volume: volume! }));
+    await mixAudio({ ffmpeg, clips: [clip({ clipId: "a", file: source, keyframes })], totalSeconds: 1, outPath, format: "wav", loudness: false });
+    await run(ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-y", raw]);
+    const pcm = await readFile(raw);
+    for (const [j, time] of [0.1, 0.5, 0.9].entries()) {
+      const gain = pcm.readInt16LE(Math.floor(time * 48000) * 2) / 16384;
+      // volume eval=frame usa o instante do início do bloco (até 4096 amostras aqui).
+      assert.ok(Math.abs(gain - item.expected[j]!) < 0.09, `caso ${i}, t=${time}: ${gain} != ${item.expected[j]}`);
+    }
+  }
 });
 
 test("integração: automação de volume aplicada, medida no arquivo", { timeout: 300_000 }, async (t) => {

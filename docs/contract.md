@@ -375,7 +375,10 @@ ponto = { "time": s, "volume"?, "opacity"?, "x"?, "y"?, "scale"? | "scaleX"? | "
   da mesma propriedade no mesmo alvo (`E_MOTION_OVERLAP`, `W_MOTION_JUMP`). Exemplo:
   `opacity` de 0 a 1 em `[0,1]` mais `data-enter="surgir"` no mesmo alvo dá `E_MOTION_OVERLAP`.
 - `volume` mantém o formato e o resultado de sempre: `RawClip.keyframes` traz só `{time, volume}` dos
-  pontos que têm `volume`, sempre lineares. Ponto só de volume não cria alvo de motion.
+  pontos que têm `volume`, sempre lineares. No mixer, os limites do clip são interpolados entre os pontos
+  vizinhos, inclusive pontos fora do intervalo; antes do primeiro e depois do último vale o ganho mais próximo.
+  Pontos internos preservam a expressão anterior. O FFmpeg aplica o ganho por bloco de áudio. Ponto só de
+  volume não cria alvo de motion.
 - `zoom`, `focusX` e `focusY` são a câmera (§7b.9) e só valem em `<img>` e `<video>`: em qualquer outro
   elemento dão `E_KEYFRAME_INVALID` com o hint `zoom e foco só valem em img ou video`; nunca um movimento
   que não aparece. Num `<video>` o movimento vai para a `<img>` que o substitui (§6).

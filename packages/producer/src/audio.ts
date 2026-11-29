@@ -137,9 +137,15 @@ export function keyframeExpression(
     .sort((a, b) => a.time - b.time);
   if (inner.length === 0 && points.length === 0) return { expression: null, segments: 0, dropped: 0 };
 
-  const first = points.reduce((min, point) => (point.time < min.time ? point : min), points[0]!);
-  const last = points.reduce((max, point) => (point.time > max.time ? point : max), points[0]!);
-  const ordered: Array<[number, number]> = [[0, first.volume], ...inner.map((point): [number, number] => [point.time, point.volume]), [duration, last.volume]];
+  const sorted = [...points].sort((a, b) => a.time - b.time);
+  const at = (time: number): number => {
+    const next = sorted.findIndex((point) => point.time >= time);
+    if (next === 0) return sorted[0]!.volume;
+    if (next === -1) return sorted[sorted.length - 1]!.volume;
+    const left = sorted[next - 1]!, right = sorted[next]!;
+    return left.volume + (right.volume - left.volume) * (time - left.time) / (right.time - left.time);
+  };
+  const ordered: Array<[number, number]> = [[0, at(0)], ...inner.map((point): [number, number] => [point.time, point.volume]), [duration, at(duration)]];
 
   if (ordered.length <= MAX_VOLUME_SEGMENTS) {
     return { expression: piecewiseExpression(ordered), segments: ordered.length - 1, dropped: 0 };
