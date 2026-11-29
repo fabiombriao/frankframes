@@ -793,7 +793,7 @@ test("espaçamento tipográfico de camada persiste no histórico e na reabertura
       await page.click("#layerApply");
       await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("inválido"));
       assert.equal(await readFile(entry, "utf8"), original);
-      for (const [property, value] of [["letter-spacing", "2"], ["line-height", "1.5"]]) {
+      for (const [property, value] of [["letter-spacing", "2"], ["line-height", "1.5"]] as const) {
         await page.$eval(`[data-layer-property="${property}"]`, (el, value) => { (el as HTMLInputElement).value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
       }
       assert.equal(await readFile(entry, "utf8"), original);
