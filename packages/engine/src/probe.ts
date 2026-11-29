@@ -13,7 +13,7 @@ export interface RendererInfo {
 
 /** WebGL indisponível ou sem identificação não comprova presença nem ausência de GPU. */
 export function classifyRenderer(renderer: string): RendererInfo {
-  if (!renderer.trim() || renderer === "sem WebGL" || renderer === "sem extensão de debug") {
+  if (!renderer.trim() || /^(?:null|undefined)$/i.test(renderer.trim()) || renderer === "sem WebGL" || renderer === "sem extensão de debug") {
     throw Object.assign(new Error("E_GPU_PROBE: não foi possível identificar o renderizador WebGL; confira navegador, GPU e driver."), { code: "E_GPU_PROBE" });
   }
   return { renderer, hardware: !SOFTWARE_RENDERERS.test(renderer) };
