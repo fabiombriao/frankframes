@@ -1257,6 +1257,12 @@ data: ${JSON.stringify(job)}
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
     const composition = loadComposition(source);
+    if (preserveText) {
+      if (composition.duration.kind !== "authored") throw hintedError(400, "E_SRT_INVALID", "A composição não tem duração fixa para importar SRT.", "Defina data-duration na composição antes de importar.");
+      for (const [index, segment] of segments.entries()) {
+        if (segment.end > composition.duration.seconds) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1} termina em ${segment.end}s, além da duração ${composition.duration.seconds}s.`, "Ajuste o SRT ou aumente a duração da composição.");
+      }
+    }
     const id = nextClipId(source);
     const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, fps: composition.fps, ...(style ? { style } : {}), ...(preserveText ? { preserveText: true } : {}) })
       .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
@@ -1305,20 +1311,23 @@ data: ${JSON.stringify(job)}
         chunks.push(bytes);
       }
       const text = Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
-      const time = (value: string): number => {
+      const time = (value: string, index: number): number => {
         const m = /^(\d{2,}):(\d{2}):(\d{2}),(\d{3})$/.exec(value);
-        if (!m || Number(m[2]) > 59 || Number(m[3]) > 59) throw new ReplyError(400, "E_SRT_INVALID", "tempo SRT inválido");
+        if (!m || Number(m[2]) > 59 || Number(m[3]) > 59 || !Number.isSafeInteger(Number(m[1])) || !Number.isSafeInteger(Number(m[1]) * 3600000)) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1}: tempo SRT inválido: ${value}.`, "Use minutos e segundos entre 00 e 59 e horas representáveis.");
         return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
       };
-      const segments = text.split(/\n[ \t]*\n(?=\d+\n[^\n]*-->)/).map((block) => {
+      const segments = text.split(/\n[ \t]*\n(?=\d+\n[^\n]*-->)/).map((block, index) => {
         const lines = block.split("\n");
-        if (!/^\d+$/.test(lines[0] ?? "")) throw new ReplyError(400, "E_SRT_INVALID", "índice SRT inválido");
+        if (!/^\d+$/.test(lines[0] ?? "")) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1}: índice SRT inválido.`, "Informe um índice numérico antes do tempo.");
         const match = /^(\d{2,}:\d{2}:\d{2},\d{3})[ \t]+-->[ \t]+(\d{2,}:\d{2}:\d{2},\d{3})$/.exec(lines[1] ?? "");
-        if (!match) throw new ReplyError(400, "E_SRT_INVALID", "linha de tempo SRT inválida");
-        const start = time(match[1]!); const end = time(match[2]!); const caption = lines.slice(2).join("\n");
-        if (end <= start || !caption.trim()) throw new ReplyError(400, "E_SRT_INVALID", "legenda SRT vazia ou com duração inválida");
+        if (!match) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1}: linha de tempo SRT inválida.`, "Use tempos não negativos no formato HH:MM:SS,mmm --> HH:MM:SS,mmm.");
+        const start = time(match[1]!, index); const end = time(match[2]!, index); const caption = lines.slice(2).join("\n");
+        if (end <= start || !caption.trim()) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1}: texto vazio ou intervalo inválido (${match[1]} --> ${match[2]}).`, "Preencha o texto e coloque o fim depois do início.");
         return { start, end, text: caption };
       });
+      for (let i = 1; i < segments.length; i++) {
+        if (segments[i]!.start < segments[i - 1]!.end) throw hintedError(400, "E_SRT_INVALID", `Cue ${i + 1} está fora de ordem ou sobreposto ao cue ${i}.`, "Ordene os cues e ajuste seus intervalos para não se sobreporem.");
+      }
       await insertCaptions(segments, name, res, undefined, undefined, true);
       return;
     }

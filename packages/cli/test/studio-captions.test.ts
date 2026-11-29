@@ -451,6 +451,36 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
 });
 
 
+test("API SRT valida intervalos sem alterar o projeto", async () => {
+  await withStudio(async (studio) => {
+    const before = await readFile(studio.entry, "utf8");
+    const cue = (a: string, b: string, text = "texto") => `1\n${a} --> ${b}\n${text}\n`;
+    const cases = [
+      cue("00:00:00,000", "00:00:03,000") + "\n2\n00:00:02,000 --> 00:00:04,000\ntexto\n",
+      cue("-00:00:01,000", "00:00:02,000"),
+      cue("00:60:00,000", "00:00:02,000"),
+      cue("00:00:02,000", "00:00:01,000"),
+      cue("00:00:04,000", "00:00:05,000") + "\n2\n00:00:01,000 --> 00:00:02,000\ntexto\n",
+      cue("00:00:05,000", "00:00:06,001"),
+    ];
+    for (const body of cases) {
+      const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body });
+      const json = await response.json() as any;
+      refused({ status: response.status, json }, 400, "E_SRT_INVALID");
+      assert.equal(await readFile(studio.entry, "utf8"), before);
+    }
+    const valid = cue("00:00:00,001", "00:00:03,000", "linha 1\nlinha 2") + "\n2\n00:00:03,000 --> 00:00:06,000\nfim\n";
+    const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: valid });
+    assert.equal(response.status, 200, await response.text());
+  }, entryHtml().replace('data-fps="10"', 'data-fps="30000/1001"'));
+  await withStudio(async (studio) => {
+    const before = await readFile(studio.entry, "utf8");
+    const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: "1\n00:00:00,000 --> 00:00:01,000\ntexto\n" });
+    refused({ status: response.status, json: await response.json() }, 400, "E_SRT_INVALID");
+    assert.equal(await readFile(studio.entry, "utf8"), before);
+  }, entryHtml().replace(' data-duration="6"', ''));
+});
+
 test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130)", { timeout: 180_000 }, async (t) => {
   try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
   await withStudio(async (studio, dir) => {
@@ -470,6 +500,13 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       const badResponse = page.waitForResponse(r => r.url().includes("/api/media?") && r.request().method() === "POST");
       await input.uploadFile(badSecond);
       assert.equal((await badResponse).status(), 400);
+      assert.equal(await readFile(studio.entry, "utf8"), before);
+      const overlap = join(dir, "overlap.srt");
+      await writeFile(overlap, "1\n00:00:00,000 --> 00:00:02,000\nPrimeira\n\n2\n00:00:01,000 --> 00:00:03,000\nSegunda\n");
+      const overlapResponse = page.waitForResponse(r => r.url().includes("/api/media?") && r.request().method() === "POST");
+      await input.uploadFile(overlap);
+      assert.equal((await overlapResponse).status(), 400);
+      await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("sobreposto"));
       assert.equal(await readFile(studio.entry, "utf8"), before);
       const file = join(dir, "legendas.srt");
       await writeFile(file, "1\r\n00:00:01,250 --> 00:00:02,500\r\n  Olá & <mundo>  \r\n\r\n ação\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,750\r\nSegunda legenda\r\n");
