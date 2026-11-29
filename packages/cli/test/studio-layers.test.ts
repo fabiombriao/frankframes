@@ -22,6 +22,29 @@ body { margin: 0; }
 </main></body></html>`;
 const BLOCK = '<!doctype html><html><body><div data-composition-id="bloco" data-duration="5"><b>Apoio</b></div></body></html>';
 
+test("retângulo: API valida entrada e preserva conteúdo existente", async () => {
+  await withTempDir("ff-rectangle-api-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY);
+    await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const post = (body: unknown) => fetch(`${studio.url}api/clips`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      for (const body of [{ template: "rectangle", start: 1, duration: 0 }, { template: "rectangle", start: -1, duration: 1 }, { template: "unknown", start: 1, duration: 1 }]) {
+        assert.equal((await post(body)).status, 400);
+        assert.equal(await readFile(entry, "utf8"), ENTRY);
+      }
+      const response = await post({ template: "rectangle", start: 1, duration: 2 });
+      assert.equal(response.status, 200);
+      const { id } = await response.json() as { id: string };
+      const result = await readFile(entry, "utf8");
+      assert.match(result, new RegExp(`data-clip-id="${id}" data-start="1" data-duration="2"`));
+      assert.ok(result.includes('<div class="card" data-clip-id="folha"'));
+      assert.equal(await readFile(join(dir, "bloco.html"), "utf8"), BLOCK);
+    } finally { await studio.close(); }
+  });
+});
+
 test("camada legada selecionada é invalidada quando arquivo externo muda a ordem", { timeout: 45_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (chrome === null) return t.skip("Chrome indisponível");
@@ -300,7 +323,7 @@ test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { ti
       await page.waitForFunction((id) => Array.from(document.querySelectorAll("#layerPicker option")).some((o) => o.textContent === id), {}, result.id);
       const value = await page.$$eval("#layerPicker option", (options, id) => (options.find((o) => o.textContent === id) as HTMLOptionElement).value, result.id);
       await page.select("#layerPicker", value);
-      for (const [name, value] of [["background-color", "#648b24"], ["opacity", "0.5"]] as const) {
+      for (const [name, value] of [["background-color", "#648b24"], ["opacity", "0.5"], ["width", "320"], ["height", "180"], ["transform", "translate(40px, 60px)"]] as const) {
         await page.$eval(`[data-layer-property="${name}"]`, (el, v) => { (el as HTMLInputElement).value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
       }
       const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
@@ -309,6 +332,9 @@ test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { ti
       const edited = await readFile(entry, "utf8");
       assert.match(edited, /background-color: (?:rgb\(100, 139, 36\)|#648b24)/);
       assert.match(edited, /opacity: 0\.5/);
+      assert.match(edited, /width: 320px/);
+      assert.match(edited, /height: 180px/);
+      assert.match(edited, /transform: translate\(40px, 60px\)/);
       for (const action of ["undo", "undo", "redo", "redo"]) {
         const r = await page.evaluate(async (action) => fetch(`/api/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((r) => r.json()), action);
         assert.equal(r.changed, true);
@@ -316,6 +342,10 @@ test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { ti
       assert.equal(await readFile(entry, "utf8"), edited);
       await page.reload();
       await page.waitForFunction((id) => (document.querySelector("#player") as HTMLIFrameElement).contentDocument?.querySelector(`[data-clip-id="${id}"]`), {}, result.id);
+      await page.waitForFunction((id) => {
+        const el = (document.querySelector("#player") as HTMLIFrameElement).contentDocument?.querySelector(`[data-clip-id="${id}"]`) as HTMLElement | null;
+        return el?.style.width === "320px" && el.style.height === "180px" && el.style.transform === "translate(40px, 60px)" && el.style.opacity === "0.5";
+      }, {}, result.id);
       assert.match(await readFile(entry, "utf8"), new RegExp(`data-clip-id="${result.id}" data-start="4" data-duration="1"`));
       assert.ok(edited.includes('data-clip-id="folha"'), "entrada anterior preservada");
     } finally { await browser.close(); await studio.close(); }

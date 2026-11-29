@@ -1056,7 +1056,7 @@ Qualquer outra falha de medição continua falhando alto.
 - **Texto** (`POST /api/clips {template:"text", start}`; botão "Inserir texto"). Cria um
   `<div>` com o texto "Texto" no playhead, e o botão diz isso. Os demais templates não reconhecidos (inclusive o antigo
   `title`/`subtitle`) resultam em `400 E_TEMPLATE_INVALID` com `hint`; nada vira texto genérico em silêncio.
-- **Retângulo** (`POST /api/clips {template:"rectangle", start, duration}`; botão "Inserir retângulo"): cria um `div` independente, posicionado na faixa visual superior. No Studio dura até 3 s, limitado ao fim da composição; cor de fundo e opacidade são editáveis em Camadas. Inserção e edição integram desfazer/refazer e persistem no HTML.
+- **Retângulo** (`POST /api/clips {template:"rectangle", start, duration}`; botão "Inserir retângulo"): cria um `div` independente, posicionado na faixa visual superior. A API exige início não negativo e duração positiva. No Studio dura até 3 s, limitado ao fim da composição; posição, largura, altura, cor de fundo e opacidade são editáveis em Camadas. A posição usa transformação CSS; inserção e edição integram desfazer/refazer e persistem no HTML.
 - **Importar `.html`** (o mesmo "Importar", `POST /api/media?name=x.html&start=`). `.html`/`.htm` local entra como
   sub-composição (§5) em vez de mídia: o arquivo vai para `compositions/` (mesma regra de nome seguro e de não
   sobrescrever de `assets/`), o host recebe `data-start` no playhead e a `data-duration` **derivada da raiz do

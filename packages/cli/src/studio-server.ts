@@ -904,6 +904,7 @@ data: ${JSON.stringify(job)}
     }
     const start = numeric(body, "start");
     const duration = numeric(body, "duration");
+    if (template === "rectangle" && start < 0) throw new ReplyError(400, "E_BODY_INVALID", '"start" precisa ser >= 0');
     if (duration <= 0) throw new ReplyError(400, "E_BODY_INVALID", '"duration" precisa ser > 0');
 
     const source = await readFile(entryPath, "utf8");
