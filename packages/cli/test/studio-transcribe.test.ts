@@ -219,3 +219,43 @@ test("segmentos de áudio são recortados na timeline e reversíveis", async (t)
     const revision = await transcribe(); await writeFile(entry, html + " "); assert.equal((await post("api/transcribe/apply", revision)).status, 409);
   } finally { await studio.close(); }
 });
+
+test("mídia sintética: geração e preview respeitam offset e velocidade em ambas orientações", { timeout: 120000 }, async (t) => {
+  const { resolveFfmpeg, readCaptionFile } = await import("@frankframes/producer");
+  const { execFileSync } = await import("node:child_process");
+  let ffmpeg: string; let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { ffmpeg = (await resolveFfmpeg()).ffmpeg; chrome = await resolveChrome(); }
+  catch (error) { return t.skip(`dependência indisponível: ${(error as Error).message}`); }
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+  try {
+    for (const [width, height] of [[640, 360], [360, 640]] as const) {
+      const dir = await tempDir(t, "ff-synthetic-"); const entry = join(dir, "index.html");
+      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-y", join(dir, "tone.wav")]);
+      await writeFile(entry, `<html><body><div data-composition-id="x" data-root="true" data-width="${width}" data-height="${height}" data-fps="30" data-duration="5" style="position:relative;width:${width}px;height:${height}px"><audio data-clip-id="a" data-start="1" data-duration="2" data-offset="1" data-playback-rate="2" src="tone.wav"></audio></div></body></html>`);
+      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { assert.equal(file, join(dir, "tone.wav")); return { provider: "fake", text: "teste", segments: [], words: [{ word: "teste", start: 2, end: 3 }] }; } }) });
+      try {
+        const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        const transcribed = await post("api/transcribe", { clipId: "a", provider: "local" }); assert.equal(transcribed.status, 200);
+        const applied = await post("api/transcribe/apply", { ...await transcribed.json() as object, style: "classic" }); assert.equal(applied.status, 200, await applied.clone().text());
+        const result = await applied.json() as { src: string };
+        const cue = readCaptionFile(await readFile(join(dir, result.src), "utf8")).cues[0]!;
+        assert.deepEqual([cue.start, cue.end], [1.5, 2]);
+        const page = await browser.newPage();
+        try {
+          await page.goto(studio.url + "preview", { waitUntil: "networkidle2" });
+          const measure = async (ms: number) => page.evaluate(async (time) => {
+            const clock = (window as any).__ff; clock.stopLive(); await clock.seek(time);
+            const el = document.querySelector('[data-clip-id$="-cap-0"]') as HTMLElement;
+            const root = document.querySelector('[data-composition-id="x"]') as HTMLElement;
+            if (!el || !root) throw new Error(JSON.stringify({cue: !!el, root: !!root, clips: [...document.querySelectorAll("[data-clip-id]")].map(e => e.getAttribute("data-clip-id"))}));
+            const rect = el.getBoundingClientRect(), bounds = root.getBoundingClientRect();
+            return { visible: getComputedStyle(el).visibility, x: (rect.left + rect.right) / 2 - bounds.left, bottom: bounds.bottom - rect.bottom, width: bounds.width, height: bounds.height };
+          }, ms);
+          const before = await measure(1400), during = await measure(1700), after = await measure(2100);
+          assert.equal(before.visible, "hidden"); assert.equal(during.visible, "visible"); assert.equal(after.visible, "hidden");
+          assert.ok(Math.abs(during.x - during.width / 2) < 2); assert.ok(during.bottom > 0 && during.bottom < during.height / 2);
+        } finally { await page.close(); }
+      } finally { await studio.close(); }
+    }
+  } finally { await browser.close(); }
+});
