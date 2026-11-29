@@ -993,6 +993,8 @@ headless shell que `doctor` e `setup` conferem por SHA-256); em `hardware` a pro
 (o pixel depende do driver). **Entre sistemas operacionais não se promete igualdade**: o mesmo bloco renderizado no
 Windows e no Linux sai com pixels diferentes (medição abaixo).
 
+Se o navegador não disponibilizar WebGL ou a identificação do renderizador, a sonda falha com `E_GPU_PROBE` em vez de presumir hardware ou ausência de GPU.
+
 **Plataformas:** o produto tem pin (Chrome headless shell e FFmpeg LGPL, cada um por SHA-256) para
 `win32/x64` (`win64`) e `linux/x64` (`linux64`). Qualquer outra combinação de SO e arquitetura falha alto, antes
 de baixar ou lançar qualquer coisa: `E_BROWSER_PLATFORM_UNSUPPORTED` (navegador) e `E_FFMPEG_PLATFORM_UNSUPPORTED`

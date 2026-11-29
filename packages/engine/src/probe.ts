@@ -11,12 +11,20 @@ export interface RendererInfo {
   hardware: boolean;
 }
 
+/** WebGL indisponível ou sem identificação não comprova presença nem ausência de GPU. */
+export function classifyRenderer(renderer: string): RendererInfo {
+  if (!renderer.trim() || renderer === "sem WebGL" || renderer === "sem extensão de debug") {
+    throw Object.assign(new Error("E_GPU_PROBE: não foi possível identificar o renderizador WebGL; confira navegador, GPU e driver."), { code: "E_GPU_PROBE" });
+  }
+  return { renderer, hardware: !SOFTWARE_RENDERERS.test(renderer) };
+}
+
 /** Uma sonda por binário por processo: quatro workers não abrem quatro browsers de teste. */
 const probes = new Map<string, Promise<RendererInfo>>();
 
 /**
  * Sonda de GPU: lança o Chrome com as flags de hardware e lê o renderer real.
- * É o que decide `auto`. Sem WebGL, assume software.
+ * É o que decide `auto`. Sem identificação, falha em vez de presumir hardware ou ausência de GPU.
  */
 export function probeRenderer(executablePath: string): Promise<RendererInfo> {
   const cached = probes.get(executablePath);
@@ -39,7 +47,7 @@ export function probeRenderer(executablePath: string): Promise<RendererInfo> {
         const info = gl.getExtension("WEBGL_debug_renderer_info");
         return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "sem extensão de debug";
       });
-      return { renderer, hardware: !SOFTWARE_RENDERERS.test(renderer) };
+      return classifyRenderer(renderer);
     } finally {
       await browser.close();
     }
