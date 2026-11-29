@@ -445,6 +445,35 @@ export function parseComposition(html: string): RawComposition {
   checkDuplicates(clips);
 
   const composition: RawComposition = { id, fps, clips, motion: state.motion, diagnostics };
+  const mixer = attr(root, "data-audio-mixer");
+  const descendants = [...includingTemplates(root.childNodes)];
+  if (descendants.some((node) => has(node, "data-audio-mixer")) ||
+      (mixer !== undefined && descendants.some((node) => isHost(node) || has(node, "data-ff-subcomposition")))) {
+    diagnostics.push(diag(CODES.AUDIO_MIXER_INVALID, "error", "mixer com subcomposição não é suportado", {
+      hint: "remova o mixer ou as subcomposições até haver suporte a escopos separados",
+    }));
+  }
+  if (mixer !== undefined) {
+    try {
+      const value: unknown = JSON.parse(mixer);
+      if (!Array.isArray(value)) throw new Error("esperado array");
+      const seenTracks = new Set<string>();
+      for (const item of value) {
+        if (item === null || typeof item !== "object" || Array.isArray(item) ||
+            Object.keys(item).some((key) => !["group", "track", "gain", "mute"].includes(key)) ||
+            (item.group !== "audio" && item.group !== "visual") || !Number.isSafeInteger(item.track) || typeof item.gain !== "number" ||
+            !Number.isFinite(item.gain) || item.gain < 0 || typeof item.mute !== "boolean" || seenTracks.has(`${item.group}:${item.track}`)) {
+          throw new Error("faixa inválida ou duplicada");
+        }
+        seenTracks.add(`${item.group}:${item.track}`);
+      }
+      composition.audioMixer = value;
+    } catch (error) {
+      diagnostics.push(diag(CODES.AUDIO_MIXER_INVALID, "error", `data-audio-mixer inválido: ${(error as Error).message}`, {
+        hint: 'use JSON como [{"group":"audio","track":0,"gain":1,"mute":false}], com faixas inteiras únicas e ganho finito >= 0',
+      }));
+    }
+  }
   if (width !== undefined) composition.width = width;
   if (height !== undefined) composition.height = height;
   if (authoredDuration !== undefined && authoredDuration > 0) composition.authoredDuration = authoredDuration;

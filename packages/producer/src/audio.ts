@@ -43,6 +43,8 @@ export interface AudioClip {
   volume: number;
   fadeIn?: number;
   fadeOut?: number;
+  /** Configuração autoral da faixa, também identifica o cache do preview. */
+  mixerTrack?: { gain: number; mute: boolean };
   /** Automação de volume: pontos em segundos e ganho linear. */
   keyframes?: Array<{ time: number; volume: number }>;
   /** Papel no mix: música abaixa sob voz. */

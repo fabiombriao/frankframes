@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Transcrição: converte palavras da fonte em trechos editáveis da timeline, com recorte e validação (EDT-130, parcial).
+- Mixer de áudio por faixa na composição: ganho e mute compartilhados por preview e exportação (EDT-137).
 
 - Studio: nomes autorais de clips de topo na timeline e no inspetor, com histórico e revisão (EDT-117).
 - Studio: prévia da biblioteca aceita intervalos por sufixo e inserção detecta edição externa durante a medição (EDT-126).

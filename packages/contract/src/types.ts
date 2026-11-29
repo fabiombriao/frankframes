@@ -49,7 +49,7 @@ export interface RawClip {
   fadeIn?: number;
   /** Fade de saída, em segundos. */
   fadeOut?: number;
-  /** Só UI. O render ignora. */
+  /** Faixa visual ou de áudio. */
   track: number;
   isMedia: boolean;
   isSubComposition: boolean;
@@ -161,7 +161,10 @@ export interface MotionTarget {
   split?: { mode: "word" | "letter"; explicit: boolean };
 }
 
+export interface AudioMixerTrack { group: "visual" | "audio"; track: number; gain: number; mute: boolean }
+
 export interface RawComposition {
+  audioMixer?: AudioMixerTrack[];
   id: string;
   width?: number;
   height?: number;
@@ -192,6 +195,7 @@ export type DurationResolution =
     };
 
 export interface Composition {
+  audioMixer?: AudioMixerTrack[];
   id: string;
   width?: number;
   height?: number;

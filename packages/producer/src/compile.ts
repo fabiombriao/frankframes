@@ -125,6 +125,8 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
   const html = ctx.files.get(absolute) ?? (await readFile(absolute, "utf8"));
   const document = parse(ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html) as unknown as P5Node;
   const root = [...walk(document.childNodes)].find((candidate) => candidate.nodeName !== "#text" && attr(candidate, "data-composition-id") !== undefined);
+  setAttr(node, "data-ff-subcomposition", "true");
+  if (root && attr(root, "data-audio-mixer") !== undefined) setAttr(node, "data-audio-mixer", attr(root, "data-audio-mixer")!);
   const inlined = [...headAssets(document), ...(root?.childNodes ?? []).map(cloneNode)];
 
   const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");

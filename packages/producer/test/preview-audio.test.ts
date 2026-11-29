@@ -218,3 +218,78 @@ test("mixAudio com format wav entrega pcm_s16le; o padrão continua aac", async 
   assert.equal(await probe(pair.ffprobe, join(dir, "out.wav"), "stream=codec_name"), "pcm_s16le");
   assert.equal(await probe(pair.ffprobe, join(dir, "out.m4a"), "stream=codec_name"), "aac");
 });
+
+
+test("EDT-137: mixer aplica ganho por faixa, mute e preserva volume e automação", () => {
+  const html = `<main data-composition-id="c" data-duration="2" data-audio-mixer='[{"group":"audio","track":1,"gain":0.5,"mute":false},{"group":"audio","track":2,"gain":3,"mute":true}]'>
+    <audio data-clip-id="a" src="a.wav" data-duration="1" data-track="1" data-volume="0.4" data-keyframes='[{"time":0,"volume":0.8}]'></audio>
+    <audio data-clip-id="b" src="b.wav" data-duration="1" data-track="2"></audio>
+    <audio data-clip-id="c" src="c.wav" data-duration="1"></audio></main>`;
+  const composition = loadComposition(html);
+  assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+  const clips = audioClipsFor({ composition, entryDir: ".", seconds: 2 });
+  assert.deepEqual(clips.map((clip) => clip.volume), [0.2, 0, 1]);
+  assert.equal(clips[0]?.keyframes?.[0]?.volume, 0.8);
+  const changed = loadComposition(html.replace('"gain":0.5', '"gain":0.75'));
+  assert.notEqual(previewAudioKey(clips, 2, {}), previewAudioKey(audioClipsFor({ composition: changed, entryDir: ".", seconds: 2 }), 2, {}));
+  const mutedChanged = loadComposition(html.replace('"gain":3', '"gain":4'));
+  assert.notEqual(previewAudioKey(clips, 2, {}), previewAudioKey(audioClipsFor({ composition: mutedChanged, entryDir: ".", seconds: 2 }), 2, {}));
+  assert.equal(composition.clips[0]?.volume, 0.4);
+});
+
+test("EDT-137: mixer inválido bloqueia a composição", () => {
+  for (const value of ['{}', '[{"group":"audio","track":0,"gain":-1,"mute":false}]', '[{"group":"audio","track":0,"gain":1,"mute":false},{"group":"audio","track":0,"gain":1,"mute":true}]', '[{"group":"audio","track":0,"gain":1,"mute":"false"}]', 'null']) {
+    const result = loadComposition(`<main data-composition-id="c" data-duration="1" data-audio-mixer='${value}'></main>`);
+    assert.equal(result.ok, false, value);
+    assert.ok(result.diagnostics.some((d) => d.code === "E_AUDIO_MIXER_INVALID"));
+  }
+});
+
+test("EDT-137: áudio sintético reflete ganho e mute no mix", async (t) => {
+  const pair = await ffmpegPair(t);
+  if (!pair) return;
+  const dir = await tempDir(t, "ff-mixer-");
+  await writeFile(join(dir, "tone.wav"), tone(1));
+  async function mix(gain: number, mute: boolean) {
+    const html = `<main data-composition-id="c" data-duration="1" data-audio-mixer='[{"group":"audio","track":1,"gain":${gain},"mute":${mute}}]'><audio data-clip-id="a" src="tone.wav" data-duration="1" data-track="1" data-volume="0.5"></audio></main>`;
+    const clips = audioClipsFor({ composition: loadComposition(html), entryDir: dir, seconds: 1 });
+    const outPath = join(dir, `${gain}-${mute}.wav`);
+    await mixAudio({ ffmpeg: pair!.ffmpeg, clips, totalSeconds: 1, outPath, format: "wav", loudness: false });
+    const { stdout } = await run(pair!.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 });
+    let sum = 0; for (let i = 0; i < stdout.length; i += 2) sum += Math.abs(stdout.readInt16LE(i));
+    return sum;
+  }
+  const full = await mix(1, false), half = await mix(0.5, false), muted = await mix(1, true);
+  assert.ok(half / full > 0.48 && half / full < 0.52);
+  assert.equal(muted, 0);
+});
+
+
+test("EDT-137: V0 e A0 têm controles independentes e cache próprio", () => {
+  const html = `<main data-composition-id="c" data-duration="2" data-audio-mixer='[{"group":"visual","track":0,"gain":0.5,"mute":false},{"group":"audio","track":0,"gain":0.25,"mute":false}]'>
+    <video data-clip-id="v" src="v.mp4" data-duration="1" data-volume="0.8" data-keyframes='[{"time":0,"volume":0.5}]'></video>
+    <audio data-clip-id="a" src="a.wav" data-duration="1" data-volume="0.8"></audio></main>`;
+  const get = (source: string) => { const composition = loadComposition(source); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics)); return audioClipsFor({ composition, entryDir: ".", seconds: 2 }); };
+  const clips = get(html);
+  assert.deepEqual(clips.map(c => c.volume), [0.4, 0.2]);
+  assert.equal(clips[0]?.keyframes?.[0]?.volume, 0.5);
+  const changed = get(html.replace('"gain":0.25', '"gain":0.75'));
+  assert.equal(changed[0]?.volume, clips[0]?.volume);
+  assert.notEqual(previewAudioKey(clips, 2, {}), previewAudioKey(changed, 2, {}));
+  const absent = get(html.replace(/ data-audio-mixer='[^']*'/, ''));
+  assert.deepEqual(absent.map(c => c.volume), [0.8, 0.8]);
+});
+
+test("EDT-137: mixer recusa escopos de subcomposição", async () => {
+  const { mergeSubCompositions } = await import("../src/compile.ts");
+  const dir = resolve(".");
+  const parent = `<main data-composition-id="p" data-duration="2" data-audio-mixer='[{"group":"audio","track":0,"gain":0,"mute":false}]'><div data-composition-src="child.html" data-duration="1"></div></main>`;
+  const child = `<main data-composition-id="child" data-duration="1"><audio src="a.wav" data-duration="1"></audio></main>`;
+  const files = new Map([[resolve(dir, "child.html"), child]]);
+  const merged = await mergeSubCompositions(parent, dir, undefined, files);
+  assert.ok(loadComposition(merged.html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"));
+  const childMixer = child.replace('data-duration="1"', `data-duration="1" data-audio-mixer='[]'`);
+  const mergedChild = await mergeSubCompositions(parent.replace(/ data-audio-mixer='[^']*'/, ''), dir, undefined, new Map([[resolve(dir, "child.html"), childMixer]]));
+  assert.ok(loadComposition(mergedChild.html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"));
+  assert.equal(loadComposition((await mergeSubCompositions(parent.replace(/ data-audio-mixer='[^']*'/, ''), dir, undefined, files)).html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"), false);
+});
