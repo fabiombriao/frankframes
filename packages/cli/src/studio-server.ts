@@ -809,6 +809,27 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
+  const editCaptionBatch = async (hostId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    if (!Array.isArray(body.edits) || !body.edits.length || typeof body.revision !== "string" || typeof body.compositionRevision !== "string" ||
+        body.edits.some((edit: any) => !edit || typeof edit.id !== "string" || typeof edit.text !== "string") ||
+        new Set(body.edits.map((edit: any) => edit.id)).size !== body.edits.length)
+      throw hintedError(400, "E_BODY_INVALID", "Edições e revisões inválidas.", "informe legendas distintas e recarregue as revisões");
+    const { file, html } = await captionsFile(hostId);
+    const entry = await readFile(entryPath, "utf8");
+    if (sourceRevision(html) !== body.revision || sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
+    await exclusiveCaption(entry, file);
+    let next = html;
+    for (const edit of body.edits) next = captionsStep(() => editCaptionText(next, edit.id, edit.text));
+    const composition = await validatedTree(entry, "a legenda deixaria o contrato inválido", new Map([[file, next]]));
+    if (next !== html) {
+      await safeProjectFile(file);
+      if (await readFile(file, "utf8") !== html || await readFile(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
+      await commit("editar textos de legendas", html, next, file);
+    }
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
+  };
+
   /** `POST /api/captions/<hostId>/<cueId>` com `{text}`; ver `editCaptionText`. A árvore valida antes de gravar. */
   const editCaption = async (hostId: string, cueId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
@@ -2474,6 +2495,8 @@ data: ${JSON.stringify(job)}
         await serial(() => restructureCaptions(structureMatch[1]!, req, res));
         return;
       }
+      const batchMatch = /^\/api\/captions\/([^/]+)\/batch-text$/.exec(pathname);
+      if (req.method === "POST" && batchMatch) { await serial(() => editCaptionBatch(batchMatch[1]!, req, res)); return; }
       const captionMatch = /^\/api\/captions\/([^/]+)\/([^/]+)$/.exec(pathname);
       if (captionMatch !== null) {
         await serial(() => editCaption(captionMatch[1]!, captionMatch[2]!, req, res));

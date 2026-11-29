@@ -1688,3 +1688,5 @@ Durante a gravação pendente de texto de legendas, os botões de desfazer e ref
 
 **Revisão da exportação (EDT-148).** O relatório concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa somente o último job concluído, verifica que o destino ainda é arquivo e informa falhas; a abertura não comprova reprodução, codec ou compatibilidade do dispositivo.
 **Edição de camadas de subcomposição.** A gravação exige exclusividade demonstrável do arquivo na árvore da composição; referências compartilhadas, inseguras, ciclos ou links físicos adicionais são recusados com `E_LAYER_SHARED`, sem gravar. A seleção e a abertura não alteram arquivos.
+
+O Studio permite aplicar todos os textos em rascunho em uma operação atômica de histórico. `POST /api/captions/<host>/batch-text` recebe `edits` com IDs distintos e textos, além das duas revisões; valida todos antes de gravar e exige exclusividade. Os tempos dos cues são preservados; a edição de palavras segue as regras de redistribuição de `editCaptionText`. Rascunhos de tempos não são aplicados pelo botão.

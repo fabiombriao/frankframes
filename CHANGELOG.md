@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: aplica textos de legendas revisados em lote, em um passo reversível (EDT-130).
+
 - Studio: desativa todos os solos do mixer de uma vez, com desfazer e refazer (EDT-137).
 
 - Studio: abre o arquivo exportado no aplicativo associado para revisão (EDT-148).

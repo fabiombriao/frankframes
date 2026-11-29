@@ -1841,3 +1841,38 @@ for (const previous of [false, true]) {
     });
   });
 }
+
+
+test("aplicar textos em lote é atômico, reversível e persiste", { timeout: 60_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const original = await readFile(studio.captions, "utf8");
+    const before = readCaptionFile(original).cues;
+    const info = (await get(`${studio.url}api/captions/legendas`)).json;
+    const invalid = await send(`${studio.url}api/captions/legendas/batch-text`, { revision: info.revision, compositionRevision: info.compositionRevision, edits: [{ id: "cap-0", text: "corrigida" }, { id: "cap-1", text: " " }] });
+    assert.equal(invalid.status, 400);
+    assert.equal(await readFile(studio.captions, "utf8"), original);
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0"] .caption-text');
+      for (const [id, text] of [["cap-0", "essa é a legenda"], ["cap-1", "agora vem outra!"]]) {
+        await page.$eval(`#captionsList li[data-cue-id="${id}"] .caption-text`, (el, value) => { (el as HTMLTextAreaElement).value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, text!);
+      }
+      await page.click("#captionsApplyDrafts");
+      await page.waitForFunction(async url => (await (await fetch(url)).json()).cues[1].text === "agora vem outra!", { timeout: 15000 }, `${studio.url}api/captions/legendas`);
+      const saved = await readFile(studio.captions, "utf8");
+      const after = readCaptionFile(saved).cues;
+      assert.deepEqual(after.map(c => [c.start, c.end]), before.map(c => [c.start, c.end]));
+      assert.deepEqual(after.map(c => c.words?.map(w => [w.start, w.end])), before.map(c => c.words?.map(w => [w.start, w.end])));
+      assert.equal((await send(`${studio.url}api/captions/legendas/batch-text`, { revision: info.revision, compositionRevision: info.compositionRevision, edits: [{ id: "cap-0", text: "velho" }] })).status, 409);
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, "utf8"), original);
+      assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+      const reopened = await startStudio({ entry: studio.entry });
+      try { assert.equal((await get(`${reopened.url}api/captions/legendas`)).json.cues[0].text, "essa é a legenda"); } finally { await reopened.close(); }
+    } finally { await browser.close(); }
+  });
+});

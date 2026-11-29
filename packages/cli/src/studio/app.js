@@ -1140,6 +1140,27 @@ import { createLayerEditor } from "/layers.js";
     filterCaptions();
     captionSearchStatus.textContent = count + " legenda(s) alterada(s) em rascunho";
   });
+  document.getElementById("captionsApplyDrafts").addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || panel.captionChain || pendingCaptionSaves > 0 || state.inflight > 0) {
+      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Aguarde a gravação ou recarregue as legendas." }]); return;
+    }
+    const edits = [...panel.rows].filter(([, row]) => row.input.value !== row.input.dataset.serverText).map(([id, row]) => ({ id, text: row.input.value }));
+    if (!edits.length) return;
+    const body = { edits, revision: panel.revision, compositionRevision: panel.compositionRevision };
+    pendingCaptionSaves++; updateToolbar();
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/batch-text", body);
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      panel.request += 1;
+      panel.revision = result.payload.revision; panel.compositionRevision = result.payload.compositionRevision;
+      for (const edit of edits) { const row = panel.rows.get(edit.id); if (row) row.input.dataset.serverText = edit.text; }
+      updateExportButton(); renderDiagnostics(captionsDiagnostics, []);
+      await refreshComposition(); reloadPreview();
+    }).catch(error => renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao salvar legendas: " + error.message }]))
+      .finally(() => { pendingCaptionSaves--; updateToolbar(); });
+  });
   captionsSrtButton.addEventListener("click", () => {
     const panel = state.captions;
     const host = panel && findClip(panel.hostId);
