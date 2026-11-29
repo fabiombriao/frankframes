@@ -320,6 +320,7 @@ import { createLayerEditor } from "/layers.js";
       fadeOut: asNumber(raw.fadeOut),
       hasKeyframes: raw.hasKeyframes === true,
       animationElapsed: asNumber(raw.animationElapsed) ?? 0,
+      separateVolumeKeyframes: raw.separateVolumeKeyframes === true,
       motion: raw.motion !== null && typeof raw.motion === "object" ? raw.motion : {},
       /* Um ponto por tempo: { time, volume?, <propriedades visuais>, curve? } (docs/contract.md §9d). */
       keyframes: Array.isArray(raw.keyframes) ? raw.keyframes : [],
@@ -1492,7 +1493,7 @@ import { createLayerEditor } from "/layers.js";
       onAdd: (prop) => addKeyframe(prop),
       onSelect: (time) => selectKeyframe(clip.id, time),
       onEdit: (change) => queueKeyframe(clip.id, { op: "edit", ...change }),
-      onRemove: (time) => queueKeyframe(clip.id, { op: "remove", time }),
+      onRemove: (time) => queueKeyframe(clip.id, { op: "remove", time, track: state.keyframeProp === "volume" ? "volume" : "visual" }),
     });
   }
 
@@ -1558,7 +1559,7 @@ import { createLayerEditor } from "/layers.js";
   function removeSelectedKeyframe() {
     const selected = state.selectedKeyframe;
     if (selected === null) return mutationQueue;
-    return queueKeyframe(selected.clipId, { op: "remove", time: selected.time });
+    return queueKeyframe(selected.clipId, { op: "remove", time: selected.time, track: state.keyframeProp === "volume" ? "volume" : "visual" });
   }
 
   /* POST /api/clips/<id>/keyframes; a seleção acompanha o ponto (add/move) ou some (remove). */
@@ -3278,7 +3279,7 @@ import { createLayerEditor } from "/layers.js";
       positionKeyframeMarks(finished.clip);
       return;
     }
-    queueKeyframe(finished.clip.id, { op: "move", time: finished.time, to: finished.current });
+    queueKeyframe(finished.clip.id, { op: "move", time: finished.time, to: finished.current, track: state.keyframeProp === "volume" ? "volume" : "visual" });
   }
 
   function nudgeSelected(direction) {

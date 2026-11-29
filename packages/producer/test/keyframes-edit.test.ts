@@ -265,3 +265,17 @@ test("aparo continua bloqueado com volume separado", () => {
   const source = page(`<video data-clip-id="v" data-start="0" data-duration="2" src="v.mp4" data-volume-keyframes='[{"time":0,"volume":1}]'></video>`);
   assert.equal(codeOf(() => trimClipStart(source, {clipId:"v", start:1})), "E_TRIM_UNSUPPORTED");
 });
+
+
+test("trilhas separadas editam tempos independentes sem alterar a outra", () => {
+  const source = page(`<video data-clip-id="v" data-start="1" data-duration="2" data-animation-elapsed="1" data-animation-duration="4" src="v.mp4" data-keyframes='[{"time":1,"x":2},{"time":2,"x":4}]' data-volume-keyframes='[{"time":0,"volume":0.2},{"time":1,"volume":0.8}]'></video>`);
+  const visual = editKeyframes(source, {clipId:"v", op:"edit", time:0, prop:"x", value:3});
+  assert.deepEqual(loadComposition(visual).clips[0]!.keyframes, loadComposition(source).clips[0]!.keyframes);
+  const audio = editKeyframes(visual, {clipId:"v", op:"edit", time:0, prop:"volume", value:0.4});
+  assert.equal(keyframesAttr(audio, "v"), keyframesAttr(visual, "v"));
+  assert.deepEqual(loadComposition(audio).clips[0]!.keyframes, [{time:0,volume:0.4},{time:1,volume:0.8}]);
+  assert.equal(codeOf(() => editKeyframes(audio, {clipId:"v", op:"move", time:0, to:0.5})), "E_KEYFRAME_PROP");
+  const moved = editKeyframes(audio, {clipId:"v", op:"move", time:0, to:0.5, track:"volume"});
+  assert.equal(keyframesAttr(moved, "v"), keyframesAttr(audio, "v"));
+  assert.deepEqual(loadComposition(moved).clips[0]!.keyframes, [{time:0.5,volume:0.4},{time:1,volume:0.8}]);
+});

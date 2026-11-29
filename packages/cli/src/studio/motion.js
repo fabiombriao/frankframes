@@ -555,7 +555,7 @@ export function renderKeyframeSection(container, clip, options) {
   container.dataset.clipId = clip.id;
   container.replaceChildren(element("h3", "motion-heading", "Keyframes"));
   const locked = clip.editable !== true;
-  const volumeLocked = (clip.animationElapsed ?? 0) > 0;
+  const volumeLocked = (clip.animationElapsed ?? 0) > 0 && !clip.separateVolumeKeyframes;
   const props = keyframePropsFor(clip).filter((item) => !volumeLocked || item.prop !== "volume");
   const chosen = props.some((item) => item.prop === options.prop) ? options.prop : props[0].prop;
   const local = options.playhead - clip.start;

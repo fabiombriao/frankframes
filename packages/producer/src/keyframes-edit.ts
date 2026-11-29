@@ -9,8 +9,8 @@ export type KeyframeProp = MotionProp | "scale" | "volume";
 
 export type KeyframeRequest =
   | { clipId: string; op: "add"; time: number; prop: KeyframeProp; value?: MotionValue; curve?: string }
-  | { clipId: string; op: "move"; time: number; to: number }
-  | { clipId: string; op: "remove"; time: number; prop?: KeyframeProp }
+  | { clipId: string; op: "move"; time: number; to: number; track?: "visual" | "volume" }
+  | { clipId: string; op: "remove"; time: number; prop?: KeyframeProp; track?: "visual" | "volume" }
   | { clipId: string; op: "edit"; time: number; prop?: KeyframeProp; value?: MotionValue; curve?: string | null };
 
 /** Ponto como o Studio o mostra: `time` local ao clip (segundos), as propriedades e a curva dos trechos que partem dele. */
@@ -191,10 +191,34 @@ export function editKeyframes(source: string, request: KeyframeRequest): string 
   const { clipId } = request;
   const separated = attributeOf(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined;
   if (separated) {
-    const migrated = migrateVolumeKeyframes(source, clipId, "merge");
-    const volume = loadComposition(migrated).clips.find(item => item.id === clipId)?.keyframes ?? [];
-    if (volume.some((point, index) => index > 0 && point.time - volume[index - 1]!.time <= SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
-    return migrateVolumeKeyframes(editKeyframes(migrated, request), clipId, "separate");
+    const node = locateClip(source, clipId).node;
+    const visualRaw = attributeOf(node, "data-keyframes");
+    const audioRaw = attributeOf(node, "data-volume-keyframes")!;
+    const clip = topLevelClip(loadComposition(source), clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");
+    const visual = readRaw(visualRaw, clipId);
+    const audio = readRaw(audioRaw, clipId);
+    const prop = "prop" in request ? request.prop : undefined;
+    let track = prop === undefined ? ("track" in request ? request.track : undefined) : prop === "volume" ? "volume" : "visual";
+    if (track === undefined && request.op === "edit" && request.curve !== undefined) track = "visual";
+    if (track === undefined) {
+      const hasAudio = findAt(audio, request.time) !== undefined;
+      const hasVisualPoint = findAt(visual, request.time + (clip.animationElapsed ?? 0)) !== undefined;
+      if (hasAudio && hasVisualPoint) throw new EditError("E_KEYFRAME_PROP", "ponto em ambas as trilhas; informe track visual ou volume");
+      track = hasAudio ? "volume" : "visual";
+    }
+    if (track === "volume") {
+      const parsed = JSON.parse(audioRaw) as RawPoint[];
+      if (parsed.length !== audio.length || parsed.some((p, i) => i > 0 && Number(p.time) <= Number(parsed[i - 1]!.time) + SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
+      if (request.op === "edit" && request.curve !== undefined || request.op === "add" && request.curve !== undefined) throw new EditError("E_KEYFRAME_PROP", "volume não aceita curva");
+      const temporary = applyPatches(source, [{ clipId, attributes: { "data-keyframes": audioRaw, "data-volume-keyframes": null, "data-animation-elapsed": null, "data-animation-duration": null }, singleQuoted: ["data-keyframes"] }]);
+      const edited = editKeyframes(temporary, request);
+      const result = attributeOf(locateClip(edited, clipId).node, "data-keyframes");
+      return applyPatches(source, [{ clipId, attributes: { "data-volume-keyframes": result ?? "[]" }, singleQuoted: ["data-volume-keyframes"] }]);
+    }
+    const temporary = applyPatches(source, [{ clipId, attributes: { "data-volume-keyframes": null } }]);
+    const edited = editKeyframes(temporary, request);
+    const result = attributeOf(locateClip(edited, clipId).node, "data-keyframes");
+    return applyPatches(source, [{ clipId, attributes: { "data-keyframes": result ?? null }, singleQuoted: ["data-keyframes"] }]);
   }
   const composition = loadComposition(source);
   const clip = topLevelClip(composition, clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");

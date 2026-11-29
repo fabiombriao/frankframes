@@ -995,6 +995,7 @@ data: ${JSON.stringify(job)}
         fadeOut: clip.fadeOut ?? null,
         hasKeyframes: clip.keyframes !== undefined,
         animationElapsed: clip.animationElapsed ?? 0,
+        separateVolumeKeyframes: parentId === null && explicit.has(clip.id) && (locateClip(source, clip.id).node.attrs ?? []).some(item => item.name === "data-volume-keyframes"),
         motion: withTransition(
           motionOf(ownMotion.get(clip.id) ?? { clipId: clip.id, ordinal: 0, tag: clip.tag, own: true, attrs: {} }),
           clip,
@@ -2054,9 +2055,11 @@ data: ${JSON.stringify(job)}
       if (curve === null) throw new ReplyError(400, "E_BODY_INVALID", '"curve" null só vale em "edit"');
       request = { clipId, op, time, prop: prop as never, value, curve };
     } else if (op === "move") {
-      request = { clipId, op, time, to: numeric(body, "to") };
+      if (body.track !== undefined && body.track !== "visual" && body.track !== "volume") throw new ReplyError(400, "E_BODY_INVALID", '"track" precisa ser visual ou volume');
+      request = { clipId, op, time, to: numeric(body, "to"), track: body.track as "visual" | "volume" | undefined };
     } else if (op === "remove") {
-      request = { clipId, op, time, prop: prop as never };
+      if (body.track !== undefined && body.track !== "visual" && body.track !== "volume") throw new ReplyError(400, "E_BODY_INVALID", '"track" precisa ser visual ou volume');
+      request = { clipId, op, time, prop: prop as never, track: body.track as "visual" | "volume" | undefined };
     } else if (op === "edit") {
       request = { clipId, op, time, prop: prop as never, value, curve };
     } else {
