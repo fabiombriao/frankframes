@@ -287,10 +287,10 @@ test("segmentos de áudio são recortados na timeline e reversíveis", async (t)
 });
 
 test("mídia sintética: geração e preview respeitam offset e velocidade em ambas orientações", { timeout: 120000 }, async (t) => {
-  const { resolveFfmpeg, readCaptionFile } = await import("@frankframes/producer");
+  const { resolveFfmpeg, readCaptionFile, renderComposition } = await import("@frankframes/producer");
   const { execFileSync } = await import("node:child_process");
-  let ffmpeg: string; let chrome: Awaited<ReturnType<typeof resolveChrome>>;
-  try { ffmpeg = (await resolveFfmpeg()).ffmpeg; chrome = await resolveChrome(); }
+  let ffmpeg: string; let ffprobe: string; let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { ({ ffmpeg, ffprobe } = await resolveFfmpeg()); chrome = await resolveChrome(); }
   catch (error) { return t.skip(`dependência indisponível: ${(error as Error).message}`); }
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
   try {
@@ -298,14 +298,34 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
       const dir = await tempDir(t, "ff-synthetic-"); const entry = join(dir, "index.html");
       execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-y", join(dir, "tone.wav")]);
       await writeFile(entry, `<html><body><div data-composition-id="x" data-root="true" data-width="${width}" data-height="${height}" data-fps="30" data-duration="5" style="position:relative;width:${width}px;height:${height}px"><audio data-clip-id="a" data-start="1" data-duration="2" data-offset="1" data-playback-rate="2" src="tone.wav"></audio></div></body></html>`);
-      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { assert.equal(file, join(dir, "tone.wav")); return { provider: "fake", text: "teste", segments: [], words: [{ word: "teste", start: 2, end: 3 }] }; } }) });
+      const originalAudio = await readFile(join(dir, "tone.wav"));
+      let failProvider = false;
+      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { assert.equal(file, join(dir, "tone.wav")); if (failProvider) throw new Error("detalhe privado"); return { provider: "fake", text: "teste real", segments: [], words: [{ word: "teste", start: 2, end: 2.4 }, { word: "real", start: 2.4, end: 3 }] }; } }) });
       try {
         const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         const transcribed = await post("api/transcribe", { clipId: "a", provider: "local" }); assert.equal(transcribed.status, 200);
         const applied = await post("api/transcribe/apply", { ...await transcribed.json() as object, style: "classic" }); assert.equal(applied.status, 200, await applied.clone().text());
-        const result = await applied.json() as { src: string };
-        const cue = readCaptionFile(await readFile(join(dir, result.src), "utf8")).cues[0]!;
+        const result = await applied.json() as { id: string; src: string };
+        const captionPath = join(dir, result.src);
+        const generated = await readFile(captionPath, "utf8");
+        const cue = readCaptionFile(generated).cues[0]!;
         assert.deepEqual([cue.start, cue.end], [1.5, 2]);
+        assert.deepEqual(cue.words?.map(w => [w.word, w.start, w.end]), [["teste", 1.5, 1.7], ["real", 1.7, 2]]);
+        const info = await (await fetch(studio.url + `api/captions/${result.id}`)).json() as { revision: string; compositionRevision: string };
+        const edited = await post(`api/captions/${result.id}/${cue.id}`, { text: "texto real", ...info });
+        assert.equal(edited.status, 200, await edited.clone().text());
+        const editedHtml = await readFile(captionPath, "utf8");
+        assert.equal(readCaptionFile(editedHtml).cues[0]!.text, "texto real");
+        assert.equal((await post("api/undo", {})).status, 200);
+        assert.equal(await readFile(captionPath, "utf8"), generated);
+        assert.equal((await post("api/redo", {})).status, 200);
+        assert.equal(await readFile(captionPath, "utf8"), editedHtml);
+        failProvider = true;
+        const failure = await post("api/transcribe", { clipId: "a", provider: "local" });
+        assert.equal(failure.status, 502);
+        assert.doesNotMatch(await failure.text(), /detalhe privado/);
+        assert.equal(await readFile(captionPath, "utf8"), editedHtml);
+        assert.deepEqual(await readFile(join(dir, "tone.wav")), originalAudio);
         const page = await browser.newPage();
         try {
           await page.goto(studio.url + "preview", { waitUntil: "networkidle2" });
@@ -317,9 +337,23 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
             const rect = el.getBoundingClientRect(), bounds = root.getBoundingClientRect();
             return { visible: getComputedStyle(el).visibility, x: (rect.left + rect.right) / 2 - bounds.left, bottom: bounds.bottom - rect.bottom, width: bounds.width, height: bounds.height };
           }, ms);
+          await page.reload({ waitUntil: "networkidle2" });
+          assert.match(await page.content(), /texto/);
           const before = await measure(1400), during = await measure(1700), after = await measure(2100);
           assert.equal(before.visible, "hidden"); assert.equal(during.visible, "visible"); assert.equal(after.visible, "hidden");
           assert.ok(Math.abs(during.x - during.width / 2) < 2); assert.ok(during.bottom > 0 && during.bottom < during.height / 2);
+          await measure(1700);
+          const previewPath = join(dir, "preview.png");
+          await writeFile(previewPath, await (await page.$('[data-composition-id="x"]'))!.screenshot());
+          const output = join(dir, "export.webm");
+          const rendered = await renderComposition({ entry, outPath: output, ffmpeg, ffprobe, gpu: "software", codec: "vp9", preset: "draft", workers: 1, loudness: false, frameRange: { startFrame: 51, endFrame: 52 } });
+          assert.equal(rendered.frames, 1);
+          const pixels = (path: string) => execFileSync(ffmpeg, ["-v", "error", "-i", path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { maxBuffer: width * height * 3 + 1024 });
+          const expected = pixels(previewPath), actual = pixels(output);
+          assert.equal(actual.length, expected.length);
+          let difference = 0;
+          for (let i = 0; i < actual.length; i++) difference += Math.abs(actual[i]! - expected[i]!);
+          assert.ok(difference / actual.length < 15, `diferença média: ${difference / actual.length}`);
         } finally { await page.close(); }
       } finally { await studio.close(); }
     }
