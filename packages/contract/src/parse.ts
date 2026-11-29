@@ -285,6 +285,12 @@ function buildClip(
   }
   if (elapsed !== undefined) clip.animationElapsed = elapsed;
   if (original !== undefined) clip.animationDuration = original;
+  const volumeElapsedRaw = attr(node, "data-volume-elapsed");
+  const volumeElapsed = num(volumeElapsedRaw);
+  if (volumeElapsedRaw !== undefined && (volumeElapsed === undefined || volumeElapsed < 0)) {
+    diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `data-volume-elapsed inválido em "${id}"`, { clipId: id, hint: "use segundos finitos >= 0" }));
+  }
+  if (volumeElapsed !== undefined) clip.volumeElapsed = volumeElapsed;
   if (volume !== undefined) clip.volume = volume;
   if (keyframes !== undefined) clip.keyframes = keyframes;
   if (role === "voice" || role === "music" || role === "sfx") clip.audioRole = role;

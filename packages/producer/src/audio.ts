@@ -45,6 +45,8 @@ export interface AudioClip {
   fadeOut?: number;
   /** Configuração autoral da faixa, também identifica o cache do preview. */
   mixerTrack?: { gain: number; mute: boolean };
+  /** Tempo decorrido da automação de volume. */
+  volumeElapsed?: number;
   /** Automação de volume: pontos em segundos e ganho linear. */
   keyframes?: Array<{ time: number; volume: number }>;
   /** Papel no mix: música abaixa sob voz. */
@@ -131,7 +133,9 @@ export const MAX_VOLUME_SEGMENTS = 32;
 export function keyframeExpression(
   points: Array<{ time: number; volume: number }>,
   duration: number,
+  elapsed = 0,
 ): { expression: string | null; segments: number; dropped: number } {
+  points = points.map(point => ({ ...point, time: point.time - elapsed }));
   const inner = points
     .filter((point) => point.time > 0 && point.time < duration)
     .sort((a, b) => a.time - b.time);
@@ -266,7 +270,7 @@ export function buildAudioGraph(
     chain.push(`volume=${fmt(clip.volume)}`);
 
     if (clip.keyframes !== undefined && clip.keyframes.length > 0) {
-      const automation = keyframeExpression(clip.keyframes, duration);
+      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0);
       if (automation.expression !== null) chain.push(`volume='${automation.expression}':eval=frame`);
       if (automation.dropped > 0) {
         warnings.push(

@@ -412,3 +412,19 @@ test("solo de duas faixas sintéticas altera as amostras", async t => {
   }
   const full = await level(false), solo = await level(true); assert.ok(solo / full > 0.32 && solo / full < 0.35);
 });
+
+
+test("relógio de volume passa do HTML ao mixer e à chave do preview", () => {
+  const html = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="1" data-volume-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></main>`;
+  const get = (source: string) => audioClipsFor({ composition: loadComposition(source), entryDir: ".", seconds: 2 });
+  const base = get(html);
+  const shifted = get(html.replace('src="a.wav"', 'src="a.wav" data-volume-elapsed="0.5"'));
+  assert.equal(base[0]?.volumeElapsed ?? 0, 0);
+  assert.equal(shifted[0]?.volumeElapsed, 0.5);
+  assert.notEqual(previewAudioKey(base, 2, {}), previewAudioKey(shifted, 2, {}));
+  for (const value of ["-1", "", "NaN", "Infinity"]) {
+    const parsed = loadComposition(html.replace('src="a.wav"', `src="a.wav" data-volume-elapsed="${value}"`));
+    assert.equal(parsed.ok, false, value);
+    assert.ok(parsed.diagnostics.some(d => d.code === "E_NUMBER_INVALID"), value);
+  }
+});

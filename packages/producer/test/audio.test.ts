@@ -365,6 +365,24 @@ test("PCM: automação interpola pontos externos e mantém trechos internos", { 
   }
 });
 
+test("PCM: relógio de volume preserva a curva após aparos sucessivos", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-volume-elapsed-");
+  const source = join(dir, "constant.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=3", "-y", source]);
+  const points = [{ time: 0, volume: 0 }, { time: 1, volume: 1 }, { time: 2, volume: 0 }];
+  for (const [elapsed, expected] of [[0.5, [0.6, 1, 0.6]], [1, [0.9, 0.5, 0.1]], [2, [0, 0, 0]]] as const) {
+    const out = join(dir, `${elapsed}.wav`), raw = join(dir, `${elapsed}.pcm`);
+    await mixAudio({ ffmpeg, clips: [clip({ clipId: "a", file: source, keyframes: points, volumeElapsed: elapsed })], totalSeconds: 1, outPath: out, format: "wav", loudness: false });
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    const pcm = await readFile(raw);
+    for (const [i, time] of [0.1, 0.5, 0.9].entries()) {
+      const gain = pcm.readInt16LE(Math.floor(time * 48000) * 2) / 16384;
+      assert.ok(Math.abs(gain - expected[i]!) < 0.09, `elapsed=${elapsed}, t=${time}: ${gain}`);
+    }
+  }
+});
+
 test("integração: automação de volume aplicada, medida no arquivo", { timeout: 300_000 }, async (t) => {
   if (!(await binaryAvailable(FFMPEG))) return t.skip("ffmpeg não encontrado");
   const { mixAudio } = await import("../src/audio.ts");
