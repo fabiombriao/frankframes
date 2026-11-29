@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: recusa movimentos em lote quando há inícios relativos, preservando vínculos e sincronismo (EDT-120).
+
 - Studio: descarta respostas antigas da composição que poderiam sobrescrever o resultado de desfazer ou refazer.
 
 - Regressão visual de marcadores: compara preview e quadros renderizados com transparência e movimento (EDT-123).
@@ -15,6 +17,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: invalida seleção de camada legada quando a origem muda externamente, evitando reutilizar uma posição antiga (EDT-115, parcial).
 - Studio: avisa quando o fade ultrapassa a duração do clip (EDT-136, parcial).
 
+- Studio: arrasto horizontal de clips selecionados em lote, com undo atômico (EDT-120).
 - Studio: seleção múltipla de clips com Ctrl+clique, limpeza com Escape e exclusão em lote reversível em um passo (EDT-120, parcial).
 
 - Studio: importação de legendas SRT editáveis com tempos explícitos (EDT-130).

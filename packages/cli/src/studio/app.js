@@ -2028,17 +2028,19 @@ import { createLayerEditor } from "/layers.js";
       event.preventDefault();
       return;
     }
-    selectClip(clip.id);
+    const handle = event.target instanceof Element ? event.target.closest(".resize-handle") : null;
+    if (handle || !state.selectedIds.has(clip.id)) selectClip(clip.id);
     if (clip.start === null || state.total <= 0) {
       seekTimeline(event.clientX);
       return;
     }
 
-    const handle = event.target instanceof Element ? event.target.closest(".resize-handle") : null;
     const startHandle = event.target instanceof Element ? event.target.closest(".resize-handle-start") : null;
     drag = {
       bar,
       clip,
+      group: !handle && clip.editable && state.selectedIds.size > 1 ? state.clips.filter((item) => state.selectedIds.has(item.id) && item.editable && item.parentId === null && item.start !== null).map((item) => ({ clip: item, start: item.start, end: item.end })) : [],
+      revision: state.markerRevision,
       mode: startHandle ? "trim-start" : handle ? "resize" : "move",
       originOffset: clip.offset,
       originEnd: clip.end ?? clip.start + (clip.duration ?? 0),
@@ -2129,13 +2131,21 @@ import { createLayerEditor } from "/layers.js";
     let guide = null;
 
     if (drag.mode === "move") {
-      const raw = Math.max(0, drag.originStart + deltaSeconds);
+      const minDelta = drag.group.length > 1 ? -Math.min(...drag.group.map((item) => item.start)) : -drag.originStart;
+      const raw = Math.max(drag.originStart + minDelta, drag.originStart + deltaSeconds);
       const duration = drag.clip.duration ?? 0;
       const hit = magnet ? snapMove(raw, duration, drag.candidates, threshold) : { t: raw, guide: null };
-      drag.clip.start = hit.guide === null ? toFrame(raw) : Math.max(0, hit.t);
+      drag.clip.start = Math.max(drag.originStart + minDelta, hit.guide === null ? toFrame(raw) : hit.t);
       guide = hit.guide;
       if (drag.clip.duration !== null) drag.clip.end = drag.clip.start + drag.clip.duration;
-      updateDropTarget(event);
+      if (drag.group.length > 1) {
+        const delta = drag.clip.start - drag.originStart;
+        for (const item of drag.group) {
+          item.clip.start = item.start + delta;
+          item.clip.end = item.end === null ? null : item.end + delta;
+          updateBarGeometry(item.clip);
+        }
+      } else updateDropTarget(event);
     } else if (drag.mode === "trim-start") {
       // O fim fica parado; o início para na borda da fonte (mídia), em 0 e a MIN_DURATION do fim.
       const media = drag.clip.kind === "video" || drag.clip.kind === "audio";
@@ -2185,6 +2195,7 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     if (event.type === "pointercancel") {
+      for (const item of finished.group) { item.clip.start = item.start; item.clip.end = item.end; updateBarGeometry(item.clip); }
       finished.clip.start = finished.originStart;
       finished.clip.duration = finished.originDuration;
       finished.clip.end = finished.originEnd;
@@ -2196,6 +2207,23 @@ import { createLayerEditor } from "/layers.js";
     if (finished.mode === "trim-start") {
       if (finished.clip.start !== finished.originStart) trimClip(finished.clip.id, finished.clip.start);
     } else if (finished.mode === "move") {
+      if (finished.group.length > 1) {
+        const delta = finished.clip.start - finished.originStart;
+        if (delta !== 0) {
+          mutationQueue = mutationQueue.then(async () => {
+            try {
+              const result = await mutate("POST", "/api/clips/move-batch", { ids: finished.group.map((item) => item.clip.id), delta, revision: finished.revision });
+              await refreshComposition();
+              if (result.payload && result.payload.history) applyHistory(result.payload.history);
+              if (!result.ok) renderDiagnostics(inspectorDiagnostics, result.diagnostics);
+            } catch (error) {
+              await refreshComposition();
+              renderDiagnostics(inspectorDiagnostics, [{ severity: "error", message: "Falha ao salvar a edição: " + error.message }]);
+            }
+          });
+        }
+        return;
+      }
       /* Faixa e início saem num PATCH só: um passo no histórico, um desfazer. */
       const attributes = {};
       if (finished.clip.start !== finished.originStart) attributes["data-start"] = formatNumber(finished.clip.start);

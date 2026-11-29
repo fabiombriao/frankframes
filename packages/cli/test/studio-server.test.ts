@@ -294,3 +294,49 @@ test("POST /api/clips/<id>/transition grava, entra no histórico e recusa corpo 
     await server?.close();
   }
 });
+
+
+test("EDT-120: movimento em lote de áudio e vídeo é atômico e reversível", async (t) => {
+  const dir = await tempDir(t, "ff-move-batch-");
+  const entry = join(dir, "comp.html");
+  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><video data-clip-id="v" data-start="1" data-duration="2" data-track="1" src="v.mp4"></video><audio data-clip-id="a" data-start="2" data-duration="2" data-track="2" src="a.mp3"></audio></div>`;
+  await writeFile(entry, original);
+  const server = await startStudio({ entry });
+  try {
+    const info = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+    const post = (body: unknown) => fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    for (const body of [
+      { ids: ["v", "missing"], delta: 1, revision: info.revision },
+      { ids: ["v", "v"], delta: 1, revision: info.revision },
+      { ids: ["v", "a"], delta: -2, revision: info.revision },
+      { ids: ["v", "a"], delta: 1, revision: "stale" },
+    ]) {
+      assert.ok((await post(body)).status >= 400);
+      assert.equal(await readFile(entry, "utf8"), original);
+    }
+    assert.equal((await post({ ids: ["v", "a"], delta: 1, revision: info.revision })).status, 200);
+    const clips = loadComposition(await readFile(entry, "utf8")).clips;
+    assert.deepEqual(clips.map(c => [c.id, c.start, c.track]), [["v", 2, 1], ["a", 3, 2]]);
+    assert.equal((await fetch(`${server.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 200);
+    assert.equal(await readFile(entry, "utf8"), original);
+  } finally { await server.close(); }
+});
+
+test("EDT-120: lote recusa vínculos relativos sem alterar arquivo ou histórico", async (t) => {
+  const dir = await tempDir(t, "ff-move-relative-");
+  const entry = join(dir, "comp.html");
+  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="1"></div><div data-clip-id="b" data-start="a + 0.5" data-duration="1"></div><div data-clip-id="c" data-start="b" data-duration="1"></div></div>`;
+  await writeFile(entry, original);
+  const server = await startStudio({ entry });
+  try {
+    const { revision } = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+    for (const ids of [["a", "b", "c"], ["a"], ["b"], ["a", "b"]]) {
+      const response = await fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids, delta: 1, revision }) });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { code: string }).code, "E_MOVE_RELATIVE");
+      assert.equal(await readFile(entry, "utf8"), original);
+    }
+    await fetch(`${server.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(await readFile(entry, "utf8"), original);
+  } finally { await server.close(); }
+});

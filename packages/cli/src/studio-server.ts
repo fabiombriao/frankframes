@@ -1124,6 +1124,41 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
   };
 
+  /** Move clips de topo como uma única edição atômica. */
+  const moveBatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const ids = body.ids;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(ids).size !== ids.length) {
+      throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
+    }
+    const delta = numeric(body, "delta");
+    const source = await readFile(entryPath, "utf8");
+    if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    const composition = loadComposition(source);
+    // Qualquer referência pode ligar clips selecionados e não selecionados, inclusive em cadeia.
+    if (composition.clips.some((clip) => clip.startExpr.kind === "reference")) {
+      throw new ReplyError(400, "E_MOVE_RELATIVE", "movimento em lote indisponível: a composição contém inícios relativos; resolva os vínculos antes de mover");
+    }
+    const explicit = explicitClipIds(source);
+    const patches: ClipPatch[] = ids.map((id: string) => {
+      const clip = composition.clips.find((item) => item.id === id);
+      if (!clip || !explicit.has(id) || clip.start === undefined || !Number.isFinite(clip.start) || clip.start + delta < 0) {
+        throw new ReplyError(400, "E_BODY_INVALID", `clip inválido ou início não resolvido: ${id}`);
+      }
+      return { clipId: id, attributes: { "data-start": String(clip.start + delta) } };
+    });
+    let next: string;
+    try { next = applyPatches(source, patches); }
+    catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    const result = validated(next, "o movimento deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (next !== source) await commit(`mover ${ids.length} clips`, source, next);
+    sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
+  };
+
   /** Exclui o lote em memória antes de validar e gravar uma única versão. */
   const removeBatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
@@ -1441,6 +1476,10 @@ data: ${JSON.stringify(job)}
     if (method === "POST") {
       if (pathname === "/api/layers") {
         await serial(() => patchLayer(req, res));
+        return;
+      }
+      if (pathname === "/api/clips/move-batch") {
+        await serial(() => moveBatch(req, res));
         return;
       }
       if (pathname === "/api/clips/delete-batch") {
