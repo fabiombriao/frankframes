@@ -169,6 +169,17 @@ export function authoredClipText(source: string): Map<string, { text: string | n
   return result;
 }
 
+/** Nomes autorais indexados em uma única leitura do documento. */
+export function authoredClipLabels(source: string): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const node of walk(parseSource(source).childNodes)) {
+    const id = attr(node, "data-clip-id");
+    const label = attr(node, "data-ff-label");
+    if (id !== undefined && label !== undefined && !labels.has(id)) labels.set(id, label);
+  }
+  return labels;
+}
+
 export const STUDIO_LAYER_ATTR = "data-ff-studio-layer";
 const LAYER_EXCLUDED = new Set(["script", "style", "link", "meta", "noscript", "title", "desc", "metadata", "source", "track", "br"]);
 

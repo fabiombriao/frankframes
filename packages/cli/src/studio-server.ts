@@ -19,12 +19,12 @@ import {
   applyTransition,
   annotateStudioLayers,
   authoredClipText,
+  authoredClipLabels,
   editCaptionText,
   editKeyframes,
   editStudioLayer,
   EditError,
   explicitClipIds,
-  locateClip,
   hasCaptionMeta,
   mergeKeyframePoints,
   compileComposition,
@@ -631,6 +631,7 @@ data: ${JSON.stringify(job)}
     const captionHosts = await captionHostIds(composition.clips);
     const explicit = explicitClipIds(source);
     const authoredText = authoredClipText(source);
+    const labels = authoredClipLabels(source);
     // Elemento próprio de cada clip (ordinal 0): é o que o inspetor edita.
     const ownMotion = new Map<string, MotionSource>();
     // Tempos (locais ao clip) dos keyframes dos descendentes: o Studio os mostra, só leitura.
@@ -661,7 +662,7 @@ data: ${JSON.stringify(job)}
       ),
       clips: flattenClips(composition.clips).map(({ clip, parentId }) => ({
         id: clip.id,
-        label: parentId === null && explicit.has(clip.id) ? locateClip(source, clip.id).node.attrs?.find((a) => a.name === "data-ff-label")?.value ?? null : null,
+        label: parentId === null && explicit.has(clip.id) ? labels.get(clip.id) ?? null : null,
         tag: clip.tag,
         start: clip.start ?? null,
         duration: clipDuration(clip),
