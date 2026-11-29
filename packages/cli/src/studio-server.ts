@@ -1258,7 +1258,7 @@ data: ${JSON.stringify(job)}
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
     const composition = loadComposition(source);
     if (preserveText) {
-      if (composition.duration.kind !== "authored") throw hintedError(400, "E_SRT_INVALID", "A composição não tem duração fixa para importar SRT.", "Defina data-duration na composição antes de importar.");
+      if (composition.duration.kind === "unresolved") throw hintedError(400, "E_SRT_INVALID", "A duração da composição ainda não está resolvida.", "Defina a duração ou resolva os tempos dos clipes antes de importar.");
       for (const [index, segment] of segments.entries()) {
         if (segment.end > composition.duration.seconds) throw hintedError(400, "E_SRT_INVALID", `Cue ${index + 1} termina em ${segment.end}s, além da duração ${composition.duration.seconds}s.`, "Ajuste o SRT ou aumente a duração da composição.");
       }

@@ -475,9 +475,11 @@ test("API SRT valida intervalos sem alterar o projeto", async () => {
   }, entryHtml().replace('data-fps="10"', 'data-fps="30000/1001"'));
   await withStudio(async (studio) => {
     const before = await readFile(studio.entry, "utf8");
-    const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: "1\n00:00:00,000 --> 00:00:01,000\ntexto\n" });
-    refused({ status: response.status, json: await response.json() }, 400, "E_SRT_INVALID");
+    const outside = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: "1\n00:00:00,000 --> 00:00:05,001\ntexto\n" });
+    refused({ status: outside.status, json: await outside.json() }, 400, "E_SRT_INVALID");
     assert.equal(await readFile(studio.entry, "utf8"), before);
+    const response = await fetch(`${studio.url}api/media?name=teste.srt`, { method: "POST", body: "1\n00:00:00,000 --> 00:00:01,000\ntexto\n" });
+    assert.equal(response.status, 200, await response.text());
   }, entryHtml().replace(' data-duration="6"', ''));
 });
 
@@ -551,7 +553,7 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       try {
         const second = await browser.newPage();
         await second.goto(reopened.url, { waitUntil: "domcontentloaded" });
-        await second.click(`.clip-bar[data-clip-id="${host}"]`);
+        await second.locator(`.clip-bar[data-clip-id="${host}"]`).click();
         await second.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
         await second.close();
       } finally { await reopened.close(); }
