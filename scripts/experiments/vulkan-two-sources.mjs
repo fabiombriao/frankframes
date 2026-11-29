@@ -50,6 +50,7 @@ try {
       const plan = await planExperimentalVideoBlend(session, clips, { num: 4, den: 1 }, frame, sources, { width: 256, height: 256 }, true);
       assert.deepEqual(plan.inputs.map(input => [input.path, input.sourceFrame]), [['a.mp4', frame], ['b.mp4', frame - 1]]);
       if (process.argv.includes('--negative-sequence-time')) plan.inputs[1].sourceFrame = frame - 2;
+      if (process.argv.includes('--continuous')) continue;
       writeFileSync(join(dir, `opacity${index}.hook`), plan.shader);
       const graph = experimentalVideoFrameGraph(plan)
         .replaceAll('[0:v]', `[a${index}]`).replaceAll('[1:v]', `[b${index}]`)
@@ -60,9 +61,17 @@ try {
       outputs.push(`[o${index}]`);
     }
     const split = `[0:v]split=4${[0,1,2,3].map(i => `[a${i}]`).join('')};[1:v]split=4${[0,1,2,3].map(i => `[b${i}]`).join('')}`;
-    const sequenceGraph = [split, ...parts, `${outputs.join('')}interleave=nb_inputs=4:duration=longest[v]`].join(';');
+    let sequenceGraph = [split, ...parts, `${outputs.join('')}interleave=nb_inputs=4:duration=longest[v]`].join(';');
+    if (process.argv.includes('--continuous')) {
+      const alpha = process.argv.includes('--negative-sequence-alpha') ? '1.0' : 'float(frame + 1) / 4.0';
+      writeFileSync(join(dir, 'continuous.hook'), `//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, c.a * (${alpha})); }\n`);
+      const start = process.argv.includes('--negative-sequence-time') ? 0 : 1;
+      const pts = process.argv.includes('--negative-pts') ? 'N/(2*TB)' : 'N/(4*TB)';
+      sequenceGraph = `[0:v]trim=start_frame=2:end_frame=6,setpts=${pts}[base];[1:v]trim=start_frame=${start}:end_frame=${start + 4},setpts=N/(4*TB),libplacebo=format=rgba:colorspace=gbr:range=pc:disable_linear=1:custom_shader_path=continuous.hook[foreground];[base][foreground]libplacebo=inputs=2:format=rgba:colorspace=gbr:range=pc:disable_linear=1:dithering=none,libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]`;
+    }
     const sequenceLog = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', sequenceGraph, '-map', '[v]', '-fps_mode', 'passthrough', '-c:v', 'av1_vulkan', '-bf', '0', 'sequence.mp4']);
-    assert.doesNotMatch(sequenceLog, /hwdownload|auto_scale/i);
+    assert.doesNotMatch(sequenceLog, /hwdownload|hwupload|auto_scale/i);
+    assert.equal((sequenceLog.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);
     assert.match(sequenceLog, /Using input frames context \(format vulkan\) with av1_vulkan encoder/i);
     assert.match(sequenceLog, /4 frames encoded; 4 packets muxed/);
     const probe = spawnSync(join(dirname(ff), 'ffprobe.exe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', join(dir, 'sequence.mp4')], { encoding: 'utf8' });
@@ -89,6 +98,7 @@ try {
   if (producerBlend && !process.argv.includes('--negative-alpha') && !process.argv.includes('--negative-delay')) {
     const sequence = readFileSync(join(dir, 'sequence.rgb'));
     assert.equal(sequence.length, 4 * size);
+    let sequenceError = false;
     for (const [index, frame] of [2, 3, 4, 5].entries()) {
       const pixels = sequence.subarray(index * size, (index + 1) * size);
       assert.equal(pixels.length, size);
@@ -96,8 +106,9 @@ try {
       let error = 0;
       for (let i = 0; i < size; i++) error += Math.abs(pixels[i] - (a[frame * size + i] * (1 - alpha) + b[(frame - 1) * size + i] * alpha));
       console.log(`Sequência quadro ${frame}: erro RGB ${(error / size).toFixed(2)}`);
-      assert.ok(error / size < 12, `sequência quadro ${frame}: ${error / size}`);
+      if (error / size >= 12) sequenceError = true;
     }
+    assert.ok(!sequenceError, 'sequência quadro: erro RGB acima do limite');
   }
   assert.notDeepEqual(out.subarray(0, size), out.subarray(3 * size, 4 * size));
   console.log(`Vulkan: 8 quadros; erro RGB inicial=${early.toFixed(2)}, mistura=${late.toFixed(2)}, sem mistura=${wrong.toFixed(2)}; sem hwdownload no grafo`);

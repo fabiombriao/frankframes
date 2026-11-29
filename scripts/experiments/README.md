@@ -29,3 +29,18 @@ Esta prova não gera um fluxo contínuo: cada quadro é codificado separadamente
 Em 29/11/2026, com o mesmo FFmpeg fixado, a sequência dos quadros 2 a 5 passou a usar um único processo e uma única instância do encoder AV1 Vulkan. O grafo divide cada entrada, seleciona os índices planejados, aplica um shader de opacidade por quadro e intercala os resultados com PTS explícitos. O ffprobe verifica PTS 0, 0,25, 0,5 e 0,75 s; o log registra quatro quadros codificados. Erros RGB respectivos: 3,21, 3,46, 3,23 e 2,51. O teste direcionado passou, incluindo controles negativos de alfa, atraso, índice da fonte e PTS. Fontes são geradas com NVENC; a transferência ao host ocorre na verificação reduzida. A inspeção do log não prova ausência de cópias internas do driver.
 
 Limite concreto: o grafo é construído previamente com um ramo e um shader por quadro, usando split e trim; não é um mecanismo de alimentação contínua escalável nem aceita opacidade arbitrária em tempo de execução. Assim, demonstra uma sequência codificada em uma sessão para quatro quadros, mas não conclui a implementação de um fluxo contínuo geral. A produção permanece intacta.
+
+### Contador do shader em fluxo contínuo (EDT-140)
+
+Em 29/11/2026, foi testado um grafo de tamanho constante: dois fluxos Vulkan, `trim` e `setpts`, um único shader `continuous.hook` com `float(frame + 1) / 4.0`, composição libplacebo e encoder `av1_vulkan`. Os quatro quadros saem de uma única execução, com PTS 0, 0,25, 0,5 e 0,75 s. Fontes H.264 são geradas em série com NVENC; a verificação baixa apenas imagens reduzidas de 64 × 64. O log confirma entradas Vulkan e encoder com frames Vulkan, sem `hwdownload`, `hwupload` ou `auto_scale` no grafo de composição; isso não demonstra ausência de cópias internas do driver.
+
+**Obstáculo reproduzido:** a rampa esperada (0,25, 0,5, 0,75, 1) não se confirmou: erros RGB médios 28,79, 28,82, 29,09 e 2,49, limite 12. O contador `frame` é [contador de execuções do estágio](https://libplacebo.org/custom-shaders/), não PTS nem garantia de uma execução por frame de saída. Não se concluiu por que ele diverge nesta configuração, nem que toda abordagem contínua seja inviável. Os controles de alfa e índice também falham no comparador, mas como o caso correto já falha, não demonstram sensibilidade independente; o controle de PTS alterado é rejeitado. Não há equivalência nem ativação em produção. Investigar transporte explícito de opacidade por timestamp, com sincronização e controles que passem no caso correto, antes de adotar a rota.
+
+Reprodução no PowerShell, com a GPU disponível e pelo menos 1,5 GB livres:
+
+```powershell
+$env:FFMPEG_PATH='C:/Users/rober/Sync/FrankFrames/frankframes/vendor/ffmpeg/bin/ffmpeg.exe'
+node --test scripts/experiments/vulkan-continuous.test.mjs
+```
+
+O teste passa quando reproduz o obstáculo e os controles; executar `node scripts/experiments/vulkan-two-sources.mjs --producer-blend --continuous` diretamente termina com erro de comparação de cor. O experimento não verifica animação real do navegador, VFR, seek ou equivalência de produção.
