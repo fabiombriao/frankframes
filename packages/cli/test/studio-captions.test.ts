@@ -1361,3 +1361,40 @@ test("Studio aplica contorno no preview e reabre", { timeout: 180_000 }, async t
     } finally { await browser.close(); }
   });
 });
+
+
+test("API sombra protege revisão e histórico", () => withStudio(async studio => {
+  const before = await get(`${studio.url}api/captions/legendas`);
+  const body = { color: "#123456", opacity: 35, blur: 7, revision: before.json.revision, compositionRevision: before.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/shadow`, { ...body, blur: 51 })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/shadow`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.deepEqual((await get(`${studio.url}api/captions/legendas`)).json.options.shadow, { color: "#123456", opacity: 35, blur: 7 });
+  assert.equal((await send(`${studio.url}api/captions/legendas/shadow`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+}));
+
+test("Studio aplica sombra e reabre", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsShadowApply") as HTMLButtonElement).disabled); };
+      await open();
+      assert.match(await page.$eval("#captionsShadowStatus", el => el.textContent!), /modelo original/);
+      await page.locator("#captionsShadowColor").fill("#123456");
+      await page.locator("#captionsShadowOpacity").fill("35");
+      await page.locator("#captionsShadowBlur").fill("7");
+      const response = page.waitForResponse(r => r.url().endsWith("/shadow") && r.request().method() === "POST");
+      await page.click("#captionsShadowApply");
+      assert.equal((await response).status(), 200);
+      await open();
+      assert.match(await page.$eval("#captionsShadowStatus", el => el.textContent!), /personalizada/);
+      assert.equal(await page.$eval("#captionsShadowBlur", el => (el as HTMLInputElement).value), "7");
+    } finally { await browser.close(); }
+  });
+});

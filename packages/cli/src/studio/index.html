@@ -166,6 +166,13 @@
         <label for="captionsColor">Cor do texto base</label>
         <input id="captionsColor" type="color" disabled>
         <button id="captionsColorApply" type="button" disabled>Aplicar cor</button>
+        <p id="captionsShadowStatus">Sombra: modelo original</p>
+        <p>Novos valores para aplicar:</p>
+        <label>Cor da sombra <input id="captionsShadowColor" type="color" value="#000000" disabled></label>
+        <label>Opacidade da sombra (%) <input id="captionsShadowOpacity" type="number" min="0" max="100" step="1" value="100" required disabled></label>
+        <label>Desfoque da sombra (px) <input id="captionsShadowBlur" type="number" min="0" max="50" step="1" value="5" required disabled></label>
+        <p>Deslocamento fixo: 0 px horizontal, 2 px vertical. Reaplicar o modelo restaura sua sombra original.</p>
+        <button id="captionsShadowApply" type="button" disabled>Aplicar sombra personalizada</button>
         <label for="captionsStrokeColor">Cor do contorno</label>
         <input id="captionsStrokeColor" type="color" disabled>
         <label for="captionsStrokeWidth">Espessura do contorno (px)</label>

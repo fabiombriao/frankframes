@@ -485,6 +485,8 @@ fonte padrão é `round(min(altura × 0,055, largura × 0,065))` (1920×1080 →
 
 `changeCaptionStroke(html, color, width)` altera apenas o contorno no CSS assinado: cor #RRGGBB e espessura inteira de 0 a 100 px; revisões e histórico do Studio protegem a operação. CSS não reconhecido é recusado. O preview é recarregado após aplicar.
 
+A sombra personalizada é uma única `text-shadow` com deslocamento fixo de 0 px horizontal e 2 px vertical, cor #RRGGBB, opacidade inteira de 0 a 100 e desfoque inteiro de 0 a 50 px. A aplicação explícita registra esses valores nos metadados e assina o CSS; o Studio identifica as demais sombras como “modelo original”, sem inferir parâmetros. Reaplicar um preset restaura sua sombra original. Edições exigem revisões atuais e integram undo/redo; CSS não reconhecido é recusado.
+
 `changeCaptionPreset(html, preset)` troca o fundo, sombra, contorno e cor de destaque pelos valores de `CAPTION_STYLES`, atualizando `highlight` na meta. Os elementos de legenda, texto escapado, tempos e animações permanecem byte a byte; reaplicar o mesmo preset é idempotente. Fonte, tamanho e posição permanecem como estavam, inclusive opções explícitas. O gerador registra uma assinatura do CSS em `frankframes:caption-css`: arquivo anterior sem assinatura, CSS alterado, estilo adicional ou inline incompatível é recusado com `E_CAPTIONS_LEGACY` e orientação para gerar novamente. A assinatura detecta alterações acidentais, não é uma garantia de autenticidade. Preset desconhecido produz `E_ATTRIBUTE_INVALID`.
 
 **Legendas: destaque da palavra (EDT-95, EDT-99).** No karaokê, cada palavra é

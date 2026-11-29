@@ -100,6 +100,7 @@ import { createLayerEditor } from "/layers.js";
   const captionsBackgroundApply = document.getElementById("captionsBackgroundApply");
   const captionsHighlight = document.getElementById("captionsHighlight");
   const captionsHighlightApply = document.getElementById("captionsHighlightApply");
+  const captionsShadowColor = document.getElementById("captionsShadowColor"), captionsShadowOpacity = document.getElementById("captionsShadowOpacity"), captionsShadowBlur = document.getElementById("captionsShadowBlur"), captionsShadowApply = document.getElementById("captionsShadowApply"), captionsShadowStatus = document.getElementById("captionsShadowStatus");
   const captionsStrokeColor = document.getElementById("captionsStrokeColor");
   const captionsStrokeWidth = document.getElementById("captionsStrokeWidth");
   const captionsStrokeApply = document.getElementById("captionsStrokeApply");
@@ -775,6 +776,7 @@ import { createLayerEditor } from "/layers.js";
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
     captionsColor.disabled = true; captionsColorApply.disabled = true;
+    captionsShadowColor.disabled = true; captionsShadowOpacity.disabled = true; captionsShadowBlur.disabled = true; captionsShadowApply.disabled = true;
     captionsStrokeColor.disabled = true; captionsStrokeWidth.disabled = true; captionsStrokeApply.disabled = true;
     captionsBackground.disabled = true; captionsOpacity.disabled = true; captionsBackgroundApply.disabled = true;
     captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
@@ -808,6 +810,10 @@ import { createLayerEditor } from "/layers.js";
       captionsBackground.disabled = false; captionsOpacity.disabled = false; captionsBackgroundApply.disabled = false;
       captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
+      const shadow = payload.options.shadow;
+      captionsShadowStatus.textContent = shadow ? "Sombra personalizada" : "Sombra: modelo original";
+      captionsShadowColor.value = shadow?.color ?? "#000000"; captionsShadowOpacity.value = shadow?.opacity ?? 100; captionsShadowBlur.value = shadow?.blur ?? 5;
+      captionsShadowColor.disabled = false; captionsShadowOpacity.disabled = false; captionsShadowBlur.disabled = false; captionsShadowApply.disabled = false;
       captionsStrokeColor.value = payload.options.strokeColor ?? "#000000"; captionsStrokeWidth.value = payload.options.strokeWidth ?? 0;
       captionsStrokeColor.disabled = false; captionsStrokeWidth.disabled = false; captionsStrokeApply.disabled = false;
       captionsColor.value = payload.options.textColor ?? "#ffffff";
@@ -887,6 +893,19 @@ import { createLayerEditor } from "/layers.js";
       if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
       await refreshComposition(); reloadPreview();
     }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar fundo: " + error.message }]); });
+  });
+  captionsShadowApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsShadowOpacity.reportValidity() || !captionsShadowBlur.reportValidity()) return;
+    const body = { color: captionsShadowColor.value, opacity: Number(captionsShadowOpacity.value), blur: Number(captionsShadowBlur.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
+    captionsShadowApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/shadow", body);
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar sombra: " + error.message }]); });
   });
   captionsStrokeApply.addEventListener("click", () => {
     const panel = state.captions;

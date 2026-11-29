@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, changeCaptionStroke, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, changeCaptionStroke, changeCaptionShadow, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -127,4 +127,18 @@ test("contorno assinado preserva cues e rejeita CSS alterado", () => {
   assert.throws(() => changeCaptionStroke(original, "#123456", -1));
   assert.throws(() => changeCaptionStroke(original.replace("2px #000", "3px #000"), "#123456", 2));
   assert.equal(readCaptionFile(changeCaptionPreset(changed, "outline")).options.strokeWidth, 2);
+});
+
+
+test("sombra simples preserva conteúdo e atributos e restaura glow", () => {
+  const original = changeCaptionStroke(changeCaptionTextColor(buildCaptionComposition(segments, { style: "glow" }), "#123456"), "#abcdef", 3);
+  assert.equal(readCaptionFile(original).options.shadow, undefined);
+  const changed = changeCaptionShadow(original, "#AbCdEf", 37, 50);
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.deepEqual(readCaptionFile(changed).options, { ...readCaptionFile(original).options, shadow: { color: "#abcdef", opacity: 37, blur: 50 } });
+  assert.match(changed, /text-shadow: 0 2px 50px rgba\(171, 205, 239, 0.37\)/);
+  assert.equal(readCaptionFile(changeCaptionPreset(changed, "glow")).options.shadow, undefined);
+  assert.match(changeCaptionPreset(changed, "glow"), /text-shadow: 0 0 8px #a5d8ff, 0 2px 4px #000/);
+  for (const args of [["red", 50, 5], ["#123456", 101, 5], ["#123456", 50, 51], ["#123456", 50, 1.5]] as const) assert.throws(() => changeCaptionShadow(original, args[0], args[1], args[2]));
+  assert.throws(() => changeCaptionShadow(original.replace("0 0 8px", "0 0 9px"), "#123456", 50, 5));
 });

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: sombra personalizada simples para legendas, com revisão e histórico.
+
 - Studio: o corte individual recusa revisão desatualizada e preserva alterações externas detectadas.
 
 - Studio: a duração inicial de uma transição respeita clips curtos.
