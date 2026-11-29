@@ -81,7 +81,7 @@ test("vídeo fora de banda: <video> vira <img> e o frame é estável", { timeout
         const video = document.querySelector("video");
         return {
           images: document.querySelectorAll("img[data-ff-media]").length,
-          videoHidden: video ? video.style.display === "none" : false,
+          videoHidden: video ? getComputedStyle(video).visibility === "hidden" : false,
         };
       })()`);
       assert.equal(dom.images, 1, "o <video> precisa ter sido substituído por um <img>");
@@ -200,7 +200,8 @@ test("EDT-100: imagem substituta herda filtro CSS, opacidade, borda, clip-path, 
       html,body{margin:0;background:#000}
       video{filter:contrast(1.5) brightness(0.8);border-radius:10px}
       .fx{position:fixed;left:0;top:0;width:80px;height:80px;object-fit:fill;filter:invert(1);opacity:0.8;clip-path:inset(0px);mix-blend-mode:normal;z-index:5}
-      #v2{position:fixed;left:100px;top:0;width:80px;height:80px;object-fit:fill;transform:scaleX(-1)}
+      #v2{position:fixed;left:100px;top:0;width:80px;height:80px;object-fit:fill;transform:scaleX(-1);animation:fade 1s linear both}
+      @keyframes fade{from{opacity:0}to{opacity:1}}
       #cover{position:fixed;left:0;top:0;width:80px;height:80px;background:#00ff00;z-index:2}
     </style></head><body>
     <div data-composition-id="s" data-width="200" data-height="100" data-fps="10" data-duration="1">
@@ -235,6 +236,12 @@ test("EDT-100: imagem substituta herda filtro CSS, opacidade, borda, clip-path, 
     assert.equal(styles.byType.radius, "10px");
     assert.equal(styles.byType.transform, "matrix(-1, 0, 0, 1, 0, 0)", "transform precisa chegar à <img>");
     assert.deepEqual([styles.byType.width, styles.byType.height], [80, 80]);
+
+    for (const frame of [8, 2, 8]) {
+      await session.seekFrame(frame, { num: 10, den: 1 });
+      const opacity = await session.evaluate<number>(`Number(getComputedStyle(document.querySelector('img[data-ff-media="v-type"]')).opacity)`);
+      assert.ok(Math.abs(opacity - frame / 10) < 0.01, `opacidade no frame ${frame}: ${opacity}`);
+    }
 
     const png = join(workspace, "frame.png");
     await writeFile(png, (await session.capture()).png);

@@ -11,7 +11,7 @@
  * filter, opacity, borda, clip-path, máscara, mix-blend-mode, z-index, transform…)
  * e leva o motion dele (`data-ff-motion`, `data-ff-comp-start`): enter/exit/emphasis e
  * a câmera animam a <img>. Limite: a cópia dos estilos computados acontece uma vez, no
- * primeiro seek, e a <img> é `position:fixed`, então motion num ANCESTRAL do vídeo não a move.
+ * primeiro seek, exceto opacity, sincronizada a cada seek; a <img> é `position:fixed`, então motion num ANCESTRAL do vídeo não a move.
  */
 export const MEDIA_SHIM_SOURCE = `(() => {
   const manifest = window.__ffMedia;
@@ -153,14 +153,14 @@ export const MEDIA_SHIM_SOURCE = `(() => {
         img.style.setProperty("visibility", visibilityValue);
       }
       video.parentNode.insertBefore(img, video.nextSibling);
-      video.style.display = "none";
+      video.style.setProperty("visibility", "hidden", "important");
       if (img.hasAttribute("data-ff-motion")) {
         if (!window.__ffMotion) {
           throw new Error("E_MOTION_TARGET: o runtime do motion não está na página; o movimento do <video> " + clip.clipId + " não pode ser aplicado");
         }
         window.__ffMotion.attach(img);
       }
-      entries.push({ clip, img, lastFrame: -1 });
+      entries.push({ clip, video, img, lastFrame: -1 });
     }
   };
 
@@ -173,6 +173,10 @@ export const MEDIA_SHIM_SOURCE = `(() => {
       window.__ff.syncAnimations();
       window.__ff.syncVisibility();
       if (manifest.layered) await Promise.all(entries.map(({ img }) => img.decode()));
+    }
+    for (const entry of entries) {
+      entry.img.style.setProperty("opacity", getComputedStyle(entry.video).opacity);
+      entry.video.style.setProperty("visibility", "hidden", "important");
     }
     if (manifest.layered) return;
     const seconds = ms / 1000;

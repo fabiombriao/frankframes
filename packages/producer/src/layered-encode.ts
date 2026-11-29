@@ -329,12 +329,16 @@ async function buildLayeredArgs(
   const graph: string[] = [];
   const inputs: string[] = [];
   const stacked = frames.some(({ bottomVideo }) => bottomVideo !== undefined);
+  const blended = frames.some(({ videoLayers }) => videoLayers !== undefined);
+  if (blended && (!vram || stacked || frames.some(({ videoLayers }) => videoLayers !== undefined && (videoLayers.length !== 2 || videoLayers[0]!.opacity !== 1 || !Number.isFinite(videoLayers[1]!.opacity) || videoLayers[1]!.opacity < 0 || videoLayers[1]!.opacity > 1))))
+    throw new LayeredError("sobreposição exige vídeos válidos e Vulkan");
   if (stacked && (viewport.height % 2 !== 0 || frames.some(({ bottomVideo }) => bottomVideo === undefined))) {
     throw new LayeredError("o retrato empilhado exige dois painéis e altura par em toda a composição");
   }
   const panelViewport = { width: viewport.width, height: stacked ? viewport.height / 2 : viewport.height };
   const sequences = [frames.map(({ video }) => video)];
   if (stacked) sequences.push(frames.map(({ bottomVideo }) => bottomVideo!));
+  if (blended) sequences.push(frames.map(({ video, videoLayers }) => videoLayers?.[1]?.video ?? video));
   const [topSource, bottomSource] = stacked ? sequences.map((sequence) => {
     const id = sequence[0]?.clipId;
     return sequence.every(({ clipId }) => clipId === id) ? sources.find(({ timing }) => timing.clipId === id) : undefined;
@@ -348,6 +352,7 @@ async function buildLayeredArgs(
   const videoLabels: string[] = [];
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
+    const paddingFrames: number[] = [];
     for (let first = 0; first < sequence.length;) {
       options.signal?.throwIfAborted();
       const initial = sequence[first]!;
@@ -393,11 +398,12 @@ async function buildLayeredArgs(
         const pts = frameExpression(requested, "N", (_, index) => index, ({ output }) => String(output));
         timing.push(`setpts='${pts}'`, `fps=fps=${rate}:start_time=0`);
       } else timing.push("setpts=N");
+      // O concat estima a duração pelo último PTS; um quadro auxiliar evita duração zero.
       const filters = [
         `fps=${rate}`,
         `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
-        `tpad=stop=${count}:stop_mode=clone`, `trim=end_frame=${count}`, "setsar=1",
+        `tpad=stop=${count + (blended ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (blended && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
       ];
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
       if (vram) {
@@ -417,16 +423,27 @@ async function buildLayeredArgs(
       if (shared && panel === 0) graph.push(`[${sourceLabel}]split=2[camera0][camera1]`);
       graph.push(`[${shared ? "camera" + panel : sourceLabel}]${filters.join(",")}[${label}]`);
       segments.push(`[${label}]`);
+      paddingFrames.push(end + segments.length - 1);
       first = end;
     }
     if (segments.length === 1) videoLabels.push(segments[0]!);
     else {
       const label = `[video${panel}]`;
-      graph.push(`${segments.join("")}concat=n=${segments.length}:v=1:a=0${label}`);
+      // Remove os auxiliares e recompõe a grade de PTS do intervalo.
+      const pts = blended ? `,select='${paddingFrames.map((frame) => `not(eq(n,${frame}))`).join("*")}',setpts=N/(${rate}*TB)` : "";
+      graph.push(`${segments.join("")}concat=n=${segments.length}:v=1:a=0${pts}${label}`);
       videoLabels.push(label);
     }
   }
   let base = videoLabels[0]!;
+  if (blended) {
+    const data = Buffer.alloc(frames.length * 16);
+    frames.forEach((frame, index) => data.writeFloatLE(frame.videoLayers?.[1]?.opacity ?? 0, index * 16));
+    const shader = `//!BUFFER opacity_data\n//!VAR vec4 values[${frames.length}]\n//!STORAGE\n${data.toString("hex")}\n\n//!HOOK MAIN\n//!BIND HOOKED\n//!BIND opacity_data\nvec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, c.a * values[clamp(frame - 1, 0, ${frames.length - 1})].x); }\n`;
+    await writeFile(join(directory, "video-opacity.hook"), shader);
+    graph.push(`${videoLabels[1]}libplacebo=${rgbVulkan}:custom_shader_path=video-opacity.hook,format=vulkan[videoalpha]`, vulkanOverlay(base, "[videoalpha]", "[videoblend]", viewport));
+    base = "[videoblend]";
+  }
   if (stacked) {
     const output = vram ? `${rgbVulkan},format=vulkan` : "format=gbrp:disable_linear=1:dithering=none";
     graph.push(`${videoLabels.join("")}libplacebo=inputs=2:w=${viewport.width}:h=${viewport.height}:pos_x=0:pos_y='idx*${panelViewport.height}':pos_w=${viewport.width}:pos_h=${panelViewport.height}:${output}[stacked]`);

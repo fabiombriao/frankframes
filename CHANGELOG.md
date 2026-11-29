@@ -13,6 +13,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Contrato e Studio: automação de volume em `data-volume-keyframes`, com migração reversível e compatibilidade com pontos mistos legados.
 
+- Vulkan: composição de duas fontes com duração parcial e opacidade animada sincronizada em cada seek (parcial).
+
+
 - Mixer: interpola o volume nos limites do clip usando pontos de automação externos ao intervalo.
 
 - Referência de diagnósticos: inclui códigos existentes do Studio, intervalos de frames e módulos de vídeo.

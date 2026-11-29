@@ -37,6 +37,7 @@ export interface ProgressFrame {
 
 export interface PageFrame {
   video: VideoFrame;
+  videoLayers?: Array<{ video: VideoFrame; opacity: number }>;
   bottomVideo?: VideoFrame;
   glass: GlassRegion[];
   progress?: ProgressFrame;
@@ -50,6 +51,7 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
   const fail = (error: string): { error: string } => ({ error });
   let video: VideoFrame | undefined;
   let bottomVideo: VideoFrame | undefined;
+  const layers: Array<{ video: VideoFrame; opacity: number }> = [];
   const root = document.querySelector('[data-composition-id][data-root="true"]') ?? document.querySelector("[data-composition-id]");
   if (root === null || !(root instanceof HTMLElement)) return fail("a composição precisa de uma raiz HTML");
   const stacked = root.hasAttribute("data-portrait-stack");
@@ -67,13 +69,13 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
       return fail(`o vídeo ${clipId} precisa preencher o quadro`);
     }
     const previous = bottom ? bottomVideo : video;
-    if (previous !== undefined) return fail(`vídeos simultâneos: ${previous.clipId} e ${clipId}`);
+    if (previous !== undefined && (stacked || layers.length >= 2)) return fail(`vídeos simultâneos: ${previous.clipId} e ${clipId}`);
     const objectFit = style.objectFit;
     const position = /^(\d+(?:\.\d+)?)% (\d+(?:\.\d+)?)%$/.exec(style.objectPosition);
     if ((objectFit !== "cover" && objectFit !== "fill") || position === null) {
       return fail(`enquadramento de ${clipId}: use object-fit cover ou fill e object-position em porcentagem`);
     }
-    if (style.opacity !== "1" || style.clipPath !== "none" || style.maskImage !== "none" ||
+    if ((previous === undefined && style.opacity !== "1") || style.clipPath !== "none" || style.maskImage !== "none" ||
         style.mixBlendMode !== "normal" || style.backdropFilter !== "none" ||
         style.transform !== "none" || style.rotate !== "none" ||
         style.scale !== "none" || style.translate !== "none" ||
@@ -93,12 +95,15 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
       zoom: number("--ff-zoom", 1), fx: number("--ff-fx", 0.5), fy: number("--ff-fy", 0.5), filter: style.filter,
     };
     if (bottom) bottomVideo = definition;
-    else video = definition;
+    else {
+      layers.push({ video: definition, opacity: Number(style.opacity) });
+      if (video === undefined) video = definition;
+    }
   }
   if (video === undefined) return fail("o modo por camadas precisa de um vídeo de fundo em cada frame");
   if (stacked && bottomVideo === undefined) return fail("o retrato empilhado precisa de dois painéis por quadro");
   if (stacked && innerHeight % 2 !== 0) return fail("o retrato empilhado exige altura par");
-  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }) };
+  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }), ...(layers.length === 2 ? { videoLayers: layers } : {}) };
 
   const state = globalThis as typeof globalThis & {
     __ff: { settle: () => Promise<void> };

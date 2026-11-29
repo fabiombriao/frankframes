@@ -350,3 +350,26 @@ video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover;filter
     }
   }
 });
+
+test("CEF compõe duas fontes com opacidade variável e tempos independentes", async (t) => {
+  const directory = await tempDir(t, "ff-cef-blend-");
+  const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  const top = { ...video, clipId: "b" };
+  const timing = { start: 0, offset: 0, duration: 2, playbackRate: 1, orientation: { rotation: 0 as const, mirrored: false, displayWidth: 256, displayHeight: 256 } };
+  await writeCefRenderPlan({ capture: { frames: [0, .5, 1].map(opacity => ({ video, videoLayers: [{ video, opacity: 1 }, { video: top, opacity }], glass: [] })), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }, { input: "b.mp4", timing: { ...timing, clipId: "b", offset: .5 } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(plan, /trim=start_frame=2:end_frame=5/);
+  assert.match(plan, /custom_shader_path=video-opacity\.hook/);
+  assert.match(plan, /inputs=2/);
+  assert.doesNotMatch(plan, /hwdownload|hwupload/);
+});
+
+test("CEF preserva PTS anterior em cortes sem blend", async (t) => {
+  const directory = await tempDir(t, "ff-cef-single-pts-");
+  const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  const timing = { start: 0, offset: 0, duration: 2, playbackRate: 1, orientation: { rotation: 0 as const, mirrored: false, displayWidth: 256, displayHeight: 256 } };
+  await writeCefRenderPlan({ capture: { frames: [video, video, {...video, clipId: "b"}, {...video, clipId: "b"}].map(video => ({video, glass: []})), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: ["a", "b"].map(clipId => ({input: `${clipId}.mp4`, timing: {...timing, clipId}})), viewport: {width: 256, height: 256}, fps: {num: 4, den: 1}, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(plan, /concat=n=2:v=1:a=0\[video0\]/);
+  assert.doesNotMatch(plan, /select='not\(eq\(n/);
+});
