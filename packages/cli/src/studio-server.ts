@@ -956,7 +956,12 @@ data: ${JSON.stringify(job)}
         descendantTimes.set(item.clipId, times);
       }
     }
+    type ReviewNode = { attrs?: { name: string; value: string }[]; childNodes?: ReviewNode[] };
+    const hasReview = (node: ReviewNode): boolean =>
+      (node.attrs?.some(a => a.name === "data-portrait-stack") === true && node.attrs?.some(a => a.name === "data-tracking-review" && a.value === "reacquisition") === true) ||
+      (node.childNodes?.some(hasReview) ?? false);
     return {
+      trackingReview: hasReview(parse(source) as ReviewNode),
       entry: entryPath,
       markers: readCompositionMarkers(source),
       frameRange: readCompositionFrameRange(source),

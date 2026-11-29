@@ -409,6 +409,7 @@ import { createLayerEditor } from "/layers.js";
     const data = payload && typeof payload.composition === "object" && payload.composition !== null ? payload.composition : payload;
     if (!data || typeof data !== "object") throw new Error("composição inválida");
 
+    document.getElementById("trackingReview").hidden = data.trackingReview !== true;
     state.fileName = baseName(data.entry ?? data.file ?? data.fileName ?? data.id);
     state.fps = normalizeFps(data.fps);
     state.markers = Array.isArray(data.markers) ? data.markers : [];

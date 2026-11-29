@@ -53,6 +53,7 @@ export async function runReframeCommand(argv: string[]): Promise<number> {
       await removeOrWarn(folder);
       throw error;
     }
+    process.stderr.write("Aviso: a associação por posição não comprova identidade; revise e corrija o foco no Studio.\n");
     process.stdout.write("GPU: " + analysis.adapter + "\n");
     process.stdout.write("Detecções esquerda/direita: " + tracks.left.found + "/" + tracks.right.found + " em " + analysis.samples.length + " amostras\n");
     process.stdout.write(join(folder, "index.html") + "\n");

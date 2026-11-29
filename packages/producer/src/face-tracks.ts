@@ -32,6 +32,8 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
     const fittedCenter = ((1 - width) * position + width / 2) / zoom;
     let previous: Point | undefined;
     let found = 0;
+    let recovered = false;
+    let pending: { point: Point; count: number; time: number } | undefined;
     const keys: Array<CameraKey | undefined> = samples.map(({ time, faces }) => {
       const eligible = faces.filter(({ x, width }) => (x + width / 2 < 0.5) === (side === "esquerda"));
       const point = ({ x, y, width, height }: FaceBox): Point => ({ x: x + width / 2, y: y + height / 2 });
@@ -40,8 +42,27 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
         const center = point(face);
         return face.score - 3 * Math.hypot(center.x - previous.x, center.y - previous.y);
       };
-      const selected = eligible.reduce<FaceBox | undefined>((best, face) =>
+      const candidates = previous === undefined ? eligible : eligible.filter((face) => {
+        const center = point(face);
+        return Math.hypot(center.x - previous!.x, center.y - previous!.y) <= 0.2;
+      });
+      let selected = candidates.reduce<FaceBox | undefined>((best, face) =>
         best === undefined || rank(face) > rank(best) ? face : best, undefined);
+      if (selected !== undefined || previous === undefined) {
+        pending = undefined;
+      } else if (eligible.length === 1) {
+        const next = point(eligible[0]!);
+        const consistent = pending !== undefined && time > pending.time && time - pending.time <= 0.251 &&
+          Math.hypot(next.x - pending.point.x, next.y - pending.point.y) <= 0.1;
+        pending = { point: next, count: consistent ? pending!.count + 1 : 1, time };
+        if (pending.count >= 3) {
+          selected = eligible[0];
+          recovered = true;
+          pending = undefined;
+        }
+      } else {
+        pending = undefined;
+      }
       if (selected !== undefined) {
         const next = point(selected);
         found++;
@@ -64,6 +85,7 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
     }
     return {
       found,
+      recovered,
       position,
       keys: keys.map((key, index) => key ?? { ...first, time: samples[index]!.time }),
     };
@@ -84,7 +106,7 @@ html,body{margin:0}
 #rosto-superior{top:0}
 #rosto-inferior{top:50%}
 </style></head><body>
-<main data-composition-id="podcast-vertical" data-portrait-stack data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
+<main data-composition-id="podcast-vertical" data-portrait-stack${tracks.left.recovered || tracks.right.recovered ? ' data-tracking-review="reacquisition"' : ""} data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
   <video id="rosto-superior" data-clip-id="rosto-superior" src="${safe}" style="object-position:${top.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="0"
     data-keyframes='${JSON.stringify(top.keys)}' playsinline></video>
   <video id="rosto-inferior" data-clip-id="rosto-inferior" src="${safe}" style="object-position:${bottom.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="1"
