@@ -881,3 +881,56 @@ test("transformação de texto preserva CSS e HTML, histórico e reabertura", { 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("arrastar camada sob escala do pai preserva deslocamento visual e histórico", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-scaled-layer-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const original = `<!doctype html><style>body{margin:0}.parent{position:absolute;left:100px;top:300px;transform:scale(2);transform-origin:top left}.child{position:absolute;width:100px;height:80px;background:red}</style><main data-composition-id="c" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="parent"><div class="child" data-clip-id="child" data-start="0" data-duration="5"></div></div></main>`;
+    await writeFile(entry, original);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(o => o.textContent?.trim() === "— child"));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      const frame = (await (await page.$("#player"))!.contentFrame())!;
+      const before = await frame.$eval(".child", e => e.getBoundingClientRect().x);
+      const overlay = (await (await page.$("#layerOverlay"))!.boundingBox())!;
+      const x = overlay.x + 150 * overlay.width / 1080, y = overlay.y + 350 * overlay.height / 1920;
+      const saved = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y, {steps: 4}); await page.mouse.up(); assert.equal((await saved).status(), 200);
+      const moved = await readFile(entry, "utf8");
+      await frame.waitForFunction((x: number) => document.querySelector(".child")!.getBoundingClientRect().x > x, {}, before);
+      const after = await frame.$eval(".child", e => e.getBoundingClientRect().x);
+      assert.ok(Math.abs(after - before - 20 * 1080 / overlay.width) < 1, `${after - before}`);
+      for (const [action, expected] of [["undo", original], ["redo", moved]] as const) { assert.equal((await fetch(`${studio.url}api/${action}`, {method:"POST"})).status, 200); assert.equal(await readFile(entry, "utf8"), expected); }
+      await page.reload(); const reopened = (await (await page.waitForSelector("#player"))!.contentFrame())!; await reopened.waitForSelector(".child");
+      assert.ok(Math.abs(await reopened.$eval(".child", e => e.getBoundingClientRect().x) - after) < 1);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("arraste recusa pai girado sem gravar projeto", {timeout: 45000}, async (t) => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-rotated-layer-", async dir => {
+    const entry = join(dir, "index.html");
+    const original = `<!doctype html><style>body{margin:0}.parent{position:absolute;left:100px;top:300px;transform:rotate(10deg)}.child{width:100px;height:80px;background:red}</style><main data-composition-id="c" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="parent"><div class="child" data-clip-id="child" data-start="0" data-duration="5"></div></div></main>`;
+    await writeFile(entry, original); const studio = await startStudio({entry});
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:1000}});
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(o => o.textContent?.trim() === "— child"));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value); await page.select("#layerPicker", id);
+      const frame = (await (await page.$("#player"))!.contentFrame())!;
+      const rect = await frame.$eval(".child", e => { const r = e.getBoundingClientRect(); return {x:r.x + r.width / 2,y:r.y + r.height / 2}; });
+      const overlay = (await (await page.$("#layerOverlay"))!.boundingBox())!;
+      const x = overlay.x + rect.x * overlay.width / 1080, y = overlay.y + rect.y * overlay.height / 1920;
+      await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+20,y); await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("não preserva"));
+      assert.equal(await readFile(entry,"utf8"), original);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

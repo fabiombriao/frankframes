@@ -1114,6 +1114,10 @@ Qualquer outra falha de medição continua falhando alto.
   A geometria usa pixels da composição, considerando a escala do preview. O arrasto grava `transform`,
   em composição com as propriedades individuais do motion. Em um elemento com trilha de opacidade, o estilo
   `--ff-layer-opacity` multiplica os valores da trilha por um fator de 0 a 1.
+  O deslocamento também considera escalas 2D positivas aplicadas por `transform` nos ancestrais. O gesto
+  é recusado com diagnóstico se houver rotação, perspectiva, escala individual ou zoom nos ancestrais,
+  ou transformação calculada da própria camada que não seja inline. Redimensionar também exige que a
+  matriz da camada seja apenas translação. A recusa não grava o projeto; a edição numérica continua disponível.
   `GET /api/layers` devolve a árvore em ordem de documento. `POST /api/layers` aplica `{id, revision, style?, text?}`
   ao elemento correspondente no arquivo de origem. Edições com revisão vencida recebem `E_HISTORY_STALE`.
   A escrita passa pelo contrato da árvore e entra no histórico. Identificadores de seleção só existem no preview.

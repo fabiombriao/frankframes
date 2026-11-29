@@ -379,10 +379,27 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     const element = elementFor(selected);
     if (!element?.style) return;
     const computed = player.contentWindow.getComputedStyle(element);
+    let scaleX = 1, scaleY = 1, unsupported = false;
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      const css = player.contentWindow.getComputedStyle(parent);
+      const matrix = new DOMMatrixReadOnly(css.transform === "none" ? undefined : css.transform);
+      if (!matrix.is2D || matrix.b !== 0 || matrix.c !== 0 || matrix.a <= 0 || matrix.d <= 0 ||
+          css.rotate !== "none" || css.scale !== "none" || css.perspective !== "none" ||
+          (css.zoom !== "normal" && css.zoom !== "1")) unsupported = true;
+      scaleX *= matrix.a; scaleY *= matrix.d;
+    }
+    const ownMatrix = new DOMMatrixReadOnly(computed.transform === "none" ? undefined : computed.transform);
+    if (computed.rotate !== "none" || computed.scale !== "none" ||
+        (corner !== null && (!ownMatrix.is2D || ownMatrix.a !== 1 || ownMatrix.b !== 0 || ownMatrix.c !== 0 || ownMatrix.d !== 1)) ||
+        (computed.transform !== "none" && !declarations(selected.style).transform)) unsupported = true;
+    if (unsupported || !Number.isFinite(scaleX * scaleY) || scaleX * scaleY === 0) {
+      showDiagnostics([{ severity: "error", message: "Este gesto não preserva a geometria desta camada transformada. Edite os valores no inspetor." }]);
+      return;
+    }
     const base = declarations(selected.style).transform || computed.transform;
     const shift = /^translate\(([+\d.-]+)px,\s*([+\d.-]+)px\)\s*/.exec(base);
     drag = {
-      element, corner, x, y, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
+      element, corner, x: x * scaleX, y: y * scaleY, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
       tx: shift ? Number(shift[1]) : 0, ty: shift ? Number(shift[2]) : 0,
       transform: shift ? base.slice(shift[0].length) : base === "none" ? "" : base,
       width: parseFloat(computed.width) || element.getBoundingClientRect().width,
