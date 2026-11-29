@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: exibe orientações seguras em falhas de transcrição e informa que o progresso detalhado não está disponível (EDT-130).
+
 - Studio: sombra personalizada simples para legendas, com revisão e histórico.
 
 - Studio: o corte individual recusa revisão desatualizada e preserva alterações externas detectadas.

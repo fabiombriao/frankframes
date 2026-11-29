@@ -48,6 +48,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Escolha/);
     await page.select('#transcribeProvider', 'local'); await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Transcrevendo'));
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /progresso e o tempo restante não estão disponíveis/);
     await page.click('#cancelTranscription');
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /cancelada/);
     await page.click('#generateCaptionsButton');
@@ -99,6 +100,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     failUi = true; await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Falha na transcrição'));
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Confira a configuração, as credenciais e o arquivo de mídia/);
     assert.doesNotMatch(await page.$eval('#transcribeResult', e => e.textContent!), /secret-token/);
     await page.$eval('.clip-bar[data-clip-id="silent"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     assert.equal(await page.$eval('#transcribeSection', e => (e as HTMLElement).hidden), true);

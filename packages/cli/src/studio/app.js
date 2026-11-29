@@ -633,13 +633,13 @@ import { createLayerEditor } from "/layers.js";
     transcribeController = new AbortController();
     cancelTranscription.hidden = false;
     button.disabled = true; generateButton.disabled = true;
-    transcribeResult.textContent = "Transcrevendo…";
+    transcribeResult.textContent = "Transcrevendo… O progresso e o tempo restante não estão disponíveis.";
     try {
       const language = document.getElementById("transcribeLanguage").value.trim();
       const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }), signal: transcribeController.signal });
       const result = await response.json();
       if (request === transcribeRequest && state.selectedId === clipId) {
-        transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
+        transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.") + (result.diagnostics?.some(d => d.hint) ? "\n" + result.diagnostics.filter(d => d.hint).map(d => d.hint).join(" ") : "");
         if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId, segmentOnly: !result.words?.length && result.segments?.length > 0 }; if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra."; transcribeApply.hidden = false; if (generate) { cancelTranscription.hidden = true; await applyTranscription(style); } }
       }
     } catch (error) {
