@@ -992,10 +992,37 @@ data: ${JSON.stringify(job)}
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     if (typeof body.track !== "number" || typeof body.fadeIn !== "number" || typeof body.fadeOut !== "number") throw new ReplyError(400, "E_BODY_INVALID", "Informe faixa e fades numéricos.");
+    if (body.group !== undefined && body.group !== "audio" && body.group !== "visual") throw new ReplyError(400, "E_BODY_INVALID", "Grupo inválido.");
+    let videoIds: Set<string> | undefined;
+    const checked: { file: string; realFile: string; hash: string }[] = [];
+    if (body.group === "visual") {
+      videoIds = new Set<string>();
+      for (const clip of loadComposition(source).clips.filter(c => c.tag === "video" && c.track === body.track && c.hasAudio === true)) {
+        const src = clip.mediaSrc;
+        if (!src || isAbsolute(src) || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.split(/[\\/]/).some(part => part.startsWith("."))) throw new ReplyError(400, "E_FADE_TRACK_SOURCE", "Vídeo precisa ser local e acessível dentro do projeto.");
+        const file = inside(entryDir, src);
+        let realFile: string;
+        try {
+          if (!file) throw new Error("fora do projeto");
+          const root = await realpath(entryDir); realFile = await realpath(file);
+          if (!inside(root, relative(root, realFile)) || !(await stat(realFile)).isFile()) throw new Error("fora do projeto");
+        } catch { throw new ReplyError(400, "E_FADE_TRACK_SOURCE", "Vídeo inacessível ou fora do projeto."); }
+        const hash = await hashMedia(realFile);
+        let streams: unknown;
+        try {
+          const { stdout } = await promisify(execFile)(await ffprobePath(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", realFile]);
+          streams = (JSON.parse(stdout) as { streams?: unknown }).streams;
+          if (!Array.isArray(streams)) throw new Error("resposta inválida");
+        } catch { throw new ReplyError(400, "E_FADE_TRACK_PROBE", "Não foi possível verificar o áudio do vídeo."); }
+        if ((streams as unknown[]).length) videoIds.add(clip.id);
+        checked.push({ file: file!, realFile, hash });
+      }
+    }
     let next: string;
-    try { next = fadeAudioTrack(source, body.track, body.fadeIn, body.fadeOut); }
+    try { next = fadeAudioTrack(source, body.track, body.fadeIn, body.fadeOut, videoIds); }
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
     validated(next, "fades inválidos");
+    for (const media of checked) if (await realpath(media.file) !== media.realFile || await hashMedia(media.realFile) !== media.hash) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante a edição.");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição.");
     if (next !== source) await commit("aplicar fades à faixa", source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });

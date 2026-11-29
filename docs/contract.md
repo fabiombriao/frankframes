@@ -1621,3 +1621,5 @@ O mixer converte cada clip para a taxa de saída antes de aplicar o atraso, arre
 **Visibilidade de camadas.** O editor oferece visível, oculta e uso do estilo da composição, alterando a propriedade CSS inline `visibility` pelo fluxo de revisão e histórico de camadas. A opção de estilo remove a declaração inline; regras CSS, ancestrais, animações e descendentes podem afetar o resultado. A edição permanece após reabrir e não modifica a composição ao apenas selecioná-la.
 
 **Alinhamento de texto em camadas.** O inspetor permite escolher esquerda, centro, direita, justificado, início ou fim, ou remover a declaração inline para usar o estilo da composição. A prévia é temporária até a aplicação revisionada; desfazer, refazer e reabrir preservam a edição. As demais declarações CSS inline, inclusive desconhecidas, são conservadas.
+
+O mixer também aplica fades em lote aos vídeos com áudio habilitado de uma faixa visual: o Studio verifica as fontes locais com ffprobe, preserva vídeos sem fluxo de áudio e recusa a operação inteira se a verificação falhar. Fades existentes diferentes, vínculos e automações incompatíveis bloqueiam a edição.

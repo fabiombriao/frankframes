@@ -290,3 +290,35 @@ test("mute de voz no mixer restaura música na pré-escuta e participa do histó
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("fades da faixa visual verificam áudio, preservam clips e histórico", { timeout: 90000 }, async t => {
+  const { resolveChrome } = await import("@frankframes/engine");
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const { ffmpeg } = await resolveFfmpeg();
+  const puppeteer = (await import("puppeteer-core")).default;
+  await withTempDir("ff-visual-fades-", async dir => {
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-y", join(dir, "tone.wav")]);
+    const entry = join(dir, "index.html");
+    const html = '<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="2"><video data-clip-id="v" src="tone.wav" data-duration="2"></video><video data-clip-id="silent" src="tone.wav" data-has-audio="false" data-duration="2"></video></main>';
+    await writeFile(entry, html);
+    let studio = await startStudio({ entry, audioCacheDir: join(dir, "cache") });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const get = async () => (await (await fetch(new URL('/api/composition', studio.url))).json()) as any;
+    try {
+      const rev = (await get()).revision;
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
+      await page.click('details.mixer-panel summary'); await page.waitForSelector('[data-track-fade-in]');
+      await page.type('[data-track-fade-in]', '0.5'); await page.type('[data-track-fade-out]', '0.5'); await page.click('#mixerTracks button');
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).clips?.some((c: any) => c.id === 'v' && c.fadeIn === 0.5));
+      const changed = await readFile(entry, 'utf8'); assert.match(changed, /data-fade-in="0.5"/); assert.match(changed, /<video data-clip-id="silent" src="tone.wav" data-has-audio="false" data-duration="2">/);
+      assert.equal((await post('/api/clips/fade-track', { group:'visual', track:0, fadeIn:0, fadeOut:0, revision:rev })).status, 409);
+      assert.equal((await post('/api/clips/fade-track', { group:'visual', track:0, fadeIn:0, fadeOut:0, revision:(await get()).revision })).status, 400);
+      assert.equal(await readFile(entry, 'utf8'), changed);
+      assert.equal((await post('/api/undo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal((await post('/api/redo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), changed);
+      await studio.close(); studio = await startStudio({ entry, audioCacheDir: join(dir, 'cache') }); assert.equal(await readFile(entry, 'utf8'), changed);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

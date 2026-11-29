@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: fades em lote para o áudio comprovado dos vídeos de uma faixa visual.
+
 - Studio: setas, Page Up/Down e Home/End navegam também com foco no conteúdo do preview, sem interferir nos seus controles.
 
 - Studio: busca de mídia ignora acentos e ordem das palavras e conserva marcas da fonte selecionada durante a filtragem.

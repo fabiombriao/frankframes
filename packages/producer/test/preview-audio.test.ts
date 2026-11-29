@@ -36,6 +36,21 @@ test("fades em lote alteram as extremidades do áudio sintético", async t => {
   assert.ok(level(0, 400) < middle * 0.2); assert.ok(level(7600, 8000) < middle * 0.2);
 });
 
+test("fades em lote de vídeo alteram PCM sintético", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-video-fade-"); await writeFile(join(dir, "tone.wav"), tone(1));
+  const html = '<main data-composition-id="c" data-duration="1"><video data-clip-id="v" src="tone.wav" data-duration="1"></video></main>';
+  assert.throws(() => fadeAudioTrack(html.replace('data-duration="1"></video>', `data-duration="1" data-keyframes='[{"time":0,"volume":1}]'></video>`), 0, 0.4, 0.4, new Set(["v"])));
+  assert.throws(() => fadeAudioTrack(html.replace('data-duration="1"></video>', 'data-duration="1" data-fade-in="0.1"></video>'), 0, 0.4, 0.4, new Set(["v"])));
+  const edited = fadeAudioTrack(html, 0, 0.4, 0.4, new Set(["v"]));
+  const clips = audioClipsFor({ composition: loadComposition(edited), entryDir: dir, seconds: 1 });
+  const outPath = join(dir, "out.wav");
+  await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 1, outPath, format: "wav", loudness: false });
+  const { stdout } = await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 });
+  const level = (start: number, end: number) => { let sum = 0; for (let i = start * 2; i < end * 2; i += 2) sum += Math.abs(stdout.readInt16LE(i)); return sum; };
+  const middle = level(3600, 4000); assert.ok(middle > 0); assert.ok(level(0, 400) < middle * 0.2); assert.ok(level(7600, 8000) < middle * 0.2);
+});
+
 test("fades em lote recusam tempos referenciais e automação", () => {
   const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="1"></audio><audio data-clip-id="b" src="b.wav" data-start="a" data-duration="1"></audio></main>';
   assert.throws(() => fadeAudioTrack(source, 0, 0.2, 0.2));
