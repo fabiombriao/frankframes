@@ -1196,7 +1196,7 @@ test("Studio aplica fundo e reabre", { timeout: 180_000 }, async t => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
-      const open = async () => { await page.goto(studio.url, { waitUntil: "domcontentloaded" }); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsBackground") as HTMLInputElement).disabled); };
+      const open = async () => { await page.goto(studio.url, { waitUntil: "domcontentloaded" }); await page.locator('.clip-bar[data-clip-id="legendas"]').click(); await page.waitForFunction(() => !(document.getElementById("captionsBackground") as HTMLInputElement).disabled); };
       await open();
       await page.locator("#captionsBackground").fill("#123456");
       await page.locator("#captionsOpacity").fill("0");
