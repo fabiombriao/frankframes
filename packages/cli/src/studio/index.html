@@ -124,6 +124,13 @@
         <ol id="captionsList" class="captions-list"></ol>
       </section>
 
+      <section id="transcribeSection" hidden>
+        <h3>Transcrição</h3>
+        <label>Provedor <select id="transcribeProvider"><option value="">Escolha um provedor</option><option value="local">Local</option><option value="groq">Groq (remoto)</option><option value="openai-compatible">OpenAI-compatible (remoto)</option></select></label>
+        <label>Idioma <input id="transcribeLanguage" placeholder="pt (opcional)"></label>
+        <button id="transcribeButton" type="button">Transcrever fonte selecionada</button>
+        <p>Provedores remotos recebem o arquivo de mídia. A transcrição não gera legendas automaticamente.</p><p id="transcribeResult" aria-live="polite" style="white-space: pre-wrap"></p>
+      </section>
       <form id="inspector" hidden novalidate>
         <div class="clip-heading">
           <span id="clipTag" class="clip-tag">div</span>

@@ -44,6 +44,7 @@ import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRe
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
+import { resolveProvider } from "@frankframes/transcribe";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
 import {
   BLOCKS_DIR,
@@ -71,6 +72,7 @@ export interface StudioOptions {
   audioCacheDir?: string;
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
+  transcribeProvider?: typeof resolveProvider;
 }
 
 const STUDIO_DIR = fileURLToPath(new URL("./studio/", import.meta.url));
@@ -1503,6 +1505,38 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      if (pathname === "/api/transcribe") {
+        const body = objectBody(await bodyJson(req));
+        const { clipId, provider, language } = body;
+        if (typeof clipId !== "string" || !clipId || (!["local", "groq", "openai-compatible"].includes(provider as string)) || (language !== undefined && (typeof language !== "string" || !/^[a-zA-Z-]{2,20}$/.test(language)))) {
+          throw new ReplyError(400, "E_TRANSCRIBE_INPUT", "Selecione um clip, provedor e idioma válidos.");
+        }
+        const composition = loadComposition(await readFile(entryPath, "utf8"));
+        const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
+        if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "Clip não encontrado.");
+        const src = clip.mediaSrc;
+        if (!src || !clip.hasAudio || isAbsolute(src) || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.split(/[\\/]/).some((part) => part.startsWith("."))) {
+          throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Selecione áudio ou vídeo local dentro do projeto.");
+        }
+        const file = inside(entryDir, src);
+        let realFile: string;
+        let realRoot: string;
+        try {
+          if (!file) throw new Error("fora do projeto");
+          [realRoot, realFile] = await Promise.all([realpath(entryDir), realpath(file)]);
+          if (!inside(realRoot, relative(realRoot, realFile)) || !(await stat(realFile)).isFile()) throw new Error("fora do projeto");
+        } catch {
+          throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Arquivo de mídia inacessível ou fora do projeto.");
+        }
+        try {
+          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ ...(provider ? { provider: provider as "local" | "groq" | "openai-compatible" } : {}), ...(language ? { language: language as string } : {}), ...(provider === "openai-compatible" ? { baseUrl: process.env.OPENAI_BASE_URL } : {}) });
+          const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
+          sendJson(res, 200, { clipId, ...result, words: result.words ?? [] });
+        } catch {
+          throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com o provedor selecionado.", "Confira a configuração, as credenciais e o arquivo de mídia; para uso local, instale o modelo previamente.");
+        }
+        return;
+      }
       if (pathname === "/api/layers") {
         await serial(() => patchLayer(req, res));
         return;

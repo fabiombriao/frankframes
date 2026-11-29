@@ -528,6 +528,10 @@ import { createLayerEditor } from "/layers.js";
     state.selectedIds.clear();
     layerEditor.sync(null);
     state.inspectorDirty = false;
+    transcribeSection.hidden = true;
+    transcribeSelection = null;
+    ++transcribeRequest;
+    document.getElementById("transcribeButton").disabled = false;
     inspector.hidden = true;
     fillComposition();
     motionSection.hidden = true;
@@ -540,12 +544,37 @@ import { createLayerEditor } from "/layers.js";
     syncCaptions();
   }
 
+  const transcribeSection = document.getElementById("transcribeSection");
+  const transcribeResult = document.getElementById("transcribeResult");
+  let transcribeSelection = null;
+  let transcribeRequest = 0;
+  document.getElementById("transcribeButton").addEventListener("click", async () => {
+    const clipId = state.selectedId;
+    const provider = document.getElementById("transcribeProvider").value;
+    if (!clipId) return;
+    if (!provider) { transcribeResult.textContent = "Escolha um provedor para transcrever."; return; }
+    const request = ++transcribeRequest;
+    const button = document.getElementById("transcribeButton");
+    button.disabled = true;
+    transcribeResult.textContent = "Transcrevendo…";
+    try {
+      const language = document.getElementById("transcribeLanguage").value.trim();
+      const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }) });
+      const result = await response.json();
+      if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
+    } catch (error) {
+      if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = "Falha ao solicitar transcrição.";
+    } finally { if (request === transcribeRequest) button.disabled = false; }
+  });
+
   function fillInspector() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
     if (!clip) {
       clearInspector();
       return;
     }
+    transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio;
+    if (transcribeSelection !== clip.id) { ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
     inspector.hidden = false;
     inspectorEmpty.hidden = true;
     compositionForm.hidden = true;
