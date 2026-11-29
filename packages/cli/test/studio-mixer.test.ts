@@ -362,13 +362,13 @@ test("limpar solos preserva o mixer e desfaz em uma operação", { timeout: 4500
       assert.deepEqual(await get(), mixer.map(({solo, ...rest}) => rest));
       await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
       const undoResponse = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
-      await page.$eval('#undoButton', (button: HTMLButtonElement) => button.click());
+      await page.$eval('#undoButton', button => (button as HTMLButtonElement).click());
       assert.equal((await undoResponse).status(), 200);
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.every((x: any) => x.solo));
       assert.deepEqual(await get(), mixer);
       await page.waitForFunction(() => !(document.querySelector('#redoButton') as HTMLButtonElement).disabled);
       const redoResponse = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
-      await page.$eval('#redoButton', (button: HTMLButtonElement) => button.click());
+      await page.$eval('#redoButton', button => (button as HTMLButtonElement).click());
       assert.equal((await redoResponse).status(), 200);
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.every((x: any) => !x.solo));
       assert.deepEqual(await get(), mixer.map(({solo, ...rest}) => rest));
