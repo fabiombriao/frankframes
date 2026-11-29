@@ -741,6 +741,42 @@ data: ${JSON.stringify(job)}
     });
   };
 
+  // Aceita apenas a estrutura gerada pelo reenquadramento; troca os valores sem reserializar o HTML.
+  const swapFaces = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const source = await readFile(entryPath, "utf8");
+    if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    const doc = parse(source, { sourceCodeLocationInfo: true });
+    type Node = { tagName?: string; attrs?: { name: string; value: string }[]; childNodes?: Node[]; sourceCodeLocation?: { attrs?: Record<string, { startOffset: number; endOffset: number }> } };
+    const nodes: Node[] = [];
+    const walk = (node: Node): void => { nodes.push(node); for (const child of node.childNodes ?? []) walk(child); };
+    walk(doc as Node);
+    const attr = (node: Node, name: string): string | undefined => node.attrs?.find(a => a.name === name)?.value;
+    const roots = nodes.filter(n => attr(n, "data-portrait-stack") !== undefined);
+    const videos = nodes.filter(n => n.tagName === "video" && ["rosto-superior", "rosto-inferior"].includes(attr(n, "data-clip-id") ?? ""));
+    const top = videos.find(n => attr(n, "data-clip-id") === "rosto-superior");
+    const bottom = videos.find(n => attr(n, "data-clip-id") === "rosto-inferior");
+    if (roots.length !== 1 || videos.length !== 2 || !top || !bottom || attr(top, "src") !== attr(bottom, "src") || attr(bottom, "data-has-audio") !== "false") throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "A composição não contém o par de painéis de reenquadramento suportado.");
+    if (!roots[0]!.childNodes?.includes(top) || !roots[0]!.childNodes?.includes(bottom) ||
+        ["data-start", "data-duration", "data-offset"].some(name => attr(top, name) !== attr(bottom, name)) ||
+        attr(top, "data-has-audio") === "false" || attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
+        ![top, bottom].every(n => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(n, "style") ?? ""))) {
+      throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis foram modificados e não podem ser invertidos automaticamente.");
+    }
+    const patches: { start: number; end: number; text: string }[] = [];
+    for (const name of ["style", "data-keyframes"]) {
+      const a = top.sourceCodeLocation?.attrs?.[name]; const b = bottom.sourceCodeLocation?.attrs?.[name];
+      if (!a || !b) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis precisam ter estilo e trajetórias explícitos.");
+      patches.push({ start: a.startOffset, end: a.endOffset, text: source.slice(b.startOffset, b.endOffset) }, { start: b.startOffset, end: b.endOffset, text: source.slice(a.startOffset, a.endOffset) });
+    }
+    let next = source;
+    for (const patch of patches.sort((a, b) => b.start - a.start)) next = next.slice(0, patch.start) + patch.text + next.slice(patch.end);
+    await validatedTree(next, "A inversão deixaria a composição inválida.");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a inversão.");
+    await commit("inverter painéis", source, next);
+    sendJson(res, 200, { ok: true, history: history.state(), revision: sourceRevision(next) });
+  };
+
   const compositionPayload = async (): Promise<unknown> => {
     const source = await readFile(entryPath, "utf8");
     const composition = loadComposition(source);
@@ -1858,6 +1894,10 @@ data: ${JSON.stringify(job)}
           await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
           pendingTranscriptions.delete(token as string);
         });
+        return;
+      }
+      if (pathname === "/api/reframe/swap") {
+        await serial(() => swapFaces(req, res));
         return;
       }
       if (pathname === "/api/layers") {

@@ -3272,6 +3272,13 @@ import { createLayerEditor } from "/layers.js";
   insertRectangleButton.addEventListener("click", () => insertRectangle());
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
+  document.getElementById("swapFaces").addEventListener("click", () => runTool(async () => {
+    const result = await mutate("POST", "/api/reframe/swap", { revision: state.markerRevision });
+    if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+    applyHistory(result.payload.history);
+    await refreshComposition();
+    renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Painéis invertidos." }]);
+  }));
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
   exportButton.addEventListener("click", () => openExportDialog());
