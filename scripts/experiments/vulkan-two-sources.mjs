@@ -40,17 +40,23 @@ try {
   }
   if (producerBlend && !process.argv.includes('--negative-alpha') && !process.argv.includes('--negative-delay')) {
     const video = clipId => ({ clipId, fit: 'fill', position: [.5, .5], zoom: 1, fx: .5, fy: .5, filter: 'none' });
-    const session = { evaluate: async () => [{ video: video('a'), opacity: 1 }, { video: video('b'), opacity: .5 }] };
-    const clips = [{ clipId: 'a', start: 0, duration: 2, offset: 0, playbackRate: 1 }, { clipId: 'b', start: .5, duration: 1.5, offset: 0, playbackRate: 1 }];
+    const clips = [{ clipId: 'a', start: 0, duration: 2, offset: 0, playbackRate: 1 }, { clipId: 'b', start: .5, duration: 1.5, offset: .25, playbackRate: 1 }];
     const sources = ['a', 'b'].map(clipId => ({ clipId, path: `${clipId}.mp4`, alpha: 'opaque', width: 256, height: 256 }));
-    const plan = await planExperimentalVideoBlend(session, clips, { num: 4, den: 1 }, 3, sources, { width: 256, height: 256 }, true);
-    assert.deepEqual(plan.inputs.map(input => [input.path, input.sourceFrame]), [['a.mp4', 3], ['b.mp4', 1]]);
-    const frameGraph = experimentalVideoFrameGraph(plan);
-    const frameLog = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', frameGraph + ';[out]libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]', '-map', '[v]', '-frames:v', '1', '-c:v', 'av1_vulkan', '-bf', '0', 'frame.mp4']);
-    assert.doesNotMatch(frameLog, /hwdownload|auto_scale/i);
-    assert.equal((frameLog.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);
-    assert.match(frameLog, /Using input frames context \(format vulkan\) with av1_vulkan encoder/i);
-    run(['-loglevel', 'error', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'frame.mp4', '-vf', 'libplacebo=w=64:h=64:format=rgba,hwdownload,format=rgba', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'frame.rgb']);
+    for (const [index, frame] of [2, 3, 4, 5].entries()) {
+      const alpha = (index + 1) / 4;
+      const session = { evaluate: async () => [{ video: video('a'), opacity: 1 }, { video: video('b'), opacity: alpha }] };
+      const plan = await planExperimentalVideoBlend(session, clips, { num: 4, den: 1 }, frame, sources, { width: 256, height: 256 }, true);
+      assert.deepEqual(plan.inputs.map(input => [input.path, input.sourceFrame]), [['a.mp4', frame], ['b.mp4', frame - 1]]);
+      if (process.argv.includes('--negative-sequence-time')) plan.inputs[1].sourceFrame = frame - 2;
+      if (process.argv.includes('--negative-sequence-alpha')) Object.assign(plan, experimentalOpaqueVideoBlend(true, 1));
+      writeFileSync(join(dir, 'opacity.hook'), plan.shader);
+      const frameGraph = experimentalVideoFrameGraph(plan);
+      const frameLog = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', frameGraph + ';[out]libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]', '-map', '[v]', '-frames:v', '1', '-c:v', 'av1_vulkan', '-bf', '0', `frame${frame}.mp4`]);
+      assert.doesNotMatch(frameLog, /hwdownload|auto_scale/i);
+      assert.equal((frameLog.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);
+      assert.match(frameLog, /Using input frames context \(format vulkan\) with av1_vulkan encoder/i);
+      run(['-loglevel', 'error', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', `frame${frame}.mp4`, '-vf', 'libplacebo=w=64:h=64:format=rgba,hwdownload,format=rgba', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', `frame${frame}.rgb`]);
+    }
   }
   const [a, b, out] = ['a', 'b', 'result'].map(name => readFileSync(join(dir, `${name}.rgb`)));
   const size = 64 * 64 * 3;
@@ -67,12 +73,15 @@ try {
   assert.ok(early < 10, `antes do início: ${early}`);
   assert.ok(late < 12 && wrong > late + 15, `mistura: ${late}, sem mistura: ${wrong}`);
   if (producerBlend && !process.argv.includes('--negative-alpha') && !process.argv.includes('--negative-delay')) {
-    const frame = readFileSync(join(dir, 'frame.rgb'));
-    assert.equal(frame.length, size);
-    let error = 0;
-    for (let i = 0; i < size; i++) error += Math.abs(frame[i] - (a[3 * size + i] + b[size + i]) / 2);
-    assert.ok(error / size < 12, `quadro planejado: ${error / size}`);
-    console.log(`Quadro planejado: erro RGB ${(error / size).toFixed(2)}`);
+    for (const [index, frame] of [2, 3, 4, 5].entries()) {
+      const pixels = readFileSync(join(dir, `frame${frame}.rgb`));
+      assert.equal(pixels.length, size);
+      const alpha = (index + 1) / 4;
+      let error = 0;
+      for (let i = 0; i < size; i++) error += Math.abs(pixels[i] - (a[frame * size + i] * (1 - alpha) + b[(frame - 1) * size + i] * alpha));
+      console.log(`Sequência quadro ${frame}: erro RGB ${(error / size).toFixed(2)}`);
+      assert.ok(error / size < 12, `sequência quadro ${frame}: ${error / size}`);
+    }
   }
   assert.notDeepEqual(out.subarray(0, size), out.subarray(3 * size, 4 * size));
   console.log(`Vulkan: 8 quadros; erro RGB inicial=${early.toFixed(2)}, mistura=${late.toFixed(2)}, sem mistura=${wrong.toFixed(2)}; sem hwdownload no grafo`);

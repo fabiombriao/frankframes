@@ -10,10 +10,12 @@ test('mistura Vulkan e controles negativos de alfa e atraso', () => {
     [[], 0, /Vulkan: 8 quadros/],
     [['--negative-alpha'], 1, /mistura:/],
     [['--negative-delay'], 1, /antes do início:/],
+    [['--negative-sequence-alpha'], 1, /sequência quadro/],
+    [['--negative-sequence-time'], 1, /sequência quadro/],
   ]) {
     const run = spawnSync(process.execPath, [experiment, '--producer-blend', ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     assert.equal(run.status, expected, run.stderr || String(run.error));
     assert.match(run.stdout + run.stderr, message);
-    if (args.length === 0) assert.match(run.stdout, /Quadro planejado: erro RGB/);
+    if (args.length === 0) assert.match(run.stdout, /Sequência quadro 5: erro RGB/);
   }
 });
