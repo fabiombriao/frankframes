@@ -3454,6 +3454,8 @@ import { createLayerEditor } from "/layers.js";
   }
   function showLibrarySource() {
     libraryPreview.replaceChildren();
+    const metadata = document.getElementById("libraryMetadata");
+    metadata.textContent = "";
     libraryMedia = null; libraryIn = null; libraryOut = null;
     document.getElementById("libraryRange").hidden = true;
     const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
@@ -3462,6 +3464,18 @@ import { createLayerEditor } from "/layers.js";
     libraryStatus.textContent = !item ? "Nenhuma mídia encontrada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
     if (!item || !item.available) return;
     const media = document.createElement(item.kind === "img" ? "img" : item.kind);
+    metadata.textContent = "Carregando metadados da prévia…";
+    const showMetadata = () => {
+      if (!libraryPreview.contains(media)) return;
+      const details = [];
+      if (item.kind === "img") details.push("Dimensões: " + media.naturalWidth + " × " + media.naturalHeight + " px");
+      else {
+        if (Number.isFinite(media.duration)) details.push("Duração: " + media.duration.toFixed(3) + " s");
+        if (item.kind === "video" && media.videoWidth && media.videoHeight) details.push("Dimensões: " + media.videoWidth + " × " + media.videoHeight + " px");
+      }
+      metadata.textContent = details.length ? details.join(" · ") : "Metadados indisponíveis na prévia.";
+    };
+    media.addEventListener(item.kind === "img" ? "load" : "loadedmetadata", showMetadata);
     media.src = "/api/library/preview?src=" + encodeURIComponent(item.src);
     media.style.maxWidth = "240px"; media.style.maxHeight = "140px";
     if (item.kind !== "img") {
@@ -3469,7 +3483,7 @@ import { createLayerEditor } from "/layers.js";
       document.getElementById("libraryRange").hidden = false;
       updateLibraryRange();
     }
-    media.addEventListener("error", () => { libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
+    media.addEventListener("error", () => { if (!libraryPreview.contains(media)) return; metadata.textContent = "Metadados indisponíveis na prévia."; libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
     libraryPreview.append(media);
   }
   function updateLibraryRange() {

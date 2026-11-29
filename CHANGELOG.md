@@ -21,6 +21,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: botão copia o caminho do arquivo concluído e informa sucesso ou falha de forma acessível.
 - Studio: intervalo In/Out persiste na composição com revisão e desfazer/refazer; gestos rápidos preservam ambos os pontos.
 
+- Studio: metadados da prévia da fonte selecionada e feedback acessível quando indisponíveis (EDT-126).
 - Studio: botão acessível para limpar os filtros de nome, pasta e tipo da biblioteca.
 
 - Studio: Home e End navegam ao primeiro e ao último quadro do player.
