@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A transcrição remota recusa tempos ausentes ou inválidos em vez de convertê-los silenciosamente para zero.
+
 - A verificação do AV1 na sonda CEF/Vulkan usa decodificação e reencodificação na GPU.
 
 - Studio identifica como “Fundo” uma camada `div.fundo` sem texto ou nome explícito.

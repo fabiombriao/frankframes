@@ -186,3 +186,14 @@ test("cancelamento interrompe a requisição ao provedor local de teste", async 
     });
   } finally { await close(server); }
 });
+
+test("rejeita tempos ausentes, inválidos ou negativos do provedor", async t => {
+  let invalid: unknown;
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ text: "x", words: [{ word: "x", start: invalid, end: 1 }] }), { headers: { "content-type": "application/json" } }));
+  await withInput(async file => {
+    const provider = createOpenAiCompatible({ name: "fake", baseUrl: "http://127.0.0.1:1", apiKey: "test", model: "test" });
+    for (invalid of [null, undefined, "", " ", false, -1, "inválido"]) {
+      await assert.rejects(provider.transcribe(file), (error: unknown) => error instanceof Error && "code" in error && error.code === "E_OPENAI_RESPONSE");
+    }
+  });
+});

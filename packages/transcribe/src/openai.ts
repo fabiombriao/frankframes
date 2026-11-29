@@ -30,8 +30,12 @@ interface RawResponse {
 }
 
 function toSeconds(value: unknown): number {
+  if (!(typeof value === "number" || (typeof value === "string" && value.trim() !== ""))) {
+    throw new TranscribeError("E_OPENAI_RESPONSE", "Resposta de transcrição contém tempo inválido.");
+  }
   const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
+  if (!Number.isFinite(n) || n < 0) throw new TranscribeError("E_OPENAI_RESPONSE", "Resposta de transcrição contém tempo inválido.");
+  return n;
 }
 
 function toSegments(raw: unknown): Segment[] {
