@@ -19,11 +19,13 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_BROWSER_TIMEOUT` | erro | render |
 | `E_CANCELED` | erro | render |
 | `E_CANCELLED` | erro | render |
+| `E_CAPTION_WORD_OUTSIDE` | erro | edição |
 | `E_CAPTIONS` | erro | cli |
 | `E_CAPTIONS_CUE_NOT_FOUND` | erro | edição |
 | `E_CAPTIONS_HOST` | erro | studio |
 | `E_CAPTIONS_LEGACY` | erro | edição |
 | `E_CATALOG` | erro | studio |
+| `E_CEF_TERMINATION` | erro | render |
 | `E_CLIP_NOT_FOUND` | erro | edição |
 | `E_CODEC_UNSUPPORTED` | erro | licença/encode |
 | `E_CODEX_AUTH` | erro | geração |
@@ -35,7 +37,6 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_CONTRACT_INVALID` | erro | studio |
 | `E_COPY_OUT_OF_RANGE` | erro | edição |
 | `E_COPY_UNSUPPORTED` | erro | edição |
-| `E_EXTRACT_AUDIO_UNSUPPORTED` | erro | edição |
 | `E_CURVE_INVALID` | erro | contrato |
 | `E_DELETE_UNSUPPORTED` | erro | edição |
 | `E_DUPLICATE_ID` | erro | contrato |
@@ -50,6 +51,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_EXPORT_IDLE` | erro | studio |
 | `E_EXPORT_NOT_DONE` | erro | studio |
 | `E_EXPORT_OUTPUT_INVALID` | erro | studio |
+| `E_EXTRACT_AUDIO_UNSUPPORTED` | erro | edição |
 | `E_FADE_INVALID` | erro | contrato |
 | `E_FFMPEG_GPL` | erro | licença/encode |
 | `E_FFMPEG_MISSING` | erro | transcrição |
@@ -77,6 +79,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_KEYFRAME_NOT_FOUND` | erro | edição |
 | `E_KEYFRAME_OUT_OF_RANGE` | erro | edição |
 | `E_KEYFRAME_PROP` | erro | edição |
+| `E_LAYER_COPY_UNSUPPORTED` | erro | edição |
 | `E_LAYERED_UNSUPPORTED` | erro | render |
 | `E_MEDIA_EMPTY` | erro | studio |
 | `E_MEDIA_PROBE` | erro | render |

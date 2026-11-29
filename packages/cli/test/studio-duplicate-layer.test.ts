@@ -2,7 +2,7 @@ import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, copyFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { duplicateStudioLayer } from "@frankframes/producer";
@@ -105,5 +105,42 @@ test("vídeo irmão inerte preserva HTML, pixels e histórico", async t => {
       assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), scene);
       assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), copy);
     } finally { await studio.close(); }
+  });
+});
+
+test("Studio: duplicação pelo navegador preserva pixels e undo", { timeout: 60000 }, async t => {
+  const video = false;
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const videoPath = process.env.FRANKFRAMES_TEST_VIDEO ?? "C:/Users/rober/Downloads/video-teste.mp4";
+  if (video && !(await access(videoPath).then(() => true, () => false))) return t.skip("Defina FRANKFRAMES_TEST_VIDEO para um vídeo real");
+  await withTempDir("ff-duplicate-browser-", async dir => {
+    if (video) await copyFile(videoPath, join(dir, "video.mp4"));
+    const original = `<!doctype html><main data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="5"><div class="target" style="position:absolute;left:20px;top:20px;width:80px;height:80px;background-color:red">Alvo</div><div class="sibling" style="position:absolute;left:200px;top:20px;width:80px;height:80px;background-color:blue">Irmão</div>${video ? '<video src="video.mp4" data-start="0" data-duration="5"></video>' : ''}</main>`;
+    const entry = join(dir, "index.html"); await writeFile(entry, original);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click('#layersButton');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.includes('Alvo')));
+      const id = await page.$eval('#layerPicker', el => Array.from((el as HTMLSelectElement).options).find(o => o.textContent?.includes('Alvo'))!.value);
+      await page.select('#layerPicker', id);
+      await page.waitForSelector('#layerDuplicate:not([disabled])');
+      const frame = page.frames().find(f => f.url().includes('/preview'))!;
+      await frame.waitForSelector('.sibling');
+      const before = await (await frame.$('.sibling'))!.screenshot();
+      const response = page.waitForResponse(r => r.url().endsWith('/api/layers/duplicate') && r.request().method() === 'POST');
+      await page.click('#layerDuplicate');
+      assert.equal((await response).status(), video ? 400 : 200);
+      if (video) { assert.equal(await readFile(entry, 'utf8'), original); return; }
+      assert.equal(await readFile(entry, 'utf8'), duplicateStudioLayer(original, 0));
+      await page.waitForSelector('#undoButton:not([disabled])');
+      await page.waitForFunction(() => (document.querySelector('#player') as HTMLIFrameElement).contentDocument?.querySelectorAll('.target').length === 2);
+      const afterFrame = page.frames().find(f => f.url().includes('/preview'))!;
+      assert.deepEqual(await (await afterFrame.$('.sibling'))!.screenshot(), before);
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+      await page.click('#undoButton'); assert.equal((await undo).status(), 200);
+      assert.equal(await readFile(entry, 'utf8'), original);
+    } finally { await browser.close(); await studio.close(); }
   });
 });
