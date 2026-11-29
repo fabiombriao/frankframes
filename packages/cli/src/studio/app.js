@@ -2514,6 +2514,18 @@ import { createLayerEditor } from "/layers.js";
       });
     });
     container.append(normalizationLabel);
+    const clearSolos = document.createElement("button");
+    clearSolos.type = "button"; clearSolos.id = "clearMixerSolos"; clearSolos.textContent = "Desativar todos os solos";
+    clearSolos.disabled = !state.audioMixer.some(item => item.solo === true);
+    clearSolos.addEventListener("click", () => runTool(async () => {
+      const mixer = state.audioMixer.map(({ solo, ...item }) => item);
+      const result = await mutate("POST", "/api/composition", { audioMixer: mixer, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
+      await refreshComposition();
+      if (result.ok) reloadPreview();
+    }));
+    container.append(clearSolos);
     const audible = rows.filter(row => row.clips.some(clip => clip.hasAudio));
     if (!audible.length) container.append(document.createTextNode("Nenhuma faixa com áudio conhecido."));
     for (const row of audible) {
