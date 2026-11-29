@@ -24,6 +24,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_CAPTIONS_CUE_NOT_FOUND` | erro | edição |
 | `E_CAPTIONS_HOST` | erro | studio |
 | `E_CAPTIONS_LEGACY` | erro | edição |
+| `E_CAPTIONS_SHARED` | erro | studio |
 | `E_CATALOG` | erro | studio |
 | `E_CEF_TERMINATION` | erro | render |
 | `E_CLIP_NOT_FOUND` | erro | edição |
@@ -82,6 +83,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_KEYFRAME_OUT_OF_RANGE` | erro | edição |
 | `E_KEYFRAME_PROP` | erro | edição |
 | `E_LAYER_COPY_UNSUPPORTED` | erro | edição |
+| `E_LAYER_SHARED` | erro | studio |
 | `E_LAYERED_UNSUPPORTED` | erro | render |
 | `E_MEDIA_EMPTY` | erro | studio |
 | `E_MEDIA_PROBE` | erro | render |

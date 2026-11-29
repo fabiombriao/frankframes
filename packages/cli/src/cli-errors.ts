@@ -33,6 +33,8 @@ export const STUDIO_ERROR_CODES = [
   "E_EXPORT_FILE_MISSING",
   "E_EXPORT_OPEN_FAILED",
   "E_EXPORT_OUTPUT_INVALID",
+  "E_CAPTIONS_SHARED",
+  "E_LAYER_SHARED",
   "E_REVEAL_FAILED",
 ] as const;
 export type StudioCode = (typeof STUDIO_ERROR_CODES)[number];
