@@ -6,6 +6,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: composição inválida durante edição de vínculos retorna diagnóstico de contrato em vez de erro interno.
 - Correção parcial EDT-120: recusa cortes dentro de fades de áudio para evitar alterar a curva original.
+- Sondagem de GPU informa a etapa e dimensões rejeitadas sem expor saída bruta do FFmpeg.
 
 - Studio: permite inverter painéis após corrigir pontos parciais de foco ou suas curvas (EDT-133).
 - Studio: controle persistente de normalização do áudio para prévia e exportação.

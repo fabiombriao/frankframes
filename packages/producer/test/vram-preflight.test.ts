@@ -22,3 +22,28 @@ test("rota estrita exige pedido explícito de VRAM e não inicia render", async 
   await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", strictVram: true }), /strictVram exige/);
   await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", strictVram: true, vram: true, codec: "vp9" }), /rota CEF\/Vulkan indisponível/);
 });
+
+test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
+  const { probeLayeredVram } = await import("../src/layered-encode.ts");
+  const { withTempDir } = await import("../../../scripts/test-support/temp.ts");
+  await withTempDir("ff-probe-test-", async (dir) => {
+    const fail = async () => { throw Object.assign(new Error("segredo"), { stderr: "Invalid frame dimensions 128x64 token=segredo" }); };
+    const reason = await probeLayeredVram("fake", [], { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir, undefined, fail);
+    assert.match(reason!, /codificação.*128x64.*resolução/i);
+    assert.doesNotMatch(reason!, /segredo/);
+  });
+});
+
+test("sonda distingue decodificação e preserva cancelamento", async () => {
+  const { probeLayeredVram } = await import("../src/layered-encode.ts");
+  const { withTempDir } = await import("../../../scripts/test-support/temp.ts");
+  await withTempDir("ff-probe-test-", async (dir) => {
+    let calls = 0;
+    const failDecode = async () => { if (++calls === 2) throw new Error("privado"); return { stdout: "", stderr: "" }; };
+    const args: [string, [], { width: number; height: number }, { num: number; den: number }, "draft", string] = ["fake", [], { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir];
+    assert.match((await probeLayeredVram(...args, undefined, failDecode))!, /decodificação.*AV1/i);
+    const controller = new AbortController();
+    const cancel = async () => { controller.abort(); throw new Error("privado"); };
+    await assert.rejects(probeLayeredVram(...args, controller.signal, cancel), { name: "AbortError" });
+  });
+});

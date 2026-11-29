@@ -796,6 +796,7 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   a CPU e o render emite um aviso. O compositor desta etapa ainda recebe os frames em memória do host.
   Sem o executável CEF instalado, o caminho anterior recebe PNGs do Chrome. `hashes` corresponde aos
   PNGs esparsos desse caminho. No CEF, `hashes` é vazio e o resumo conta frames e texturas.
+  A sondagem informa se falhou na codificação AV1, na decodificação do teste ou na decodificação de uma fonte. Quando o encoder rejeita as dimensões, informa a resolução e sugere ajustá-la; demais falhas sugerem verificar suporte de GPU e driver. O stderr bruto e caminhos de fontes não são divulgados. Cancelamento continua sendo cancelamento.
   Quando VRAM é solicitada e o CEF não é selecionado, o resultado avisa que a captura das camadas
   HTML usa o Chrome e transfere imagens pela memória do host.
   O resultado do produtor informa `videoRoute` como `cef-vulkan`, `vulkan-camadas`, `camadas`

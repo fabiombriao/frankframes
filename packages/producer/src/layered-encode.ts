@@ -175,35 +175,43 @@ interface LayeredEncodeOptions {
   onNvdec?: (sources: number) => void;
 }
 
-export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal): Promise<string | undefined> {
+type ProbeRunner = (file: string, args: string[], options: { timeout: number; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal }) => Promise<unknown>;
+
+export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal, execute: ProbeRunner = run): Promise<string | undefined> {
   if (sources.some(({ timing }) => timing.orientation.mirrored)) return "a orientação espelhada requer o render por camadas";
   const probe = { timeout: 20_000, maxBuffer: 2 << 20, windowsHide: true, ...(signal === undefined ? {} : { signal }) };
   const common = ["-hide_banner", "-loglevel", "error", "-xerror", ...vulkanDeviceArgs];
   const file = join(directory, "probe-vram.mp4");
+  let stage: "codificação" | "decodificação" = "codificação";
   try {
-    await run(ffmpeg, [
+    await execute(ffmpeg, [
       ...common, "-f", "lavfi", "-i", `testsrc2=s=${viewport.width}x${viewport.height}:r=${fps.num}/${fps.den}`,
       "-vf", "format=nv12,hwupload,format=vulkan", "-frames:v", "12",
       ...vulkanEncoderArgs(viewport, fps, preset), "-y", file,
     ], probe);
-    await run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-xerror", "-threads", "2", "-i", file, "-f", "null", "-"], probe);
-  } catch {
+    stage = "decodificação";
+    await execute(ffmpeg, ["-hide_banner", "-loglevel", "error", "-xerror", "-threads", "2", "-i", file, "-f", "null", "-"], probe);
+  } catch (error) {
     signal?.throwIfAborted();
-    return "o encoder Vulkan na GPU NVIDIA não passou na sonda de codificação e decodificação AV1";
+    const stderr = typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
+    if (stage === "codificação" && /(?:invalid|unsupported|not supported|too (?:small|large)).{0,80}(?:dimension|resolution|width|height)|(?:dimension|resolution|width|height).{0,80}(?:invalid|unsupported|not supported|too (?:small|large))/i.test(stderr)) {
+      return `falha na codificação AV1 Vulkan em ${viewport.width}x${viewport.height}: resolução rejeitada pelo encoder; ajuste as dimensões da composição`;
+    }
+    return `falha na ${stage} AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height} ou use render por camadas`;
   } finally {
     await rm(file, { force: true });
   }
   const unique = new Map(sources.map((source) => [source.input, source.timing.orientation]));
   for (const [input, orientation] of unique) {
     try {
-      await run(ffmpeg, [
+      await execute(ffmpeg, [
         ...common, ...vulkanDecodeArgs, "-noautorotate", "-i", input, "-map", "0:v:0",
         "-vf", [...vulkanRotation(orientation.rotation, orientation.displayWidth, orientation.displayHeight), "scale_vulkan=w=256:h=256:format=nv12", "format=vulkan"].join(","),
         "-c:v", "av1_vulkan", "-an", "-frames:v", "1", "-f", "null", "-",
       ], probe);
     } catch {
       signal?.throwIfAborted();
-      return `a fonte ${basename(input)} não passou pela decodificação Vulkan`;
+      return "falha na decodificação Vulkan de uma fonte de vídeo; verifique seu codec e o suporte da GPU ou use render por camadas";
     }
   }
   return undefined;
