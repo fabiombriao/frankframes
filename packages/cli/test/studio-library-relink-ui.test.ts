@@ -23,6 +23,10 @@ test("biblioteca religa no Chrome, desfaz, refaz, recusa conflito e reabre", {ti
       await open(); await page.waitForFunction(() => !(document.querySelector('#libraryRelink') as HTMLButtonElement).disabled);
       await page.click('#libraryRelink'); await page.waitForFunction(() => document.querySelector('#libraryStatus')?.textContent?.includes('alterada para'));
       assert.match(await readFile(entry, 'utf8'), /src="assets\/nova.png"/);
+      await page.waitForFunction(() => {
+        const frame = document.querySelector('#player') as HTMLIFrameElement;
+        return frame?.contentDocument?.querySelector('[data-clip-id="foto"]')?.getAttribute('src') === 'assets/nova.png';
+      });
       await page.click('#undoButton'); await page.waitForFunction(() => document.querySelector('#libraryRelinkInfo')?.textContent?.includes('fonte atual: assets/antiga.png'));
       assert.equal(await readFile(entry, 'utf8'), original);
       await page.click('#redoButton'); await page.waitForFunction(() => document.querySelector('#libraryRelinkInfo')?.textContent?.includes('fonte atual: assets/nova.png'));
