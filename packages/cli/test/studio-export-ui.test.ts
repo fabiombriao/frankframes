@@ -237,3 +237,57 @@ test("revisão abre o último arquivo concluído e mostra erro se removido", { t
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+
+test("sondagem acompanha seleção e retorna à composição inteira", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-probe-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      const bodies: any[] = [];
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export/preflight")) {
+          bodies.push(JSON.parse(request.postData()!));
+          void request.respond({ status: 200, contentType: "application/json", body: '{"available":true}' });
+        } else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.keyboard.press('i'); await page.keyboard.press('o');
+      await page.waitForFunction(() => document.querySelector('#rangeStatus')?.textContent?.includes('Entrada: 0 · Saída: 0'));
+      await page.click('#exportButton');
+      await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
+      assert.equal(bodies.at(-1).frameRange, undefined);
+      await page.select('#exportRange', 'selection');
+      await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
+      assert.deepEqual(bodies.at(-1).frameRange, { startFrame: 0, endFrame: 1 });
+      await page.select('#exportRange', 'full');
+      await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
+      assert.equal(bodies.at(-1).frameRange, undefined);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("API de sondagem valida intervalo", async () => {
+  await withTempDir("ff-probe-api-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry });
+    try {
+      const post = (frameRange?: unknown) => fetch(new URL('/api/export/preflight', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ codec: 'av1', preset: 'draft', ...(frameRange === undefined ? {} : { frameRange }) }) });
+      for (const range of [null, { startFrame: -1, endFrame: 2 }, { startFrame: 0, endFrame: 0 }, { startFrame: 0.5, endFrame: 1 }]) {
+        const response = await post(range); assert.equal(response.status, 400); assert.equal(((await response.json()) as any).code, 'E_BODY_INVALID');
+      }
+      const invalid = await post({ startFrame: 0, endFrame: 151 });
+      assert.equal(invalid.status, 400); assert.equal(((await invalid.json()) as any).code, 'E_FRAME_RANGE');
+      assert.equal((await post({ startFrame: 0, endFrame: 1 })).status, 200);
+      assert.equal((await post()).status, 200);
+    } finally { await studio.close(); }
+  });
+});

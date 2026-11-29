@@ -397,24 +397,28 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
-  if ((options.codec ?? "av1") !== "av1" || options.gpu === "software") {
+  validateFrameRange(options.frameRange);
+  if (options.frameRange === undefined && ((options.codec ?? "av1") !== "av1" || options.gpu === "software")) {
     return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
   }
   try {
-    const cef = await resolveCefExecutable();
-    throwIfCanceled(signal, "probe");
-    if (cef === undefined) return { available: false, cef: false, proof: "unavailable", reason: "executável CEF indisponível para esta plataforma" };
     const prepared = await prepare({ entry: options.entry, layered: true,
       ...(options.ffmpeg === undefined ? {} : { ffmpeg: options.ffmpeg }),
       ...(options.ffprobe === undefined ? {} : { ffprobe: options.ffprobe }),
       ...(options.vars === undefined ? {} : { vars: options.vars }),
       ...(signal === undefined ? {} : { signal }) });
+    const totalFrames = effectiveFrameCount(options.frameRange, prepared.totalFrames);
+    if ((options.codec ?? "av1") !== "av1" || options.gpu === "software")
+      return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
+    const cef = await resolveCefExecutable();
+    throwIfCanceled(signal, "probe");
+    if (cef === undefined) return { available: false, cef: false, proof: "unavailable", reason: "executável CEF indisponível para esta plataforma" };
     if (prepared.layeredSources === undefined || prepared.layeredSources.length === 0)
       return { available: false, cef: true, proof: "unavailable", reason: "a composição não possui fontes de vídeo compatíveis com camadas" };
-    if (prepared.totalFrames > CEF_FRAME_LIMIT)
+    if (totalFrames > CEF_FRAME_LIMIT)
       return { available: false, cef: true, proof: "unavailable", reason: `CEF suporta até ${CEF_FRAME_LIMIT} frames` };
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
@@ -428,6 +432,18 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     if (error instanceof CefInstallationError) return { available: false, cef: false, proof: "unavailable", reason: error.message };
     throw error;
   }
+}
+
+function validateFrameRange(range: RenderOptions["frameRange"]): void {
+  if (range !== undefined && (!Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || range.startFrame < 0 || range.endFrame <= range.startFrame))
+    throw new RenderError("E_FRAME_RANGE", "probe", "intervalo inválido: use índices inteiros, início inclusivo e fim exclusivo");
+}
+
+function effectiveFrameCount(range: RenderOptions["frameRange"], total: number): number {
+  validateFrameRange(range);
+  if (range !== undefined && range.endFrame > total)
+    throw new RenderError("E_FRAME_RANGE", "probe", `fim do intervalo excede ${total} quadros`);
+  return range === undefined ? total : range.endFrame - range.startFrame;
 }
 
 /**
@@ -458,12 +474,9 @@ async function renderPipeline(
   progress: (stage: RenderStage, percent: number, message?: string) => void,
 ): Promise<RenderResult> {
   const range = options.frameRange;
-  if (range !== undefined) {
-    if (!Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || range.startFrame < 0 || range.endFrame <= range.startFrame)
-      throw new RenderError("E_FRAME_RANGE", "probe", "intervalo inválido: use índices inteiros, início inclusivo e fim exclusivo");
-    if (options.layered === true && options.vram !== true)
-      throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
-  }
+  validateFrameRange(range);
+  if (range !== undefined && options.layered === true && options.vram !== true)
+    throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
   if (options.strictVram === true) {
     if (options.vram !== true) throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "strictVram exige vram: true");
     const preflight = await probeVram(options);
@@ -491,11 +504,9 @@ async function renderPipeline(
   const pair = await resolveFfmpeg();
   const ffmpeg = options.ffmpeg ?? pair.ffmpeg;
   const { fps, viewport, seconds, entryDir, composition, warnings } = prepared;
-  if (range !== undefined && range.endFrame > prepared.totalFrames)
-    throw new RenderError("E_FRAME_RANGE", "probe", `fim do intervalo excede ${prepared.totalFrames} quadros`);
+  const totalFrames = effectiveFrameCount(range, prepared.totalFrames);
   const audioInputs = audioClipsFor({ composition, entryDir, seconds });
   const startFrame = range?.startFrame ?? 0;
-  const totalFrames = range === undefined ? prepared.totalFrames : range.endFrame - range.startFrame;
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
   // Só o render precisa de disco de trabalho; é criado aqui, depois do prepare, e removido no `finally` (ou no exit).
   let preserveCefWorkDir = false;

@@ -1816,13 +1816,21 @@ import { createLayerEditor } from "/layers.js";
   async function updateExportCapability() {
     if (exportProbe) exportProbe.abort();
     if (exportAcceleration.value === "standard") { exportProbePending = false; exportCapability.textContent = "Rota padrão selecionada."; renderExport(); return; }
+    const selectedRange = document.getElementById("exportRange").value === "selection";
+    if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
+      exportProbe = null;
+      exportProbePending = false;
+      exportCapability.textContent = "Marque entrada (I) e saída (O) na timeline antes de sondar a seleção.";
+      renderExport();
+      return;
+    }
     const controller = new AbortController();
     exportProbe = controller;
     exportProbePending = true;
     renderExport();
     exportCapability.textContent = "Verificando GPU, fontes e CEF…";
     try {
-      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value }), signal: controller.signal });
+      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}) }), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
       exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
@@ -4313,6 +4321,7 @@ import { createLayerEditor } from "/layers.js";
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
   exportPreset.addEventListener("change", updateExportCapability);
   exportAcceleration.addEventListener("change", updateExportCapability);
+  document.getElementById("exportRange").addEventListener("change", updateExportCapability);
   exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });
   exportForm.addEventListener("submit", (event) => {
     event.preventDefault();

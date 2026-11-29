@@ -2693,9 +2693,22 @@ data: ${JSON.stringify(job)}
         if (!["av1", "vp9", "h264"].includes(String(body.codec)) || !["draft", "standard", "high"].includes(String(body.preset))) {
           throw new ExportError(400, "E_BODY_INVALID", "codec ou preset inválido para sondagem");
         }
+        let frameRange: { startFrame: number; endFrame: number } | undefined;
+        if (body.frameRange !== undefined) {
+          const range = body.frameRange as Record<string, unknown> | null;
+          if (!range || typeof range !== "object" || !Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || (range.startFrame as number) < 0 || (range.endFrame as number) <= (range.startFrame as number))
+            throw new ExportError(400, "E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
+          frameRange = { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
+        }
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });
-        const result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal });
+        let result;
+        try {
+          result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal, ...(frameRange === undefined ? {} : { frameRange }) });
+        } catch (error) {
+          if (errorCode(error) === "E_FRAME_RANGE") throw new ExportError(400, "E_FRAME_RANGE", (error as Error).message);
+          throw error;
+        }
         if (!abort.signal.aborted) sendJson(res, 200, result);
         return;
       }

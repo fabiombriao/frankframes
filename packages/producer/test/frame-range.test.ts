@@ -61,3 +61,29 @@ test("mix corta depois da automação no tempo absoluto", () => {
   assert.match(graph.filter, /afade=t=in:st=0:d=2/);
   assert.match(graph.filter, /atrim=start=2:duration=1,asetpts=PTS-STARTPTS/);
 });
+
+test("preflight VRAM considera o trecho de composição longa", { timeout: 120_000 }, async (t) => {
+  const { copyFile, access } = await import("node:fs/promises");
+  const video = process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
+  if (!video) { t.skip("defina FRANKFRAMES_ACCEPTANCE_VIDEO para executar o aceite com GPU real"); return; }
+  await access(video);
+  const { probeVram } = await import("../src/render.ts");
+  const dir = await tempDir(t, "ff-vram-long-");
+  await copyFile(video, join(dir, "source.mp4"));
+  const entry = join(dir, "index.html");
+  await writeFile(entry, `<!doctype html><style>html,body{margin:0} video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}</style><main data-composition-id="long" data-width="256" data-height="256" data-fps="10" data-duration="1640"><video src="source.mp4" data-start="1630" data-duration="8" data-has-audio="false"></video></main>`);
+  const result = await probeVram({ entry, frameRange: { startFrame: 1, endFrame: 3 } });
+  if (!result.available && !result.reason?.includes("CEF suporta até")) { t.skip(`GPU ou CEF indisponível: ${result.reason}`); return; }
+  assert.equal(result.available, true, result.reason ?? "preflight indisponível");
+  assert.equal((await probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16384 } })).available, true);
+  assert.equal((await probeVram({ entry })).available, false);
+  assert.equal((await probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16385 } })).available, false);
+  await assert.rejects(probeVram({ entry, frameRange: { startFrame: 0, endFrame: 16401 } }), invalid);
+  await assert.rejects(probeVram({ entry, frameRange: { startFrame: -1, endFrame: 1 } }), invalid);
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(probeVram({ entry, signal: controller.signal }), (e: unknown) => e instanceof RenderError && e.code === "E_CANCELED");
+  const rendered = await renderComposition({ entry, outPath: join(dir, "range.mp4"), vram: true, strictVram: true, gpu: "hardware", workers: 1, frameRange: { startFrame: 16300, endFrame: 16305 } });
+  assert.equal(rendered.videoRoute, "cef-vulkan");
+  assert.equal(rendered.frames, 5);
+  t.diagnostic(`rota ${rendered.videoRoute}, ${rendered.frames} quadros`);
+});
