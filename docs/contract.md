@@ -1650,3 +1650,5 @@ O grafo experimental de quadro único `experimentalVideoFrameGraph` consome os �
 **Alinhar clip ao playhead no Studio.** Com um clip editável da raiz selecionado, o controle move seu início ao quadro do playhead e desloca todos os membros do vínculo pela mesma diferença. O movimento mantém duração e offset, preserva referências de outros clips e usa revisão, validação e histórico do movimento em lote. Se algum membro não puder ser movido, a operação inteira é recusada.
 
 No texto de uma legenda, Alt + seta para cima ou para baixo move o foco para a legenda visível anterior ou seguinte, sem voltar ao início da lista. O atalho preserva rascunhos e não grava nem altera histórico ou playhead.
+
+**Deslocamento de legendas em lote.** O Studio aceita deslocamento em segundos com precisão de milissegundos para cues simples em host de duração resolvida, sem offset ou mudança de velocidade. Recusa karaokê, motion, CSS não reconhecido e qualquer cue fora do host; texto e estilo são preservados literalmente. A operação valida as revisões da composição e da legenda e constitui um passo de undo/redo.

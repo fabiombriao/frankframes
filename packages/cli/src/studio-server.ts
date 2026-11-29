@@ -37,6 +37,7 @@ import {
   authoredClipText,
   authoredClipLabels,
   editCaptionText,
+  shiftCaptions,
   editCaptionTiming,
   splitCaption,
   mergeCaptions,
@@ -766,6 +767,25 @@ data: ${JSON.stringify(job)}
     await safeProjectFile(file);
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     if (next !== html) await commit(`${position === "shadow" ? "sombra" : position === "stroke" ? "contorno" : position === "textAlign" ? "alinhamento do texto" : position === "background" ? "fundo" : position === "font" ? "fonte" : (position === "color" || position === "highlight") ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
+    sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
+  };
+
+  const shiftCaptionBatch = async (hostId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    if (typeof body.delta !== "number" || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", "Deslocamento e revisões são obrigatórios.", "recarregue e informe segundos");
+    const entry = await readFile(entryPath, "utf8");
+    const { file, html } = await captionsFile(hostId);
+    if (sourceRevision(entry) !== body.compositionRevision || sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
+    await exclusiveCaption(entry, file);
+    const host = loadComposition(entry).clips.find(clip => clip.id === hostId)!;
+    if (host.start === undefined || host.end === undefined || !Number.isFinite(host.start) || !Number.isFinite(host.end) || host.offset !== 0 || host.playbackRate !== 1)
+      throw hintedError(400, "E_ATTRIBUTE_INVALID", "Host sem intervalo simples resolvido.", "use um host sem offset ou alteração de velocidade");
+    const next = captionsStep(() => shiftCaptions(html, body.delta as number, 0, host.end! - host.start!));
+    const composition = await validatedTree(entry, "o deslocamento deixaria o contrato inválido", new Map([[file, next]]));
+    await safeProjectFile(file);
+    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    if (next !== html) await commit(`deslocar legendas ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
@@ -2414,6 +2434,8 @@ data: ${JSON.stringify(job)}
         await serial(() => changePreset(presetMatch[1]!, req, res));
         return;
       }
+      const shiftMatch = /^\/api\/captions\/([^/]+)\/shift$/.exec(pathname);
+      if (req.method === "POST" && shiftMatch) { await serial(() => shiftCaptionBatch(shiftMatch[1]!, req, res)); return; }
       const structureMatch = /^\/api\/captions\/([^/]+)\/structure$/.exec(pathname);
       if (structureMatch !== null) {
         await serial(() => restructureCaptions(structureMatch[1]!, req, res));

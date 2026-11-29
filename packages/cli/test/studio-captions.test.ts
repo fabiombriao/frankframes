@@ -1536,3 +1536,55 @@ test("atalho percorre textos visíveis sem gravar rascunhos", { timeout: 60_000 
     } finally { await browser.close(); }
   });
 });
+
+
+test("deslocamento em lote valida limites e revisões e é um passo de histórico", async () => {
+  await withStudio(async studio => {
+    const plain = buildCaptionComposition([{ start: 0.5, end: 1, text: "Olá & mundo" }, { start: 1.5, end: 2, text: "segunda" }], { width: 1080, height: 1920, fps: 10 });
+    await writeFile(studio.captions, plain);
+    const info = (await get(`${studio.url}api/captions/legendas`)).json;
+    const body = { delta: 0.5, revision: info.revision, compositionRevision: info.compositionRevision };
+    const shifted = await send(`${studio.url}api/captions/legendas/shift`, body);
+    assert.equal(shifted.status, 200, JSON.stringify(shifted.json));
+    const changed = await readFile(studio.captions, "utf8");
+    assert.deepEqual(readCaptionFile(changed).cues.map(c => c.start), [1, 2]);
+    assert.equal(changed.replace('data-start="1"', 'data-start="0.500"').replace('data-start="2"', 'data-start="1.500"'), plain);
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, body)).status, 409);
+    const fresh = (await get(`${studio.url}api/captions/legendas`)).json;
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { ...body, revision: fresh.revision, delta: 4 })).status, 400);
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { ...body, revision: fresh.revision, delta: -2 })).status, 400);
+    assert.equal(await readFile(studio.captions, "utf8"), changed);
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), plain);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), changed);
+    assert.deepEqual((await get(`${studio.url}api/captions/legendas`)).json.cues.map((c: any) => c.start), [1, 2]);
+    await writeFile(studio.captions, plain.replace('class="caption"', 'class="caption" data-enter="fade"'));
+    const motion = (await get(`${studio.url}api/captions/legendas`)).json;
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: motion.revision, compositionRevision: motion.compositionRevision })).status, 400);
+    await writeFile(studio.captions, CAPTIONS);
+    const karaoke = (await get(`${studio.url}api/captions/legendas`)).json;
+    assert.equal((await send(`${studio.url}api/captions/legendas/shift`, { delta: 0.1, revision: karaoke.revision, compositionRevision: karaoke.compositionRevision })).status, 400);
+  });
+});
+
+
+test("Studio aplica deslocamento de legendas simples", { timeout: 60000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    await writeFile(studio.captions, buildCaptionComposition([{ start: 0.5, end: 1, text: "Olá" }], { width: 1080, height: 1920, fps: 10 }));
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
+      await page.$eval('#captionsShift', el => { (el as HTMLInputElement).value = '0.25'; });
+      await page.click('#captionsShiftApply');
+      await page.waitForFunction(async url => (await (await fetch(url)).json()).cues[0].start === 0.75, {}, `${studio.url}api/captions/legendas`);
+      await page.reload();
+      assert.equal((await get(`${studio.url}api/captions/legendas`)).json.cues[0].start, 0.75);
+    } finally { await browser.close(); }
+  });
+});

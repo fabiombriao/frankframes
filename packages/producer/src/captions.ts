@@ -914,6 +914,38 @@ export function editCaptionText(html: string, cueId: string, text: string): stri
   return html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
 }
 
+/** Desloca apenas cues simples, sem reserializar texto nem estilo. */
+export function shiftCaptions(html: string, delta: number, lower: number, upper: number): string {
+  if (![delta, lower, upper].every(Number.isFinite) || Math.abs(delta * 1000 - Math.round(delta * 1000)) > 1e-7 || lower < 0 || upper < lower)
+    throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento inválido", "informe segundos com até três casas decimais e um host válido");
+  const { options, cues } = parseCaptions(html);
+  if (options.motion || cues.some(cue => cue.words !== null))
+    throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento em lote não suporta karaokê ou motion", "use legendas simples sem tempos por palavra ou motion");
+  const nodes = [...elementsOf(parse(html) as unknown as HtmlNode)];
+  if (nodes.some(node => node.nodeName === "script" || ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-transition", "data-keyframes", "data-split", "data-unit"].some(name => attributeOf(node, name) !== undefined)))
+    throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento em lote não suporta motion", "remova o motion ou use legendas simples");
+  changeCaptionVisual(html);
+  let result = html;
+  for (const cue of [...cues].reverse()) {
+    const element = html.slice(cue.startOffset, cue.endOffset);
+    const tagEnd = element.indexOf(">");
+    const tag = element.slice(0, tagEnd + 1);
+    if (tagEnd < 0 || /\bdata-(?:motion|unit|end|offset|duration-[\w-]+|start-[\w-]+)\s*=/i.test(element) || /\b(?:animation|transition)\s*:/i.test(element))
+      throw new EditError("E_ATTRIBUTE_INVALID", "Legenda com motion ou temporização adicional não suportada", "use legendas simples sem motion");
+    if ([cue.start, cue.duration].some(value => Math.abs(Number(value) * 1000 - Math.round(Number(value) * 1000)) > 1e-7))
+      throw new EditError("E_ATTRIBUTE_INVALID", "Legenda tem precisão superior a milissegundos", "use legendas com tempos em milissegundos");
+    const startMs = Math.round(Number(cue.start) * 1000) + Math.round(delta * 1000);
+    const endMs = startMs + Math.round(Number(cue.duration) * 1000);
+    if (startMs < lower * 1000 - 1e-7 || endMs > upper * 1000 + 1e-7)
+      throw new EditError("E_ATTRIBUTE_INVALID", "Deslocamento deixa legenda fora do host", "ajuste o deslocamento para manter todas as legendas dentro do host");
+    const pattern = /(\sdata-start\s*=\s*)(["'])([^"']*)\2/gi;
+    if ([...tag.matchAll(pattern)].length !== 1) throw unreadable("atributo data-start não suportado");
+    const updated = delta === 0 ? element : tag.replace(pattern, (_all, prefix: string, quote: string) => `${prefix}${quote}${startMs / 1000}${quote}`) + element.slice(tagEnd + 1);
+    result = result.slice(0, cue.startOffset) + updated + result.slice(cue.endOffset);
+  }
+  return result;
+}
+
 /** Edita limites em milissegundos preservando os instantes absolutos das palavras. */
 export function editCaptionTiming(html: string, cueId: string, start: number, end: number): string {
   if (![start, end].every(Number.isFinite) || start < 0 || end <= start || Math.abs(start * 1000 - Math.round(start * 1000)) > 1e-7 || Math.abs(end * 1000 - Math.round(end * 1000)) > 1e-7)

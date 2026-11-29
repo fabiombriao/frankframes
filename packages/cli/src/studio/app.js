@@ -1063,6 +1063,22 @@ import { createLayerEditor } from "/layers.js";
     });
   });
 
+  document.getElementById("captionsShiftApply").addEventListener("click", () => {
+    const panel = state.captions;
+    const input = document.getElementById("captionsShift");
+    if (!panel || !panel.revision || !panel.compositionRevision || captionsDirty() || input.value === "" || !Number.isFinite(input.valueAsNumber)) {
+      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Salve as edições e informe o deslocamento em segundos." }]); return;
+    }
+    const body = { delta: input.valueAsNumber, revision: panel.revision, compositionRevision: panel.compositionRevision };
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/shift", body);
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao deslocar legendas: " + error.message }]); });
+  });
+
   let captionSearchIndex = -1;
   const captionSearchStatus = document.getElementById("captionsSearchStatus");
   const captionPrevious = document.getElementById("captionsPrevious");
