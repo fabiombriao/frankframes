@@ -4,7 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Corrige o diagnóstico da verificação AV1 da sonda: a decodificação de teste é em software.
+- A verificação do AV1 na sonda CEF/Vulkan usa decodificação e reencodificação na GPU.
 
 - Studio identifica como “Fundo” uma camada `div.fundo` sem texto ou nome explícito.
 

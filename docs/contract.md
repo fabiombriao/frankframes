@@ -830,7 +830,7 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   booleano opcional, falso quando omitido. O formulário oferece tentar VRAM e o job concluído mostra
   a rota efetiva. A tentativa continua sujeita às sondas e avisos descritos acima.
   A API `probeVram` verifica codec, modo de GPU, presença do CEF e, quando presentes, encoder
-  Vulkan e decodificação de cada fonte. A verificação do AV1 gerado pela sonda usa decodificação em software; sua falha é identificada como tal, sem atribuição ao driver ou à GPU. `available: true` indica somente pré-requisitos aprovados:
+  Vulkan e decodificação de cada fonte. A verificação do AV1 gerado pela sonda decodifica e reencodifica os quadros em Vulkan; falhas são identificadas na etapa correspondente. `available: true` indica somente pré-requisitos aprovados:
   a transferência de textura CEF e a rota efetiva são comprovadas apenas no render. A sonda aceita
   `signal` e devolve `E_CANCELED` ao cancelar. O Studio consulta a composição salva e os parâmetros
   selecionados antes do export. A opção `strictVram: true` exige `vram: true` e interrompe o render

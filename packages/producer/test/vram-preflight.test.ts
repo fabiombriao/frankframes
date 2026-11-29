@@ -42,11 +42,13 @@ test("sonda distingue decodificação e preserva cancelamento", async () => {
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");
   await withTempDir("ff-probe-test-", async (dir) => {
     let calls = 0;
-    const failDecode = async () => { if (++calls === 2) throw new Error("privado"); return { stdout: "", stderr: "" }; };
+    let decodeCommand: string[] = [];
+    const failDecode = async (_file: string, command: string[]) => { if (++calls === 2) { decodeCommand = command; throw new Error("privado"); } return { stdout: "", stderr: "" }; };
     const args: [string, [], { width: number; height: number }, { num: number; den: number }, "draft", string] = ["fake", [], { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir];
     const reason = (await probeLayeredVram(...args, undefined, failDecode))!;
-    assert.match(reason, /decodificação.*AV1.*software/i);
-    assert.doesNotMatch(reason, /GPU|driver|privado/i);
+    assert.ok(decodeCommand.includes("vulkan")); assert.ok(decodeCommand.includes("av1_vulkan"));
+    assert.match(reason, /decodificação.*AV1.*Vulkan/i);
+    assert.doesNotMatch(reason, /privado/i);
     const controller = new AbortController();
     const cancel = async () => { controller.abort(); throw new Error("privado"); };
     await assert.rejects(probeLayeredVram(...args, controller.signal, cancel), { name: "AbortError" });
