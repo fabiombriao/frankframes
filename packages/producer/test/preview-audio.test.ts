@@ -293,3 +293,41 @@ test("EDT-137: mixer recusa escopos de subcomposição", async () => {
   assert.ok(loadComposition(mergedChild.html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"));
   assert.equal(loadComposition((await mergeSubCompositions(parent.replace(/ data-audio-mixer='[^']*'/, ''), dir, undefined, files)).html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"), false);
 });
+
+
+test("EDT-136: fades no preview e no mix de exportação preservam curva e silêncio", { timeout: 120_000 }, async (t) => {
+  const pair = await ffmpegPair(t);
+  if (!pair) return;
+  const dir = await tempDir(t, "ff-fade-signal-");
+  const silent = tone(2); silent.fill(0, 44);
+  await writeFile(join(dir, "tone.wav"), tone(2));
+  await writeFile(join(dir, "silent.wav"), silent);
+  async function check(file: string) {
+    const composition = compositionOf(`<audio data-clip-id="m" src="${file}" data-start="0.5" data-duration="2" data-fade-in="0.5" data-fade-out="0.5"></audio>`, 3);
+    const prepared = { composition, entryDir: dir, seconds: 3 };
+    const preview = await renderPreviewAudio({ prepared, ffmpeg: pair!.ffmpeg, cacheDir: join(dir, "cache") });
+    assert.ok(preview && "file" in preview);
+    const output = join(dir, `export-${file}`);
+    await mixAudio({ ffmpeg: pair!.ffmpeg, clips: audioClipsFor(prepared), totalSeconds: 3, outPath: output, format: "wav" });
+    async function decode(path: string) {
+      return (await run(pair!.ffmpeg, ["-v", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+    }
+    const a = await decode(preview.file), b = await decode(output);
+    assert.deepEqual(a, b, "preview e exportação usam o mesmo mix");
+    function level(start: number, end: number) {
+      let sum = 0; for (let i = start * 8000; i < end * 8000; i++) sum += Math.abs(a.readInt16LE(i * 2));
+      return sum / ((end - start) * 8000);
+    }
+    if (file === "silent.wav") assert.equal(level(0, 3), 0);
+    else {
+      const middle = level(1.2, 1.8);
+      assert.ok(middle > 100);
+      assert.equal(level(0, 0.4), 0);
+      assert.ok(level(0.5, 0.6) < middle * 0.3);
+      assert.ok(level(2.4, 2.5) < middle * 0.3);
+      assert.equal(level(2.6, 3), 0);
+    }
+  }
+  await check("tone.wav");
+  await check("silent.wav");
+});

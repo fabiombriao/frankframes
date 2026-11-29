@@ -390,6 +390,8 @@ test("EDT-136: fades no inspetor, validação, histórico e reabertura", { timeo
       await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
       await page.click('.clip-bar[data-clip-id="clip"]');
+      assert.match(await page.$eval("label:has(#fieldFadeIn)", el => el.textContent ?? ""), /entrada do áudio/);
+      assert.match(await page.$eval("label:has(#fieldFadeOut)", el => el.textContent ?? ""), /saída do áudio/);
       const set = async (id: string, value: string) => { await page.$eval(id, (el, v) => { const input = el as HTMLInputElement; input.value = v; input.dispatchEvent(new Event("input", { bubbles: true })); }, value); };
       await set("#fieldFadeOut", "-1");
       assert.equal(await page.$eval("#fieldFadeOut", el => (el as HTMLInputElement).validity.valid), false);
