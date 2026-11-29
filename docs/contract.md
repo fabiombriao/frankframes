@@ -1359,8 +1359,9 @@ Qualquer outra falha de medição continua falhando alto.
   overwrite}`; botão Exportar). Renderiza o arquivo **salvo** com o mesmo pipeline e as mesmas guardas de licença do
   `frankframes render` (`render-guard.ts`: build LGPL, H.264 só com `FRANKFRAMES_ALLOW_H264=1`). `preset` é `draft`,
   `standard` ou `high`; `codec` é `av1` (padrão), `vp9` ou `h264`; `output` é relativo à pasta da entrada ou
-  absoluto e termina em `.mp4` (av1/h264) ou `.webm` (vp9), senão `400 E_EXPORT_OUTPUT_INVALID`; o padrão
-  (`defaults.output`) é `out/<nome>.mp4` do diretório atual. Contrato inválido bloqueia com `400 E_CONTRACT_INVALID`
+  absoluto, não contém caractere NUL e termina em `.mp4` (av1/h264) ou `.webm` (vp9), senão `400 E_EXPORT_OUTPUT_INVALID`; o padrão
+  (`defaults.output`) é `out/<nome>.mp4` do diretório atual. O destino é digitado no formulário, sem seletor nativo;
+  permissões e outras restrições do sistema de arquivos podem causar falha durante o render. Contrato inválido bloqueia com `400 E_CONTRACT_INVALID`
   e os diagnósticos, sem criar job; erro da guarda de licença sai com o código dela (`400`). Destino existente sem
   `overwrite: true` é `409 E_EXPORT_EXISTS`. Um export por vez: outro pedido é `409 E_EXPORT_BUSY`. A resposta é
   `202 {id, output}`; o estado (`running|done|failed|canceled`, `stage`, `percent`, `message`, `output`, `warnings`,

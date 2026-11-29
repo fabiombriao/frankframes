@@ -185,6 +185,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (typeof requested !== "string" || requested.trim() === "") {
       fail("E_EXPORT_OUTPUT_INVALID", 'informe o destino do arquivo em "output" (use .mp4 para av1/h264, .webm para vp9)');
     }
+    if (requested.includes("\0")) fail("E_EXPORT_OUTPUT_INVALID", "o destino contém caractere NUL; escolha outro nome ou caminho");
     const output = isAbsolute(requested.trim()) ? resolve(requested.trim()) : resolve(entryDir, requested.trim());
     if (extname(output).toLowerCase() !== `.${container}`) {
       fail("E_EXPORT_OUTPUT_INVALID", `o destino de ${codec} precisa terminar em .${container} (use .mp4 para av1/h264, .webm para vp9)`);

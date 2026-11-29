@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: destino de exportação com caractere NUL retorna erro de validação claro, sem iniciar job.
+
 - Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros.
 - Studio: inverter painéis de rostos rastreados com histórico e áudio único (EDT-132).
 - Studio: a inversão de rostos recusa keyframes com propriedades além da câmera.

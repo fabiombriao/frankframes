@@ -927,3 +927,12 @@ test("fechar Studio espera requisição de mídia desconectada", async () => {
     } finally { release.resolve(); await request; await server.close(); }
   });
 });
+
+test("export: caminho com NUL é recusado pela API sem criar job", () =>
+  withStudio(async (server) => {
+    const reply = await post(`${server.url}api/export`, { preset: "draft", output: "teste\u0000.mp4" });
+    assert.equal(reply.status, 400);
+    assert.equal(reply.json.code, "E_EXPORT_OUTPUT_INVALID");
+    assert.match(String(reply.json.message), /caractere/i);
+    assert.equal(((await (await fetch(`${server.url}api/export`)).json()) as {job: unknown}).job, null);
+  }));
