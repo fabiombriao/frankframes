@@ -283,11 +283,15 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     const bg = values.get("background-color");
     if (values.get("z-index") !== "0" || nodes.some((n) => n !== node && /(?:^|;)\s*z-index\s*:/i.test(attr(n, "style") ?? "")) || sheets.some((sheet) => /z-index\s*:\s*-/.test((sheet.childNodes ?? []).map((n) => n.value ?? "").join("")))) return fail();
     if (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(bg) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
-    if (values.has("border") && !/^\d+(?:\.\d+)?px solid #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("border")!)) return fail();
+    if (values.has("border") && !/^\d+px solid #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("border")!)) return fail();
+    if (values.has("box-shadow") && !/^-?\d+px -?\d+px \d+px #(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(values.get("box-shadow")!)) return fail();
     // Uma borda sobre fundo translúcido teria mistura diferente nas bordas.
     if (values.has("border") && bg.length === 9 && !bg.endsWith("ff") && !bg.endsWith("FF")) return fail();
-    const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background-color:transparent;isolation:isolate" } });
-    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;background-color:${bg}"></div>` });
+    const border = values.get("border");
+    const size = border ? Number.parseInt(border, 10) : 0;
+    const shadow = values.get("box-shadow");
+    const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background-color:transparent;isolation:isolate;border-color:transparent;box-shadow:none" } });
+    replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;background-color:${bg}${border ? `;border:${border}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
     return applyReplacements(source, replacements);
   }
   if ((node.childNodes ?? []).some((n) => n.nodeName !== "#text")) return fail();

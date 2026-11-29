@@ -58,12 +58,20 @@ test("card de classe com filhos e irmão preserva pixels e permite mover fundo",
     const before = await snapshot(source);
     const separated = separateStudioBackground(source, 0);
     assert.deepEqual(await snapshot(separated), before);
-    const moved = editStudioLayer(separated, 1, { style: 'position:absolute;left:15px;top:10px;width:100px;height:50px;z-index:-1;background-color:#de4255' });
+    const paint = await page.$eval('[data-ff-background]', el => ({ border: getComputedStyle(el).borderTopStyle, shadow: getComputedStyle(el).boxShadow, parentBorder: getComputedStyle(el.parentElement!).borderTopColor, parentShadow: getComputedStyle(el.parentElement!).boxShadow }));
+    assert.equal(paint.border, 'solid');
+    assert.notEqual(paint.shadow, 'none');
+    assert.equal(paint.parentBorder, 'rgba(0, 0, 0, 0)');
+    assert.equal(paint.parentShadow, 'none');
+    const moved = editStudioLayer(separated, 1, { style: 'position:absolute;left:15px;top:10px;width:100px;height:50px;box-sizing:border-box;z-index:-1;background-color:#de4255;border:2px solid #112233;box-shadow:3px 4px 5px #000000' });
     const afterMove = await snapshot(moved);
     assert.deepEqual(afterMove.boxes, before.boxes);
     assert.notDeepEqual(afterMove.pixels, before.pixels);
+    assert.deepEqual(await page.$eval('[data-ff-background]', el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).boxShadow === 'none']), ['solid', false]);
     const history = new StudioHistory(); history.record('mover', 'index.html', separated, moved);
     assert.deepEqual(await snapshot(history.undo(moved)!), before);
     assert.throws(() => separateStudioBackground(source.replace('.label{', '.card span{'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
+    assert.throws(() => separateStudioBackground(source.replace('2px solid', '1.5px solid'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
+    assert.throws(() => separateStudioBackground(source.replace('3px 4px 5px #000000', 'inset 3px 4px 5px #000000'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
   } finally { await browser.close(); }
 });

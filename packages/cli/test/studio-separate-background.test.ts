@@ -74,14 +74,21 @@ test("Studio arrasta fundo de card CSS sem mover filhos ou irmão", { timeout: 3
     const page = await browser.newPage(); page.setDefaultTimeout(4000); await page.goto(studio.url); await page.click('#layersButton');
     await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(e => e.textContent?.includes('card')));
     const id = await page.$$eval('#layerPicker option', es => (es.find(e => e.textContent?.includes('card')) as HTMLOptionElement).value); await page.select('#layerPicker', id);
+    const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame); await frame.waitForSelector('.card');
+    const screenshot = async () => Buffer.from(await (await frame.$('.card'))!.screenshot());
+    const originalPixels = await screenshot();
     const sep = page.waitForResponse(r => r.url().endsWith('/api/layers/separate-background')); await page.click('#layerSeparateBackground'); assert.equal((await sep).status(), 200);
-    const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame); await frame.waitForSelector('[data-ff-background]');
+    await frame.waitForSelector('[data-ff-background]');
+    assert.deepEqual(await screenshot(), originalPixels);
     const boxes = () => frame.$$eval('.card span,.sibling,[data-ff-background]', es => es.map(e => { const r = e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; }));
     const before = await boxes(); const overlay = await (await page.$('#layerOverlay'))!.boundingBox(); assert.ok(overlay);
     const pending = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST', { timeout: 5000 });
     await page.mouse.move(overlay.x + 140 * overlay.width / 640, overlay.y + 85 * overlay.height / 360); await page.mouse.down(); await page.mouse.move(overlay.x + 160 * overlay.width / 640, overlay.y + 95 * overlay.height / 360, { steps: 4 }); await page.mouse.up(); assert.equal((await pending).status(), 200);
     await frame.waitForFunction(x => document.querySelector('[data-ff-background]')!.getBoundingClientRect().x > x + 5, {}, before[0]![0]!);
     const after = await boxes(); assert.deepEqual(after.slice(1), before.slice(1));
+    assert.notDeepEqual(await screenshot(), originalPixels);
+    const paint = await frame.$eval('[data-ff-background]', el => [getComputedStyle(el).borderTopStyle, getComputedStyle(el).boxShadow, getComputedStyle(el.parentElement!).boxShadow]);
+    assert.equal(paint[0], 'solid'); assert.notEqual(paint[1], 'none'); assert.equal(paint[2], 'none');
     const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); await frame.waitForFunction(x => Math.abs(document.querySelector('[data-ff-background]')!.getBoundingClientRect().x - x) < 0.1, {}, before[0]![0]!);
   } finally { await browser.close(); await studio.close(); }
 });

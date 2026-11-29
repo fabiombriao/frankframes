@@ -1483,6 +1483,8 @@ A transcrição confere o hash SHA-256 da mídia em fluxo antes e depois do prov
 No subconjunto adicional de separação por classe, o card é `div` com exatamente uma classe, sem estilo inline, e pode ter filhos. As folhas internas aceitam apenas regras de classe simples, sem seletores compostos, scripts ou folhas externas. A classe do card deve aparecer em uma única regra, com `position` absolute/relative/fixed, `z-index:0` e `background-color` hexadecimal de 3, 6 ou 8 dígitos. Aceitam-se as propriedades geométricas, de texto e animação listadas na implementação, padding, opacity, transform, box-shadow e borda sólida hexadecimal opaca; borda com fundo translúcido é recusada. Não são aceitos keyframes, raio de borda, gradientes, prioridades, variáveis ou z-index negativo em folhas. O estilo da classe e os irmãos permanecem intactos; o fundo recebe uma camada interna e a operação participa do histórico. Casos fora desse subconjunto retornam `E_BACKGROUND_UNSUPPORTED` sem gravação.
 
 
+Na separação por classe, fundo, borda e sombra são pintados pela mesma camada independente. A borda transparente no card conserva a geometria dos filhos. A borda aceita largura inteira em pixels, sólida e hexadecimal; a sombra aceita deslocamentos e desfoque inteiros em pixels e cor hexadecimal opaca. Outros formatos são recusados com `E_BACKGROUND_UNSUPPORTED`.
+
 O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada na composição principal, valida a árvore e registra uma operação reversível; subcomposições e estilos fora do subconjunto suportado são recusados sem gravação. Após sucesso, seleciona o fundo criado.
 
 ### API de preset de legenda do Studio
