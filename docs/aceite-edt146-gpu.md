@@ -6,5 +6,5 @@ Os dois POSTs para `/api/export` usaram `preset: high`, `vram: true` e `strictVr
 
 Comparando os vídeos decodificados com o filtro `psnr` do FFmpeg vendorizado, os quadros 6 e 17 do master contra os quadros 0 e 11 do corte resultaram em 42,51 e 40,18 dB, respectivamente. O áudio decodificado em mono a 48 kHz foi comparado com amostras 24000–71999 do master: RMS do sinal 0,215655, RMS da diferença 0,000588 (0,27%). As diferenças incluem a codificação com perdas.
 
-Os insumos, MP4s e roteiro de reprodução local estão em `out/edt146-acceptance/` neste worktree. Para repetir, definir as duas variáveis acima e executar `node scripts/acceptance/edt146-gpu.ts`; o roteiro cria os arquivos sintéticos nessa pasta e verifica o resultado da API. As comparações usam FFmpeg `select`, `setpts` e `psnr` para os quadros e PCM `f32le` para áudio. A prova não executou a suíte ampla, gate, CI ou push, conforme instrução do titular.
+Para repetir, configurar o diretório de assets e executar `node scripts/acceptance/edt146-gpu.ts`; o roteiro cria uma pasta temporária exclusiva, verifica o resultado da API e exige PSNR mínimo de 35 dB nos quadros extremos. A comparação de áudio descrita acima foi feita separadamente em PCM `f32le`. A prova não executou a suíte ampla, gate, CI ou push, conforme instrução do titular.
 
