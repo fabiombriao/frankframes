@@ -69,6 +69,19 @@ function clip(overrides: Partial<AudioClip> & Pick<AudioClip, "clipId" | "file">
   };
 }
 
+test("mix preserva lacunas nos timestamps de áudio da fonte", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-audio-timestamps-");
+  const source = join(dir, "source.mka"), output = join(dir, "mix.wav"), raw = join(dir, "mix.pcm");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-af", "asetpts=PTS+if(gte(T\\,1)\\,0.2/TB\\,0)", "-c:a", "pcm_s16le", "-y", source]);
+  await mixAudio({ ffmpeg, clips: [clip({ clipId: "a", file: source, duration: 2.2 })], totalSeconds: 2.2, outPath: output, format: "wav", loudness: false });
+  await run(ffmpeg, ["-v", "error", "-i", output, "-ac", "1", "-f", "s16le", "-y", raw]);
+  const pcm = await readFile(raw);
+  const energy = (start: number) => { let sum = 0; for (let i = start * 48000; i < (start + 0.05) * 48000; i++) sum += Math.abs(pcm.readInt16LE(Math.round(i) * 2)); return sum; };
+  assert.ok(energy(1.1) < 1000, "lacuna deve produzir silêncio na posição original");
+  assert.ok(energy(1.3) > 100_000, "áudio deve continuar após a lacuna");
+});
+
 test("trecho normalizado preserva as amostras do master com níveis distintos", { timeout: 120_000 }, async (t) => {
   const { ffmpeg } = await resolveFfmpeg();
   const dir = await tempDir(t, "ff-master-range-");
@@ -146,11 +159,11 @@ test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   assert.equal(lines.length, 3);
   assert.equal(
     lines[0],
-    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,aresample=48000,adelay=48000S:all=1,asetpts=N/SR/TB,apad[a0]",
+    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,aresample=48000,adelay=48000S:all=1,asetpts=N/SR/TB,apad[a0]",
   );
   assert.equal(
     lines[1],
-    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,atempo=1.5,volume=1,aresample=48000,adelay=120000S:all=1,asetpts=N/SR/TB,apad[a1]",
+    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,atempo=1.5,volume=1,aresample=48000,adelay=120000S:all=1,asetpts=N/SR/TB,apad[a1]",
   );
   assert.equal(
     lines[2],

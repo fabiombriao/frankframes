@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Mixagem preserva a linha de tempo de fontes com descontinuidades nos timestamps de áudio, evitando deriva acumulada.
+
 - Sondagem de GPU usada na detecção de cenas respeita cancelamento e tem prazo no Windows.
 
 - Revisão para iPhone sugere o último master AV1 e um destino separado, preservando caminhos escolhidos.

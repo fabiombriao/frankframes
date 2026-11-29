@@ -313,6 +313,8 @@ export function buildAudioGraph(
     const chain = [
       `atrim=start=${fmt(offset - (clip.fadeElapsed ?? 0))}:duration=${fmt(clip.fadeDuration ?? (duration * rate))}`,
       "asetpts=PTS-STARTPTS",
+      // Preserva descontinuidades da fonte antes de reconstruir timestamps por amostra.
+      `aresample=${sampleRate}:async=1:min_hard_comp=0.001`,
     ];
     chain.push(...atempoChain(rate));
     chain.push(`volume=${fmt(clip.volume)}`);
