@@ -63,6 +63,7 @@ test("CEF comparte a fonte e aplica os recortes em duas metades do retrato", asy
   assert.equal(plan.split("source.mp4").length, 2);
   assert.match(plan, /pos_y='idx\*960':pos_w=1080:pos_h=960/);
   assert.doesNotMatch(plan, /hwdownload|hwupload/);
+
 });
 
 test("CEF exige a contagem integral e nenhum callback em software", () => {
@@ -362,6 +363,16 @@ test("CEF compõe duas fontes com opacidade variável e tempos independentes", a
   assert.match(plan, /custom_shader_path=video-opacity\.hook/);
   assert.match(plan, /inputs=2/);
   assert.doesNotMatch(plan, /hwdownload|hwupload/);
+  const translated = { ...top, translation: [12, 0] as [number, number] };
+  const lower = { ...video, translation: [-4, 2] as [number, number] };
+  await writeCefRenderPlan({ capture: { frames: [{ video: lower, videoLayers: [{ video: lower, opacity: 1 }, { video: translated, opacity: .5 }], glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }, { input: "b.mp4", timing: { ...timing, clipId: "b" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  const translatedPlan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(translatedPlan, /custom_shader_path=video-translation-0\.hook/);
+  assert.match(translatedPlan, /custom_shader_path=video-translation-1\.hook/);
+  assert.match(translatedPlan, /custom_shader_path=video-black\.hook/);
+  assert.doesNotMatch(translatedPlan, /hwdownload|hwupload/);
+  await assert.rejects(writeCefRenderPlan({ capture: { frames: [{ video: lower, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] }), /translação exige CEF e duas fontes/);
+
 });
 
 test("CEF preserva PTS anterior em cortes sem blend", async (t) => {

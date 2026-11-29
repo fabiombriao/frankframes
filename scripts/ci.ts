@@ -36,6 +36,7 @@ const FAST_TESTS = [
   "packages/producer/test/audio.test.ts",
   "packages/producer/test/keyframes-edit.test.ts",
   "packages/producer/test/preview-audio.test.ts",
+  "packages/producer/test/video-translation.test.ts",
   "packages/cli/test/timeline-math.test.ts",
   "packages/cli/test/studio-composition.test.ts",
   "packages/cli/test/studio-export.test.ts",

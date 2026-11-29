@@ -1752,6 +1752,8 @@ O painel de legendas exibe campos individuais para palavras temporizadas. Salvar
 
 No caminho Vulkan por camadas, duas imagens de vídeo diretamente na raiz e ocupando todo o quadro podem ser compostas na ordem dos elementos, com a primeira opaca e a segunda usando sua opacidade inspecionada. Elas podem estar presentes apenas em parte da composição, desde que haja um vídeo opaco em cada quadro; combinações com retrato empilhado ou sem Vulkan são recusadas. A opacidade CSS animada do vídeo acompanha cada seek na imagem substituta.
 
+O CEF/Vulkan também aceita translação 2D das duas fontes de quadro inteiro, com opacidade por quadro e fundo preto nas regiões sem vídeo. Esse caminho exige duas fontes em todos os quadros; retratos empilhados com translação e transformações com escala, rotação ou perspectiva são recusados. A matriz computada não distingue operações que se anulam ou são identidade. A imagem substituta acompanha as transformações CSS do vídeo a cada seek quando não tem motion próprio. O aceite local com duas fontes sintéticas confirmou os quadros e um intervalo parcial na RTX 4060, além de 0 callbacks em software; não mede cópias internas do driver. A validação do A001 manteve o SHA-256 do resultado anterior.
+
 ### Análise experimental de cortes Vulkan
 
 `detectVulkanScenes` exige dispositivo NVIDIA Vulkan e decodificação Vulkan comprovada; falhas de dispositivo, codec ou metadados interrompem a análise. A escala é 320×180 e somente cortes acima do limiar produzem metadados. Offset e duração são em segundos; os tempos retornados são relativos ao offset solicitado. O primeiro quadro do intervalo não possui quadro anterior para comparação. Nenhum fallback para CPU é permitido.

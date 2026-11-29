@@ -175,7 +175,11 @@ export const MEDIA_SHIM_SOURCE = `(() => {
       if (manifest.layered) await Promise.all(entries.map(({ img }) => img.decode()));
     }
     for (const entry of entries) {
-      entry.img.style.setProperty("opacity", getComputedStyle(entry.video).opacity);
+      const currentStyle = getComputedStyle(entry.video);
+      entry.img.style.setProperty("opacity", currentStyle.opacity);
+      if (manifest.layered && !entry.img.hasAttribute("data-ff-motion")) {
+        for (const prop of TRANSFORM_PROPS) entry.img.style.setProperty(prop, currentStyle.getPropertyValue(prop));
+      }
       entry.video.style.setProperty("visibility", "hidden", "important");
     }
     if (manifest.layered) return;

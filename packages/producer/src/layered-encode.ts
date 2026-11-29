@@ -8,6 +8,7 @@ import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps } from "@frankframes/contract";
 import { planVideoFrames } from "./video-timing.ts";
+import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
 import { colorShader, encodeVulkan, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
@@ -323,6 +324,10 @@ async function buildLayeredArgs(
   cefSources?: CefSource[],
 ): Promise<string[]> {
   const { frames } = options.capture;
+  const translated = frames.some(({ video, bottomVideo, videoLayers }) =>
+    [video, bottomVideo, ...(videoLayers?.map((layer) => layer.video) ?? [])].some((item) => item?.translation !== undefined));
+  if (translated && (cefSources === undefined || frames.some(({ bottomVideo, videoLayers }) => bottomVideo !== undefined || videoLayers?.length !== 2)))
+    throw new LayeredError("translação exige CEF e duas fontes em todos os quadros");
   const { sources, viewport, fps, directory } = options;
   const vram = options.vram === true;
   const rate = `${fps.num}/${fps.den}`;
@@ -436,10 +441,26 @@ async function buildLayeredArgs(
     }
   }
   let base = videoLabels[0]!;
-  if (blended) {
-    const data = Buffer.alloc(frames.length * 16);
-    frames.forEach((frame, index) => data.writeFloatLE(frame.videoLayers?.[1]?.opacity ?? 0, index * 16));
-    const shader = `//!BUFFER opacity_data\n//!VAR vec4 values[${frames.length}]\n//!STORAGE\n${data.toString("hex")}\n\n//!HOOK MAIN\n//!BIND HOOKED\n//!BIND opacity_data\nvec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, c.a * values[clamp(frame - 1, 0, ${frames.length - 1})].x); }\n`;
+  if (blended && translated) {
+    await writeFile(join(directory, "video-black.hook"), "//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { return vec4(0.0, 0.0, 0.0, 1.0); }\n");
+    graph.push(`${videoLabels[0]}split=2[video-original][video-black-source]`,
+      `[video-black-source]libplacebo=${rgbVulkan}:custom_shader_path=video-black.hook,format=vulkan[video-black]`);
+    for (let index = 0; index < 2; index++) {
+      const shader = experimentalVideoTranslationSequenceShader(frames.map((frame) => {
+        const layer = frame.videoLayers![index]!;
+        return { x: layer.video.translation?.[0] ?? 0, y: layer.video.translation?.[1] ?? 0, opacity: layer.opacity };
+      }));
+      const file = `video-translation-${index}.hook`;
+      await writeFile(join(directory, file), shader);
+      const input = index === 0 ? "[video-original]" : videoLabels[1]!;
+      graph.push(`${input}libplacebo=${rgbVulkan}:custom_shader_path=${file},format=vulkan[translated${index}]`,
+        vulkanOverlay(index === 0 ? "[video-black]" : "[composed0]", `[translated${index}]`, `[composed${index}]`, viewport));
+    }
+    base = "[composed1]";
+  } else if (blended) {
+    const shader = experimentalVideoTranslationSequenceShader(frames.map((frame) => ({
+      x: 0, y: 0, opacity: frame.videoLayers?.[1]?.opacity ?? 0,
+    })));
     await writeFile(join(directory, "video-opacity.hook"), shader);
     graph.push(`${videoLabels[1]}libplacebo=${rgbVulkan}:custom_shader_path=video-opacity.hook,format=vulkan[videoalpha]`, vulkanOverlay(base, "[videoalpha]", "[videoblend]", viewport));
     base = "[videoblend]";

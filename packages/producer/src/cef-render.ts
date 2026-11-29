@@ -157,7 +157,7 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
   if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const { viewport, fps, total, signal } = options;
   const entryName = basename(options.entry);
-  const inspect = `<script>window.__ffCefProbeInspect = () => (${inspectFrame.toString()})(${options.sparse});</script>`;
+  const inspect = `<script>window.__ffCefProbeInspect = () => (${inspectFrame.toString()})(${options.sparse}, true);</script>`;
   const html = options.html.replace("</head>", () => inspect + "</head>");
   const virtualPath = resolve(options.entryDir, wrapperName);
   let background: string | undefined;

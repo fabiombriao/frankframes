@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- CEF/Vulkan compõe translação 2D de duas fontes, com opacidade por quadro e exportação parcial; cenários não suportados são recusados.
+
 - Studio: amplia a alça de aparo inicial para permitir seu uso ao lado de um keyframe no início do clip.
 
 - Rastreio facial mantém o foco durante oclusões e sinaliza no Studio a recuperação de um candidato distante para revisão humana (EDT-133).

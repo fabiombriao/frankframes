@@ -13,6 +13,7 @@ export interface VideoFrame {
   fx: number;
   fy: number;
   filter: string;
+  translation?: [number, number];
 }
 
 export interface GlassRegion {
@@ -46,7 +47,7 @@ export interface PageFrame {
 }
 
 /** Serializada para o navegador, onde layout e motion já foram resolvidos pelo seek normal. */
-export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error: string }> {
+export async function inspectFrame(sparse: boolean, allowTranslation = false): Promise<PageFrame | { error: string }> {
   const glass: GlassRegion[] = [];
   const fail = (error: string): { error: string } => ({ error });
   let video: VideoFrame | undefined;
@@ -54,6 +55,13 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
   const layers: Array<{ video: VideoFrame; opacity: number }> = [];
   const root = document.querySelector('[data-composition-id][data-root="true"]') ?? document.querySelector("[data-composition-id]");
   if (root === null || !(root instanceof HTMLElement)) return fail("a composição precisa de uma raiz HTML");
+  if (allowTranslation) {
+    for (let ancestor: HTMLElement | null = root; ancestor !== null; ancestor = ancestor.parentElement) {
+      const rootStyle = getComputedStyle(ancestor);
+      if (rootStyle.transform !== "none" || rootStyle.translate !== "none" || rootStyle.rotate !== "none" || rootStyle.scale !== "none")
+        return fail("transformação da raiz ou ancestral incompatível");
+    }
+  }
   const stacked = root.hasAttribute("data-portrait-stack");
   const panelHeight = innerHeight / (stacked ? 2 : 1);
   const visible = (style: CSSStyleDeclaration): boolean => style.display !== "none" && style.visibility === "visible";
@@ -63,8 +71,28 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
     if (!visible(style) || media.getClientRects().length === 0) continue;
     const clipId = media.getAttribute("data-ff-media")!;
     const box = media.getBoundingClientRect();
+    let x = 0, y = 0;
+    if (allowTranslation) {
+      if (style.rotate !== "none" || style.scale !== "none") return fail(`transformação incompatível no vídeo ${clipId}`);
+      const matrix = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
+      if (!matrix.is2D || matrix.a !== 1 || matrix.b !== 0 || matrix.c !== 0 || matrix.d !== 1)
+        return fail(`transformação incompatível no vídeo ${clipId}`);
+      x = matrix.e; y = matrix.f;
+      if (style.translate !== "none") {
+        const parts = style.translate.split(/\s+/);
+        const length = (part: string, size: number): number => {
+          const match = /^(-?(?:\d+\.?\d*|\.\d+))(px|%)$/.exec(part);
+          return match ? Number(match[1]) * (match[2] === "%" ? size / 100 : 1) : NaN;
+        };
+        if (parts.length > 2) return fail(`transformação incompatível no vídeo ${clipId}`);
+        x += length(parts[0]!, media.offsetWidth);
+        y += parts[1] === undefined ? 0 : length(parts[1], media.offsetHeight);
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return fail(`transformação incompatível no vídeo ${clipId}`);
+      if (stacked && (x !== 0 || y !== 0)) return fail(`translação incompatível no retrato empilhado ${clipId}`);
+    }
     const bottom = stacked && Math.abs(box.top - panelHeight) < 0.01;
-    if (Math.abs(box.left) + Math.abs(box.top - (bottom ? panelHeight : 0)) +
+    if (Math.abs(box.left - x) + Math.abs(box.top - y - (bottom ? panelHeight : 0)) +
         Math.abs(box.width - innerWidth) + Math.abs(box.height - panelHeight) > 0.01) {
       return fail(`o vídeo ${clipId} precisa preencher o quadro`);
     }
@@ -77,8 +105,8 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
     }
     if ((previous === undefined && style.opacity !== "1") || style.clipPath !== "none" || style.maskImage !== "none" ||
         style.mixBlendMode !== "normal" || style.backdropFilter !== "none" ||
-        style.transform !== "none" || style.rotate !== "none" ||
-        style.scale !== "none" || style.translate !== "none" ||
+        (!allowTranslation && (style.transform !== "none" || style.rotate !== "none" ||
+        style.scale !== "none" || style.translate !== "none")) ||
         [style.borderTopWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRightWidth,
           style.paddingTop, style.paddingBottom, style.paddingLeft, style.paddingRight,
           style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius,
@@ -92,6 +120,7 @@ export async function inspectFrame(sparse: boolean): Promise<PageFrame | { error
     const number = (prop: string, initial: number): number => Number(style.getPropertyValue(prop) || initial);
     const definition: VideoFrame = {
       clipId, fit: objectFit, position: [Number(position[1]) / 100, Number(position[2]) / 100],
+      ...(allowTranslation && (x !== 0 || y !== 0) ? { translation: [x, y] as [number, number] } : {}),
       zoom: number("--ff-zoom", 1), fx: number("--ff-fx", 0.5), fy: number("--ff-fy", 0.5), filter: style.filter,
     };
     if (bottom) bottomVideo = definition;
