@@ -994,6 +994,7 @@ data: ${JSON.stringify(job)}
         fadeIn: clip.fadeIn ?? null,
         fadeOut: clip.fadeOut ?? null,
         hasKeyframes: clip.keyframes !== undefined,
+        animationElapsed: clip.animationElapsed ?? 0,
         motion: withTransition(
           motionOf(ownMotion.get(clip.id) ?? { clipId: clip.id, ordinal: 0, tag: clip.tag, own: true, attrs: {} }),
           clip,

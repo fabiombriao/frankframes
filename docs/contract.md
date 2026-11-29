@@ -1308,15 +1308,16 @@ Qualquer outra falha de medição continua falhando alto.
   `<video>`/`<audio>`, `data-offset` avança `delta × data-playback-rate` (o quadro que estava sob o novo início
   continua sob ele; `data-fade-in` não muda). Como o fim não muda, quem começa no fim do clip
   (`data-start="<id>"`) não se move. Motion preserva duração e fase por meio da âncora de animação; extensão
-  anterior ao início original, keyframes e transições são recusados quando não há equivalência segura.
+  anterior ao início original, automação de volume e transições são recusados quando não há equivalência segura.
+  Keyframes visuais próprios e de descendentes mantêm os pontos e a âncora original, inclusive em aparos sucessivos. Enquanto a âncora estiver deslocada, sua edição é recusada e os pontos ficam ocultos na timeline, pois a interface ainda não converte os tempos.
   Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
   `start > fim - 1/60 s` ou o `data-offset` resultante ficaria negativo (a mídia não tem material antes do
   começo da fonte; a mensagem diz o início mais cedo possível); `E_TRIM_UNSUPPORTED` para clip dentro de
-  sub-composição, clip que contém outros clips, clip com `data-keyframes`, clip com `data-transition` (dica
+  sub-composição, clip que contém outros clips, clip com keyframes de volume, clip com `data-transition` (dica
   "remova a transição antes de aparar": aparar mudaria a sobreposição) e clip sem início e fim resolvidos (dica
   "declare data-duration"). Sucesso devolve `{ok, id, duration, history}` e entra no histórico como
   `aparar <id>` (Ctrl+Z restaura o arquivo byte a byte). Na timeline a alça só aparece em clip editável sem
-  filhos, keyframes nem transição; durante o arrasto a barra para em 0, na borda da fonte (mídia) e a 0,1 s do
+  filhos, automação de volume nem transição; durante o arrasto a barra para em 0, na borda da fonte (mídia) e a 0,1 s do
   fim, e o início é arredondado ao frame. O `data-offset` é calculado pelo servidor e a Studio recarrega a
   composição ao soltar.
 
@@ -1710,7 +1711,7 @@ O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e 
 
 **Limitação conhecida:** as operações de separar/duplicar fundo e editar camada ainda podem iniciar `loadPreview` dentro da fila de edições, aguardando preparação e mixagem quando o cache não está pronto. A trava por arquivo não elimina essa espera. O teste de concorrência do Windows não prova ausência de EPERM causado por leitores externos, exportação ou aliases de caminho.
 
-**Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. Cortes dentro de qualquer fade, extensão que deslocaria um fade de entrada e alteração de fade de saída maior que a duração original são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico. Keyframes continuam sujeitos às restrições anteriores.
+**Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. Cortes dentro de qualquer fade, extensão que deslocaria um fade de entrada e alteração de fade de saída maior que a duração original são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico. Keyframes de volume continuam sujeitos às restrições anteriores.
 
 ### Faster Whisper local CUDA (API backend)
 

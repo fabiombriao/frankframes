@@ -968,9 +968,8 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   const delta = start - clip.start;
   const motion = composition.motion[clipId] ?? [];
   if (delta !== 0 && motion.length > 0) {
-    if ([location.node, ...walk(location.node.childNodes)].some(node => attr(node, "data-keyframes") !== undefined) ||
-        composition.clips.some(other => (composition.motion[other.id] ?? []).some(target => target.layer === true))) {
-      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": keyframes ou transições impedem aparo seguro`);
+    if (composition.clips.some(other => (composition.motion[other.id] ?? []).some(target => target.layer === true))) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": transições impedem aparo seguro`);
     }
     const elapsed = (clip.animationElapsed ?? 0) + delta;
     if (elapsed < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a animação além do início original`);

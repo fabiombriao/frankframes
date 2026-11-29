@@ -319,6 +319,7 @@ import { createLayerEditor } from "/layers.js";
       fadeIn: asNumber(raw.fadeIn),
       fadeOut: asNumber(raw.fadeOut),
       hasKeyframes: raw.hasKeyframes === true,
+      animationElapsed: asNumber(raw.animationElapsed) ?? 0,
       motion: raw.motion !== null && typeof raw.motion === "object" ? raw.motion : {},
       /* Um ponto por tempo: { time, volume?, <propriedades visuais>, curve? } (docs/contract.md §9d). */
       keyframes: Array.isArray(raw.keyframes) ? raw.keyframes : [],
@@ -1481,6 +1482,11 @@ import { createLayerEditor } from "/layers.js";
   /* Keyframes (EDT-47) */
 
   function renderKeyframes(clip) {
+    if (clip.animationElapsed > 0) {
+      keyframeSection.hidden = false;
+      keyframeSection.textContent = "Edição de keyframes indisponível após aparo.";
+      return;
+    }
     renderKeyframeSection(keyframeSection, clip, {
       playhead: state.playhead,
       selected: state.selectedKeyframe === null ? null : state.selectedKeyframe.time,
@@ -2893,7 +2899,7 @@ import { createLayerEditor } from "/layers.js";
   /* Losangos dos keyframes na faixa do clip: mesma régua da barra (px = segundos * pxPerSecond). */
   function keyframeMarkElements(clip) {
     if (clip.start === null || state.total <= 0) return [];
-    const marks = keyframeMarks(clip, (time) => pxSpan(clip.start + time, 0, state.total, state.pxPerSecond).left);
+    const marks = keyframeMarks(clip.animationElapsed > 0 ? { ...clip, keyframes: [], descendantKeyframeTimes: [] } : clip, (time) => pxSpan(clip.start + time, 0, state.total, state.pxPerSecond).left);
     const selected = state.selectedKeyframe;
     return marks.map((mark) => {
       const node = document.createElement("span");
@@ -2986,7 +2992,7 @@ import { createLayerEditor } from "/layers.js";
 
   /* Arrasto */
 
-  /** Borda esquerda só onde o servidor aceita aparar (EDT-42): sem filhos, keyframes nem transição. */
+  /** Borda esquerda só onde o servidor aceita aparar (EDT-42): sem filhos, automação de volume nem transição. */
   function trimmable(clip) {
     return (
       clip.editable === true &&
@@ -2994,7 +3000,6 @@ import { createLayerEditor } from "/layers.js";
       clip.duration !== null &&
       !clip.hasChildren &&
       !clip.hasKeyframes &&
-      clip.keyframes.length === 0 &&
       clip.motion.transition === undefined
     );
   }

@@ -370,6 +370,30 @@ test("estúdio apara o início de um vídeo, mantém o fim e desfaz byte a byte"
     assert.equal(await readFile(entry, "utf8"), media, "falha não grava");
   }));
 
+test("aparo repetido de keyframes visuais persiste e desfaz cada edição", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = HTML.replace('data-duration="2">', 'data-duration="4">').replace(
+      '<div data-clip-id="a" data-start="0" data-duration="1" class="clip">Primeiro</div>',
+      `<div data-clip-id="a" data-start="0" data-duration="3" class="clip" data-keyframes='[{"time":0,"opacity":0},{"time":3,"opacity":1}]'><span data-keyframes='[{"time":0,"x":0},{"time":3,"x":30}]'>Primeiro</span></div>`,
+    );
+    await writeFile(entry, source, "utf8");
+    assert.equal((await post(`${server.url}api/clips/a/trim`, { start: 0.5 })).status, 200);
+    const first = await readFile(entry, "utf8");
+    const second = await post(`${server.url}api/clips/a/trim`, { start: 1 });
+    assert.equal(second.status, 200, JSON.stringify(second.json));
+    const persisted = await readFile(entry, "utf8");
+    const refused = await post(`${server.url}api/clips/a/keyframes`, { op: "add", time: 0.5, prop: "opacity" });
+    assert.equal(refused.status, 400);
+    assert.equal(await readFile(entry, "utf8"), persisted);
+    const reopened = loadComposition(persisted);
+    assert.equal(reopened.ok, true, JSON.stringify(reopened.diagnostics));
+    assert.equal(reopened.clips.find(clip => clip.id === "a")!.animationElapsed, 1);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), first);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+  }));
+
 // ---- EDT-43: copiar, colar e duplicar ----
 
 test("estúdio cola no instante pedido, duplica no fim do original e desfaz cada passo", () =>

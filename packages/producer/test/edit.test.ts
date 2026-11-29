@@ -501,9 +501,11 @@ test("aparo mantém as trilhas e a montagem de motion nos instantes remanescente
   assert.deepEqual(spec(trimmed, after), spec(source, before));
 });
 
-test("aparo recusa keyframes em descendente sem reescrever os pontos", () => {
+test("aparo preserva keyframes em descendente sem reescrever os pontos", () => {
   const source = TRIM.replace(`data-duration="2">a</div>`, `data-duration="2"><span data-keyframes='[{"time":0,"opacity":0},{"time":1,"opacity":1}]'>a</span></div>`);
-  assert.equal(trimError(source, "a", 7).code, "E_TRIM_UNSUPPORTED");
+  const out = trimClipStart(source, { clipId: "a", start: 7 });
+  assert.ok(out.includes(`data-keyframes='[{"time":0,"opacity":0},{"time":1,"opacity":1}]'`));
+  assert.equal(clipsOf(out).get("a")!.animationElapsed, 1);
 });
 
 test("aparar sem mudar nada devolve o arquivo idêntico", () => {
