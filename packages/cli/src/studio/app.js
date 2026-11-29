@@ -3622,6 +3622,12 @@ import { createLayerEditor } from "/layers.js";
       stepFrame(event.key === "ArrowLeft" ? -1 : 1);
       return;
     }
+    if (!mod && !event.altKey && !event.shiftKey && (event.key === "PageUp" || event.key === "PageDown") &&
+        !event.target.closest("button, a, [role=button], [role=slider], [role=tab], [role=menuitem]")) {
+      event.preventDefault();
+      stepFrame((event.key === "PageUp" ? -1 : 1) * Math.max(1, Math.round(state.fps)));
+      return;
+    }
     if (!mod && !event.altKey && !event.shiftKey && (event.key === "Home" || event.key === "End") &&
         !event.target.closest("button, a, [role=button], [role=slider], [role=tab], [role=menuitem]")) {
       event.preventDefault();

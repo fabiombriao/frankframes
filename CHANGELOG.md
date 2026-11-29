@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: Page Up e Page Down navegam aproximadamente um segundo na timeline, respeitando a taxa de quadros.
+
 - Studio: filtro de disponibilidade na biblioteca facilita encontrar mídias ausentes.
 
 - Studio: alinhamento de texto de camadas com prévia e histórico, preservando CSS desconhecido.
