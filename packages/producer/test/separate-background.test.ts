@@ -3,10 +3,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
-import { separateStudioBackground, editStudioLayer } from "../src/edit.ts";
+import { annotateStudioLayers, separateStudioBackground, editStudioLayer } from "../src/edit.ts";
 import { StudioHistory } from "../../cli/src/studio-history.ts";
 
 const original = `<!doctype html><div data-composition-id="main" data-root="true"><div class="title" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff;font-size:24px;animation:fade 2s">Olá mundo</div></div>`;
+
+test("edição combinada de nome, estilo e trava preserva elementos vizinhos", () => {
+  const source = '<div data-composition-id="main" data-root="true"><div>Texto</div><p>Vizinho</p></div>';
+  const changed = editStudioLayer(source, 0, { name: "Título", style: "color: red", positionLocked: true });
+  const layers = annotateStudioLayers(changed).layers;
+  assert.equal(layers[0]!.name, "Título");
+  assert.equal(layers[0]!.style, "color: red");
+  assert.equal(layers[0]!.positionLocked, true);
+  assert.match(changed, /<p>Vizinho<\/p>/);
+});
 
 test("separa pintura, permite mover e dimensionar sem mover texto e desfaz a transformação", async (t) => {
   let chrome: Awaited<ReturnType<typeof resolveChrome>>;
