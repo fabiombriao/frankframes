@@ -320,6 +320,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 export interface RenderOptions {
   entry: string;
   outPath: string;
+  /** Intervalo de quadros absoluto, início inclusivo e fim exclusivo. */
+  frameRange?: { startFrame: number; endFrame: number };
   /** `auto` (padrão) usa GPU quando existe; `software` garante pixel entre máquinas. */
   gpu?: "auto" | "software" | "hardware";
   /** Captura o HTML sobre fundo transparente e compõe o vídeo original no FFmpeg. */
@@ -434,6 +436,13 @@ async function renderPipeline(
   options: RenderOptions,
   progress: (stage: RenderStage, percent: number, message?: string) => void,
 ): Promise<RenderResult> {
+  const range = options.frameRange;
+  if (range !== undefined) {
+    if (!Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || range.startFrame < 0 || range.endFrame <= range.startFrame)
+      throw new RenderError("E_FRAME_RANGE", "probe", "intervalo inválido: use índices inteiros, início inclusivo e fim exclusivo");
+    if (options.vram === true || options.layered === true)
+      throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta VRAM ou camadas");
+  }
   if (options.strictVram === true) {
     if (options.vram !== true) throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "strictVram exige vram: true");
     const preflight = await probeVram(options);
@@ -460,7 +469,14 @@ async function renderPipeline(
   });
   const pair = await resolveFfmpeg();
   const ffmpeg = options.ffmpeg ?? pair.ffmpeg;
-  const { totalFrames, fps, viewport, seconds, entryDir, composition, warnings } = prepared;
+  const { fps, viewport, seconds, entryDir, composition, warnings } = prepared;
+  if (range !== undefined && range.endFrame > prepared.totalFrames)
+    throw new RenderError("E_FRAME_RANGE", "probe", `fim do intervalo excede ${prepared.totalFrames} quadros`);
+  const audioInputs = audioClipsFor({ composition, entryDir, seconds });
+  if (range !== undefined && audioInputs.length > 0)
+    throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta composição com áudio");
+  const startFrame = range?.startFrame ?? 0;
+  const totalFrames = range === undefined ? prepared.totalFrames : range.endFrame - range.startFrame;
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
   // Só o render precisa de disco de trabalho; é criado aqui, depois do prepare, e removido no `finally` (ou no exit).
   const workDir = await mkdtemp(join(tmpdir(), "ff-render-"));
@@ -584,15 +600,15 @@ async function renderPipeline(
                   viewport,
                   gpu,
                   fps,
-                  frames: [...Array(totalFrames).keys()],
+                  frames: [...Array(totalFrames).keys()].map((frame) => frame + startFrame),
                   workers,
                   ...signalOption,
                   serverFailures: server.failures,
                   onFrame: async (frame, png) => {
                     // Lançar aqui derruba o worker; o `finally` do captureFramesInParallel fecha as sessões do Chrome.
                     throwIfCanceled(signal, "capture");
-                    if (keepFrames) await writeFile(join(framesDir, `frame_${String(frame + 1).padStart(6, "0")}.png`), png);
-                    await deliver(frame, png);
+                    if (keepFrames) await writeFile(join(framesDir, `frame_${String(frame - startFrame + 1).padStart(6, "0")}.png`), png);
+                    await deliver(frame - startFrame, png);
                   },
                 }),
             });
@@ -612,8 +628,6 @@ async function renderPipeline(
     const hashes = cefRendered ? new Map<number, string>() : layerCapture?.hashes ?? encoding!.captured;
     throwIfCanceled(signal, "capture");
     progress("capture", 75, layerCapture === undefined ? `${totalFrames} frames` : `${hashes.size} camadas para ${totalFrames} frames`);
-
-    const audioInputs = audioClipsFor({ composition, entryDir, seconds });
 
     let audioPath: string | undefined;
     if (audioInputs.length > 0) {
@@ -715,7 +729,7 @@ async function renderPipeline(
     return {
       outPath,
       frames: totalFrames,
-      durationSeconds: seconds,
+      durationSeconds: range === undefined ? seconds : totalFrames * fps.den / fps.num,
       codec,
       preset,
       hasAudio: audioPath !== undefined,
