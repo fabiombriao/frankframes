@@ -426,7 +426,6 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   let preview: { mtimeMs: number; revision: number; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
-  let tmpCounter = 0;
   const history = new StudioHistory();
   let mutations: Promise<unknown> = Promise.resolve();
   let ffmpegPending: Promise<FfmpegPair> | undefined;
@@ -522,7 +521,7 @@ data: ${JSON.stringify(job)}
 
   const writeAtomic = async (target: string, content: string): Promise<void> => {
     await safeProjectFile(target);
-    const tmp = join(dirname(target), `.${basename(target)}.${process.pid}.${++tmpCounter}.tmp`);
+    const tmp = join(dirname(target), `.${basename(target)}.${crypto.randomUUID()}.tmp`);
     // Exclusividade impede truncar o original por um link ou temporário de outra operação.
     const handle = await open(tmp, "wx");
     try {

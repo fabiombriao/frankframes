@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: temporários remanescentes de gravações interrompidas deixam de bloquear edições por reutilização de PID e contador, preservando seus dados (EDT-125).
+
 - Studio: mostra a quantidade de mídias encontradas e o total na biblioteca (EDT-126).
 - Studio: coordena leituras de arquivos e renomeações de edições por caminho, sem reter a fila durante a preparação do preview.
 

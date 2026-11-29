@@ -9,6 +9,26 @@ import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
 const html = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">Teste</div><div data-clip-id="b" data-start="a" data-duration="1">B</div></main>';
 const label = 'A & "<nome>"';
+test("EDT-125: temporário remanescente não bloqueia edição nem é sobrescrito", async () => {
+  await withTempDir("ff-recovery-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const leftover = join(dir, `.index.html.${process.pid}.1.tmp`);
+    await writeFile(entry, html); await writeFile(leftover, "dados preservados");
+    let studio = await startStudio({ entry });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const info = await (await fetch(new URL("/api/composition", studio.url))).json() as any;
+      assert.equal((await post("/api/clips/a", { attributes: { "data-ff-label": label }, revision: info.revision })).status, 200);
+      const saved = await readFile(entry, "utf8");
+      assert.equal((await post("/api/undo", {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), html);
+      assert.equal((await post("/api/redo", {})).status, 200);
+      await studio.close(); studio = await startStudio({ entry });
+      assert.equal(await readFile(entry, "utf8"), saved);
+      assert.equal(await readFile(leftover, "utf8"), "dados preservados");
+    } finally { await studio.close(); }
+  });
+});
 test("EDT-117: servidor preserva referências, histórico, reabertura e conflito", async () => {
   await withTempDir("ff-label-", async (dir) => {
     const entry = join(dir, "index.html"); await writeFile(entry, html);
