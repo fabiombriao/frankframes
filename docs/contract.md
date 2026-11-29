@@ -796,7 +796,7 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   a CPU e o render emite um aviso. O compositor desta etapa ainda recebe os frames em memória do host.
   Sem o executável CEF instalado, o caminho anterior recebe PNGs do Chrome. `hashes` corresponde aos
   PNGs esparsos desse caminho. No CEF, `hashes` é vazio e o resumo conta frames e texturas.
-  No Windows o helper CEF requer o supervisor nativo instalado ao seu lado: cada execução pertence a um Job Object próprio. Ao cancelar, exceder o prazo ou terminar, o supervisor encerra os processos do job e espera sua saída antes da limpeza do diretório de trabalho. Processos externos ao job não são encerrados.
+  No Windows o helper CEF requer o supervisor nativo instalado ao seu lado; uma instalação incompleta é informada pelo setup e doctor e recusada pela sondagem e pelo render, com instrução para reinstalar. O CEF continua opcional no setup e doctor. Cada execução pertence a um Job Object próprio. Ao cancelar, exceder o prazo ou terminar, o supervisor encerra os processos do job e espera sua saída antes da limpeza do diretório de trabalho. Processos externos ao job não são encerrados.
   A sondagem informa se falhou na codificação AV1, na decodificação do teste ou na decodificação de uma fonte. Quando o encoder rejeita as dimensões, informa a resolução e sugere ajustá-la; demais falhas sugerem verificar suporte de GPU e driver. O stderr bruto e caminhos de fontes não são divulgados. Cancelamento continua sendo cancelamento.
   Quando VRAM é solicitada e o CEF não é selecionado, o resultado avisa que a captura das camadas
   HTML usa o Chrome e transfere imagens pela memória do host.

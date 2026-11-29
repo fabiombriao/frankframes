@@ -15,6 +15,7 @@ add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
 ADD_LOGICAL_TARGET(libcef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 add_executable(ff-cef-probe probe-win.cc)
 add_executable(ff-cef-supervisor supervisor-win.cc)
+add_dependencies(ff-cef-probe ff-cef-supervisor)
 SET_EXECUTABLE_TARGET_PROPERTIES(ff-cef-supervisor)
 SET_EXECUTABLE_TARGET_PROPERTIES(ff-cef-probe)
 target_include_directories(ff-cef-probe PRIVATE "${CEF_ROOT}" "${VULKAN_HEADERS}/include" "${FFMPEG_SDK}/include")
@@ -27,6 +28,7 @@ add_custom_command(TARGET ff-cef-probe POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:ff-cef-probe>"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${ffmpeg_dlls} "$<TARGET_FILE_DIR:ff-cef-probe>"
   VERBATIM)
+install(TARGETS ff-cef-supervisor RUNTIME DESTINATION win64 CONFIGURATIONS Release)
 install(DIRECTORY "$<TARGET_FILE_DIR:ff-cef-probe>/" DESTINATION win64
-  CONFIGURATIONS Release PATTERN "*.pdb" EXCLUDE PATTERN "*.lib" EXCLUDE
+  CONFIGURATIONS Release PATTERN "ff-cef-supervisor.exe" EXCLUDE PATTERN "*.pdb" EXCLUDE PATTERN "*.lib" EXCLUDE
   PATTERN "*.exp" EXCLUDE PATTERN "*.log" EXCLUDE)

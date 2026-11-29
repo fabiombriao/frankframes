@@ -46,16 +46,30 @@ export function requireCefStartFrame(output: string, startFrame: number): void {
   }
 }
 
+export class CefInstallationError extends Error {}
+
 export async function resolveCefExecutable(): Promise<string | undefined> {
   if (process.platform !== "win32" || process.arch !== "x64") return undefined;
   const fromEnv = process.env.FRANKFRAMES_CEF_EXE;
   const path = fromEnv ? resolve(fromEnv) : assetPath("cef", "win64", "ff-cef-probe.exe");
   try {
-    if ((await stat(path)).isFile()) return path;
+    if ((await stat(path)).isFile()) {
+      const supervisor = resolve(dirname(path), "ff-cef-supervisor.exe");
+      try {
+        if (!(await stat(supervisor)).isFile()) throw new CefInstallationError(`ff-cef-supervisor.exe não é arquivo: ${supervisor}; reconstrua e reinstale o helper CEF`);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new CefInstallationError(`ff-cef-supervisor.exe ausente em ${supervisor}; reconstrua e reinstale o helper CEF`);
+        throw error;
+      }
+      return path;
+    }
     if (!fromEnv) return undefined;
-    throw new Error("o executável CEF indicado não é um arquivo");
+    throw new CefInstallationError("o executável CEF indicado não é um arquivo; reconstrua e reinstale o helper CEF");
   } catch (error) {
-    if (!fromEnv && (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (!fromEnv) return undefined;
+      throw new CefInstallationError(`executável CEF ausente em ${path}; reconstrua e reinstale o helper CEF`);
+    }
     throw error;
   }
 }

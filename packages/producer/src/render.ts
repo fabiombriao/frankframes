@@ -23,7 +23,7 @@ import { captureLayers, LayeredError } from "./layered-capture.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
-import { CEF_FRAME_LIMIT, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
+import { CEF_FRAME_LIMIT, CefInstallationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
 
 const run = promisify(execFile);
 
@@ -405,6 +405,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     } finally { await rm(directory, { recursive: true, force: true }); }
   } catch (error) {
     throwIfCanceled(signal, "probe");
+    if (error instanceof CefInstallationError) return { available: false, cef: false, proof: "unavailable", reason: error.message };
     throw error;
   }
 }

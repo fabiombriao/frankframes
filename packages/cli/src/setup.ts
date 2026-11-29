@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import { Browser, BrowserPlatform, install } from "@puppeteer/browsers";
 import { BrowserPlatformError, FONT_CATALOG, assetHome, checkPinnedBrowser, cleanupWarning, fileSha256, fontFileName, pinnedBrowser, removeOrWarn, removeTree } from "@frankframes/engine";
 import { EncodePolicyError, ffmpegBuildFor } from "@frankframes/encode";
+import { resolveCefExecutable, CefInstallationError } from "@frankframes/producer";
 import type { FfmpegBuild } from "@frankframes/encode";
 
 const run = promisify(execFile);
@@ -293,6 +294,15 @@ export async function runSetup(options: SetupOptions = {}): Promise<number> {
     steps.push(await ensureBrowser(options));
   }
 
+  if (options.fontsOnly !== true) {
+    try {
+      const cef = await resolveCefExecutable();
+      process.stdout.write(`opcional   cef      ${cef ? `disponível ${cef}` : "não instalado ou plataforma não suportada"}\n`);
+    } catch (error) {
+      if (!(error instanceof CefInstallationError)) throw error;
+      process.stdout.write(`opcional   cef      indisponível — ${error.message}\n`);
+    }
+  }
   for (const step of steps) process.stdout.write(`${step.state.padEnd(10)} ${step.name.padEnd(8)} ${step.detail}\n`);
   if (options.check !== true) {
     const failed = steps.filter((step) => step.state === "falhou").length;

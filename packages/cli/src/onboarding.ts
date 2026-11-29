@@ -8,7 +8,7 @@ import { BrowserPlatformError, checkPinnedBrowser, assetHome } from "@frankframe
 import { expectedFontFiles } from "@frankframes/engine";
 import { listBlocks } from "@frankframes/catalog";
 import { assertFfmpegAllowed, detectFfmpeg } from "@frankframes/encode";
-import { resolveFfmpeg } from "@frankframes/producer";
+import { resolveFfmpeg, resolveCefExecutable, CefInstallationError } from "@frankframes/producer";
 
 const STARTER = `<!doctype html>
 <html lang="pt-BR">
@@ -111,6 +111,14 @@ export async function runDoctor(): Promise<number> {
   const missingFonts = expectedFontFiles().filter((file) => !fontsPresent.has(file));
   line("fontes", missingFonts.length === 0 ? `${expectedFontFiles().length} arquivos` : `${missingFonts.length} ausentes — rode \`node scripts/fetch-fonts.ts\``);
   if (missingFonts.length > 0) failed = true;
+
+  try {
+    const cef = await resolveCefExecutable();
+    line("cef", cef ? `disponível ${cef} (GPU ainda não verificada)` : "opcional — não instalado ou plataforma não suportada");
+  } catch (error) {
+    if (!(error instanceof CefInstallationError)) throw error;
+    line("cef", `indisponível — ${error.message}`);
+  }
 
   line("catálogo", `${listBlocks().length} blocos`);
   return failed ? 1 : 0;

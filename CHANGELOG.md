@@ -5,6 +5,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: ação para fechar lacuna vazia antes do clip selecionado, com deslocamento sincronizado e recusas de casos inseguros.
+- Instalação CEF incompleta informa ausência do supervisor no setup e doctor e não é anunciada como disponível; o build inclui o supervisor.
+
 - Corrigida a limpeza após cancelamento CEF no Windows: o supervisor aguarda o encerramento dos subprocessos próprios.
 
 - Studio: preserva edições rápidas de legendas em ordem sem aceitar alterações externas não vistas.

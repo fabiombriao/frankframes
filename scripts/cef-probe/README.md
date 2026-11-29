@@ -45,7 +45,7 @@ node packages/cli/src/cli.ts render out/a001/index.html --vram --gpu hardware --
 O `--vram` também encontra o executável em `cef/win64/ff-cef-probe.exe` abaixo de `FRANKFRAMES_HOME`
 (ou do diretório de assets padrão). No monorepo, instale o binário e os recursos com
 `cmake --install out/cef-probe/repro --config Release --prefix vendor/cef`.
-Uma execução CEF iniciada falha se não puder usar GPU.
+Ao atualizar uma instalação antiga, reconstrua os dois executáveis e repita a instalação no mesmo prefixo; `setup` e `doctor` avisam se o supervisor estiver ausente. O CEF é opcional nesses comandos. Uma execução CEF iniciada falha se não puder usar GPU.
 
 O primeiro passe em CEF transmite só os metadados de vídeo e layout. O segundo entrega texturas
 para o grafo libavfilter nativo, que decodifica, compõe vídeo, vidro, gradiente e HTML e codifica AV1
