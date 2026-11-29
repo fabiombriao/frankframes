@@ -1115,7 +1115,8 @@ Qualquer outra falha de medição continua falhando alto.
   Clicar na imagem do preview alterna play e pausa pelo mesmo controle da barra do player.
 - **Dividir** (`POST /api/clips/<id>/split {at}`). Só para clip de topo com `data-clip-id` explícito, sem
   `data-keyframes`, atributos de motion (§7b) nem filhos (`E_SPLIT_UNSUPPORTED`), e com `at` a mais de 1 ms das bordas
-  (`E_SPLIT_OUT_OF_RANGE`). A primeira metade fica com `data-duration = at − início` e perde o
+  (`E_SPLIT_OUT_OF_RANGE`). Cortes dentro de `data-fade-in` ou `data-fade-out` são recusados com
+  `E_SPLIT_UNSUPPORTED`, pois ainda não preservam a fase da curva de áudio. A primeira metade fica com `data-duration = at − início` e perde o
   `data-fade-out`; a cópia entra logo depois com `data-start="<id>"` (começa onde a primeira termina),
   o resto da duração, sem `data-fade-in` e, em vídeo/áudio, `data-offset` avançado em
   `(at − início) × data-playback-rate`. Clips que referenciavam o fim do original passam a referenciar a

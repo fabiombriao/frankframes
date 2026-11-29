@@ -101,6 +101,14 @@ test("split recusa clip com automação de volume", () => {
   assert.throws(() => splitClip(source, { clipId: "v", at: 2, newId: "x" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED");
 });
 
+test("split recusa cortes dentro de fades de áudio", () => {
+  for (const at of [1.25, 4.75]) {
+    assert.throws(() => splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" }),
+      (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /fade/.test(error.message));
+  }
+  for (const at of [1.5, 4.5]) assert.doesNotThrow(() => splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" }));
+});
+
 /* ------------------------- applyTransition (EDT-54) ------------------------- */
 
 function clipOf(source: string, id: string) {

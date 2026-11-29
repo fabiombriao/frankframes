@@ -648,6 +648,10 @@ export function splitClip(source: string, request: SplitRequest): string {
       `corte em ${seconds(at)}s fora do clip "${clipId}" (${seconds(clip.start)}s a ${seconds(clip.end)}s)`,
     );
   }
+  if ((clip.fadeIn !== undefined && at < clip.start + clip.fadeIn) ||
+      (clip.fadeOut !== undefined && at > clip.end - clip.fadeOut)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade ainda não preserva o áudio`);
+  }
 
   const location = locateClip(source, clipId);
   // Quem referencia o clip precisa ter id no arquivo para ser reescrito.
