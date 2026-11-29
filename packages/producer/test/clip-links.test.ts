@@ -80,6 +80,19 @@ test("corte conjunto mantém quadros adjacentes e trechos do grafo de áudio", (
   assert.match(graph, /atempo=2/); assert.match(graph, /adelay=144000S:all=1/);
 });
 
+test("corte vinculado preserva referências externas ao fim de cada membro", () => {
+  const input = `<main data-composition-id="main" data-duration="15"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4"></audio><div data-clip-id="after-v" data-start="v + 0.5" data-duration="1"></div><div data-clip-id="after-a" data-start="a + 1" data-duration="1"></div></main>`;
+  const before = loadComposition(input);
+  const output = splitLinkedClips(input, { groupId: "g", at: 3, newGroupId: "g2", newIds: { v: "v2", a: "a2" } });
+  const after = loadComposition(output);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const id of ["after-v", "after-a"]) {
+    assert.equal(after.clips.find(c => c.id === id)!.start, before.clips.find(c => c.id === id)!.start);
+  }
+  assert.match(output, /data-start="v2 \+ 0\.5"/);
+  assert.match(output, /data-start="a2 \+ 1"/);
+});
+
 test("corte conjunto recusa casos sem equivalência comprovada", () => {
   const base = linkClips(`<main data-composition-id="main" data-duration="10"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="5"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="5"></audio></main>`, ["v", "a"], "g");
   const req = { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } };

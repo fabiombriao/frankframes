@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A divisão de mídia vinculada preserva o instante de elementos externos que referenciam o fim dos clipes cortados.
+
 - O progresso do encoder CEF reduz mensagens repetitivas em projetos longos, mantendo a contagem final verificada.
 
 - Cortes sucessivos em mídias vinculadas preservam fades comprovados e a janela original de áudio.
