@@ -30,7 +30,7 @@ export interface ExportJob {
   /** Só em `failed`: o mesmo payload de `render --json` (caminhos já sanitizados). */
   error: ErrorPayload | null;
   /** Só em `done`. */
-  result: { frames: number; durationSeconds: number; hasAudio: boolean; videoRoute?: RenderResult["videoRoute"] } | null;
+  result: { frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null; videoRoute?: RenderResult["videoRoute"] } | null;
 }
 
 /** Erro com status HTTP e código estável; o servidor o converte em resposta. */
@@ -271,13 +271,17 @@ export function createExporter(options: ExporterOptions): Exporter {
             publish({ stage, percent, message: message ?? null });
           },
         });
+        let sizeBytes: number | null = null;
+        const sizeWarnings: string[] = [];
+        try { sizeBytes = (await stat(output)).size; }
+        catch (error) { sizeWarnings.push(`Não foi possível medir o tamanho do arquivo: ${(error as Error).message}`); }
         publish({
           status: "done",
           stage: "assemble",
           percent: 100,
           message: null,
-          warnings: [...startWarnings, ...result.warnings],
-          result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio,
+          warnings: [...startWarnings, ...result.warnings, ...sizeWarnings],
+          result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
             ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
         });
       } catch (error) {

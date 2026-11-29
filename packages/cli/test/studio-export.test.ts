@@ -258,3 +258,21 @@ test("export: intervalo validado chega ao produtor e VRAM parcial é estrita", a
     assert.equal(calls[1]?.strictVram, false);
   });
 });
+
+test("export: informa o tamanho real do arquivo concluído", async () => {
+  await withExporter({ render: async (options) => { await writeFile(options.outPath, Buffer.alloc(1234)); return RESULT; } }, async (exporter) => {
+    await exporter.start({ preset: "draft", output: "tamanho.mp4" });
+    await exporter.idle();
+    assert.equal(exporter.job()?.result?.sizeBytes, 1234);
+  });
+});
+
+test("export: leitura indisponível não inventa tamanho e gera aviso", async () => {
+  await withExporter({ render: async () => RESULT }, async (exporter) => {
+    await exporter.start({ preset: "draft", output: "ausente.mp4" });
+    await exporter.idle();
+    assert.equal(exporter.job()?.status, "done");
+    assert.equal(exporter.job()?.result?.sizeBytes, null);
+    assert.ok(exporter.job()?.warnings.some(w => w.includes("Não foi possível medir")));
+  });
+});

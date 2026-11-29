@@ -1319,7 +1319,8 @@ import { createLayerEditor } from "/layers.js";
     else if (job.status === "done") {
       const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
       const route = job.result && routes[job.result.videoRoute];
-      exportMessage.textContent = "Exportado: " + job.output + (route ? " · " + route : "");
+      const size = job.result && Number.isSafeInteger(job.result.sizeBytes) && job.result.sizeBytes >= 0 ? " · Tamanho: " + job.result.sizeBytes.toLocaleString("pt-BR") + " bytes" : "";
+      exportMessage.textContent = "Exportado: " + job.output + size + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = "Export cancelado; nenhum arquivo foi gravado.";
     else exportMessage.textContent = "O export falhou.";

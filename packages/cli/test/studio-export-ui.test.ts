@@ -62,3 +62,35 @@ test("exportação da seleção envia limites I/O com fim exclusivo", { timeout:
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("relatório acessível mostra tamanho medido apenas quando disponível", { timeout: 60000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-size-ui-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">teste</div></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      let started = false;
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export") && request.method() === "POST") {
+          started = true;
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "test", output: "x.mp4" }) });
+        } else if (started && request.url().endsWith("/api/export") && request.method() === "GET") {
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ defaults: { presets: ["draft"], codecs: ["av1"], output: "x.mp4" }, job: { id: "test", status: "done", stage: "assemble", percent: 100, output: "x.mp4", warnings: [], result: { sizeBytes: 1234 } } }) });
+        } else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton');
+      await page.select('#exportAcceleration', 'standard');
+      assert.doesNotMatch(await page.$eval('#exportMessage', el => el.textContent || ''), /1.234/);
+      await page.click('#exportStart');
+      await page.waitForFunction(() => /1\.234 bytes/.test(document.querySelector('#exportMessage')?.textContent || ''));
+      assert.equal(await page.$eval('#exportMessage', el => el.getAttribute('role')), 'status');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
