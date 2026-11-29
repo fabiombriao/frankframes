@@ -559,3 +559,56 @@ test("fixar posição no canvas protege somente a camada escolhida durante a ses
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+
+test("reset após recarga pendente recupera gestos e respeita trava e revisão externa", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-pending-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY);
+    await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(studio.url);
+      await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some((o) => o.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", (options) => (options.find((o) => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      await page.click("#layerPositionLock");
+      const draft = async () => page.$eval('[data-layer-property="opacity"]', (el) => { (el as HTMLInputElement).value = "0.5"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+      const reload = async () => page.$eval("#player", (el) => new Promise<void>((resolve) => { el.addEventListener("load", () => resolve(), { once: true }); (el as HTMLIFrameElement).contentWindow!.location.reload(); }));
+      await draft();
+      await reload();
+      assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).disabled), true);
+      assert.equal(await page.$eval('[data-layer-property="opacity"]', (el) => (el as HTMLInputElement).value), "0.5");
+      await page.click("#layerReset");
+      await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
+      assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).checked), true);
+      const overlay = await (await page.$("#layerOverlay"))!.boundingBox(); assert.ok(overlay);
+      const x = overlay.x + 400 * overlay.width / 1080, y = overlay.y + 900 * overlay.height / 1920;
+      const gesture = async () => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y + 10, { steps: 4 }); await page.mouse.up(); };
+      await gesture();
+      assert.equal(await readFile(entry, "utf8"), ENTRY);
+      await page.click("#layerPositionLock");
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await gesture();
+      assert.ok((await saved).ok());
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
+      await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
+      await page.click("#layerPositionLock");
+      await draft();
+      const external = (await readFile(entry, "utf8")).replace('<div class="card"', '<div>Novo elemento</div><div class="card"');
+      await writeFile(entry, external);
+      await reload();
+      await page.click("#layerReset");
+      await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("Selecione novamente"));
+      assert.equal(await page.$eval("#layerPicker", (el) => (el as HTMLSelectElement).value), "");
+      assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).disabled), true);
+      assert.equal(await readFile(entry, "utf8"), external);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

@@ -1113,6 +1113,8 @@ Qualquer outra falha de medição continua falhando alto.
   `GET /api/layers` devolve a árvore em ordem de documento. `POST /api/layers` aplica `{id, revision, style?, text?}`
   ao elemento correspondente no arquivo de origem. Edições com revisão vencida recebem `E_HISTORY_STALE`.
   A escrita passa pelo contrato da árvore e entra no histórico. Identificadores de seleção só existem no preview.
+  Se o preview recarregar durante um rascunho, os gestos e a trava de posição aguardam a atualização das camadas;
+  ao descartar o rascunho, o Studio retoma essa atualização e confere a revisão antes de liberar a interação.
   Quando a origem da seleção muda ou a camada deixa de existir ao atualizar o preview, o Studio limpa a seleção
   e pede que a pessoa selecione novamente. Isso evita reutilizar uma posição legada após alteração externa;
   não fornece identidade persistente nem resolve mudanças em hosts de subcomposições compartilhadas.

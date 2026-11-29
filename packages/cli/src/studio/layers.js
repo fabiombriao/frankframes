@@ -275,6 +275,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     const layerName = name.value !== name.defaultValue ? name.value : undefined;
     if (!editedStyle && !rawChanged && text.length === 0 && layerName === undefined) {
       setDirty(false);
+      if (previewPending) refresh();
       return;
     }
     persist(editedStyle ? style.cssText : rawChanged ? raw.value : undefined, text, layerName);
@@ -400,7 +401,10 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   });
   panel.addEventListener("submit", submit);
   panel.querySelector("#layerReset").addEventListener("click", () => {
-    if (!saving) pick(selected?.id ?? "");
+    if (!saving) {
+      pick(selected?.id ?? "");
+      if (previewPending) refresh();
+    }
   });
   separate.addEventListener("click", async () => {
     if (!selected || dirty || saving || drag) return;

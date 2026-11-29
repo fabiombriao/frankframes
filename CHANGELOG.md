@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: retoma a atualização das camadas ao descartar rascunho após recarga do preview.
+
 - Studio: cor e espessura do contorno de legendas geradas, com histórico e preview.
 - Studio: fixação de posição por camada no canvas durante a sessão, sem impedir edição no inspetor.
 
