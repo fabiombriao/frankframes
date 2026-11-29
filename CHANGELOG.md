@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: ajuda de atalhos acessível no editor, sem executar comandos enquanto aberta.
+
 - Studio: arraste de camadas compensa escala dos ancestrais e recusa geometria transformada não suportada.
 
 - Studio: separar fundo inline também em texto com marcação simples sem atributos, preservando a estrutura textual.

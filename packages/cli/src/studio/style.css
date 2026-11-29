@@ -69,6 +69,16 @@ textarea {
   outline-offset: 2px;
 }
 
+.shortcuts-dialog {
+  max-width: min(36rem, 90vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+.shortcuts-dialog p { margin: .75rem 0; }
+.shortcuts-dialog dl > div { display: grid; grid-template-columns: minmax(9rem, 1fr) 2fr; gap: 1rem; padding: .35rem 0; }
+.shortcuts-dialog dt { font-weight: 700; }
+.shortcuts-dialog form { margin-top: 1rem; }
+
 /* Topo */
 
 .topbar {

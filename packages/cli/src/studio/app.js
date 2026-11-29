@@ -3684,8 +3684,12 @@ import { createLayerEditor } from "/layers.js";
     }
   }
 
+  const shortcutsDialog = document.getElementById("shortcutsDialog");
+  document.getElementById("shortcutsButton").addEventListener("click", () => shortcutsDialog.showModal());
+  shortcutsDialog.addEventListener("keydown", (event) => event.stopPropagation());
+
   document.addEventListener("keydown", (event) => {
-    if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle")) {
+    if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle") && event.target !== document.getElementById("shortcutsButton")) {
       event.preventDefault();
       togglePlayback();
       return;
