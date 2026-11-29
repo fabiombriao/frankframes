@@ -1582,11 +1582,14 @@ data: ${JSON.stringify(job)}
 
   // A área de transferência pertence à sessão do servidor e conserva a versão capturada.
   const clipSnapshots = new Map<string, { source: string; id: string }>();
+  const maxClipSnapshots = 4;
+  const maxSnapshotSourceLength = 1_000_000;
   const snapshotCopy = async (id: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     await bodyJson(req);
     const source = await readFile(entryPath, "utf8");
     try {
       const composition = validated(source, "composição inválida");
+      if (source.length > maxSnapshotSourceLength) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "composição muito grande para snapshot em memória");
       topLevelClip(composition, id, "E_COPY_UNSUPPORTED");
       refuseLinkedTiming(source, [id]);
       const location = locateClip(source, id);
@@ -1600,6 +1603,7 @@ data: ${JSON.stringify(job)}
         throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia aceita apenas div simples com texto e estilos inline, sem dependências externas");
       }
       const token = crypto.randomUUID();
+      if (clipSnapshots.size >= maxClipSnapshots) clipSnapshots.delete(clipSnapshots.keys().next().value!);
       clipSnapshots.set(token, { source, id });
       sendJson(res, 200, { ok: true, id, token, mode: "snapshot" });
     } catch (error) {
@@ -1614,7 +1618,7 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
     const clipSnapshot = typeof body.token === "string" ? clipSnapshots.get(body.token) : undefined;
-    if (!clipSnapshot) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "nenhum snapshot copiado");
+    if (!clipSnapshot) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia expirada ou indisponível; copie o clipe novamente");
     const source = await readFile(entryPath, "utf8");
     if (/<(?:style|script|link)\b/i.test(source)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "a composição agora contém dependências não suportadas");
     const root = findRootClose(source);

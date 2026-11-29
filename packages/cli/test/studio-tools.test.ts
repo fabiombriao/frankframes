@@ -1084,6 +1084,25 @@ test("snapshot conserva o clip após edição e exclusão e colagem é reversív
     assert.equal(await readFile(entry, "utf8"), beforePaste);
   }));
 
+test("snapshots têm memória limitada e expiração explícita", () => withStudio(async (server, _dir, entry) => {
+  const source = '<main data-composition-id="test" data-width="640" data-height="360" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="1">x</div></main>';
+  await writeFile(entry, source);
+  const copies = [];
+  for (let i = 0; i < 5; i++) copies.push(await post(`${server.url}api/clipboard/a/copy`, {}));
+  assert.ok(copies.every(copy => copy.json.mode === "snapshot"));
+  const expired = await post(`${server.url}api/clipboard/paste`, { at: 2, token: copies[0]!.json.token });
+  assert.equal(expired.status, 400);
+  assert.match(String(expired.json.message), /expirada/);
+  assert.equal(await readFile(entry, "utf8"), source);
+  const current = await post(`${server.url}api/clipboard/paste`, { at: 2, token: copies[4]!.json.token });
+  assert.equal(current.status, 200);
+  const large = source.replace('>x</div>', '>' + 'x'.repeat(1_000_001) + '</div>');
+  await writeFile(entry, large);
+  const fallback = await post(`${server.url}api/clipboard/a/copy`, {});
+  assert.equal(fallback.status, 200);
+  assert.equal(fallback.json.mode, "reference");
+}));
+
 
 test("interface copia snapshot, exclui original, cola e desfaz", async (t) => {
   let chrome: Awaited<ReturnType<typeof resolveChrome>>;
