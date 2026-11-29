@@ -396,6 +396,10 @@ test("reativar faixas preserva mixer e amostras, histórico e reabertura", { tim
       const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url); await page.click('details.mixer-panel summary');
       assert.equal(await level(), 0);
       const stale = (await get()).revision;
+      await page.waitForFunction(() => {
+        const button = document.querySelector('#clearMixerMutes') as HTMLButtonElement | null;
+        return button && !button.disabled;
+      });
       await page.click('#clearMixerMutes');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.every((x: any) => !x.mute));
       const changed = await get(); assert.deepEqual(changed.audioMixer, mixer.map(x => ({...x, mute:false})));
