@@ -46,7 +46,9 @@ test("EDT-116: camadas de clip legado na timeline selecionam o editor e desfazem
       assert.equal((await response).status(), 200);
       await page.waitForSelector('#undoButton:not([disabled])');
       assert.match(await readFile(entry, 'utf8'), /background-color: red/);
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
       await page.click('#undoButton');
+      assert.equal((await undo).status(), 200);
       await page.waitForFunction(() => !document.querySelector('#undoButton') || (document.querySelector('#undoButton') as HTMLButtonElement).disabled);
       assert.equal(await readFile(entry, 'utf8'), original);
     } finally { await browser.close(); await server.close(); }
