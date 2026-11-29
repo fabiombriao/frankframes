@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Rastreio facial mantém o foco durante oclusões e sinaliza no Studio a recuperação de um candidato distante para revisão humana (EDT-133).
+
 - Preview e render ignoram vídeos sem faixa de áudio detectada, sem exigir atributo adicional.
 
 - Studio: protege a detecção de cenas contra caminhos externos por links e recusa fontes de subcomposições não resolvidas com segurança.
