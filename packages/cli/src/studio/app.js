@@ -1,7 +1,7 @@
 import { MAX_PX_PER_FRAME, chooseStep, clampZoom, lastFrameTime, isFrameLevel, nextTrack, peakSlice, pxSpan, roundToFrame, snap as snapTarget, snapMove, snapToFrame, tickLabel, trackGroup, trackRows, zoomAround } from "/timeline-math.js";
 import { keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection } from "/motion.js";
 import { compositionFields, compositionPatch, pastEndNotice } from "/composition.js";
-import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges } from "/inspector.js";
+import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges, quickAudioFades } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 
@@ -690,6 +690,7 @@ import { createLayerEditor } from "/layers.js";
     showField(fieldFadeIn, formatNumber(clip.fadeIn));
     showField(fieldFadeOut, formatNumber(clip.fadeOut));
     updateFadeWarning();
+    document.getElementById("quickAudioFades").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
@@ -4058,6 +4059,18 @@ import { createLayerEditor } from "/layers.js";
     const exceeds = [fieldFadeIn, fieldFadeOut].some((field) => field.value !== "" && Number(field.value) > duration);
     document.getElementById("fadeWarning").hidden = !Number.isFinite(duration) || !exceeds;
   }
+
+  document.getElementById("quickAudioFades").addEventListener("click", () => {
+    const duration = fieldDuration.value === "" ? NaN : Number(fieldDuration.value);
+    const fade = quickAudioFades(duration);
+    if (fade === null) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "error", message: "Informe uma duração positiva para criar os fades." }]);
+      return;
+    }
+    fieldFadeIn.value = String(fade);
+    fieldFadeOut.value = String(fade);
+    fieldFadeIn.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
   inspector.addEventListener("input", () => {
     updateFadeWarning();

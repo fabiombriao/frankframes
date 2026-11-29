@@ -259,13 +259,14 @@
           </label>
           <label>
             <span>Fade de entrada do áudio (s)</span>
-            <input id="fieldFadeIn" name="data-fade-in" data-field="data-fade-in" type="number" step="0.01" min="0" inputmode="decimal" placeholder="vazio">
+            <input id="fieldFadeIn" name="data-fade-in" data-field="data-fade-in" type="number" step="any" min="0" inputmode="decimal" placeholder="vazio">
           </label>
           <label>
             <span>Fade de saída do áudio (s)</span>
-            <input id="fieldFadeOut" name="data-fade-out" data-field="data-fade-out" type="number" step="0.01" min="0" inputmode="decimal" placeholder="vazio">
+            <input id="fieldFadeOut" name="data-fade-out" data-field="data-fade-out" type="number" step="any" min="0" inputmode="decimal" placeholder="vazio">
           </label>
           <p>Fades em segundos; deixe vazio ou use zero para desativar.</p>
+          <button id="quickAudioFades" type="button" hidden>Fades rápidos de entrada e saída</button>
           <p id="fadeWarning" role="status" hidden>Fade maior que a duração: a rampa pode não terminar dentro do clip; um fade de saída nessa condição começa no início.</p>
           <label>
             <span>Papel no mix (ducking)</span>

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: prepara fades rápidos de entrada e saída no clip de áudio selecionado.
+
 - Studio: lê as credenciais do provedor de transcrição no `.env` do diretório de execução quando não estão no ambiente.
 
 - Studio: permite reabrir o último relatório de exportação da sessão, inclusive diagnósticos de falha (EDT-148).

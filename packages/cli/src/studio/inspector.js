@@ -91,3 +91,8 @@ export function captionMatches(text, query) {
   const normalize = (value) => value.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   return normalize(text).includes(normalize(query.trim()));
 }
+
+/** Duração de cada rampa rápida, sem sobreposição. */
+export function quickAudioFades(duration) {
+  return Number.isFinite(duration) && duration > 0 ? Math.min(0.5, duration / 2) : null;
+}

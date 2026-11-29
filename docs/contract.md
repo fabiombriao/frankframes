@@ -1641,3 +1641,5 @@ O grafo experimental de quadro único `experimentalVideoFrameGraph` consome os �
 **Deslocar um quadro no Studio.** Os controles de timeline movem a seleção de clips da raiz e todos os membros dos seus vínculos em conjunto por 1/FPS, sem alterar offset ou duração. O movimento usa revisão, validação de referências e histórico do movimento em lote; se qualquer membro não puder ser movido, a edição inteira é recusada.
 
 **Maiúsculas e minúsculas por camada.** O inspetor permite usar o estilo da composição ou aplicar `none`, `uppercase`, `lowercase` ou `capitalize` por `text-transform` inline. O texto original não é reescrito; a propriedade pode ser herdada pelos descendentes. A edição usa revisão e histórico de camadas e preserva as demais declarações e o HTML autoral.
+
+**Studio — fades rápidos.** Para mídia editável com áudio, o inspetor pode preencher os dois fades com 0,5 s ou metade da duração informada, o que for menor. Duração ausente ou não positiva impede o preenchimento. A ação só prepara os campos; Aplicar grava os atributos pela edição versionada, sem alterar início, duração ou offset, e participa do histórico.
