@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: separar fundo inline também em texto com marcação simples sem atributos, preservando a estrutura textual.
+
 - Studio: navega entre textos de legendas visíveis com Alt e as setas, preservando rascunhos.
 
 - Studio: preserva as marcas de entrada e saída de cada fonte da biblioteca durante a sessão, mesmo ao alternar fontes e filtros.

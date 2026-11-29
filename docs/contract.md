@@ -1532,6 +1532,8 @@ O cenário sintético `packages/producer/test/fixtures/panel-video-3.html` regis
 
 O Studio oferece o botão Separar fundo para a camada selecionada. `POST /api/layers/separate-background` exige identidade e revisão da camada na composição principal, valida a árvore e registra uma operação reversível; subcomposições e estilos fora do subconjunto suportado são recusados sem gravação. Após sucesso, seleciona o fundo criado.
 
+Na separação inline sem folhas de estilo, o texto pode conter `span`, `b`, `strong`, `i` e `em` aninhados sem atributos. Outros elementos ou atributos nos filhos são recusados com `E_BACKGROUND_UNSUPPORTED`, pois sua pintura ou empilhamento não foi comprovado.
+
 ### API de preset de legenda do Studio
 
 `GET /api/captions/<hostId>` também devolve `revision` (arquivo) e `compositionRevision` (entrada). `POST /api/captions/<hostId>/preset` recebe `{preset, revision, compositionRevision}`; aceita os cinco presets gerados e exige ambas as revisões atuais. A fonte deve estar no projeto, sem redirecionamento externo, e ser exclusiva na árvore de subcomposições; referências não resolvidas, ciclos ou links físicos adicionais impedem provar exclusividade (`E_CAPTIONS_SHARED`). Arquivos legados ou alterados manualmente são recusados com diagnóstico. A composição inteira é validada antes da gravação; texto e tempos são preservados, e a alteração integra undo/redo. No Studio, o painel de legendas permite selecionar um modelo e aplicá-lo usando as revisões lidas; recusas são exibidas no painel e a prévia é atualizada após a troca e o histórico.

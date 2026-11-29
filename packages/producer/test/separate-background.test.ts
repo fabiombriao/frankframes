@@ -6,7 +6,7 @@ import { resolveChrome } from "@frankframes/engine";
 import { annotateStudioLayers, separateStudioBackground, editStudioLayer } from "../src/edit.ts";
 import { StudioHistory } from "../../cli/src/studio-history.ts";
 
-const original = `<!doctype html><div data-composition-id="main" data-root="true"><div class="title" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff;font-size:24px;animation:fade 2s">Olá mundo</div></div>`;
+const original = `<!doctype html><div data-composition-id="main" data-root="true"><div class="title" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff;font-size:24px;animation:fade 2s">Olá <strong>mundo</strong></div></div>`;
 
 test("edição combinada de nome, estilo e trava preserva elementos vizinhos", () => {
   const source = '<div data-composition-id="main" data-root="true"><div>Texto</div><p>Vizinho</p></div>';
@@ -51,7 +51,7 @@ test("separa pintura, permite mover e dimensionar sem mover texto e desfaz a tra
 });
 
 test("recusa CSS ou conteúdo fora do subconjunto", () => {
-  for (const source of [original.replace("background-color:#de4255", "background:linear-gradient(red,blue)"), original.replace("Olá mundo", "<b>Olá</b>"), original.replace("<!doctype html>", "<!doctype html><style>.title{padding:2px}</style>"), original.replace("font-size:24px", "padding:5px")]) {
+  for (const source of [original.replace("background-color:#de4255", "background:linear-gradient(red,blue)"), original.replace("<strong>", "<strong class='x'>"), original.replace("<!doctype html>", "<!doctype html><style>.title{padding:2px}</style>"), original.replace("font-size:24px", "padding:5px")]) {
     assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
   }
 });
@@ -91,4 +91,12 @@ test("painel sintético com vidro sobre imagem é recusado sem alterar a entrada
   const source = await readFile(new URL("./fixtures/panel-video-3.html", import.meta.url), "utf8");
   assert.throws(() => separateStudioBackground(source, 0), { code: "E_BACKGROUND_UNSUPPORTED" });
   assert.ok(!source.includes("data-ff-background"));
+});
+
+test("separa fundo inline de texto com marcação simples e recusa filhos estilizados", () => {
+  const source = original;
+  const result = separateStudioBackground(source, 0);
+  assert.match(result, /data-ff-background/);
+  assert.match(result, /Olá <strong>mundo<\/strong>/);
+  assert.throws(() => separateStudioBackground(source.replace('<strong>', '<strong style="position:relative;z-index:-2">'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
 });

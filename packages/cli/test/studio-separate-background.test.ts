@@ -39,7 +39,7 @@ test("Studio separa fundo simples e permite desfazer", { timeout: 30_000 }, asyn
   if (!chrome) return t.skip("Chrome indisponível");
   const dir = await tempDir(t, "ff-separate-ui-");
   const entry = join(dir, "index.html");
-  const source = '<!doctype html><html><head></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff">Olá</div></main></body></html>';
+  const source = '<!doctype html><html><head></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff">Olá <strong>mundo</strong></div></main></body></html>';
   await writeFile(entry, source);
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
@@ -60,6 +60,15 @@ test("Studio separa fundo simples e permite desfazer", { timeout: 30_000 }, asyn
     await page.click("#undoButton");
     assert.equal((await undo).status(), 200);
     assert.equal(await readFile(entry, "utf8"), source);
+    const redo = page.waitForResponse((r) => r.url().endsWith("/api/redo"));
+    await page.click("#redoButton");
+    assert.equal((await redo).status(), 200);
+    assert.match(await readFile(entry, "utf8"), /data-ff-background/);
+    await page.reload();
+    const frame = await (await page.waitForSelector('#player'))!.contentFrame();
+    assert.ok(frame);
+    await frame.waitForSelector('[data-ff-background]');
+    assert.equal(await frame.$eval('strong', el => el.textContent), 'mundo');
   } finally { await browser.close(); await studio.close(); }
 });
 

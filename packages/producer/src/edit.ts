@@ -305,7 +305,10 @@ export function separateStudioBackground(source: string, ordinal: number): strin
     replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:-${size}px;top:-${size}px;width:calc(100% + ${size * 2}px);height:calc(100% + ${size * 2}px);box-sizing:border-box;z-index:-1;background-color:${bg}${border ? `;border:${border}` : ""}${shadow ? `;box-shadow:${shadow}` : ""}"></div>` });
     return applyReplacements(source, replacements);
   }
-  if ((node.childNodes ?? []).some((n) => n.nodeName !== "#text")) return fail();
+  const plainTextTree = (n: P5Node): boolean => (n.childNodes ?? []).every((child) =>
+    child.nodeName === "#text" || (["span", "b", "strong", "i", "em"].includes(child.nodeName) &&
+      (child.attrs?.length ?? 0) === 0 && plainTextTree(child)));
+  if (!plainTextTree(node)) return fail();
   const style = attr(node, "style");
   if (!style || /[{}!\\]/.test(style)) return fail();
   const allowed = new Set(["position", "left", "top", "right", "bottom", "width", "height", "color", "font-size", "font-family", "font-weight", "line-height", "text-align", "animation", "animation-name", "animation-duration", "animation-delay", "animation-timing-function", "animation-iteration-count", "animation-fill-mode", "opacity", "transform", "transform-origin", "background-color"]);
