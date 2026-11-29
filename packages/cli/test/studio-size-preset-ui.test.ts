@@ -20,11 +20,11 @@ test("presets de quadro são rascunho até aplicar e participam do histórico", 
       const page = await browser.newPage();
       await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="a"]');
       await page.click('#compositionButton');
-      assert.equal(await page.$eval('#compSizePreset', (e: HTMLSelectElement) => e.value), 'custom');
+      assert.equal(await page.$eval('#compSizePreset', (e) => (e as HTMLSelectElement).value), 'custom');
       for (const [preset, width, height] of [['portrait','1080','1920'], ['landscape','1920','1080'], ['square','1080','1080']]) {
         await page.select('#compSizePreset', preset!);
-        assert.equal(await page.$eval('#compWidth', (e: HTMLInputElement) => e.value), width);
-        assert.equal(await page.$eval('#compHeight', (e: HTMLInputElement) => e.value), height);
+        assert.equal(await page.$eval('#compWidth', (e) => (e as HTMLInputElement).value), width);
+        assert.equal(await page.$eval('#compHeight', (e) => (e as HTMLInputElement).value), height);
         assert.equal(await readFile(entry, 'utf8'), original);
       }
       await page.click('#compositionApply');
@@ -36,16 +36,16 @@ test("presets de quadro são rascunho até aplicar e participam do histórico", 
       await page.click('#redoButton'); await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
       assert.match(await readFile(entry, 'utf8'), /data-width="1080" data-height="1080"/);
       await page.reload(); await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('#compositionButton');
-      assert.equal(await page.$eval('#compSizePreset', (e: HTMLSelectElement) => e.value), 'square');
+      assert.equal(await page.$eval('#compSizePreset', (e) => (e as HTMLSelectElement).value), 'square');
       await page.select('#compSizePreset', 'custom');
-      await page.$eval('#compWidth', (e: HTMLInputElement) => { e.value = '800'; e.dispatchEvent(new Event('input', { bubbles: true })); });
-      assert.equal(await page.$eval('#compSizePreset', (e: HTMLSelectElement) => e.value), 'custom');
+      await page.$eval('#compWidth', (e) => { (e as HTMLInputElement).value = '800'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.equal(await page.$eval('#compSizePreset', (e) => (e as HTMLSelectElement).value), 'custom');
       const saved = page.waitForResponse(r => r.url().endsWith('/api/composition') && r.request().method() === 'POST' && r.ok());
       await page.click('#compositionApply'); await saved;
       assert.match(await readFile(entry, 'utf8'), /data-width="800" data-height="1080"/);
       await page.reload(); await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('#compositionButton');
-      assert.equal(await page.$eval('#compWidth', (e: HTMLInputElement) => e.value), '800');
-      assert.equal(await page.$eval('#compSizePreset', (e: HTMLSelectElement) => e.value), 'custom');
+      assert.equal(await page.$eval('#compWidth', (e) => (e as HTMLInputElement).value), '800');
+      assert.equal(await page.$eval('#compSizePreset', (e) => (e as HTMLSelectElement).value), 'custom');
     } finally { await browser.close(); await studio.close(); }
   });
 });
