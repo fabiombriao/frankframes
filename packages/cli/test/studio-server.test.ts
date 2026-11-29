@@ -322,21 +322,73 @@ test("EDT-120: movimento em lote de áudio e vídeo é atômico e reversível", 
   } finally { await server.close(); }
 });
 
-test("EDT-120: lote recusa vínculos relativos sem alterar arquivo ou histórico", async (t) => {
+test("EDT-120: cadeias relativas preservam tempos fora da seleção e undo", async (t) => {
   const dir = await tempDir(t, "ff-move-relative-");
   const entry = join(dir, "comp.html");
-  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="1"></div><div data-clip-id="b" data-start="a + 0.5" data-duration="1"></div><div data-clip-id="c" data-start="b" data-duration="1"></div></div>`;
+  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><div data-clip-id="a" data-start="1" data-duration="1"></div><div data-clip-id="b" data-start="a + 0.5" data-duration="1"></div><div data-clip-id="c" data-start="b" data-duration="1"></div><div data-clip-id="d" data-start="c - 0.25" data-duration="1"></div></div>`;
+  await writeFile(entry, original);
+  const server = await startStudio({ entry });
+  try {
+    const post = (ids: string[], delta: number, revision: string) => fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids, delta, revision }) });
+    for (const [ids, delta] of [[ ["a"], 0.25 ], [ ["b"], -0.25 ], [ ["a", "c"], 0.1 ], [ ["a", "b", "c", "d"], 0.25 ]] as Array<[string[], number]>) {
+      const { revision } = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+      assert.equal((await post(ids, delta, revision)).status, 200);
+      const changed = await readFile(entry, "utf8");
+      const before = loadComposition(original).clips;
+      const after = loadComposition(changed).clips;
+      for (let i = 0; i < before.length; i++) {
+        assert.ok(Math.abs(after[i]!.start! - (before[i]!.start! + (ids.includes(before[i]!.id) ? delta : 0))) < 1e-12);
+        if (before[i]!.startExpr.kind === "reference") assert.equal(after[i]!.startExpr.kind, "reference");
+      }
+      if (ids.length === 4) assert.match(changed, /data-start="a \+ 0\.5"/);
+      assert.equal((await fetch(`${server.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 200);
+      assert.equal(await readFile(entry, "utf8"), original);
+    }
+    const { revision } = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+    assert.equal((await post(["a"], -2, revision)).status, 400);
+    assert.equal(await readFile(entry, "utf8"), original);
+  } finally { await server.close(); }
+});
+
+test("EDT-120: referências cruzadas com descendentes preservam tempos e undo", async (t) => {
+  const dir = await tempDir(t, "ff-move-nested-");
+  const entry = join(dir, "comp.html");
+  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="30"><div data-clip-id="a" data-start="1" data-duration="1"></div><div data-clip-id="sub" data-composition-id="sub" data-start="0" data-duration="10"><div data-clip-id="child" data-start="a + 1" data-duration="1"></div><div data-clip-id="deep-host" data-composition-id="deep" data-start="0" data-duration="5"><div data-clip-id="deep-child" data-start="child + 1" data-duration="1"></div></div></div><div data-clip-id="b" data-start="child + 1" data-duration="1"></div></div>`;
+  await writeFile(entry, original);
+  const server = await startStudio({ entry });
+  try {
+    const flatten = (clips: ReturnType<typeof loadComposition>["clips"]): typeof clips => clips.flatMap(c => [c, ...flatten(c.children)]);
+    for (const id of ["a", "b", "sub"]) {
+      const { revision } = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+      const response = await fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [id], delta: 0.5, revision }) });
+      assert.equal(response.status, 200, await response.text());
+      const before = flatten(loadComposition(original).clips);
+      const after = flatten(loadComposition(await readFile(entry, "utf8")).clips);
+      for (const clip of before) {
+        const actual = after.find(c => c.id === clip.id)!;
+        assert.ok(Math.abs(actual.start! - (clip.start! + (clip.id === id ? 0.5 : 0))) < 1e-12, clip.id);
+        if (clip.startExpr.kind === "reference") {
+          assert.equal(actual.startExpr.kind, "reference");
+          if (actual.startExpr.kind === "reference") assert.equal(actual.startExpr.refId, clip.startExpr.refId);
+        }
+      }
+      assert.equal((await fetch(`${server.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 200);
+      assert.equal(await readFile(entry, "utf8"), original);
+    }
+  } finally { await server.close(); }
+});
+
+test("EDT-120: descendente sem ID editável recusa movimento sem gravar", async (t) => {
+  const dir = await tempDir(t, "ff-move-nested-invalid-");
+  const entry = join(dir, "comp.html");
+  const original = `<!doctype html><div data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><div data-clip-id="a" data-start="1" data-duration="1"></div><div data-composition-id="sub" data-start="0" data-duration="10"><div data-start="a + 1" data-duration="1"></div></div></div>`;
   await writeFile(entry, original);
   const server = await startStudio({ entry });
   try {
     const { revision } = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
-    for (const ids of [["a", "b", "c"], ["a"], ["b"], ["a", "b"]]) {
-      const response = await fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids, delta: 1, revision }) });
-      assert.equal(response.status, 400);
-      assert.equal((await response.json() as { code: string }).code, "E_MOVE_RELATIVE");
-      assert.equal(await readFile(entry, "utf8"), original);
-    }
-    await fetch(`${server.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const response = await fetch(`${server.url}api/clips/move-batch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: ["a"], delta: 1, revision }) });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { code: string }).code, "E_MOVE_RELATIVE");
     assert.equal(await readFile(entry, "utf8"), original);
   } finally { await server.close(); }
 });

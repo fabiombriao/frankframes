@@ -4,7 +4,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Studio: recusa movimentos em lote quando há inícios relativos, preservando vínculos e sincronismo (EDT-120).
+- Studio: movimento em lote preserva tempos e referências também nos descendentes, ou recusa a edição atomicamente (EDT-120).
+
+- Studio: movimentos em lote preservam referências relativas e os tempos de clips fora da seleção, inclusive em cadeias (EDT-120).
 
 - Studio: descarta respostas antigas da composição que poderiam sobrescrever o resultado de desfazer ou refazer.
 

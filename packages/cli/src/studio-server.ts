@@ -1135,18 +1135,39 @@ data: ${JSON.stringify(job)}
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     const composition = loadComposition(source);
-    // Qualquer referência pode ligar clips selecionados e não selecionados, inclusive em cadeia.
-    if (composition.clips.some((clip) => clip.startExpr.kind === "reference")) {
-      throw new ReplyError(400, "E_MOVE_RELATIVE", "movimento em lote indisponível: a composição contém inícios relativos; resolva os vínculos antes de mover");
-    }
+    const selected = new Set<string>(ids);
     const explicit = explicitClipIds(source);
-    const patches: ClipPatch[] = ids.map((id: string) => {
+    for (const id of selected) {
       const clip = composition.clips.find((item) => item.id === id);
       if (!clip || !explicit.has(id) || clip.start === undefined || !Number.isFinite(clip.start) || clip.start + delta < 0) {
         throw new ReplyError(400, "E_BODY_INVALID", `clip inválido ou início não resolvido: ${id}`);
       }
-      return { clipId: id, attributes: { "data-start": String(clip.start + delta) } };
-    });
+    }
+    // A gramática de tempo não aceita notação exponencial.
+    const decimal = (value: number): string => {
+      const text = String(value);
+      if (!text.includes("e")) return text;
+      const [mantissa, exponent] = text.split("e");
+      const sign = mantissa!.startsWith("-") ? "-" : "";
+      const digits = mantissa!.replace("-", "").replace(".", "");
+      const point = (mantissa!.replace("-", "").indexOf(".") < 0 ? mantissa!.replace("-", "").length : mantissa!.replace("-", "").indexOf(".")) + Number(exponent);
+      return sign + (point <= 0 ? `0.${"0".repeat(-point)}${digits}` : point >= digits.length ? digits + "0".repeat(point - digits.length) : `${digits.slice(0, point)}.${digits.slice(point)}`);
+    };
+    const flatten = (clips: typeof composition.clips): typeof composition.clips => clips.flatMap((clip) => [clip, ...flatten(clip.children)]);
+    const allClips = flatten(composition.clips);
+    const patches: ClipPatch[] = [];
+    if (delta !== 0) for (const clip of allClips) {
+      const moves = selected.has(clip.id);
+      const expr = clip.startExpr;
+      if (expr.kind === "absolute") {
+        if (moves) patches.push({ clipId: clip.id, attributes: { "data-start": decimal(clip.start! + delta) } });
+      } else if (moves !== selected.has(expr.refId)) {
+        if (!explicit.has(clip.id) || clip.start === undefined) throw new ReplyError(400, "E_MOVE_RELATIVE", `não é possível preservar o início de "${clip.id}"; defina um ID e resolva suas referências`);
+        const offset = expr.offset + (moves ? delta : -delta);
+        if (!Number.isFinite(offset)) throw new ReplyError(400, "E_MOVE_RELATIVE", `deslocamento inválido em "${clip.id}"`);
+        patches.push({ clipId: clip.id, attributes: { "data-start": `${expr.refId} ${offset < 0 ? "-" : "+"} ${decimal(Math.abs(offset))}` } });
+      }
+    }
     let next: string;
     try { next = applyPatches(source, patches); }
     catch (error) {
@@ -1154,6 +1175,14 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     const result = validated(next, "o movimento deixaria o contrato inválido");
+    const resultClips = flatten(result.clips);
+    for (const clip of allClips) {
+      const actual = resultClips.find((item) => item.id === clip.id)?.start;
+      const expected = clip.start === undefined ? undefined : clip.start + (selected.has(clip.id) ? delta : 0);
+      if (actual === undefined ? expected !== undefined : expected === undefined || Math.abs(actual - expected) > 8 * Number.EPSILON * Math.max(1, Math.abs(expected))) {
+        throw new ReplyError(400, "E_MOVE_RELATIVE", `não é possível preservar com segurança o início de "${clip.id}"`);
+      }
+    }
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     if (next !== source) await commit(`mover ${ids.length} clips`, source, next);
     sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
