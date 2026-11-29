@@ -1832,6 +1832,8 @@ Ao escolher revisão para iPhone com origem vazia, o Studio sugere o último exp
 
 O progresso CEF acompanha os metadados de inspeção em ordem e, com helper atualizado, os quadros sequenciais aceitos pelo encoder Vulkan. Aceitar quadros não confirma a finalização do MP4, que depende das verificações finais. Helpers anteriores continuam funcionando sem progresso incremental de codificação. Se o callback falhar, o supervisor é interrompido e seu encerramento confirmado antes da propagação do erro; cancelamento explícito tem prioridade. Em aceite de 10 quadros, o helper atualizado relatou progresso nas duas etapas e zero callbacks em software na rota CEF/Vulkan.
 
+A divisão simultânea de mídia simples vinculada preserva keyframes visuais e de volume usando a mesma janela temporal da divisão individual. A operação é registrada como um passo de histórico. Restrições para transições, fades e motion não comprovados continuam em vigor; uma falha não grava uma divisão parcial.
+
 Aceite local de revisão pelo Studio: em 2026-11-29, `FRANKFRAMES_IPHONE_MASTER=out/a001/a001-cef-vram.mp4 node --test packages/cli/test/studio-iphone-acceptance.test.ts`, com FFmpeg LGPL do projeto e RTX 4060, passou. O teste usa a interface, exige opt-in, confere H.264/AAC e hash do master. Não comprova reprodução em iPhone físico.
 
 A mixagem reconcilia lacunas e sobreposições nos timestamps de áudio antes da velocidade e dos efeitos: lacunas produzem silêncio e sobreposições descartam amostras. Diferenças inferiores a 1 ms ficam sujeitas à precisão do resampler. A chave do cache de prévia muda quando o grafo é atualizado.

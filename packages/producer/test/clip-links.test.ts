@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadComposition } from "@frankframes/contract";
+import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { linkClips, unlinkClips, linkedClipMembers } from "../src/edit.ts";
 
 const source = `<!doctype html><!-- intacto --><main data-composition-id="main" data-duration="10">
@@ -37,9 +37,25 @@ test("recusa IDs inválidos, conflitos, ambiguidades e subcomposições", () => 
 
 import { splitLinkedClips } from "../src/edit.ts";
 
-test("corte vinculado identifica keyframes sem pedir sua remoção", () => {
-  const source = `<!doctype html><main data-composition-id="test" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" data-start="0" data-duration="4" src="v.mp4" data-keyframes='[{"time":0,"x":0},{"time":4,"x":100}]'></video><audio data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4" src="a.wav"></audio></main>`;
-  assert.throws(() => splitLinkedClips(source, { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } }), (error: unknown) => error instanceof Error && /data-keyframes/.test(error.message) && !/remova/i.test(error.message));
+test("corte vinculado preserva keyframes visuais e de volume nos dois lados", () => {
+  const source = `<!doctype html><main data-composition-id="test" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" data-start="0" data-duration="4" src="v.mp4" data-keyframes='[{"time":0,"x":0},{"time":4,"x":100}]'></video><audio data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4" src="a.wav" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+  const before = loadComposition(source);
+  const result = splitLinkedClips(source, { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } });
+  const after = loadComposition(result);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  assert.deepEqual(linkedClipMembers(result, "g"), ["v", "a"]);
+  assert.deepEqual(linkedClipMembers(result, "g2"), ["v2", "a2"]);
+  for (const [id, t] of [["v", 1], ["v", 2], ["v2", 2], ["v2", 3]] as const) {
+    const clip = after.clips.find(c => c.id === id)!;
+    assert.deepEqual(sampleTracks(after.motion[id]![0]!, t - clip.start! + (clip.animationElapsed ?? 0)), sampleTracks(before.motion.v![0]!, t));
+  }
+  for (const [id, t] of [["a", 1], ["a", 2], ["a2", 2], ["a2", 3]] as const) {
+    const clip = after.clips.find(c => c.id === id)!;
+    assert.deepEqual(clip.keyframes, before.clips.find(c => c.id === "a")!.keyframes);
+    assert.equal(t - clip.start! + (clip.volumeElapsed ?? 0), t);
+    assert.equal(clip.volumeWindowStart ?? 0, 0);
+    assert.equal(clip.volumeWindowDuration, 4);
+  }
 });
 import { audioClipsFor } from "../src/preview-audio.ts";
 import { buildAudioGraph } from "../src/audio.ts";

@@ -1367,8 +1367,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
     const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
     const node = locateClip(source, id).node;
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.isSubComposition || clip.children.length || (node.childNodes ?? []).some(child => child.nodeName !== "#text" || (child.value ?? "").trim())) return fail(`clip "${id}" não é mídia simples`);
-    if ((attr(node, "data-keyframes") !== undefined || attr(node, "data-volume-keyframes") !== undefined)) return fail(`clip "${id}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O grupo permanece intacto`);
-    if (clip.startExpr.kind === "reference" || clip.keyframes !== undefined || composition.motion[id] !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined || attr(node, "data-transition") !== undefined) return fail(`clip "${id}" usa referência, automação ou atributo não comprovado`);
+    if (clip.startExpr.kind === "reference" || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined || attr(node, "data-transition") !== undefined) return fail(`clip "${id}" usa referência, automação ou atributo não comprovado`);
   }
   let result = source;
   for (const id of members) result = splitClip(result, { clipId: id, at: request.at, newId: request.newIds[id]! });
