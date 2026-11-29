@@ -52,15 +52,23 @@ test('EDT-130 aceite real CUDA e CEF', { timeout: 600_000 }, async t => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--disable-gpu'], defaultViewport: { width: 360, height: 640 } });
     try {
       const page = await browser.newPage(); await page.goto(new URL('preview', studio.url).href); await page.waitForSelector('[data-ff-scrub]');
+      await page.$eval('[data-ff-ui]', el => { (el as HTMLElement).style.display = 'none'; });
       const ff = await resolveFfmpeg();
       const frames = [...new Set(words.slice(0, 3).map(w => Math.min(89, Math.max(0, Math.floor((w.start + w.end) * 15)))))];
       for (const frame of frames) {
-        await page.$eval('[data-ff-scrub]', (el, n) => { const input = el as HTMLInputElement; input.value = String(n); input.dispatchEvent(new Event('input', { bubbles: true })); }, frame);
+        await page.evaluate(async n => {
+          const ff = (window as any).__ff;
+          ff.stopLive();
+          await ff.seek(n * 1000 / 30);
+          await ff.settle();
+        }, frame);
         await (await page.$('#stage'))!.screenshot({ path: join(dir, `preview-${frame}.png`) });
         const cmp = spawnSync(ff.ffmpeg, ['-hide_banner', '-i', join(dir, `preview-${frame}.png`), '-i', join(dir, 'export.mp4'), '-filter_complex', `[1:v]select=eq(n\\,${frame}),setpts=PTS-STARTPTS[v];[0:v][v]psnr`, '-frames:v', '1', '-f', 'null', '-'], { encoding: 'utf8' });
         assert.equal(cmp.status, 0, 'comparação de quadros falhou');
         const match = /average:(inf|[0-9.]+)/.exec(cmp.stderr); assert.ok(match, 'PSNR ausente');
+        const psnr = match[1] === 'inf' ? Infinity : Number(match[1]);
         console.log(`Quadro ${frame}: PSNR ${match[1]} dB`);
+        assert.ok(psnr >= 35, `fidelidade insuficiente no quadro ${frame}: ${psnr} dB < 35 dB`);
       }
       const probe = execFileSync(ff.ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', join(dir, 'export.mp4')], { encoding: 'utf8' });
       const streams = JSON.parse(probe).streams; assert.ok(streams.some((s: any) => s.codec_type === 'audio' && Math.abs(Number(s.duration) - 3) < 0.2));
