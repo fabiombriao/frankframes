@@ -1658,3 +1658,39 @@ test("deslocamento de karaokê preserva quadros equivalentes, undo e reabertura"
     } finally { await browser.close(); }
   });
 });
+
+test("substituição literal em rascunhos permite revisão e desfazer", { timeout: 60_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const original = await readFile(studio.captions, "utf8");
+    const before = readCaptionFile(original).cues;
+    const history = (await get(`${studio.url}api/history`)).json;
+    const chrome = await resolveChrome();
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row + ' .caption-text');
+      const word = before[0]!.text;
+      await page.type('#captionsSearch', word);
+      await page.type('#captionsReplace', 'corrigida');
+      await page.click('#captionsReplaceAll');
+      assert.match(await page.$eval(row + ' .caption-text', el => (el as HTMLTextAreaElement).value), /corrigida/);
+      assert.equal(await readFile(studio.captions, 'utf8'), original);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, history);
+      await page.click('#captionsSrt');
+      assert.match(await page.$eval('#captionsDiagnostics', el => el.textContent ?? ''), /aplique os textos/);
+      await page.$eval('#captionsSearch', el => { (el as HTMLInputElement).value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await page.click(row + ' .caption-apply');
+      await page.waitForFunction((selector) => (document.querySelector(selector) as HTMLTextAreaElement)?.dataset.serverText?.includes('corrigida'), { timeout: 15000 }, row + ' .caption-text');
+      const saved = await readFile(studio.captions, 'utf8');
+      const after = readCaptionFile(saved).cues;
+      assert.match(after[0]!.text, /corrigida/);
+      assert.deepEqual(after.map(c => [c.start, c.end]), before.map(c => [c.start, c.end]));
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, 'utf8'), original);
+    } finally { await browser.close(); }
+  });
+});

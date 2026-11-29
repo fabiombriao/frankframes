@@ -1120,6 +1120,24 @@ import { createLayerEditor } from "/layers.js";
   });
   captionPrevious.addEventListener("click", () => navigateCaption(-1));
   captionNext.addEventListener("click", () => navigateCaption(1));
+  document.getElementById("captionsReplaceAll").addEventListener("click", () => {
+    const panel = state.captions;
+    const query = captionsSearch.value;
+    if (!panel || !query.trim()) return;
+    const replacement = document.getElementById("captionsReplace").value;
+    let count = 0;
+    for (const row of panel.rows.values()) {
+      if (!row.input.value.includes(query)) continue;
+      const next = row.input.value.split(query).join(replacement);
+      if (next === row.input.value) continue;
+      row.input.value = next;
+      count++;
+    }
+    updateExportButton();
+    if (count) captionsSearch.value = "";
+    filterCaptions();
+    captionSearchStatus.textContent = count + " legenda(s) alterada(s) em rascunho";
+  });
   captionsSrtButton.addEventListener("click", () => {
     const panel = state.captions;
     const host = panel && findClip(panel.hostId);

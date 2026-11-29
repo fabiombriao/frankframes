@@ -1673,3 +1673,5 @@ Duplicação de camada do Studio é conservadora: exige posição absoluta inlin
 Vídeos irmãos diretos da camada são aceitos quando vazios, com `src` relativo simples e atributos limitados a identificação, dados, estilo verificável, muted, playsinline e preload. Fontes aninhadas, manipuladores, URLs externas e outros atributos são recusados com `E_LAYER_COPY_UNSUPPORTED`; o arquivo de mídia não é alterado. Scripts e CSS ambíguo continuam recusados.
 
 Diagnóstico local: `node --test packages/cli/test/studio-duplicate-layer.test.ts` compara capturas com Puppeteer e verifica revisão e undo/redo; defina `FRANKFRAMES_TEST_VIDEO` para um vídeo local caso a amostra padrão não exista. Sem essa amostra a parte de histórico com vídeo é omitida e o teste informa o motivo.
+
+A busca permite substituir todas as ocorrências literais, respeitando maiúsculas e acentos, nos textos em rascunho. A substituição não grava nem cria histórico; cada legenda deve ser revisada e aplicada pelo controle existente. A exportação SRT continua bloqueada enquanto houver rascunhos.
