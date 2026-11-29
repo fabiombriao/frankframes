@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: itálico, sublinhado e tachado por camada com histórico.
+
 - Studio: prepara o áudio das mídias com o FFmpeg do projeto antes da transcrição local com Whisper.
 
 - Studio: busca de legendas encontra palavras com ou sem acentos, inclusive nos rascunhos.
