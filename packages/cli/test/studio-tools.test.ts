@@ -816,6 +816,11 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
       assert.equal(await page.$eval("#libraryInsert", button => (button as HTMLButtonElement).disabled), true);
       await page.select("#libraryType", "");
       await page.$eval("#librarySearch", input => { (input as HTMLInputElement).value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); });
+      await page.waitForSelector("#libraryPreview audio");
+      assert.match(await page.$eval("#librarySelect", select => (select as HTMLSelectElement).selectedOptions[0].textContent!), /audio\.wav/);
+      const videoOption = await page.$$eval("#librarySelect option", options => options.find(option => option.textContent?.includes("video.webm"))?.value);
+      assert.ok(videoOption);
+      await page.select("#librarySelect", videoOption);
       await page.waitForSelector("#libraryPreview video");
       await page.waitForFunction(() => (document.querySelector("#libraryPreview video") as HTMLVideoElement | null)?.readyState! >= 1);
       const videoBytes = await readFile(join(dir, "video.webm"));
@@ -823,7 +828,9 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
       assert.equal(range.status, 206);
       assert.equal(range.headers.get("content-range"), `bytes 0-31/${videoBytes.length}`);
       assert.deepEqual(Buffer.from(await range.arrayBuffer()), videoBytes.subarray(0, 32));
-      await page.select("#librarySelect", "1"); await page.waitForSelector("#libraryPreview audio");
+      const audioOption = await page.$$eval("#librarySelect option", options => options.find(option => option.textContent?.includes("audio.wav"))?.value);
+      assert.ok(audioOption);
+      await page.select("#librarySelect", audioOption); await page.waitForSelector("#libraryPreview audio");
       await page.waitForFunction(() => (document.querySelector("#libraryPreview audio") as HTMLAudioElement | null)?.readyState! >= 1);
       await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 0.25; });
       await page.click("#libraryMarkIn");
