@@ -55,6 +55,7 @@ export const EDIT_ERROR_CODES = [
   "E_TRIM_UNSUPPORTED",
   "E_COPY_UNSUPPORTED",
   "E_COPY_OUT_OF_RANGE",
+  "E_EXTRACT_AUDIO_UNSUPPORTED",
   "E_TRANSITION_GAP",
   "E_KEYFRAME_NOT_FOUND",
   "E_KEYFRAME_EXISTS",
@@ -567,6 +568,35 @@ export function removeRange(source: string, start: number, end: number): string 
 /** Sufixo de `data-start` por referência: `" + 1.5"`, `" - 0.2"` ou vazio. */
 export function refSuffix(offset: number): string {
   return offset > 0 ? ` + ${seconds(offset)}` : offset < 0 ? ` - ${seconds(-offset)}` : "";
+}
+
+/** Separa o áudio de um vídeo da raiz, sem acessar nem copiar a mídia. */
+export function extractClipAudio(source: string, request: { clipId: string; newId: string }): string {
+  const { clipId, newId } = request;
+  const fail = (message: string): never => { throw new EditError("E_EXTRACT_AUDIO_UNSUPPORTED", message); };
+  if (!/^[A-Za-z0-9_.:-]+$/.test(newId)) throw new EditError("E_ATTRIBUTE_INVALID", `id inválido: ${newId}`);
+  const composition = loadComposition(source);
+  if (!composition.ok) return fail("composição inválida; corrija os diagnósticos antes de separar o áudio");
+  if (flatten(composition.clips).some((item) => item.id === newId) || findClips(parseSource(source), newId).length > 0) throw new EditError("E_AMBIGUOUS_CLIP", `id "${newId}" já existe`);
+  const clip = topLevelClip(composition, clipId, "E_EXTRACT_AUDIO_UNSUPPORTED");
+  const location = locateClip(source, clipId);
+  const node = location.node;
+  if (clip.tag !== "video" || clip.hasAudio !== true || !clip.mediaSrc || !attr(node, "src")) return fail("clip precisa ser vídeo com src e áudio habilitado");
+  if (clip.isSubComposition || clip.children.length > 0 || (node.childNodes ?? []).some((child) => child.nodeName !== "#text" || (child.value ?? "").trim() !== "")) return fail("vídeo com filhos não é suportado");
+  if (attr(node, "data-keyframes") !== undefined) return fail("vídeo com keyframes não é suportado");
+  const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
+  const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
+  if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-volume", "data-fade-in", "data-fade-out", "data-audio-role", "data-track"];
+  const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
+  const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
+  const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
+  const lead = source.slice(lineStart, location.start);
+  const separator = /^[ \t]*$/.test(lead) ? `\n${lead}` : "";
+  const inserted = source.slice(0, location.end) + separator + element + source.slice(location.end);
+  const result = applyPatches(inserted, [{ clipId, attributes: { "data-has-audio": "false" } }]);
+  if (!loadComposition(result).ok) return fail("separação resultaria em composição inválida");
+  return result;
 }
 
 export interface SplitRequest {

@@ -35,6 +35,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_CONTRACT_INVALID` | erro | studio |
 | `E_COPY_OUT_OF_RANGE` | erro | edição |
 | `E_COPY_UNSUPPORTED` | erro | edição |
+| `E_EXTRACT_AUDIO_UNSUPPORTED` | erro | edição |
 | `E_CURVE_INVALID` | erro | contrato |
 | `E_DELETE_UNSUPPORTED` | erro | edição |
 | `E_DUPLICATE_ID` | erro | contrato |

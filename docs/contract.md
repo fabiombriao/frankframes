@@ -1499,3 +1499,5 @@ O Studio grava edições e undo/redo em temporário exclusivo na mesma pasta e s
 ### Seleção de intervalo no Studio (EDT-123)
 
 Entrada (I) e saída (O) marcam quadros inclusivos na sessão, limitados ao primeiro e ao último quadro. Ao cruzar os pontos, o outro acompanha; Limpar remove ambos. A régua e o texto indicam a seleção. Atalhos não interferem na digitação. A seleção é temporária, não integra undo/redo nem altera o arquivo ou a exportação.
+
+A função pura do produtor `extractClipAudio(source, { clipId, newId })` separa o áudio de um vídeo da raiz com ID explícito, criando um `<audio>` com a mesma referência de mídia e os atributos temporais e de áudio, e desabilitando o áudio do vídeo. O ID novo deve ser válido e livre. Composição inválida, vídeo sem `src` ou áudio habilitado, filhos, keyframes e diferenças de ganho efetivo entre os grupos visual e áudio do mixer são recusados sem produzir alteração. A operação não verifica se a mídia contém uma faixa de áudio e não oferece interface nesta etapa.
