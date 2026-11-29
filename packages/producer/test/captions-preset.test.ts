@@ -1,0 +1,32 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildCaptionComposition, changeCaptionPreset, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+
+const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
+const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
+
+test("troca cada preset preservando texto editado, markup escapado, tempos e motion", () => {
+  let html = buildCaptionComposition(segments, { motion: { enter: "subir dur=0.3" } });
+  html = editCaptionText(html, "cap-0", 'x <tag> & "y"');
+  const original = cues(html);
+  const before = readCaptionFile(html).cues;
+  for (const preset of Object.keys(CAPTION_STYLES) as Array<keyof typeof CAPTION_STYLES>) {
+    html = changeCaptionPreset(html, preset);
+    assert.deepEqual(cues(html), original);
+    assert.deepEqual(readCaptionFile(html).cues, before);
+    assert.match(html, /&lt;tag&gt;/);
+    assert.equal(readCaptionFile(html).options.highlight, CAPTION_STYLES[preset].highlight);
+    assert.ok(html.includes(`background: ${CAPTION_STYLES[preset].background};`));
+    assert.ok(html.includes(`text-shadow: ${CAPTION_STYLES[preset].shadow};`));
+    assert.ok(html.includes(`-webkit-text-stroke: ${CAPTION_STYLES[preset].stroke};`));
+    assert.ok(html.includes(`to { color: ${CAPTION_STYLES[preset].highlight}; }`));
+    assert.equal(changeCaptionPreset(html, preset), html);
+  }
+});
+
+test("recusa CSS manual e arquivos legados", () => {
+  const html = buildCaptionComposition(segments);
+  for (const changed of [html.replace('background: rgba(0, 0, 0, 0.62)', 'background: red'), html.replace('</head>', '<style>.caption { color: red !important }</style></head>'), html.replace('style="font-size:', 'style="color:red;font-size:'), html.replace(/  <meta name="frankframes:caption-css"[^\n]*\n/, '')]) {
+    assert.throws(() => changeCaptionPreset(changed, 'box'), (e: any) => e.code === 'E_CAPTIONS_LEGACY' && !!e.hint);
+  }
+});

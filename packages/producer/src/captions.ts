@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
+import { createHash } from "node:crypto";
 import { DEFAULT_STAGGER, loadComposition, parseMotionValue, presetsOf, splitText, springMinSeconds } from "@frankframes/contract";
 import type { PresetDef } from "@frankframes/contract";
 import { EditError } from "./edit.ts";
@@ -451,6 +452,48 @@ ${clips}
       throw new Error(`legendas com motion inválidas: ${errors.map((e) => `${e.code}: ${e.message}${e.hint === undefined ? "" : ` (${e.hint})`}`).join("; ")}`);
     }
   }
+  const css = /<style>([\s\S]*?)<\/style>/.exec(html)![1]!;
+  return html.replace('  <title>legendas</title>', `  <meta name="frankframes:caption-css" content="${cssHash(css)}">\n  <title>legendas</title>`);
+}
+
+const cssHash = (css: string): string => createHash("sha256").update(css).digest("hex");
+
+/** Troca somente regras visuais reconhecidas, preservando os elementos de legenda integralmente. */
+export function changeCaptionPreset(html: string, preset: CaptionStyle): string {
+  if (!Object.hasOwn(CAPTION_STYLES, preset)) throw new EditError("E_ATTRIBUTE_INVALID", `estilo desconhecido: ${String(preset)}`, "escolha um preset de legendas válido");
+  const { options } = parseCaptions(html);
+  const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
+  const nodes = [...elementsOf(document)];
+  const signatures = nodes.filter((node) => node.nodeName === "meta" && attributeOf(node, "name") === "frankframes:caption-css");
+  const styles = nodes.filter((node) => node.nodeName === "style");
+  if (signatures.length !== 1 || styles.length !== 1 || nodes.some((node) => node.nodeName === "link" || (attributeOf(node, "style") !== undefined && !(node.nodeName === "div" && attributeOf(node, "class") === "caption" && /^font-size:\d+px$/.test(attributeOf(node, "style")!)) && !(node.nodeName === "span" && attributeOf(node, "class") === "w" && /^animation-delay:\d+\.\d{3}s,\d+\.\d{3}s$/.test(attributeOf(node, "style")!))))) throw unreadable("CSS adicional ou identificação de CSS ausente");
+  const style = styles[0]!;
+  const loc = style.sourceCodeLocation;
+  if (!loc) throw unreadable("bloco de CSS sem posição");
+  const block = html.slice(loc.startOffset, loc.endOffset);
+  const match = /^<style>([\s\S]*?)<\/style>$/.exec(block);
+  if (!match || cssHash(match[1]!) !== attributeOf(signatures[0]!, "content")) throw unreadable("CSS gerado foi alterado manualmente");
+  const target = CAPTION_STYLES[preset];
+  let css = match[1]!;
+  for (const [pattern, replacement] of [
+    [/^(      background: ).*;$/m, `$1${target.background};`],
+    [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
+    [/^(      -webkit-text-stroke: ).*;$/m, `$1${target.stroke};`],
+    [/^(      to \{ color: ).*(; \})$/m, `$1${target.highlight}$2`],
+  ] as Array<[RegExp, string]>) {
+    if (!pattern.test(css)) throw unreadable("regras de modelo incompatíveis");
+    css = css.replace(pattern, replacement);
+  }
+  const meta = captionsMetaOf(document)!;
+  const metaLoc = meta.sourceCodeLocation;
+  const sigLoc = signatures[0]!.sourceCodeLocation;
+  if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
+  const replacements = [
+    { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, highlight: target.highlight }))}'>` },
+    { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
+  ].sort((a, b) => b.start - a.start);
+  for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
   return html;
 }
 
