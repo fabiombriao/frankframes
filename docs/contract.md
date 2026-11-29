@@ -1141,8 +1141,8 @@ Qualquer outra falha de medição continua falhando alto.
   - `POST /api/captions/<hostId>/<cueId>` com `{text, revision, compositionRevision}` grava o arquivo da legenda com `editCaptionText`. Exige revisões atuais e exclusividade da subcomposição, como a edição de tempos; alterações concorrentes e referências compartilhadas são recusadas. Antes de
     gravar, a árvore inteira é validada com o conteúdo novo (`compileComposition`): na falha responde
     `400 E_CONTRACT_INVALID` com os diagnósticos e o arquivo fica intacto. Sucesso devolve
-    `{ok, id, changed, duration, diagnostics, history}` e entra no histórico como `editar legenda <cueId>`; texto
-    que não muda o arquivo devolve `changed: false`, sem passo no histórico.
+    `{ok, id, changed, revision, compositionRevision, duration, diagnostics, history}` e entra no histórico como `editar legenda <cueId>`; texto
+    que não muda o arquivo devolve `changed: false`, sem passo no histórico. Submissões de texto pendentes no Studio usam, em ordem, as revisões devolvidas pelas próprias gravações anteriores; alterações externas continuam causando conflito.
   - Erros, todos com `hint`: `404 E_CLIP_NOT_FOUND` (host inexistente), `400 E_CAPTIONS_HOST` (o clip não é um host
     de legendas utilizável: não tem `data-composition-src`, o caminho é URL, tem `..` ou segmento oculto, sai da
     pasta da entrada ou o arquivo não existe), `400 E_CAPTIONS_LEGACY`, `404 E_CAPTIONS_CUE_NOT_FOUND`,

@@ -669,3 +669,75 @@ test("texto recusa arquivo compartilhado", () =>
     refused(await editCue(studio, "legendas", "cap-0", "alterado"), 400, "E_CAPTIONS_SHARED");
     assert.equal(await readFile(studio.captions, "utf8"), before);
   }));
+
+test("Studio enfileira duas edições de legenda antes da primeira resposta", { timeout: 180_000 }, () =>
+  withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-1"]');
+      const original = await readFile(studio.captions, "utf8");
+      await page.setRequestInterception(true);
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      let first = true;
+      page.on("request", request => {
+        if (first && request.method() === "POST" && request.url().endsWith("/api/captions/legendas/cap-0")) {
+          first = false;
+          void held.then(() => request.continue());
+        } else void request.continue();
+      });
+      const responses: number[] = [];
+      page.on("response", response => { if (response.request().method() === "POST" && /\/api\/captions\/legendas\/cap-[01]$/.test(response.url())) responses.push(response.status()); });
+      await page.evaluate(() => {
+        for (const [id, text] of [["cap-0", "primeira edição"], ["cap-1", "segunda edição"]]) {
+          const row = document.querySelector(`li[data-cue-id="${id}"]`)!;
+          (row.querySelector(".caption-text") as HTMLInputElement).value = text!;
+          row.querySelector("form")!.requestSubmit();
+        }
+      });
+      release();
+      await page.waitForFunction(() => (document.querySelector('li[data-cue-id="cap-1"] .caption-text') as HTMLInputElement).dataset.serverText === "segunda edição", { timeout: 10000 });
+      assert.deepEqual(responses, [200, 200]);
+      assert.deepEqual((await textsOf(studio.captions)).slice(0, 2), ["primeira edição", "segunda edição"]);
+      await send(`${studio.url}api/undo`, {});
+      await send(`${studio.url}api/undo`, {});
+      assert.equal(await readFile(studio.captions, "utf8"), original);
+    } finally { await browser.close(); }
+  }));
+
+test("Studio recusa alteração externa entre edições enfileiradas", { timeout: 180_000 }, () =>
+  withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-1"]');
+      await page.setRequestInterception(true);
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      page.on("request", request => {
+        if (request.method() === "POST" && request.url().endsWith("/api/captions/legendas/cap-0")) void held.then(() => request.continue());
+        else if (request.method() === "POST" && request.url().endsWith("/api/captions/legendas/cap-1")) {
+          void (async () => { await writeFile(studio.captions, (await readFile(studio.captions, "utf8")) + "\n<!-- alteração externa -->\n"); await request.continue(); })();
+        } else void request.continue();
+      });
+      await page.evaluate(() => {
+        for (const [id, text] of [["cap-0", "primeira edição"], ["cap-1", "segunda edição"]]) {
+          const row = document.querySelector(`li[data-cue-id="${id}"]`)!;
+          (row.querySelector(".caption-text") as HTMLInputElement).value = text!;
+          row.querySelector("form")!.requestSubmit();
+        }
+      });
+      release();
+      await page.waitForFunction(() => document.querySelector('li[data-cue-id="cap-1"] .diagnostics')!.textContent!.includes("E_SOURCE_STALE"));
+      assert.match(await readFile(studio.captions, "utf8"), /alteração externa/);
+      assert.equal((await textsOf(studio.captions))[1], "agora vem outra");
+      assert.equal(await page.$eval('li[data-cue-id="cap-1"] .caption-text', el => (el as HTMLInputElement).value), "segunda edição");
+    } finally { await browser.close(); }
+  }));

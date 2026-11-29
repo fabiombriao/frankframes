@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: preserva edições rápidas de legendas em ordem sem aceitar alterações externas não vistas.
+
 - Studio: edição de texto de legendas recusa revisões desatualizadas e subcomposições compartilhadas (EDT-130/131).
 - Studio: opção de manter a proporção ao redimensionar camadas pelos cantos.
 - Studio: valida imagens em fluxo, com concorrência limitada e cancelamento, sem desativar a GPU.

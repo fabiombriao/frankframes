@@ -741,6 +741,8 @@ data: ${JSON.stringify(job)}
       ok: true,
       id: cueId,
       changed,
+      revision: sourceRevision(next),
+      compositionRevision: sourceRevision(entry),
       duration: durationOf(composition),
       diagnostics: composition.diagnostics,
       history: history.state(),

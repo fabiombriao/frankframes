@@ -921,15 +921,19 @@ import { createLayerEditor } from "/layers.js";
   /* POST /api/captions/<host>/<legenda>; recusa aparece na própria linha, com o arquivo intacto. */
   function queueCaption(panel, input, diagnostics, cueId) {
     const text = input.value;
-    const { revision, compositionRevision } = panel;
+    const chain = panel.captionChain ?? { revision: panel.revision, compositionRevision: panel.compositionRevision, pending: 0 };
+    panel.captionChain = chain;
+    chain.pending += 1;
     mutationQueue = mutationQueue
       .then(async () => {
-        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), { text, revision, compositionRevision });
+        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), { text, revision: chain.revision, compositionRevision: chain.compositionRevision });
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) {
           renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload));
           return;
         }
+        chain.revision = result.payload.revision;
+        chain.compositionRevision = result.payload.compositionRevision;
         renderDiagnostics(diagnostics, []);
         /* O que foi enviado deixa de ser rascunho: a releitura traz o texto como ficou no arquivo. */
         input.dataset.serverText = text;
@@ -938,6 +942,9 @@ import { createLayerEditor } from "/layers.js";
       })
       .catch((error) => {
         renderDiagnostics(diagnostics, [{ severity: "error", message: "Falha ao salvar a legenda: " + error.message }]);
+      }).finally(() => {
+        chain.pending -= 1;
+        if (chain.pending === 0 && panel.captionChain === chain) panel.captionChain = null;
       });
     return mutationQueue;
   }
