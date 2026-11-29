@@ -1082,15 +1082,16 @@ data: ${JSON.stringify(job)}
   };
 
   const patchLayer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const { id, revision: expected, style, text } = objectBody(await bodyJson(req));
+    const { id, revision: expected, style, text, name } = objectBody(await bodyJson(req));
     if (typeof id !== "string" || typeof expected !== "string" ||
-      (style !== undefined && typeof style !== "string") || (style === undefined && text === undefined)) {
+      (style !== undefined && typeof style !== "string") || (name !== undefined && typeof name !== "string") || (style === undefined && text === undefined && name === undefined)) {
       throw new ReplyError(400, "E_BODY_INVALID", "informe a camada, a versão e o estilo ou texto a editar");
     }
-    const patch = { ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}) };
+    const patch = { ...(name !== undefined ? { name } : {}), ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}) };
     const { layers } = await loadPreview();
     const layer = layers.get(id);
     if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada no preview");
+    if (name !== undefined && layer.file !== entryPath) throw new ReplyError(400, "E_ATTRIBUTE_INVALID", "nomear camadas de subcomposições ainda não é suportado");
     const fileFromRoot = relative(await realpath(entryDir), await realpath(layer.file));
     if (isAbsolute(fileFromRoot) || fileFromRoot === ".." || fileFromRoot.startsWith(".." + sep)) {
       throw new ReplyError(403, "E_BODY_INVALID", "arquivo da camada fora da composição");

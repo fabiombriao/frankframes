@@ -191,6 +191,7 @@ export interface AuthoredLayer {
   ordinal: number;
   depth: number;
   label: string;
+  name: string;
   clipId: string | null;
   style: string;
   text: ClipTextPart[];
@@ -221,22 +222,27 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     const text = Array.from(clipTextRanges(node, false), ({ tag, text }, index) => ({ tag, text, index }));
     const summary = text.map((part) => part.text.trim()).filter(Boolean).join(" ").slice(0, 65);
     const className = attr(node, "class")?.trim().split(/\s+/).filter(Boolean).join(".");
-    const label = clipId ?? (summary || (className ? node.nodeName + "." + className : node.nodeName));
+    const name = attr(node, "data-ff-label") ?? "";
+    const label = name || clipId || (summary || (className ? node.nodeName + "." + className : node.nodeName));
     const location = node.sourceCodeLocation!;
     replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
       clipId: "", attributes: { [STUDIO_LAYER_ATTR]: id },
     }));
-    return { id, ordinal, depth: startDepth + depth, label, clipId, style, text };
+    return { id, ordinal, depth: startDepth + depth, label, name, clipId, style, text };
   });
   return { html: applyReplacements(source, replacements), layers };
 }
 
-export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts"> & { style?: string }): string {
+export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts"> & { style?: string; name?: string }): string {
   const root = layerRoot(source);
   const node = root ? Array.from(layerNodes(root))[ordinal]?.node : undefined;
   const location = node?.sourceCodeLocation;
   if (!node || !location?.startTag) throw new EditError("E_CLIP_NOT_FOUND", "camada ausente no arquivo");
   const replacements: Replacement[] = [];
+  if (patch.name !== undefined) {
+    if (patch.name.length > 120 || /[\x00-\x1f\x7f]/.test(patch.name)) throw new EditError("E_ATTRIBUTE_INVALID", "nome de camada inválido");
+    replacements.push(...attributeReplacements(source, location.startTag, location.attrs, { clipId: "", attributes: { "data-ff-label": patch.name.trim() || null } }));
+  }
   if (patch.style !== undefined) {
     replacements.push(...attributeReplacements(source, location.startTag, location.attrs, {
       clipId: "", attributes: { style: patch.style.trim() === "" ? null : patch.style },

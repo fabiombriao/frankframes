@@ -474,3 +474,36 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("nome de camada pela interface preserva HTML, histórico e reabertura", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-name-", async (dir) => {
+    const entry = join(dir, "index.html"); await writeFile(entry, ENTRY); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(10000); await page.goto(studio.url);
+      await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.includes('Folha de pagamento')));
+      const id = await page.$$eval('#layerPicker option', opts => (opts.find(o => o.textContent?.includes('Folha de pagamento')) as HTMLOptionElement).value);
+      await page.select('#layerPicker', id);
+      await page.type('#layerName', 'Título & <principal>');
+      const response = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+      await page.click('#layerApply'); assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.includes('Título & <principal>')));
+      assert.equal(await page.$eval('#layerName', el => (el as HTMLInputElement).value), 'Título & <principal>');
+      const saved = await readFile(entry, 'utf8'); assert.equal(saved, ENTRY.replace('<small>', '<small data-ff-label="Título &amp; <principal>">'));
+      const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const layers = await (await fetch(new URL('/api/layers', studio.url))).json() as any;
+      const layer = layers.layers.find((x: any) => x.name === 'Título & <principal>'); assert.ok(layer);
+      assert.equal((await post('/api/undo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), ENTRY);
+      assert.equal((await post('/api/redo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), saved);
+      await page.reload(); await page.click('#layersButton'); await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.includes('Título & <principal>')));
+      assert.equal((await post('/api/layers', { id: layer.id, revision: layer.revision, name: 'inválido\u0000' })).status, 400);
+      assert.equal(await readFile(entry, 'utf8'), saved);
+      await writeFile(entry, saved + '<!-- externo -->');
+      assert.equal((await post('/api/layers', { id: layer.id, revision: layer.revision, name: 'outro' })).status, 409);
+      assert.equal(await readFile(entry, 'utf8'), saved + '<!-- externo -->');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

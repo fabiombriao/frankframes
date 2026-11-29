@@ -33,6 +33,7 @@ function styleProperty(property, element) {
 
 export function createLayerEditor({ player, button, panel, overlay, outline, save, separateBackground, dirtyChanged, showDiagnostics, selectionChanged }) {
   const picker = panel.querySelector("#layerPicker");
+  const name = panel.querySelector("#layerName");
   const fields = panel.querySelector("#layerProperties");
   const textFields = panel.querySelector("#layerTextFields");
   const raw = panel.querySelector("#layerCss");
@@ -94,6 +95,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   function renderFields() {
     const element = elementFor(selected);
     const style = declarations(selected?.style ?? "");
+    name.disabled = selected === null;
+    name.defaultValue = selected?.name ?? "";
+    name.value = name.defaultValue;
     fields.hidden = selected === null;
     textFields.replaceChildren(...(selected?.text ?? []).map(({ index, text }) => {
       const label = document.createElement("label");
@@ -154,6 +158,8 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
         old.text.every((part, index) => part.index === match.text[index].index && part.text === match.text[index].text)) {
         // O preview também recarrega depois de uma edição em outra camada: não substitua campos em uso.
         selected = match;
+        name.defaultValue = match.name;
+        name.value = match.name;
         picker.value = match.id;
         updatePlaceholders();
         paint();
@@ -194,13 +200,14 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
   }
 
-  async function persist(style, text = []) {
+  async function persist(style, text = [], layerName) {
     if (saving || selected === null) return false;
     saving = true;
     apply.disabled = true;
     panel.setAttribute("aria-busy", "true");
     try {
       const changes = { id: selected.id, revision: selected.revision };
+      if (layerName !== undefined) changes.name = layerName;
       if (style !== undefined) changes.style = style;
       if (text.length > 0) changes.text = text;
       const revision = await save(changes);
@@ -252,11 +259,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
     const text = [...textFields.querySelectorAll("textarea")].filter((field) => field.value !== field.defaultValue)
       .map((field) => ({ index: Number(field.dataset.index), original: field.defaultValue, text: field.value }));
-    if (!editedStyle && !rawChanged && text.length === 0) {
+    const layerName = name.value !== name.defaultValue ? name.value : undefined;
+    if (!editedStyle && !rawChanged && text.length === 0 && layerName === undefined) {
       setDirty(false);
       return;
     }
-    persist(editedStyle ? style.cssText : rawChanged ? raw.value : undefined, text);
+    persist(editedStyle ? style.cssText : rawChanged ? raw.value : undefined, text, layerName);
   }
 
   function pointerDown(event) {

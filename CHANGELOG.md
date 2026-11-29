@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: nomear camadas da composição principal com histórico e persistência.
+
 - Studio: ação para fechar lacuna vazia antes do clip selecionado, com deslocamento sincronizado e recusas de casos inseguros.
 - Instalação CEF incompleta informa ausência do supervisor no setup e doctor e não é anunciada como disponível; o build inclui o supervisor.
 
