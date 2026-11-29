@@ -23,6 +23,7 @@ import {
   changeCaptionPosition,
   changeCaptionFontSize,
   changeCaptionTextColor,
+  changeCaptionHighlightColor,
   CAPTION_STYLES,
   applyPatches,
   applyTransition,
@@ -709,20 +710,20 @@ data: ${JSON.stringify(job)}
     if (references !== 1) deny();
   };
 
-  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position: boolean | "fontSize" | "color" = false): Promise<void> => {
+  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position: boolean | "fontSize" | "color" | "highlight" = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || (position === "color" && typeof body.color !== "string") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
-      throw hintedError(400, "E_BODY_INVALID", position === "color" ? "Cor e revisões são obrigatórias." : position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", position === "color" ? "envie color, revision e compositionRevision obtidas na leitura" : position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
+    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || ((position === "color" || position === "highlight") && typeof body.color !== "string") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", (position === "color" || position === "highlight") ? "Cor e revisões são obrigatórias." : position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", (position === "color" || position === "highlight") ? "envie color, revision e compositionRevision obtidas na leitura" : position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
     const entry = await readFile(entryPath, "utf8");
     if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
     await exclusiveCaption(entry, file);
-    const next = captionsStep(() => position === "color" ? changeCaptionTextColor(html, body.color as string) : position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
-    const composition = await validatedTree(entry, position === "color" ? "a cor deixaria o contrato inválido" : position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
+    const next = captionsStep(() => position === "highlight" ? changeCaptionHighlightColor(html, body.color as string) : position === "color" ? changeCaptionTextColor(html, body.color as string) : position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
+    const composition = await validatedTree(entry, (position === "color" || position === "highlight") ? "a cor deixaria o contrato inválido" : position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
-    if (next !== html) await commit(`${position === "color" ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
+    if (next !== html) await commit(`${(position === "color" || position === "highlight") ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
@@ -2287,6 +2288,8 @@ data: ${JSON.stringify(job)}
         await serial(() => patchClip(rest, req, res));
         return;
       }
+      const highlightMatch = /^\/api\/captions\/([^/]+)\/highlight$/.exec(pathname);
+      if (req.method === "POST" && highlightMatch) { await serial(() => changePreset(highlightMatch[1]!, req, res, "highlight")); return; }
       const colorMatch = /^\/api\/captions\/([^/]+)\/color$/.exec(pathname);
       if (req.method === "POST" && colorMatch) { await serial(() => changePreset(colorMatch[1]!, req, res, "color")); return; }
       const fontSizeMatch = /^\/api\/captions\/([^/]+)\/font-size$/.exec(pathname);

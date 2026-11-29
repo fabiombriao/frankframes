@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionPreset, changeCaptionTextColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -42,4 +42,16 @@ test("cor base preserva legendas e destaque e recusa CSS personalizado", () => {
   assert.throws(() => changeCaptionTextColor(original, "red"));
   assert.throws(() => changeCaptionTextColor(original.replace("color: #ffffff", "color: red"), "#123456"));
   assert.equal(readCaptionFile(changeCaptionPreset(changed, "box")).options.textColor, "#ffffff");
+});
+
+ test("destaque preserva cues e cor base e recusa CSS customizado", () => {
+  const original = changeCaptionTextColor(buildCaptionComposition(segments, { style: "karaoke" }), "#123456");
+  const changed = changeCaptionHighlightColor(original, "#AbCdEf");
+  assert.equal(readCaptionFile(changed).options.highlight, "#abcdef");
+  assert.equal(readCaptionFile(changed).options.textColor, "#123456");
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.match(changed, /@keyframes hl-on \{\s*to \{ color: #abcdef; \}/);
+  assert.throws(() => changeCaptionHighlightColor(original, "red"));
+  assert.throws(() => changeCaptionHighlightColor(original.replace("color: #123456", "color: red"), "#123456"));
+  assert.equal(readCaptionFile(changeCaptionPreset(changed, "karaoke")).options.highlight, "#ffd400");
 });

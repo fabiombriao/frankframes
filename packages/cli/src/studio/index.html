@@ -143,6 +143,9 @@
         <p id="captionsStatus" class="panel-status" role="status" aria-live="polite" hidden></p>
         <div id="captionsDiagnostics" class="diagnostics" role="status" aria-live="polite"></div>
         <button id="captionsReload" type="button">Recarregar legendas</button>
+        <label for="captionsHighlight">Cor do destaque</label>
+        <input id="captionsHighlight" type="color" disabled>
+        <button id="captionsHighlightApply" type="button" disabled>Aplicar destaque</button>
         <label for="captionsColor">Cor do texto base</label>
         <input id="captionsColor" type="color" disabled>
         <button id="captionsColorApply" type="button" disabled>Aplicar cor</button>
@@ -154,6 +157,7 @@
         <input id="captionsBottom" type="number" min="0" step="1" disabled>
         <button id="captionsBottomApply" type="button" disabled>Aplicar posição</button>
         <label for="captionsPreset">Modelo de legenda</label>
+        <p>Aplicar um modelo restaura a cor base e a cor do destaque.</p>
         <select id="captionsPreset" disabled><option value="">Escolha um modelo</option><option value="classic">Clássico</option><option value="box">Caixa</option><option value="karaoke">Karaokê</option><option value="outline">Contorno</option><option value="glow">Brilho</option></select>
         <button id="captionsPresetApply" type="button" disabled>Aplicar modelo</button>
         <label for="captionsSearch">Buscar legendas</label>

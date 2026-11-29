@@ -509,7 +509,12 @@ export function changeCaptionTextColor(html: string, color: string): string {
   return changeCaptionVisual(html, undefined, undefined, color.toLowerCase());
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string): string {
+export function changeCaptionHighlightColor(html: string, color: string): string {
+  if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) throw new EditError("E_ATTRIBUTE_INVALID", "Cor inválida", "informe uma cor no formato #RRGGBB");
+  return changeCaptionVisual(html, undefined, undefined, undefined, color.toLowerCase());
+}
+
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -539,6 +544,11 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
     css = css.replace(basePattern, (_whole, prefix) => prefix + base + ";");
     css = css.replace(offPattern, (_whole, prefix, suffix) => prefix + base + suffix);
   }
+  if (highlight !== undefined) {
+    const pattern = /(@keyframes hl-on \{\s*to \{ color: )[^;]+(; \})/;
+    if (!pattern.test(css)) throw unreadable("regra de destaque incompatível");
+    css = css.replace(pattern, (_whole, prefix, suffix) => prefix + highlight + suffix);
+  }
   if (target) for (const [pattern, replacement] of [
     [/^(      background: ).*;$/m, `$1${target.background};`],
     [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
@@ -554,7 +564,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);

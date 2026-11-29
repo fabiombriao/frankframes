@@ -94,6 +94,8 @@ import { createLayerEditor } from "/layers.js";
   const inspectorDiagnostics = document.getElementById("inspectorDiagnostics");
   const captionsSection = document.getElementById("captionsSection");
   const captionsStatus = document.getElementById("captionsStatus");
+  const captionsHighlight = document.getElementById("captionsHighlight");
+  const captionsHighlightApply = document.getElementById("captionsHighlightApply");
   const captionsColor = document.getElementById("captionsColor");
   const captionsColorApply = document.getElementById("captionsColorApply");
   const captionsFontSize = document.getElementById("captionsFontSize");
@@ -751,6 +753,7 @@ import { createLayerEditor } from "/layers.js";
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
     captionsColor.disabled = true; captionsColorApply.disabled = true;
+    captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
     captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
     captionsBottom.disabled = true; captionsBottomApply.disabled = true;
     const request = panel.request;
@@ -773,6 +776,8 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
+      captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
+      captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
       captionsColor.value = payload.options.textColor ?? "#ffffff";
       captionsColor.disabled = false; captionsColorApply.disabled = false;
       captionsFontSize.value = payload.options.fontSize;
@@ -840,6 +845,19 @@ import { createLayerEditor } from "/layers.js";
       if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
       await refreshComposition(); reloadPreview();
     }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar cor: " + error.message }]); });
+  });
+  captionsHighlightApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision) return;
+    const color = captionsHighlight.value, revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/highlight", { color, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar destaque: " + error.message }]); });
   });
   captionsFontSizeApply.addEventListener("click", () => {
     const panel = state.captions;

@@ -1001,3 +1001,37 @@ test("Studio aplica cor de texto e reabre", { timeout: 180_000 }, async t => {
     } finally { await browser.close(); }
   });
 });
+
+test("API destaque preserva palavras, verifica revisão e histórico", () => withStudio(async studio => {
+  const initial = await get(`${studio.url}api/captions/legendas`);
+  const body = { color: "#123456", revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/highlight`, { ...body, color: "red" })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/highlight`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.equal(readCaptionFile(saved).options.highlight, "#123456");
+  assert.deepEqual(readCaptionFile(saved).cues, readCaptionFile(CAPTIONS).cues);
+  assert.equal((await send(`${studio.url}api/captions/legendas/highlight`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+}));
+
+test("Studio aplica cor de destaque", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsHighlight") as HTMLInputElement).disabled);
+      await page.$eval("#captionsHighlight", el => { (el as HTMLInputElement).value = "#abcdef"; });
+      const response = page.waitForResponse(r => r.url().endsWith("/highlight") && r.request().method() === "POST");
+      await page.click("#captionsHighlightApply");
+      assert.equal((await response).status(), 200);
+      assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).options.highlight, "#abcdef");
+    } finally { await browser.close(); }
+  });
+});

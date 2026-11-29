@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: edição revisionada da cor do destaque de karaokê.
+
 - Studio: navegação entre marcadores por botões e atalhos de teclado.
 
 - Studio: ajuste revisionado da cor base das legendas, com undo/redo.
