@@ -172,7 +172,14 @@ export function duckExpression(
   const points: Array<[number, number]> = [[0, 1]];
   let hits = 0;
 
-  for (const [voiceStart, voiceEnd] of windows) {
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of [...windows].sort((a, b) => a[0] - b[0])) {
+    if (end <= start) continue;
+    const last = merged[merged.length - 1];
+    if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  for (const [voiceStart, voiceEnd] of merged) {
     const start = Math.max(clipStart, voiceStart);
     const end = Math.min(clipStart + clipDuration, voiceEnd);
     if (end <= start) continue;

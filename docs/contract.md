@@ -1470,6 +1470,7 @@ Ao iniciar a pré-escuta de um efeito, o Studio pausa as demais pré-escutas do 
 Fechar o painel de efeitos também pausa a pré-escuta, sem modificar a composição ou o histórico.
 
 O ducking considera janelas de clips com papel `voice` e ganho efetivo maior que zero. Ganho zero no clip ou mute/ganho zero da faixa elimina sua janela; o conteúdo silencioso de um clip com ganho positivo continua contando como voz. A mesma regra vale no preview e no arquivo exportado.
+Janelas de voz sobrepostas ou contíguas são unidas antes do cálculo do envelope, mantendo a música atenuada durante toda a fala contínua.
 
 **Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo. O mixer oferece normalização de entrega na raiz via `data-audio-normalization="true"` ou `"false"`; ausência equivale a `true`, e outros valores bloqueiam o contrato. A opção integra o histórico e a revisão do projeto, a chave do cache de prévia e o mix da exportação, inclusive intervalos EDT-146. `--no-loudness` continua prevalecendo sobre a opção do projeto. Desligada, não há garantia de LUFS ou true peak.
 

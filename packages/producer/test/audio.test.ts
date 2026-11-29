@@ -27,6 +27,23 @@ const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH ?? "ffprobe";
 
+test("ducking mantém música atenuada durante vozes sobrepostas no AAC", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-duck-overlap-");
+  const music = join(dir, "music.wav"), voice = join(dir, "voice.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5", "-y", music]);
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "5", "-y", voice]);
+  const base = clip({ clipId: "music", file: music, duration: 5, role: "music" });
+  const v = (id: string, start: number, duration: number) => clip({ clipId: id, file: voice, start, duration, role: "voice" });
+  const overlap = join(dir, "overlap.m4a"), continuous = join(dir, "continuous.m4a");
+  for (const [outPath, clips] of [[overlap, [base, v("a", 1, 2), v("b", 2, 2)]], [continuous, [base, v("c", 1, 3)]]] as const) {
+    await mixAudio({ ffmpeg, clips: [...clips], totalSeconds: 5, outPath, format: "aac", loudness: false });
+  }
+  const decode = async (file: string, raw: string) => { await run(ffmpeg, ["-v", "error", "-i", file, "-f", "s16le", "-y", raw]); return readFile(raw); };
+  const a = await decode(overlap, join(dir, "a.pcm")), b = await decode(continuous, join(dir, "b.pcm"));
+  assert.ok(a.equals(b), "vozes sobrepostas devem ter o mesmo envelope de uma janela contínua");
+});
+
 async function binaryAvailable(binary: string): Promise<boolean> {
   try {
     await run(binary, ["-hide_banner", "-version"], { timeout: 15_000 });

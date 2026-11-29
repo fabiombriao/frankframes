@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Corrige a atenuação da música durante vozes sobrepostas e atualiza o cache da prévia (EDT-136).
+
 - Studio: temporários remanescentes de gravações interrompidas deixam de bloquear edições por reutilização de PID e contador, preservando seus dados (EDT-125).
 - Studio: aparo de mídia vinculada preserva fades de áudio e recusa alterações sem equivalência (EDT-120).
 
