@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Gerador interno de proxies usa CUDA e AV1 NVENC na rota NVIDIA, com cache, cancelamento e diagnóstico de incompatibilidades; integração ao Studio ainda pendente.
+
 - Divisão de áudio e vídeo preserva fades e automação de volume em velocidade 1, inclusive com ducking.
 
 - Studio identifica instâncias de subcomposições no preview e no render e permite editar sua cor de texto, com histórico e detecção de conflitos de fontes.
