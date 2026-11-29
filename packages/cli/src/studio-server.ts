@@ -2137,6 +2137,29 @@ data: ${JSON.stringify(job)}
     }
   };
 
+  /** Sugestões por diferença entre quadros; não altera a composição. */
+  const scenes = async (clipId: string, res: ServerResponse): Promise<void> => {
+    const composition = loadComposition(await readLocked(entryPath, "utf8"));
+    const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
+    if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "clip não encontrado");
+    if (clip.tag.toLowerCase() !== "video" || !clip.mediaSrc || clip.start === undefined || clip.end === undefined || !(clip.end > clip.start) || !(clip.playbackRate > 0))
+      throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Selecione um vídeo com intervalo resolvido.");
+    const relative = clip.mediaSrc;
+    const file = /^[a-z][a-z0-9+.-]+:/i.test(relative) || relative.split(/[\\/]/).some((part) => part.startsWith(".")) ? undefined : inside(entryDir, relative);
+    if (!file) throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "A fonte precisa estar dentro da pasta da composição.");
+    const { ffmpeg } = await ffmpegPair();
+    const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
+    let stderr: string;
+    try {
+      ({ stderr } = await promisify(execFile)(ffmpeg, ["-hide_banner", "-nostdin", "-i", file, "-an", "-vf", `trim=start=${clip.offset}:end=${end},setpts=PTS-STARTPTS,scale=160:90,select='gt(scene,0.3)',showinfo`, "-fps_mode", "passthrough", "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
+    } catch (error) {
+      throw new ReplyError(500, "E_SCENES_FAILED", `Falha na análise de cenas: ${(error as Error).message}`);
+    }
+    const times = [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((match) => clip.start! + Number(match[1]) / clip.playbackRate)
+      .filter((time) => time > clip.start! && time < clip.end!);
+    sendJson(res, 200, { times, route: "CPU (FFmpeg; decodificação e análise em software)" });
+  };
+
   const events = (req: IncomingMessage, res: ServerResponse): void => {
     res.writeHead(200, {
       "content-type": "text/event-stream",
@@ -2237,6 +2260,8 @@ data: ${JSON.stringify(job)}
         }
         return;
       }
+      const scenesMatch = /^\/api\/scenes\/([^/]+)$/.exec(pathname);
+      if (scenesMatch !== null) { await scenes(scenesMatch[1]!, res); return; }
       const waveformMatch = /^\/api\/waveform\/([^/]+)$/.exec(pathname);
       if (waveformMatch !== null) {
         await waveform(waveformMatch[1]!, res);

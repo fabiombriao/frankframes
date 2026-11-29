@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: sugere marcadores de cortes por detecção de cenas em vídeo selecionado (EDT-151).
+
 - Studio: informa a origem e os termos de uso dos efeitos sonoros no catálogo.
 - Studio: aparo de clips com automação de volume preserva os pontos e as âncoras visual e sonora.
 

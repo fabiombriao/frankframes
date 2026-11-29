@@ -1656,6 +1656,7 @@ import { createLayerEditor } from "/layers.js";
     undoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.undo ? "Desfazer: " + history.undo + " (Ctrl+Z)" : "Nada para desfazer (Ctrl+Z)";
     redoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
     const selected = state.selectedId === null ? null : findClip(state.selectedId);
+    document.getElementById("detectScenes").disabled = state.busy || state.selectedIds.size !== 1 || !selected || selected.tag.toLowerCase() !== "video" || selected.start === null || selected.end === null || !state.markerRevision;
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
@@ -4112,6 +4113,29 @@ import { createLayerEditor } from "/layers.js";
   insertTextButton.addEventListener("click", () => insertText());
   insertRectangleButton.addEventListener("click", () => insertRectangle());
   extractAudioButton.addEventListener("click", extractSelectedAudio);
+  document.getElementById("detectScenes").addEventListener("click", () => {
+    const clip = findClip(state.selectedId);
+    if (!clip) return;
+    const revision = state.markerRevision;
+    runTool(async () => {
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Analisando cenas em CPU…" }]);
+      const response = await fetch("/api/scenes/" + encodeURIComponent(clip.id), { cache: "no-store" });
+      const payload = await readJson(response);
+      if (!response.ok) { renderDiagnostics(toolDiagnostics, [{ severity: "error", message: payload.message || "Falha na detecção." }]); return; }
+      const markers = [...state.markers];
+      for (const time of payload.times) {
+        const rounded = toFrame(time);
+        if (rounded >= 0 && rounded < state.total && !markers.some(item => Math.round(item * state.fps) === Math.round(rounded * state.fps))) markers.push(rounded);
+      }
+      if (markers.length === state.markers.length) { renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Nenhuma nova cena detectada. Rota: " + payload.route }]); return; }
+      markers.sort((a, b) => a - b);
+      const result = await mutate("POST", "/api/composition", { markers, revision });
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      applyHistory(result.payload.history);
+      await refreshComposition();
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Marcadores de cenas adicionados. Rota: " + payload.route }]);
+    });
+  });
   async function changeLinks(mode) {
     const ids = [...state.selectedIds];
     const groups = [...new Set(ids.map((id) => findClip(id)?.linkGroup).filter(Boolean))];
