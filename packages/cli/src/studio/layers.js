@@ -24,27 +24,42 @@ function declarations(value) {
 
 // Preserva declarações que o navegador atual não reconhece.
 function patchDeclaration(source, property, value, priority) {
-  let start = 0, depth = 0, quote = "", comment = false;
+  let start = 0, quote = "", comment = false;
+  const stack = [];
   const parts = [];
-  for (let i = 0; i <= source.length; i++) {
+  for (let i = 0; i < source.length; i++) {
     const c = source[i], next = source[i + 1];
-    if (i === source.length && (comment || quote || depth !== 0)) { parts.push(source.slice(start)); break; }
     if (comment) { if (c === "*" && next === "/") { comment = false; i++; } continue; }
     if (quote) { if (c === "\\") i++; else if (c === quote) quote = ""; continue; }
+    if (c === "\\") { i++; continue; }
     if (c === "/" && next === "*") { comment = true; i++; continue; }
     if (c === "\"" || c === "'") { quote = c; continue; }
-    if (c === "(" || c === "[" || c === "{") depth++;
-    if (c === ")" || c === "]" || c === "}") depth--;
-    if ((c === ";" && depth === 0) || i === source.length) {
-      const part = source.slice(start, i);
-      const name = part.replace(/\/\*[\s\S]*?\*\//g, "").split(":", 1)[0].trim().toLowerCase();
-      if (name !== property.toLowerCase()) parts.push(part + (c === ";" ? ";" : ""));
-      start = i + 1;
+    if (c === "(" || c === "[" || c === "{") stack.push(c);
+    else if (c === ")" || c === "]" || c === "}") {
+      if (stack.at(-1) === ({ ")": "(", "]": "[", "}": "{" })[c]) stack.pop();
+    }
+    if (c === ";" && stack.length === 0) { parts.push([start, i + 1]); start = i + 1; }
+  }
+  // Uma declaração incompleta pode engolir qualquer texto acrescentado ao fim.
+  const unsafe = comment || quote || stack.length > 0;
+  if (value) {
+    const at = unsafe ? start : source.length;
+    const before = source.slice(0, at);
+    const separator = before.trim() && !before.trimEnd().endsWith(";") ? ";" : "";
+    return before + separator + (before.trim() ? " " : "") + `${property}: ${value}${priority ? " !important" : ""};` + source.slice(at);
+  }
+  // Ao limpar o campo, remova as declarações da propriedade, mantendo comentários.
+  if (!unsafe) parts.push([start, source.length]);
+  let result = "", cursor = 0;
+  for (const [from, to] of parts) {
+    const part = source.slice(from, to);
+    const name = part.replace(/\/\*[\s\S]*?\*\//g, "").split(":", 1)[0].trim().toLowerCase();
+    if (name === property.toLowerCase()) {
+      result += source.slice(cursor, from) + (part.match(/\/\*[\s\S]*?\*\//g) || []).join("");
+      cursor = to;
     }
   }
-  let result = parts.join("");
-  if (value) result += (result.trim() && !result.trimEnd().endsWith(";") ? ";" : "") + `${result.trim() ? " " : ""}${property}: ${value}${priority ? " !important" : ""};`;
-  return result;
+  return result + source.slice(cursor);
 }
 
 function px(value) {
