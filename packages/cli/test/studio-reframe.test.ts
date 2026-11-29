@@ -98,8 +98,8 @@ test("EDT-133: selecionar foco navega ao quadro e permite corrigir com históric
       await page.focus('.clip-bar[data-clip-id="rosto-superior"]'); await page.keyboard.press('Enter');
       await page.waitForSelector('.kf-item[data-time="1"]'); await page.click('.kf-item[data-time="1"]');
       await page.waitForFunction(() => (document.querySelector<HTMLIFrameElement>('#player')?.contentDocument?.querySelector<HTMLInputElement>('[data-ff-scrub]'))?.value === '30', {timeout:3000});
-      const focus = await page.evaluateHandle(() => [...document.querySelectorAll('.kf-detail label')].find(el => el.textContent?.includes('Foco X'))?.querySelector('input'));
-      const field = focus.asElement(); assert.ok(field); await field.click({clickCount:3}); await field.type('0.4');
+      const focus = await page.evaluateHandle(() => Array.from(document.querySelectorAll('.kf-detail label')).find(el => el.textContent?.includes('Foco X'))?.querySelector('input'));
+      const field = focus.asElement() as import("puppeteer-core").ElementHandle<HTMLInputElement> | null; assert.ok(field); await field.click({count:3}); await field.type('0.4');
       const edit = page.waitForResponse(r => r.url().endsWith('/keyframes')); await field.press('Enter'); assert.equal((await edit).status(), 200);
       const corrected = await readFile(entry, 'utf8'); assert.notEqual(corrected, original); assert.match(corrected, /"focusX":0\.4/);
       const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await readFile(entry, 'utf8'), original);
