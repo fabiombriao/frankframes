@@ -79,6 +79,7 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).clips?.some((c: any) => c.id === 'a' && c.fadeIn === 0.5 && c.fadeOut === 0.25));
       await page.waitForFunction(() => (document.querySelector('[data-track-fade-in]') as HTMLInputElement)?.value === '');
       await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement)?.disabled);
+      if (!await page.$eval('details.mixer-panel', el => (el as HTMLDetailsElement).open)) await page.click('details.mixer-panel summary');
       await page.click('#audioNormalization');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioNormalization === false);
       await page.reload();
