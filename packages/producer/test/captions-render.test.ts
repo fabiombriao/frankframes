@@ -300,3 +300,34 @@ test("karaokê editado com outra quantidade de palavras: continua uma palavra ac
     await server.close();
   }
 });
+
+
+test("modelos de legenda mantêm estilo, posição, edição e seek em software", { timeout: 300_000 }, async (t) => {
+  try { await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
+  const dir = await tempDir(t, "ff-caption-styles-");
+  const entry = join(dir, "index.html");
+  const segments = [{ start: 0, end: 2, text: "um dois", words: [{ start: 0.2, end: 0.6, word: "um" }, { start: 0.7, end: 1.2, word: "dois" }] }];
+  for (const [width, height] of [[360, 640], [640, 360]] as const) {
+    for (const style of ["classic", "box", "karaoke", "outline", "glow"] as const) {
+      const html = buildCaptionComposition(segments, { width, height, style, font: "Inter" });
+      assert.equal(readCaptionFile(editCaptionText(html, "cap-0", "sim não")).cues[0]!.text, "sim não");
+      await writeFile(entry, html);
+      const prepared = await prepare({ entry });
+      const server = await startServer(prepared.entryDir, { page: { path: basename(prepared.entry), html: prepared.compiledHtml } });
+      const session = await openSessionFor(server, { url: `${server.url}${basename(entry)}`, viewport: prepared.viewport, gpu: "software" });
+      try {
+        await session.seekFrame(900, MILLISECONDS);
+        const actual = await session.evaluate<{bottom: number; font: string; color: string; background: string}>(`(() => { const e = document.querySelector('.caption'); const c = getComputedStyle(e); return {bottom: parseFloat(c.bottom), font: c.fontFamily, color: getComputedStyle(document.querySelectorAll('.w')[1]).color, background: c.backgroundColor}; })()`);
+        assert.equal(actual.bottom, Math.round(height * (width < height ? 0.18 : 0.12)));
+        assert.match(actual.font, /Inter/);
+        assert.equal(actual.color, style === "karaoke" ? "rgb(255, 212, 0)" : "rgb(255, 255, 255)");
+        assert.equal(actual.background === "rgba(0, 0, 0, 0)", !["box", "karaoke"].includes(style));
+        const first = await session.capture();
+        await session.seekFrame(100, MILLISECONDS);
+        await session.seekFrame(900, MILLISECONDS);
+        assert.equal((await session.capture()).sha256, first.sha256);
+      } finally { await session.close(); await server.close(); }
+    }
+  }
+  assert.throws(() => buildCaptionComposition(segments, { style: "invalid" as never }), /E_CAPTIONS/);
+});

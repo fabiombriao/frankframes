@@ -9,6 +9,7 @@ import { BrowserPlatformError, assetPath, checkPinnedBrowser, pinnedBrowser, sta
 import type { BrowserPin } from "@frankframes/engine";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import {
+  CAPTION_STYLES,
   PreviewAudioError,
   RenderError,
   buildCaptionComposition,
@@ -60,6 +61,7 @@ interface Cli {
   language?: string;
   /** `captions --motion`: preset de entrada por palavra (§7b.8). */
   motion?: string;
+  captionStyle?: string;
   /** `captions --max-words`: palavras por legenda, no karaokê. */
   maxWords?: number;
   port?: number;
@@ -101,6 +103,12 @@ function parseCli(argv: string[]): Cli {
     else if (arg === "--workers") cli.workers = Number(argv[++i]);
     else if (arg === "--provider") cli.provider = argv[++i];
     else if (arg === "--language") cli.language = argv[++i];
+    else if (arg === "--caption-style") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) throw new Error("--caption-style precisa de um modelo");
+      if (!Object.hasOwn(CAPTION_STYLES, value)) throw new Error(`E_CAPTIONS: estilo desconhecido ${JSON.stringify(value)}`);
+      cli.captionStyle = value;
+    }
     else if (arg === "--motion") {
       const value = argv[++i];
       if (value === undefined || value.startsWith("-")) throw new Error('--motion precisa de um preset de entrada, por exemplo --motion "subir"');
@@ -391,6 +399,7 @@ async function main(): Promise<void> {
       const html = buildCaptionComposition(segments, {
         ...(Number.isFinite(width) ? { width } : {}),
         ...(Number.isFinite(height) ? { height } : {}),
+        ...(cli.captionStyle !== undefined ? { style: cli.captionStyle as import("@frankframes/producer").CaptionStyle } : {}),
         ...(cli.motion !== undefined ? { motion: { enter: cli.motion } } : {}),
         ...(cli.maxWords !== undefined ? { maxWords: cli.maxWords } : {}),
       });

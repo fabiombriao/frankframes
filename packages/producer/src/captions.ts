@@ -18,7 +18,20 @@ export interface CaptionSegment {
   words?: CaptionWord[];
 }
 
+export type CaptionStyle = "classic" | "box" | "karaoke" | "outline" | "glow";
+
+/** Estilos originais; o CSS gerado permanece editável no arquivo. */
+export const CAPTION_STYLES: Record<CaptionStyle, { background: string; shadow: string; stroke: string; highlight: string }> = {
+  classic: { background: "transparent", shadow: "0 2px 5px #000, 0 0 2px #000", stroke: "1px #000", highlight: "#ffffff" },
+  box: { background: "rgba(0, 0, 0, 0.82)", shadow: "none", stroke: "0 transparent", highlight: "#ffffff" },
+  karaoke: { background: "rgba(0, 0, 0, 0.62)", shadow: "none", stroke: "0 transparent", highlight: "#ffd400" },
+  outline: { background: "transparent", shadow: "0 2px 3px #000", stroke: "2px #000", highlight: "#ffffff" },
+  glow: { background: "transparent", shadow: "0 0 8px #a5d8ff, 0 2px 4px #000", stroke: "1px #172033", highlight: "#ffffff" },
+};
+
 export interface CaptionOptions {
+  /** Modelo visual opcional. */
+  style?: CaptionStyle;
   width?: number;
   height?: number;
   fps?: number;
@@ -319,7 +332,9 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
   // Proporcional à altura (16:9) e à largura (vertical): 1920×1080 → 59 px, 1080×1920 → 70 px.
   const baseFontSize = options.fontSize ?? Math.round(Math.min(height * 0.055, width * 0.065));
   const maxChars = options.maxCharsPerLine ?? Math.max(12, Math.round((width * 0.84) / (baseFontSize * 0.55)));
-  const bottom = options.bottom ?? Math.round(height * 0.08);
+  if (options.style !== undefined && !Object.hasOwn(CAPTION_STYLES, options.style)) throw new Error(`E_CAPTIONS: estilo desconhecido ${JSON.stringify(options.style)}`);
+  const style = options.style === undefined ? undefined : CAPTION_STYLES[options.style];
+  const bottom = options.bottom ?? Math.round(height * (style === undefined ? 0.08 : width < height ? 0.18 : 0.12));
 
   const maxWords = options.maxWords ?? DEFAULT_MAX_WORDS;
   if (!Number.isInteger(maxWords) || maxWords < 1) {
@@ -331,7 +346,7 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
   if (usable.length === 0) throw new Error("nenhum segmento válido para gerar legendas");
 
   const duration = Math.max(...usable.map((segment) => segment.end));
-  const highlight = options.highlight ?? "#ffd400";
+  const highlight = options.highlight ?? style?.highlight ?? "#ffd400";
   const minSeconds = minCueSeconds(options.motion);
   const layout: CaptionLayout = {
     v: 1,
@@ -387,7 +402,10 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
       width: fit-content;
       max-width: 84%;
       padding: ${Math.round(baseFontSize * 0.28)}px ${Math.round(baseFontSize * 0.5)}px;
-      background: rgba(0, 0, 0, 0.62);
+      background: ${style?.background ?? "rgba(0, 0, 0, 0.62)"};
+      text-shadow: ${style?.shadow ?? "none"};
+      -webkit-text-stroke: ${style?.stroke ?? "0 transparent"};
+      paint-order: stroke fill;
       color: #ffffff;
       font-size: ${baseFontSize}px;
       font-weight: 600;

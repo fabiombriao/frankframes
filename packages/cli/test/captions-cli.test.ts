@@ -109,3 +109,11 @@ test("captions sem tempo por palavra sai por frase e a linha diz o motivo (EDT-9
   assert.equal(loadComposition(html).ok, true);
   assert.equal((html.match(/class="w"/g) ?? []).length, 0);
 });
+
+
+test("captions --caption-style seleciona CSS editável", async (t) => {
+  const { html } = await runCaptions(t, SIX_WORDS, ["--caption-style", "glow"]);
+  assert.match(html, /text-shadow: 0 0 8px #a5d8ff/);
+  assert.match(html, /bottom: 346px/);
+  assert.equal(loadComposition(html).ok, true);
+});

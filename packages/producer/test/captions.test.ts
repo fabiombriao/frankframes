@@ -381,3 +381,13 @@ test("sem motion, a legenda sai exatamente como antes", () => {
   const html = buildCaptionComposition(karaoke);
   assert.ok(!html.includes("data-split") && !html.includes("data-unit") && !html.includes("data-enter"));
 });
+
+
+test("modelo permite personalizar fonte, tamanho, margem e destaque", () => {
+  assert.throws(() => buildCaptionComposition([{ start: 0, end: 1, text: "oi" }], { style: "toString" as never }), /E_CAPTIONS/);
+  const html = buildCaptionComposition([{ start: 0, end: 1, text: "oi" }], { style: "karaoke", font: "Minha Fonte", fontSize: 42, bottom: 55, highlight: "#123456" });
+  assert.match(html, /font-family: "Minha Fonte"/);
+  assert.match(html, /font-size: 42px/);
+  assert.match(html, /bottom: 55px/);
+  assert.match(html, /color: #123456/);
+});

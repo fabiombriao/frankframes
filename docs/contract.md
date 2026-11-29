@@ -478,6 +478,8 @@ fonte padrão é `round(min(altura × 0,055, largura × 0,065))` (1920×1080 →
 1080×1920 → 70 px em vez de 106); `fontSize` explícito manda. `maxCharsPerLine` continua `largura × 0,84 ÷
 (fonte × 0,55)`, agora coerente com a caixa que de fato chega a 84%.
 
+**Modelos visuais de legendas.** `buildCaptionComposition` aceita `style: "classic" | "box" | "karaoke" | "outline" | "glow"`; a CLI aceita `--caption-style` com os mesmos nomes. São CSS original incorporado e editável no HTML, sem assets proprietários. Os modelos reservam por padrão 18% da altura abaixo da legenda em quadros verticais e 12% nos demais; interfaces e textos longos variam, portanto ajuste `bottom`, fonte e CSS para a plataforma. `font`, `fontSize`, `bottom` e `highlight` continuam sobrepondo os padrões. Sem estilo explícito, o visual anterior é preservado. Tempos, texto e edição seguem os mesmos contratos; sem tempos por palavra, o destaque acompanha a frase sem inventar sincronização.
+
 **Legendas: destaque da palavra (EDT-95, EDT-99).** No karaokê, cada palavra é
 `<span class="w" [data-unit="…"] style="animation-delay:<início>s,<fim>s">`, com o início e o fim do destaque no
 tempo da própria sub-composição, em milissegundos inteiros escritos com três casas (`14.100s,14.440s`). O span não
