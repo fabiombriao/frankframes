@@ -36,6 +36,11 @@ test("recusa IDs inválidos, conflitos, ambiguidades e subcomposições", () => 
 });
 
 import { splitLinkedClips } from "../src/edit.ts";
+
+test("corte vinculado identifica keyframes sem pedir sua remoção", () => {
+  const source = `<!doctype html><main data-composition-id="test" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" data-start="0" data-duration="4" src="v.mp4" data-keyframes='[{"time":0,"x":0},{"time":4,"x":100}]'></video><audio data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4" src="a.wav"></audio></main>`;
+  assert.throws(() => splitLinkedClips(source, { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } }), (error: unknown) => error instanceof Error && /data-keyframes/.test(error.message) && !/remova/i.test(error.message));
+});
 import { audioClipsFor } from "../src/preview-audio.ts";
 import { buildAudioGraph } from "../src/audio.ts";
 

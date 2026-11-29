@@ -1133,7 +1133,7 @@ Qualquer outra falha de medição continua falhando alto.
   `data-fade-out`; a cópia entra logo depois com `data-start="<id>"` (começa onde a primeira termina),
   o resto da duração, sem `data-fade-in` e, em vídeo/áudio, `data-offset` avançado em
   `(at − início) × data-playback-rate`. Clips que referenciavam o fim do original passam a referenciar a
-  cópia, então nada mais na timeline se move.
+  cópia, então nada mais na timeline se move. Com `data-keyframes`, inclusive em membros vinculados, o diagnóstico informa que interpolação e pontos ainda não são preservados; a recusa não altera o arquivo nem o histórico. Uma implementação futura precisa preservar trilhas independentes, curvas e molas dependentes da duração, volume linear, o valor no corte e pontos fora do intervalo visível.
 - **Desfazer/refazer** (`POST /api/undo`, `POST /api/redo`, `GET /api/history`). O histórico guarda até
   200 versões completas de arquivo, só em memória, e some quando o Studio fecha. Cada passo guarda **qual arquivo**
   mudou (a entrada ou o arquivo de uma legenda, EDT-97), e desfazer/refazer restauram aquele arquivo. Se ele mudou

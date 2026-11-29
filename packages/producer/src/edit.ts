@@ -677,8 +677,8 @@ export function splitClip(source: string, request: SplitRequest): string {
   if (clip.isSubComposition || clip.children.length > 0) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
-  if (clip.keyframes !== undefined) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem data-keyframes; remova a automação antes de dividir`);
+  if (attr(locateClip(source, clipId).node, "data-keyframes") !== undefined) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O clip permanece intacto`);
   }
   // Cada metade herdaria o motion inteiro: a entrada repetiria no corte e a saída nunca chegaria.
   if (composition.motion[clip.id] !== undefined) {
@@ -1144,6 +1144,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
     const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
     const node = locateClip(source, id).node;
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.isSubComposition || clip.children.length || (node.childNodes ?? []).some(child => child.nodeName !== "#text" || (child.value ?? "").trim())) return fail(`clip "${id}" não é mídia simples`);
+    if (attr(node, "data-keyframes") !== undefined) return fail(`clip "${id}" tem data-keyframes; a divisão ainda não preserva a interpolação e os pontos. O grupo permanece intacto`);
     if (clip.startExpr.kind === "reference" || clip.keyframes !== undefined || composition.motion[id] !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined || attr(node, "data-transition") !== undefined) return fail(`clip "${id}" usa referência, automação ou atributo não comprovado`);
   }
   let result = source;

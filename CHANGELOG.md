@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: a divisão de clips com keyframes informa que a interpolação ainda não é preservada, sem sugerir apagar a automação.
+
 - Studio: pré-escutas de efeitos são exclusivas e param ao filtrar o catálogo.
 
 - Inspeção experimental opt-in de ordem, opacidade e quadros de até dois vídeos no navegador (EDT-140); não habilita composição GPU.
