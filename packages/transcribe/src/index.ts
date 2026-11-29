@@ -13,3 +13,5 @@ export type {
   TranscriptionResult,
   Word,
 } from "./types.ts";
+export { wordsToTimeline } from "./timeline.ts";
+export type { TimelineClip } from "./timeline.ts";
