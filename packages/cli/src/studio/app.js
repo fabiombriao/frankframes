@@ -124,6 +124,7 @@ import { createLayerEditor } from "/layers.js";
   const splitButton = document.getElementById("splitButton");
   const linkButton = document.getElementById("linkButton");
   const unlinkButton = document.getElementById("unlinkButton");
+  const closeGapButton = document.getElementById("closeGapButton");
   const deleteButton = document.getElementById("deleteButton");
   const undoButton = document.getElementById("undoButton");
   const redoButton = document.getElementById("redoButton");
@@ -1152,6 +1153,7 @@ import { createLayerEditor } from "/layers.js";
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
+    closeGapButton.disabled = state.busy || state.selectedIds.size !== 1 || deletable() === null;
     const selectedClips = [...state.selectedIds].map(findClip);
     linkButton.disabled = state.busy || selectedClips.length < 2 || selectedClips.some((clip) => !clip || !clip.editable || clip.isSubComposition);
     unlinkButton.disabled = state.busy || !selectedClips.some((clip) => clip && clip.linkGroup);
@@ -3397,6 +3399,14 @@ import { createLayerEditor } from "/layers.js";
   }
   linkButton.addEventListener("click", () => changeLinks("link"));
   unlinkButton.addEventListener("click", () => changeLinks("unlink"));
+  closeGapButton.addEventListener("click", () => runTool(async () => {
+    const id = [...state.selectedIds][0];
+    const result = await mutate("POST", "/api/clips/close-gap", { clipId: id, revision: state.markerRevision });
+    if (result.payload && result.payload.history) applyHistory(result.payload.history);
+    if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+    await refreshComposition();
+    renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Lacuna fechada antes de " + id + "." }]);
+  }));
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
   document.getElementById("swapFaces").addEventListener("click", () => runTool(async () => {

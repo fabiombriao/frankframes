@@ -1527,3 +1527,5 @@ A função pura do produtor `extractClipAudio(source, { clipId, newId })` separa
 
 
 Legendas geradas podem ser divididas entre palavras e unidas quando consecutivas e contíguas. Karaokê conserva os tempos absolutos das palavras; legendas por frase exigem instante explícito em milissegundos. A operação recusa motion, elementos alterados, palavras fora dos intervalos e uniões incompatíveis, para não descartar efeitos ou dados. SRT conserva texto e limites de frases, mas não tempos por palavra.
+
+**Fechar lacuna no Studio.** O botão atua sobre um clip selecionado da raiz e fecha o intervalo vazio imediatamente anterior em todas as faixas, deslocando todos os clips da raiz a partir do seu início pela mesma distância. A API `POST /api/clips/close-gap` recebe `clipId` e `revision`, valida os tempos, referências e vínculos pelo mesmo caminho do movimento em lote e registra uma única edição com desfazer/refazer. Tempos não resolvidos, clips atravessando o limite, ausência de lacuna, vínculos parcialmente deslocados e revisão desatualizada impedem a gravação. A operação não modifica os arquivos de mídia.

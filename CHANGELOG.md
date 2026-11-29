@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: ação para fechar lacuna vazia antes do clip selecionado, com deslocamento sincronizado e recusas de casos inseguros.
+
 - Studio: preserva edições rápidas de legendas em ordem sem aceitar alterações externas não vistas.
 
 - Studio: edição de texto de legendas recusa revisões desatualizadas e subcomposições compartilhadas (EDT-130/131).

@@ -1575,13 +1575,28 @@ data: ${JSON.stringify(job)}
   };
 
   /** Move clips de topo como uma única edição atômica. */
-  const moveBatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const moveBatch = async (req: IncomingMessage, res: ServerResponse, closeGap = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    const ids = body.ids;
+    let ids = body.ids;
+    let gapDelta: number | undefined;
+    if (closeGap) {
+      const source = await readFile(entryPath, "utf8");
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+      const composition = validated(source, "composição inválida");
+      const anchor = composition.clips.find(c => c.id === body.clipId);
+      if (!anchor || anchor.start === undefined || !explicitClipIds(source).has(anchor.id)) throw new ReplyError(400, "E_CLOSE_GAP", "Selecione um clip da raiz com início resolvido e ID explícito.");
+      const boundary = anchor.start;
+      if (composition.clips.some(c => c.start === undefined || c.end === undefined || !Number.isFinite(c.start) || !Number.isFinite(c.end))) throw new ReplyError(400, "E_CLOSE_GAP", "Resolva os tempos de todos os clips antes de fechar a lacuna.");
+      const before = composition.clips.filter(c => c.start! < boundary);
+      const previousEnd = Math.max(0, ...before.map(c => c.end!));
+      if (previousEnd >= boundary) throw new ReplyError(400, "E_CLOSE_GAP", "Não há lacuna livre em todas as faixas antes do clip selecionado.");
+      gapDelta = previousEnd - boundary;
+      ids = composition.clips.filter(c => c.start! >= boundary).map(c => c.id);
+    }
     if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(ids).size !== ids.length) {
       throw new ReplyError(400, "E_BODY_INVALID", '"ids" precisa ser uma lista não vazia de IDs distintos');
     }
-    const delta = numeric(body, "delta");
+    const delta = gapDelta ?? numeric(body, "delta");
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     const groups = clipLinkGroups(source);
@@ -2092,6 +2107,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/clips/link" || pathname === "/api/clips/unlink") {
         await serial(() => editLinks(pathname.endsWith("/unlink") ? "unlink" : "link", req, res));
+        return;
+      }
+      if (pathname === "/api/clips/close-gap") {
+        await serial(() => moveBatch(req, res, true));
         return;
       }
       if (pathname === "/api/clips/move-batch") {
