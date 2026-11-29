@@ -640,6 +640,7 @@ async function renderPipeline(
           clips: audioInputs,
           totalSeconds: range === undefined ? seconds : totalFrames * fps.den / fps.num,
           startSeconds: startFrame * fps.den / fps.num,
+          ...(range === undefined ? {} : { fullSeconds: seconds }),
           outPath: audioPath,
           format: container === "webm" ? "opus" : "aac",
           ...(options.loudness === false ? { loudness: false } : {}),

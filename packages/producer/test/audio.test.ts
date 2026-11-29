@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -47,6 +47,62 @@ function clip(overrides: Partial<AudioClip> & Pick<AudioClip, "clipId" | "file">
   };
 }
 
+test("trecho normalizado preserva as amostras do master com níveis distintos", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-master-range-");
+  const source = join(dir, "source.wav");
+  const master = join(dir, "master.wav");
+  const range = join(dir, "range.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=8", "-af", "volume='if(lt(t,4),0.03,1)':eval=frame", "-y", source]);
+  const clips = [clip({ clipId: "a", file: source, duration: 8 })];
+  await mixAudio({ ffmpeg, clips, totalSeconds: 8, outPath: master, format: "wav" });
+  await mixAudio({ ffmpeg, clips, totalSeconds: 2, startSeconds: 1, outPath: range, format: "wav" });
+  const pcm = async (input: string, output: string) => {
+    await run(ffmpeg, ["-v", "error", "-i", input, "-f", "s16le", "-acodec", "pcm_s16le", "-y", output]);
+    return readFile(output);
+  };
+  const full = await pcm(master, join(dir, "master.pcm"));
+  const part = await pcm(range, join(dir, "range.pcm"));
+  const offset = 48000 * 2 * 2;
+  assert.equal(part.equals(full.subarray(offset, offset + part.length)), true, "o PCM do trecho diverge do PCM do master");
+});
+
+test("trechos preservam contexto de fades e ducking em FPS fracionário e silêncio", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-range-context-");
+  const tone = join(dir, "tone.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=5", "-y", tone]);
+  const start = 37 * 1001 / 30000, end = 91 * 1001 / 30000;
+  for (const silent of [false, true]) {
+    const clips = [clip({ clipId: "music", file: tone, duration: 5, role: "music", volume: silent ? 0 : 0.4, fadeIn: 2, fadeOut: 1 }), clip({ clipId: "voice", file: tone, start: 1, duration: 3, role: "voice", volume: silent ? 0 : 0.7, fadeIn: 0.3 })];
+    const master = join(dir, `master-${silent}.wav`), part = join(dir, `part-${silent}.wav`);
+    await mixAudio({ ffmpeg, clips, totalSeconds: 5, outPath: master, format: "wav" });
+    await mixAudio({ ffmpeg, clips, totalSeconds: end - start, startSeconds: start, fullSeconds: 5, outPath: part, format: "wav" });
+    const decode = async (file: string, out: string) => { await run(ffmpeg, ["-v", "error", "-i", file, "-f", "s16le", "-y", out]); return readFile(out); };
+    const full = await decode(master, join(dir, `full-${silent}.pcm`)), sliced = await decode(part, join(dir, `slice-${silent}.pcm`));
+    const first = Math.round(start * 48000), last = Math.round(end * 48000);
+    assert.equal(sliced.length, (last - first) * 4);
+    assert.ok(sliced.equals(full.subarray(first * 4, last * 4)));
+  }
+});
+
+test("trecho AAC mantém nível próximo ao master codificado", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-range-aac-");
+  const tone = join(dir, "tone.wav"), master = join(dir, "master.m4a"), part = join(dir, "part.m4a");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5", "-y", tone]);
+  const clips = [clip({ clipId: "tone", file: tone, duration: 5, fadeIn: 2 })];
+  await mixAudio({ ffmpeg, clips, totalSeconds: 5, outPath: master, format: "aac" });
+  await mixAudio({ ffmpeg, clips, totalSeconds: 2, startSeconds: 1, fullSeconds: 5, outPath: part, format: "aac" });
+  const decode = async (file: string, out: string) => { await run(ffmpeg, ["-v", "error", "-i", file, "-f", "s16le", "-y", out]); return readFile(out); };
+  const full = await decode(master, join(dir, "full.pcm")), sliced = await decode(part, join(dir, "part.pcm"));
+  let error = 0, signal = 0;
+  for (let i = 4096; i < Math.min(sliced.length, 2 * 48000 * 4) - 4096; i += 2) { const a = full.readInt16LE(48000 * 4 + i), b = sliced.readInt16LE(i); error += (a - b) ** 2; signal += a ** 2; }
+  assert.ok(error / signal < 0.02, `erro relativo AAC: ${error / signal}`);
+  const peak = await measureLoudness(ffmpeg, part);
+  assert.ok(peak && Number(peak.tp) <= -1);
+});
+
 test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   const clips = [
     clip({
@@ -76,7 +132,7 @@ test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   );
   assert.equal(
     lines[2],
-    "[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,volume=1,atrim=0:5,asetpts=PTS-STARTPTS[out]",
+    "[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,volume=1,atrim=start=0:duration=5,asetpts=PTS-STARTPTS[out]",
   );
   assert.deepEqual(graph.inputs, ["/media/a.mp3", "/media/b.wav"]);
   assert.deepEqual(graph.warnings, []);

@@ -355,6 +355,7 @@ int main(int argc, char** argv) {
 
   const int64_t start_frame = argc == 9 ? std::strtoll(argv[8], nullptr, 10) : 0;
   if (start_frame < 0) return 2;
+  std::printf("frame-inicial=%lld\n", static_cast<long long>(start_frame));
 
   CefSettings settings;
   settings.no_sandbox = true;

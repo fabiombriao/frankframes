@@ -9,9 +9,15 @@ import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { cropForVideo, writeCefRenderPlan } from "../src/layered-encode.ts";
-import { cefStatistics } from "../src/cef-render.ts";
+import { cefStatistics, requireCefStartFrame } from "../src/cef-render.ts";
 import { prepare, renderComposition } from "../src/render.ts";
 
+test("CEF antigo com offset falha com orientação acionável", () => {
+  assert.throws(() => requireCefStartFrame("meta 0 {}\n", 7), /atualize.*helper CEF/i);
+  assert.doesNotThrow(() => requireCefStartFrame("frame-inicial=7\n", 7));
+  assert.throws(() => requireCefStartFrame("frame-inicial=0\n", 7), /atualize.*helper CEF/i);
+  assert.doesNotThrow(() => requireCefStartFrame("", 0));
+});
 const run = promisify(execFile);
 
 test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader", async (t) => {

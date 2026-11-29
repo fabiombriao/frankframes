@@ -302,6 +302,8 @@ export function buildAudioGraph(
 
 export interface MixOptions {
   startSeconds?: number;
+  /** Duração integral da composição ao exportar um trecho. */
+  fullSeconds?: number;
   ffmpeg: string;
   clips: AudioClip[];
   totalSeconds: number;
@@ -474,6 +476,35 @@ function scriptOptionFor(ffmpeg: string): Promise<string> {
 /** Executa a mixagem. O filter graph vai por arquivo temporário, apagado sempre. */
 export async function mixAudio(options: MixOptions): Promise<{ outPath: string; warnings: string[] }> {
   const sampleRate = options.sampleRate ?? 48000;
+  if (options.startSeconds !== undefined && (options.startSeconds > 0 || options.fullSeconds !== undefined)) {
+    const workspace = await mkdtemp(join(tmpdir(), "ff-audio-range-"));
+    let result: { outPath: string; warnings: string[] } | undefined;
+    try {
+      const format = options.format ?? "aac";
+      const full = join(workspace, format === "wav" ? "full.wav" : format === "opus" ? "full.opus" : "full.m4a");
+      const fullSeconds = options.fullSeconds ?? Math.max(options.startSeconds + options.totalSeconds, ...options.clips.map((clip) => clip.start + clip.duration));
+      const mixed = await mixAudio({ ...options, startSeconds: undefined, fullSeconds: undefined, totalSeconds: fullSeconds, outPath: full });
+      const start = Math.round(options.startSeconds * sampleRate);
+      const end = Math.round((options.startSeconds + options.totalSeconds) * sampleRate);
+      const encode = async (gain = 0) => {
+        await run(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", full, "-af", `atrim=start_sample=${start}:end_sample=${end},asetpts=PTS-STARTPTS${gain === 0 ? "" : `,volume=${gain}dB`}`, ...codecArgs(format), "-y", options.outPath], { maxBuffer: 16 << 20, ...(options.signal !== undefined ? { signal: options.signal } : {}) });
+      };
+      await encode();
+      if (format !== "wav" && options.loudness !== false && !mixed.warnings.some((warning) => warning.includes("áudio silencioso"))) {
+        const loudness = options.loudness ?? DELIVERY_LOUDNESS;
+        const measure = options.measureEncoded ?? ((file: string, signal?: AbortSignal) => measureLoudness(options.ffmpeg, file, signal));
+        const guard = await enforceTruePeak({ limitDbtp: loudness.truePeakDbtp, measure: () => measure(options.outPath, options.signal), reencode: encode });
+        mixed.warnings.push(...guard.warnings);
+      }
+      result = { outPath: options.outPath, warnings: mixed.warnings };
+      return result;
+    } finally {
+      try { await rm(workspace, { recursive: true }); } catch (error) {
+        if (result !== undefined) result.warnings.push(cleanupWarning(workspace, error));
+        else warnCleanup(workspace, error);
+      }
+    }
+  }
   const loudness = options.loudness === false ? undefined : (options.loudness ?? DELIVERY_LOUDNESS);
   const initial = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
     duck: options.duck,

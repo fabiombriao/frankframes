@@ -16,6 +16,12 @@ const run = promisify(execFile);
 export const CEF_FRAME_LIMIT = 16_384;
 const wrapperName = "__ff_cef_render.html";
 
+export function requireCefStartFrame(output: string, startFrame: number): void {
+  if (startFrame !== 0 && !output.split(/\r?\n/).includes(`frame-inicial=${startFrame}`)) {
+    throw new Error("helper CEF não confirmou o quadro inicial; atualize ou reconstrua o helper CEF antes de exportar este intervalo");
+  }
+}
+
 export async function resolveCefExecutable(): Promise<string | undefined> {
   if (process.platform !== "win32" || process.arch !== "x64") return undefined;
   const fromEnv = process.env.FRANKFRAMES_CEF_EXE;
@@ -110,6 +116,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
         cwd: options.directory, windowsHide: true, maxBuffer: 64 << 20,
         timeout: Math.max(60_000, total * 300), ...(signal === undefined ? {} : { signal }),
       });
+      requireCefStartFrame(stdout, options.startFrame);
       if (process.env.FRANKFRAMES_CEF_TRACE) await writeFile(resolve(options.directory, `cef-${mode.replace(/^--/, "")}.log`), stdout + "\n" + stderr);
       return stdout.replaceAll("\r\n", "\n");
     } catch (cause) {

@@ -494,3 +494,8 @@ O roteiro executa três renders AV1 standard, hardware, um worker, exigindo CEF/
 Cada JSON registra eventos e tempos entre a primeira ocorrência de cada estágio, tempo total, RAM livre inicial, rota retornada, quadros, resumo CEF (texturas e callbacks software), avisos e caminho da comparação. Captura e encode podem se sobrepor; os intervalos não são medições independentes. A rota estrita e o resumo CEF validam a entrega Vulkan e zero callbacks software, mas o roteiro não mede diretamente transferências completas ao host, pico de VRAM, CPU, RAM máxima, ordem dos quadros, áudio ou PSNR por cena. Compare os MP4s com a referência e verifique esses itens separadamente conforme o aceite; registrar caminho não é executar comparação. Confira os 1.357 quadros para a edição de referência e documente condições e resultados antes de concluir o cartão. O JSON contém caminhos locais e pode revelar informações privadas; revise antes de compartilhar.
 
 Teste sem GPU: `node --test packages/producer/test/bench-a001.test.ts` usa dependências simuladas e não comprova desempenho nem hardware.
+
+
+### Áudio de intervalo normalizado — Windows, 2026-11-29
+
+Medição local com FFmpeg vendorizado, seno de 30 s, 48 kHz, AAC: mix integral 4,95 s e 726.914 bytes; exportação dos segundos 10–15, incluindo mix integral, corte, recodificação e medições de pico, 6,72 s e 122.019 bytes. O arquivo AAC integral temporário ocupa 726.914 bytes; a análise PCM estéreo de 30 s ocupa aproximadamente 5,76 MB. Resultados dependem da máquina e das fontes; não são benchmark de vídeo nem medição da rota GPU.
