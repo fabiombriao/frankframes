@@ -659,19 +659,24 @@ test("Studio troca modelo preservando cues e permite desfazer e refazer", { time
       await page.waitForFunction(() => !(document.getElementById("captionsPreset") as HTMLSelectElement).disabled);
       const initial = await readFile(studio.captions, "utf8");
       const cues = readCaptionFile(initial).cues;
+      const initialColor = await page.$eval("#captionsColor", el => (el as HTMLInputElement).value);
       await page.select("#captionsPreset", "box");
       await page.click("#captionsPresetApply");
       await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
       const changed = await readFile(studio.captions, "utf8");
       assert.notEqual(changed, initial);
       assert.deepEqual(readCaptionFile(changed).cues, cues);
+      const changedColor = readCaptionFile(changed).options.textColor ?? "#ffffff";
+      await page.waitForFunction(value => (document.getElementById("captionsColor") as HTMLInputElement).value === value, {}, changedColor);
       await page.click("#undoButton");
       await page.waitForFunction(() => !(document.getElementById("redoButton") as HTMLButtonElement).disabled);
       assert.equal(await readFile(studio.captions, "utf8"), initial);
+      await page.waitForFunction(value => (document.getElementById("captionsColor") as HTMLInputElement).value === value, {}, initialColor);
       const redo = page.waitForResponse((response) => response.url().endsWith("/api/redo") && response.request().method() === "POST");
       await page.click("#redoButton");
       assert.equal((await redo).status(), 200);
       assert.equal(await readFile(studio.captions, "utf8"), changed);
+      await page.waitForFunction(value => (document.getElementById("captionsColor") as HTMLInputElement).value === value, {}, changedColor);
       assert.deepEqual(readCaptionFile(changed).cues, cues);
     } finally { await browser.close(); }
   });
@@ -1398,6 +1403,38 @@ test("Studio aplica sombra e reabre", { timeout: 180_000 }, async t => {
       await open();
       assert.match(await page.$eval("#captionsShadowStatus", el => el.textContent!), /personalizada/);
       assert.equal(await page.$eval("#captionsShadowBlur", el => (el as HTMLInputElement).value), "7");
+    } finally { await browser.close(); }
+  });
+});
+
+test("Studio preserva rascunhos visuais de legenda na releitura e descarta ao trocar clip", { timeout: 60000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
+      const drafts = await page.evaluate(() => {
+        const values: Record<string, string> = { captionsColor: "#123456", captionsHighlight: "#123456", captionsFontSize: "90", captionsAlign: "left", captionsTextAlign: "left", captionsStrokeColor: "#123456", captionsStrokeWidth: "3", captionsShadowColor: "#123456", captionsShadowOpacity: "35", captionsShadowBlur: "7" };
+        const font = document.getElementById("captionsFont") as HTMLSelectElement;
+        const other = Array.from(font.options).find(option => !option.disabled && option.value && option.value !== font.value);
+        if (other) values.captionsFont = other.value;
+        for (const [id, value] of Object.entries(values)) (document.getElementById(id) as HTMLInputElement).value = value;
+        return values;
+      });
+      await page.click("#captionsReload");
+      await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
+      for (const [id, value] of Object.entries(drafts)) assert.equal(await page.$eval(`#${id}`, el => (el as HTMLInputElement).value), value, id);
+      await page.click('.clip-bar[data-clip-id="titulo"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
+      assert.notEqual(await page.$eval("#captionsColor", el => (el as HTMLInputElement).value), drafts.captionsColor);
+      await page.reload();
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
+      assert.notEqual(await page.$eval("#captionsColor", el => (el as HTMLInputElement).value), drafts.captionsColor);
     } finally { await browser.close(); }
   });
 });

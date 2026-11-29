@@ -718,6 +718,13 @@ import { createLayerEditor } from "/layers.js";
 
   /* Legendas (EDT-97): o texto de cada legenda do host selecionado, editado aqui e gravado no arquivo delas. */
 
+  const captionVisualInputs = [captionsBackground, captionsOpacity, captionsHighlight, captionsShadowColor, captionsShadowOpacity, captionsShadowBlur, captionsStrokeColor, captionsStrokeWidth, captionsColor, captionsFont, captionsFontSize, captionsTextAlign, captionsAlign];
+  function syncCaptionValue(input, value) {
+    const saved = String(value);
+    if (input.dataset.saved === undefined || input.value === input.dataset.saved) input.value = saved;
+    input.dataset.saved = saved;
+  }
+
   /* Mostra a seção do host selecionado; trocar de host recomeça a lista e descarta o que não foi aplicado. */
   function syncCaptions() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
@@ -733,8 +740,7 @@ import { createLayerEditor } from "/layers.js";
     if (state.captions !== null && state.captions.hostId === clip.id) return;
     /* `request` numera as leituras: resposta atrasada não pinta por cima de uma mais nova. */
     state.captions = { hostId: clip.id, cues: [], rows: new Map(), request: 0, current: null };
-    delete captionsBackground.dataset.saved;
-    delete captionsOpacity.dataset.saved;
+    for (const input of captionVisualInputs) delete input.dataset.saved;
     captionsList.replaceChildren();
     captionsPreset.value = "";
     captionsPreset.disabled = true;
@@ -807,35 +813,34 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
-      for (const [input, value] of [[captionsBackground, payload.options.backgroundColor ?? "#000000"], [captionsOpacity, payload.options.backgroundOpacity ?? 62]]) {
-        const saved = String(value);
-        if (input.dataset.saved === undefined || input.value === input.dataset.saved) input.value = saved;
-        input.dataset.saved = saved;
-      }
+      for (const [input, value] of [[captionsBackground, payload.options.backgroundColor ?? "#000000"], [captionsOpacity, payload.options.backgroundOpacity ?? 62]]) syncCaptionValue(input, value);
       captionsBackground.disabled = false; captionsOpacity.disabled = false; captionsBackgroundApply.disabled = false;
-      captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
+      syncCaptionValue(captionsHighlight, /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400");
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
       const shadow = payload.options.shadow;
       captionsShadowStatus.textContent = shadow ? "Sombra personalizada" : "Sombra: modelo original";
-      captionsShadowColor.value = shadow?.color ?? "#000000"; captionsShadowOpacity.value = shadow?.opacity ?? 100; captionsShadowBlur.value = shadow?.blur ?? 5;
+      syncCaptionValue(captionsShadowColor, shadow?.color ?? "#000000"); syncCaptionValue(captionsShadowOpacity, shadow?.opacity ?? 100); syncCaptionValue(captionsShadowBlur, shadow?.blur ?? 5);
       captionsShadowColor.disabled = false; captionsShadowOpacity.disabled = false; captionsShadowBlur.disabled = false; captionsShadowApply.disabled = false;
-      captionsStrokeColor.value = payload.options.strokeColor ?? "#000000"; captionsStrokeWidth.value = payload.options.strokeWidth ?? 0;
+      syncCaptionValue(captionsStrokeColor, payload.options.strokeColor ?? "#000000"); syncCaptionValue(captionsStrokeWidth, payload.options.strokeWidth ?? 0);
       captionsStrokeColor.disabled = false; captionsStrokeWidth.disabled = false; captionsStrokeApply.disabled = false;
-      captionsColor.value = payload.options.textColor ?? "#ffffff";
+      syncCaptionValue(captionsColor, payload.options.textColor ?? "#ffffff");
       captionsColor.disabled = false; captionsColorApply.disabled = false;
+      const fontDraft = captionsFont.value;
       captionsFont.replaceChildren();
       for (const font of payload.fonts) {
         const option = document.createElement("option"); option.value = font.name; option.textContent = font.name + (font.available ? "" : " (indisponível)"); option.disabled = !font.available; captionsFont.append(option);
       }
       if (!payload.fonts.some(font => font.name === payload.currentFont && font.available)) {
-        const option = document.createElement("option"); option.value = ""; option.textContent = "Fonte atual personalizada ou indisponível"; option.disabled = true; captionsFont.prepend(option); captionsFont.value = "";
-      } else captionsFont.value = payload.currentFont;
+        const option = document.createElement("option"); option.value = ""; option.textContent = "Fonte atual personalizada ou indisponível"; option.disabled = true; captionsFont.prepend(option);
+      }
+      captionsFont.value = fontDraft;
+      syncCaptionValue(captionsFont, payload.fonts.some(font => font.name === payload.currentFont && font.available) ? payload.currentFont : "");
       captionsFont.disabled = false; captionsFontApply.disabled = false;
-      captionsFontSize.value = payload.options.fontSize;
+      syncCaptionValue(captionsFontSize, payload.options.fontSize);
       captionsFontSize.max = Math.min(payload.options.width, payload.options.height);
       captionsFontSize.disabled = false; captionsFontSizeApply.disabled = false;
-      captionsTextAlign.value = payload.options.textAlign ?? "center"; captionsTextAlign.disabled = false; captionsTextAlignApply.disabled = false;
-      captionsAlign.value = payload.options.align ?? "center"; captionsAlign.disabled = false; captionsAlignApply.disabled = false;
+      syncCaptionValue(captionsTextAlign, payload.options.textAlign ?? "center"); captionsTextAlign.disabled = false; captionsTextAlignApply.disabled = false;
+      syncCaptionValue(captionsAlign, payload.options.align ?? "center"); captionsAlign.disabled = false; captionsAlignApply.disabled = false;
       captionsBottom.value = payload.options.bottom;
       captionsBottom.max = payload.options.height - 1;
       captionsBottom.disabled = false; captionsBottomApply.disabled = false;
