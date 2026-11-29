@@ -159,6 +159,7 @@ export interface LayeredSource {
 }
 
 interface LayeredEncodeOptions {
+  startFrame?: number;
   capture: LayeredCapture;
   sources: LayeredSource[];
   viewport: Viewport;
@@ -365,7 +366,7 @@ async function buildLayeredArgs(
       const maxFrame = Math.max(0, Math.ceil(duration * playbackRate / frameSeconds - 1e-9) - 1);
       const requested: Array<{ raw: number; output: number }> = [];
       for (let frame = first; frame < end; frame += 1) {
-        const seconds = timeOfFrame(frame, fps) * 1000 / 1000;
+        const seconds = timeOfFrame(frame + (options.startFrame ?? 0), fps);
         const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - start) * playbackRate * (fps.num / fps.den))));
         if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
       }

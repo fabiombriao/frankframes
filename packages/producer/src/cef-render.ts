@@ -41,6 +41,7 @@ interface CefOptions {
   viewport: Viewport;
   fps: Fps;
   total: number;
+  startFrame: number;
   directory: string;
   outPath: string;
   preset: Preset;
@@ -103,7 +104,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
   });
   const execute = async (mode: string, name: string): Promise<string> => {
     const url = new URL(wrapperName, server.url);
-    const args = [url.href, viewport.width, viewport.height, total, fps.num, fps.den, mode].map(String);
+    const args = [url.href, viewport.width, viewport.height, total, fps.num, fps.den, mode, ...(options.startFrame === 0 ? [] : [options.startFrame])].map(String);
     try {
       const { stdout, stderr } = await run(options.executable, args, {
         cwd: options.directory, windowsHide: true, maxBuffer: 64 << 20,
@@ -126,7 +127,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
     await writeCefRenderPlan({
       capture: { frames, hashes: new Map(), rgbFrames: new Set(), background: background !== undefined },
       sources: options.sources, viewport, fps, directory: options.directory, outPath: options.outPath,
-      codec: "av1", preset: options.preset, warnings: options.warnings, ...(signal === undefined ? {} : { signal }),
+      startFrame: options.startFrame, codec: "av1", preset: options.preset, warnings: options.warnings, ...(signal === undefined ? {} : { signal }),
     });
     options.onEncode?.();
     const output = await execute("cef.plan", "na composição e encode Vulkan");

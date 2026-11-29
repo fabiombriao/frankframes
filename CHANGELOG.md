@@ -25,7 +25,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Produtor: função pura para separar o áudio de vídeo da raiz, preservando a mídia e o mix no subconjunto suportado (EDT-137).
 
 - Studio: marcação de entrada e saída na prévia da biblioteca e inserção do trecho (EDT-126).
-- Produtor: exportação explícita de intervalo de quadros na captura integral, sem áudio.
+- Produtor: exportação de intervalo de quadros com áudio na captura integral e na rota CEF/Vulkan.
 
 - Studio: marcação temporária de entrada e saída em quadros, com atalhos I/O e indicação na régua (EDT-123).
 

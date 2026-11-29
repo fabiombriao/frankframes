@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <thread>
@@ -36,8 +37,8 @@ class GpuApp : public CefApp {
 class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandler,
               public CefLoadHandler, public CefDisplayHandler {
  public:
-  Probe(int width, int height, int total, AVRational time_base)
-      : width_(width), height_(height), total_(total), time_base_(time_base),
+  Probe(int width, int height, int total, AVRational time_base, int64_t start_frame)
+      : width_(width), height_(height), total_(total), start_frame_(start_frame), time_base_(time_base),
         step_ms_(1000.0 * av_q2d(time_base)) {}
 
   void SetRenderPlan(ff::RenderPlan plan) {
@@ -296,7 +297,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   void Seek() {
     auto frame = browser_->GetMainFrame();
     char timestamp[32]{};
-    std::snprintf(timestamp, sizeof(timestamp), "%.17g", step_ms_ * captured_);
+    std::snprintf(timestamp, sizeof(timestamp), "%.17g", step_ms_ * (static_cast<double>(start_frame_) + captured_));
     const std::string deliver = scan_
         ? "delete state.signature;document.title='ff:meta:" + std::to_string(captured_) + ":'+JSON.stringify(state);"
         : "const same=state.signature!==undefined&&state.signature===window.__ffCefProbeSignature;"
@@ -314,6 +315,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   const int width_;
   const int height_;
   const int total_;
+  const int64_t start_frame_;
   const AVRational time_base_;
   const double step_ms_;
   CefRefPtr<CefBrowser> browser_;
@@ -343,13 +345,16 @@ int main(int argc, char** argv) {
   CefRefPtr<GpuApp> app = new GpuApp();
   const int sub = CefExecuteProcess(args, app, nullptr);
   if (sub >= 0) return sub;
-  if (argc != 7 && argc != 8) {
-    std::fprintf(stderr, "ff-cef-probe URL largura altura frames fps-num fps-den [cef.plan|--scan]\n");
+  if (argc != 7 && argc != 8 && argc != 9) {
+    std::fprintf(stderr, "ff-cef-probe URL largura altura frames fps-num fps-den [cef.plan|--scan] [frame-inicial]\n");
     return 2;
   }
   const int width = std::atoi(argv[2]), height = std::atoi(argv[3]), count = std::atoi(argv[4]);
   const int num = std::atoi(argv[5]), den = std::atoi(argv[6]);
   if (width < 4 || height < 4 || count <= 0 || count > 16384 || num <= 0 || den <= 0) return 2;
+
+  const int64_t start_frame = argc == 9 ? std::strtoll(argv[8], nullptr, 10) : 0;
+  if (start_frame < 0) return 2;
 
   CefSettings settings;
   settings.no_sandbox = true;
@@ -358,8 +363,8 @@ int main(int argc, char** argv) {
   settings.log_severity = LOGSEVERITY_WARNING;
   if (!CefInitialize(args, settings, app, nullptr)) return 3;
 
-  CefRefPtr<Probe> probe = new Probe(width, height, count, {den, num});
-  if (argc == 8) {
+  CefRefPtr<Probe> probe = new Probe(width, height, count, {den, num}, start_frame);
+  if (argc >= 8) {
     try {
       if (std::string(argv[7]) == "--scan") probe->SetScan();
       else probe->SetRenderPlan(ff::LoadRenderPlan(argv[7]));

@@ -440,8 +440,8 @@ async function renderPipeline(
   if (range !== undefined) {
     if (!Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || range.startFrame < 0 || range.endFrame <= range.startFrame)
       throw new RenderError("E_FRAME_RANGE", "probe", "intervalo inválido: use índices inteiros, início inclusivo e fim exclusivo");
-    if (options.vram === true || options.layered === true)
-      throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta VRAM ou camadas");
+    if (options.layered === true && options.vram !== true)
+      throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
   }
   if (options.strictVram === true) {
     if (options.vram !== true) throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "strictVram exige vram: true");
@@ -473,8 +473,6 @@ async function renderPipeline(
   if (range !== undefined && range.endFrame > prepared.totalFrames)
     throw new RenderError("E_FRAME_RANGE", "probe", `fim do intervalo excede ${prepared.totalFrames} quadros`);
   const audioInputs = audioClipsFor({ composition, entryDir, seconds });
-  if (range !== undefined && audioInputs.length > 0)
-    throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta composição com áudio");
   const startFrame = range?.startFrame ?? 0;
   const totalFrames = range === undefined ? prepared.totalFrames : range.endFrame - range.startFrame;
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
@@ -531,6 +529,7 @@ async function renderPipeline(
     const cefExecutable = options.vram === true && codec === "av1" && gpu !== "software" && layerManifest !== undefined
       ? await resolveCefExecutable()
       : undefined;
+    if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
       warnings.push("Captura CEF indisponível para esta combinação: as camadas HTML serão capturadas pelo Chrome e transferidas pela memória do host.");
@@ -550,7 +549,7 @@ async function renderPipeline(
       try {
         await renderCefLayers({
           executable: cefExecutable, entry: prepared.entry, entryDir, html: page.html, sparse: !page.scripted,
-          manifest: layerManifest, sources: layered, viewport, fps, total: totalFrames, directory: layersDir,
+          manifest: layerManifest, sources: layered, viewport, fps, total: totalFrames, startFrame, directory: layersDir,
           outPath: videoPath, preset, warnings, ...signalOption,
           onEncode: () => progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"),
           onSummary: (message) => progress("capture", 74, message),
@@ -639,7 +638,8 @@ async function renderPipeline(
         const mixed = await mixAudio({
           ffmpeg,
           clips: audioInputs,
-          totalSeconds: seconds,
+          totalSeconds: range === undefined ? seconds : totalFrames * fps.den / fps.num,
+          startSeconds: startFrame * fps.den / fps.num,
           outPath: audioPath,
           format: container === "webm" ? "opus" : "aac",
           ...(options.loudness === false ? { loudness: false } : {}),

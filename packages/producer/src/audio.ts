@@ -80,6 +80,7 @@ export interface MeasuredLoudness {
 }
 
 export interface GraphOptions {
+  startSeconds?: number;
   duck?: DuckOptions | false;
   loudness?: Loudness;
   measured?: MeasuredLoudness;
@@ -290,7 +291,7 @@ export function buildAudioGraph(
   } else {
     const labels = clips.map((_, index) => `[a${index}]`).join("");
     lines.push(
-      `${labels}amix=inputs=${clips.length}:duration=longest:dropout_transition=0:normalize=0,volume=${fmt(masterGain)},atrim=0:${fmt(total)},asetpts=PTS-STARTPTS` +
+      `${labels}amix=inputs=${clips.length}:duration=longest:dropout_transition=0:normalize=0,volume=${fmt(masterGain)},atrim=start=${fmt(options.startSeconds ?? 0)}:duration=${fmt(total)},asetpts=PTS-STARTPTS` +
         `${options.loudness === undefined ? "" : `,${loudnormFilter(options.loudness, options.measured)}`}` +
         `${options.loudness !== undefined && options.postGainDb !== undefined ? `,volume=${fmt(options.postGainDb)}dB` : ""}[out]`,
     );
@@ -300,6 +301,7 @@ export function buildAudioGraph(
 }
 
 export interface MixOptions {
+  startSeconds?: number;
   ffmpeg: string;
   clips: AudioClip[];
   totalSeconds: number;
@@ -475,6 +477,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
   const loudness = options.loudness === false ? undefined : (options.loudness ?? DELIVERY_LOUDNESS);
   const initial = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
     duck: options.duck,
+    startSeconds: options.startSeconds,
   });
 
   const signalOption = options.signal !== undefined ? { signal: options.signal } : {};
@@ -513,6 +516,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
 
     const final = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
       duck: options.duck,
+      startSeconds: options.startSeconds,
       ...(loudness !== undefined && normalize ? { loudness } : {}),
       ...(measured !== undefined ? { measured } : {}),
     });
@@ -544,6 +548,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
         reencode: async (gainDb) => {
           const corrected = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
             duck: options.duck,
+      startSeconds: options.startSeconds,
             loudness,
             ...(measured !== undefined ? { measured } : {}),
             postGainDb: gainDb,

@@ -26,10 +26,11 @@ test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader"
       hashes: new Map(), rgbFrames: new Set(), background: true },
     sources: [{ input: join(directory, "source.mp4"), timing: { clipId: "source", start: 0, offset: 0,
       playbackRate: 1, duration: 1, orientation: { rotation: 0, mirrored: false, displayWidth: 256, displayHeight: 256 } } }],
-    viewport, fps, directory, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", warnings: [],
+    viewport, fps, directory, startFrame: 6, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", warnings: [],
   });
   const plan = await readFile(join(directory, "cef.plan"), "utf8");
   assert.match(plan, /\[cefv0\]fps=/);
+  assert.match(plan, /trim=start_frame=6:end_frame=7/);
   assert.match(plan, /\[cefbackground\]libplacebo/);
   assert.match(plan, /\[cefhtml\]libplacebo/);
   assert.match(plan, /custom_shader_path=progress\.hook/);
@@ -329,4 +330,16 @@ video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover;filter
     return values.reduce((sum, value) => sum + value, 0) / values.length;
   };
   assert.ok(redAverage(40) - redAverage(240) > 15, "o gradiente escurece a base até o último frame");
+  if (result.videoRoute === "cef-vulkan") {
+    const cutPath = join(dir, "range.mp4");
+    const cut = await renderComposition({ entry, outPath: cutPath, ...pair, vram: true, strictVram: true, gpu: "hardware", workers: 1, preset: "high", frameRange: { startFrame: 3, endFrame: 9 } });
+    assert.equal(cut.videoRoute, "cef-vulkan");
+    assert.equal(cut.frames, 6);
+    const pixels = (await run(pair.ffmpeg, ["-v", "error", "-i", cutPath, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { encoding: "buffer", maxBuffer: 3 << 20 })).stdout;
+    for (const [frame, x, y] of [[4, 130, 125], [7, 125, 125], [8, 130, 9]]) {
+      const reference = at(frame!, x!, y!);
+      const actual = at(frame! - 3, x!, y!);
+      for (let channel = 0; channel < 3; channel++) assert.ok(Math.abs(stdout[reference + channel]! - pixels[actual + channel]!) < 35, `frame ${frame}, canal ${channel}`);
+    }
+  }
 });
