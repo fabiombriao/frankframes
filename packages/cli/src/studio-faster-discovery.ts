@@ -30,7 +30,7 @@ export async function discoverFasterWhisper(home = homedir(), platform = process
       if (!await exists(join(site, "faster_whisper", "__init__.py"))) continue;
       const paths = [join(site, "nvidia", "cublas", windows ? "bin" : "lib"), join(site, "nvidia", "cudnn", windows ? "bin" : "lib")];
       const names = await Promise.all(paths.map(entries));
-      if (names[0].some(n => windows ? /^cublas64_\d+\.dll$/i.test(n) : /^libcublas\.so(?:\.|$)/.test(n)) && names[1].some(n => windows ? /^cudnn64_\d+\.dll$/i.test(n) : /^libcudnn\.so(?:\.|$)/.test(n))) return { python: executable, cudaPaths: paths };
+      if (names[0]?.some(n => windows ? /^cublas64_\d+\.dll$/i.test(n) : /^libcublas\.so(?:\.|$)/.test(n)) && names[1]?.some(n => windows ? /^cudnn64_\d+\.dll$/i.test(n) : /^libcudnn\.so(?:\.|$)/.test(n))) return { python: executable, cudaPaths: paths };
     }
   }
   return { python: "", cudaPaths: [] };
