@@ -1360,9 +1360,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
   if (ids.some(id => typeof id !== "string" || !LINK_ID.test(id)) || new Set(ids).size !== ids.length) return fail("novos IDs inválidos ou duplicados");
   const composition = loadComposition(source);
   const all = flatten(composition.clips);
-  const selected = new Set(members);
   if (ids.some(id => all.some(c => c.id === id) || explicitClipIds(source).has(id))) return fail("novo ID já existe");
-  if (all.some(c => selected.has(c.id) && c.startExpr.kind === "reference" && selected.has(c.startExpr.refId))) return fail("referências entre membros do grupo não são suportadas");
   for (const id of members) {
     const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
     const node = locateClip(source, id).node;

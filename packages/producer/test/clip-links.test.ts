@@ -93,6 +93,26 @@ test("corte vinculado preserva referências externas ao fim de cada membro", () 
   assert.match(output, /data-start="a2 \+ 1"/);
 });
 
+test("corte vinculado preserva referências entre membros sobrepostos", () => {
+  for (const reverse of [false, true]) {
+    const video = `<video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="0" data-duration="4" data-offset="2"></video>`;
+    const audio = `<audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="v - 3" data-duration="4" data-offset="1"></audio>`;
+    const input = `<main data-composition-id="main" data-duration="12">${reverse ? audio + video : video + audio}<div data-clip-id="neighbor" data-start="a + 1" data-duration="1"></div></main>`;
+    const before = loadComposition(input);
+    const output = splitLinkedClips(input, { groupId: "g", at: 2.5, newGroupId: "g2", newIds: { v: "v2", a: "a2" } });
+    const after = loadComposition(output);
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    assert.equal(after.clips.find(c => c.id === "neighbor")!.start, before.clips.find(c => c.id === "neighbor")!.start);
+    for (const [id, times] of [["v", [0.5, 2.4, 2.5, 3.5]], ["a", [1.2, 2.4, 2.5, 4.5]]] as const) {
+      const original = before.clips.find(c => c.id === id)!;
+      for (const t of times) {
+        const part = after.clips.find(c => (c.id === id || c.id === id + "2") && c.start! <= t && t < c.end!)!;
+        assert.equal(part.offset + (t - part.start!) * part.playbackRate, original.offset + (t - original.start!) * original.playbackRate);
+      }
+    }
+  }
+});
+
 test("corte conjunto recusa casos sem equivalência comprovada", () => {
   const base = linkClips(`<main data-composition-id="main" data-duration="10"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="5"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="5"></audio></main>`, ["v", "a"], "g");
   const req = { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } };

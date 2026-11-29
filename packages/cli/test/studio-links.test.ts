@@ -6,6 +6,29 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 
+test("corte vinculado preserva referência entre membros e histórico", async t => {
+  const dir = await tempDir(t, "ff-links-internal-reference-");
+  const entry = join(dir, "index.html");
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="0" data-duration="4"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="v - 3" data-duration="4"></audio><div data-clip-id="n" data-start="a + 1" data-duration="1"></div></main>`;
+  await writeFile(entry, source);
+  let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as { revision: string; clips: { id: string; start: number }[] };
+    const before = await info();
+    const cut = await post("api/clips/v/split", { at: 2.5, revision: before.revision });
+    assert.equal(cut.status, 200, await cut.clone().text());
+    const result = await info();
+    assert.equal(result.clips.find(c => c.id === "a")!.start, 1);
+    assert.equal(result.clips.find(c => c.id === "n")!.start, 6);
+    const edited = await readFile(entry, "utf8");
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), edited);
+    await studio.close(); studio = await startStudio({ entry });
+    assert.equal((await info()).clips.find(c => c.id === "n")!.start, 6);
+  } finally { await studio.close(); }
+});
+
 test("corte vinculado mantém referências externas no histórico e ao reabrir", async t => {
   const dir = await tempDir(t, "ff-links-external-reference-");
   const entry = join(dir, "index.html");
