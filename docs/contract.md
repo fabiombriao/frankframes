@@ -1168,7 +1168,7 @@ Qualquer outra falha de medição continua falhando alto.
   mudou (a entrada ou o arquivo de uma legenda, EDT-97), e desfazer/refazer restauram aquele arquivo. Se ele mudou
   fora do Studio, desfazer/refazer recusa com `409 E_HISTORY_STALE` e descarta o histórico em vez de
   sobrescrever a mudança (a conferência é por arquivo). Desfazer uma importação remove o clip, não o arquivo em `assets/`.
-  Ctrl+Z, Ctrl+Shift+Z e Ctrl+Y também acionam o histórico com o foco no seletor de camadas e dentro do preview.
+  Ctrl+Z, Ctrl+Shift+Z e Ctrl+Y também acionam o histórico com o foco no seletor de camadas e dentro do preview. Após substituição do documento do preview, os atalhos são religados sem duplicação durante o acompanhamento do player.
   Os campos de texto preservam o desfazer e o refazer nativos. Clicar ou arrastar no modo Camadas leva o foco
   de volta ao Studio para os atalhos da composição.
 - **Busca e SRT no Studio (EDT-130, parcial).** No host de legendas selecionado, a busca filtra texto sem diferenciar maiúsculas e sem alterar o arquivo; o download SRT inclui todos os cues salvos, inclusive os filtrados. Os tempos são locais ao host somados ao início deste na composição e arredondados ao milissegundo; cues são limitados à duração do host e os inteiramente fora são omitidos. Offset e taxa no host não alteram o relógio da subcomposição: esses atributos governam mídia. A exportação exige início e duração resolvidos e se restringe ao host de topo atendido pela API. O SRT contém texto de frases, não tempos por palavra nem estilo. Rascunhos de texto devem ser aplicados antes do download; durante a gravação e até a releitura bem-sucedida das legendas, o download é bloqueado.

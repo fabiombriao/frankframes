@@ -88,12 +88,46 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
       await page.keyboard.press("z");
       await page.keyboard.up("Control");
       await frame.waitForFunction((width: number) => Math.abs(document.querySelector('[data-clip-id="fundo-folha"]')!.getBoundingClientRect().width - width) < 0.1, {}, Number(moved["fundo-folha"]![2]));
+      await page.evaluate(() => { (window as any).__historyLoaded = false; document.querySelector('#player')!.addEventListener('load', () => { (window as any).__historyLoaded = true; }, { once: true }); });
       await page.keyboard.down("Control");
       await page.keyboard.down("Shift");
       await page.keyboard.press("z");
       await page.keyboard.up("Shift");
       await page.keyboard.up("Control");
+      await page.waitForFunction(() => (window as any).__historyLoaded === true).catch(() => { throw new Error('recarga inicial de refazer não concluiu'); });
+      await frame.waitForSelector('[data-ff-scrub]');
+      await frame.$eval('[data-ff-scrub]', input => { (input as HTMLInputElement).value = '315'; input.dispatchEvent(new Event('input', { bubbles: true })); });
       await frame.waitForFunction((width: number) => Math.abs(document.querySelector('[data-clip-id="fundo-folha"]')!.getBoundingClientRect().width - width) < 0.1, {}, Number(resized["fundo-folha"]![2]));
+      // Os atalhos também precisam funcionar quando o foco está dentro do vídeo.
+      const shortcutInPlayer = async (redo: boolean) => {
+        await frame.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+        assert.equal(await page.evaluate(() => document.activeElement?.id), "player", "foco não entrou no iframe do player");
+        assert.equal(await frame.evaluate(() => document.activeElement === document.body), true, "foco não está no corpo do preview");
+        await new Promise(resolve => setTimeout(resolve, 300));
+        await page.evaluate(() => { (window as any).__historyLoaded = false; document.querySelector('#player')!.addEventListener('load', () => { (window as any).__historyLoaded = true; }, { once: true }); });
+        const response = page.waitForResponse(r => r.url().endsWith(redo ? "/api/redo" : "/api/undo") && r.request().method() === "POST");
+        await page.keyboard.down("Control");
+        if (redo) await page.keyboard.down("Shift");
+        await page.keyboard.press("z");
+        if (redo) await page.keyboard.up("Shift");
+        await page.keyboard.up("Control");
+        assert.ok((await response.catch(() => { throw new Error('atalho no player não enviou requisição ' + (redo ? 'refazer' : 'desfazer')); })).ok());
+        await page.waitForFunction(() => (window as any).__historyLoaded === true).catch(() => { throw new Error('recarga após atalho no player não concluiu'); });
+        await frame.waitForSelector('[data-ff-scrub]');
+        await frame.$eval('[data-ff-scrub]', input => { (input as HTMLInputElement).value = '315'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+      };
+      const waitBackground = async (box: Array<number | string | null>) => {
+        await frame.waitForFunction((x: number, y: number, width: number, height: number) => {
+          const rect = document.querySelector('[data-clip-id="fundo-folha"]')!.getBoundingClientRect();
+          return Math.abs(rect.x - x) < 0.1 && Math.abs(rect.y - y) < 0.1 && Math.abs(rect.width - width) < 0.1 && Math.abs(rect.height - height) < 0.1;
+        }, {}, ...box.slice(0, 4).map(Number) as [number, number, number, number]);
+      };
+      await shortcutInPlayer(false); await waitBackground(moved["fundo-folha"]!);
+      await shortcutInPlayer(false); await waitBackground(before["fundo-folha"]!);
+      await shortcutInPlayer(true); await waitBackground(moved["fundo-folha"]!);
+      await shortcutInPlayer(true); await waitBackground(resized["fundo-folha"]!);
+      const afterHistory = await boxes();
+      for (const name of ["titulo-folha", "sinal-mais", "custo-fixo"]) assert.deepEqual(afterHistory[name], before[name]);
       await page.reload();
       const reopened = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(reopened);
