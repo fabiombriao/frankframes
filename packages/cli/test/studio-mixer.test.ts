@@ -369,3 +369,42 @@ test("limpar solos preserva o mixer e desfaz em uma operação", { timeout: 4500
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("reativar faixas preserva mixer e amostras, histórico e reabertura", { timeout: 90000 }, async t => {
+  const { resolveChrome } = await import("@frankframes/engine");
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const { ffmpeg } = await resolveFfmpeg();
+  const puppeteer = (await import("puppeteer-core")).default;
+  await withTempDir("ff-unmute-", async dir => {
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-y", join(dir, "tone.wav")]);
+    const entry = join(dir, "index.html");
+    const mixer = [{group:"audio",track:0,gain:0.5,mute:true,solo:true},{group:"visual",track:9,gain:2,mute:true}];
+    await writeFile(entry, `<main data-composition-id="c" data-duration="2" data-audio-normalization="false" data-audio-mixer='${JSON.stringify(mixer)}'><audio data-clip-id="a" src="tone.wav" data-duration="2"></audio></main>`);
+    let studio = await startStudio({ entry, audioCacheDir: join(dir, "cache") });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+    const get = async () => (await (await fetch(new URL('/api/composition', studio.url))).json()) as any;
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const level = async () => {
+      const html = await (await fetch(new URL('/preview', studio.url))).text();
+      const match = /window\.__ffPreviewAudio=(\{[^;]*\});/.exec(html); assert.ok(match);
+      const data = Buffer.from(await (await fetch(new URL(JSON.parse(match[1]!).src, studio.url))).arrayBuffer());
+      const pos = data.indexOf('data', 12, 'ascii'); assert.ok(pos > 0);
+      let sum = 0; for (let i = pos + 8; i + 1 < data.length; i += 2) sum += Math.abs(data.readInt16LE(i)); return sum;
+    };
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url); await page.click('details.mixer-panel summary');
+      assert.equal(await level(), 0);
+      const stale = (await get()).revision;
+      await page.click('#clearMixerMutes');
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.every((x: any) => !x.mute));
+      const changed = await get(); assert.deepEqual(changed.audioMixer, mixer.map(x => ({...x, mute:false})));
+      const audible = await level(); assert.ok(audible > 100000);
+      assert.equal((await post('/api/composition', {revision:stale,audioMixer:mixer})).status, 409);
+      assert.equal((await post('/api/undo', {})).status, 200); assert.equal(await level(), 0);
+      assert.equal((await post('/api/redo', {})).status, 200); assert.equal(await level(), audible);
+      await studio.close(); studio = await startStudio({ entry, audioCacheDir: join(dir, 'cache') });
+      assert.deepEqual((await get()).audioMixer, changed.audioMixer); assert.equal(await level(), audible);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

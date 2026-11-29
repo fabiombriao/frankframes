@@ -1671,6 +1671,8 @@ No texto de uma legenda, Alt + seta para cima ou para baixo move o foco para a l
 
 O mixer oferece desativar todos os solos em uma operação, inclusive os de faixas sem clips visíveis. Ganhos e mute permanecem; a alteração usa revisão, atualiza a prévia e pode ser desfeita ou refeita como uma única entrada no histórico. Sem solo ativo, o botão fica desabilitado.
 
+O botão Reativar todas as faixas remove o mute de todas as entradas do mixer, inclusive faixas sem clips visíveis, preservando ganhos e solos. A operação exige revisão atual, atualiza a prévia e constitui uma entrada de histórico; sem mute, fica desabilitada. Solo ativo ou ganho zero ainda podem manter uma faixa inaudível.
+
 ### Duplicação de camada no Studio
 
 O painel duplica ao lado do original somente `div`, `span` ou `p` com `position: absolute` inline e conteúdo estático simples. O HTML original é copiado literalmente; a cópia começa na mesma posição. A operação recusa identificadores, atributos de referência ou de clip no trecho, scripts, folhas externas, seletores CSS complexos, regras de posição ou contadores e estruturas não reconhecidas. Subcomposições não são suportadas. A revisão evita gravar seleção obsoleta; a alteração participa de desfazer e refazer e persiste no arquivo.
