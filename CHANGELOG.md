@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: amplia a alça de aparo inicial para permitir seu uso ao lado de um keyframe no início do clip.
+
 - Rastreio facial mantém o foco durante oclusões e sinaliza no Studio a recuperação de um candidato distante para revisão humana (EDT-133).
 
 - Preview e render ignoram vídeos sem faixa de áudio detectada, sem exigir atributo adicional.
