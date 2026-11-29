@@ -123,5 +123,6 @@ test("cancelar o Whisper encerra o processo e remove temporários", { timeout: 1
   assert.ok(info, "processo não iniciou");
   const [pid, output] = info.split(/\r?\n/); controller.abort(); await assert.rejects(promise);
   assert.throws(() => process.kill(Number(pid), 0));
+  assert.ok(output, "processo não informou o caminho temporário");
   await assert.rejects(() => stat(dirname(output)));
 });
