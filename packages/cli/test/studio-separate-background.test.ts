@@ -127,6 +127,12 @@ test("Studio seleciona fundo separado em subcomposição exclusiva", { timeout: 
     await frame.waitForFunction(() => getComputedStyle(document.querySelector("[data-ff-background]")!).backgroundColor === "rgb(100, 139, 36)");
     assert.equal(await frame.$eval('[data-clip-id="card"]', el => el.textContent), "Olá");
     assert.match(await readFile(sub, "utf8"), /#648b24/i);
+    await page.reload();
+    const reopened = await (await page.waitForSelector("#player"))!.contentFrame(); assert.ok(reopened);
+    await reopened.waitForFunction(() => {
+      const background = document.querySelector("[data-ff-background]");
+      return !!background && getComputedStyle(background).backgroundColor === "rgb(100, 139, 36)" && document.querySelector('[data-clip-id="card"]')?.textContent === "Olá";
+    });
   } finally { await browser.close(); await studio.close(); }
 });
 
