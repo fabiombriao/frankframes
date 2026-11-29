@@ -108,3 +108,22 @@ O instalador **não** contém modelo nem binário de transcrição. `uninstall` 
 Selecione **Faster Whisper (local, CUDA)**. Configure no ambiente ou no `.env` do diretório de inicialização `FRANKFRAMES_FASTER_WHISPER_PYTHON` (executável Python com faster-whisper instalado), `FRANKFRAMES_FASTER_WHISPER_MODEL` (caminho absoluto para snapshot CTranslate2 já instalado) e `FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS` (diretórios absolutos das bibliotecas CUDA, separados por `;` no Windows ou `:` no Linux). Não há download, upload ou fallback para CPU. Para usar o vendor principal, defina `FRANKFRAMES_HOME` como a raiz que contém `ffmpeg`.
 
 Aceite real opt-in: defina `FF_TEST_PYTHON`, `FF_TEST_MODEL`, `FF_TEST_CUDA_PATHS` e `FF_TEST_AUDIO` (por exemplo, `video-teste.mp4`) com os recursos locais, além de `FRANKFRAMES_HOME` para o vendor principal; execute `node --test --test-name-pattern="aceite real opt-in" packages/cli/test/studio-transcribe.test.ts`. O teste copia a mídia para um projeto temporário e verifica transcrição e aplicação de legendas.
+
+### Aceite real EDT-130: CUDA e CEF
+
+O teste `scripts/acceptance/edt130-real.test.ts` é opt-in e mantém cópia da mídia, legendas, capturas e MP4 em diretório temporário privado informado na saída. Esses artefatos podem conter falas e imagens particulares; não os publique. O teste não imprime a transcrição. Instale previamente as dependências Node, Python/faster-whisper, bibliotecas CUDA, modelo CTranslate2, vendor e helper CEF oficial; não há download durante o aceite. No PowerShell, com caminhos locais ajustados:
+
+```powershell
+$env:FF_TEST_PYTHON = (Get-Command python).Source
+$env:FF_TEST_MODEL = '<diretório absoluto do snapshot local>'
+$env:FF_TEST_CUDA_PATHS = '<diretórios CUDA separados por ponto e vírgula>'
+$env:FF_TEST_AUDIO = 'C:\Users\rober\Downloads\video-teste.mp4'
+$env:FRANKFRAMES_HOME = 'C:\Users\rober\Sync\FrankFrames\frankframes\vendor'
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+node --test scripts/acceptance/edt130-real.test.ts
+```
+
+O teste usa a API do Studio com Faster Whisper CUDA, aplica karaokê e compara tempos das palavras com a transformação do trecho (offset 1 s, velocidade 1,5, duração 3 s). Exporta com `strictVram` e exige `cef-vulkan` e faixa de áudio; mede PSNR entre três quadros da prévia e do MP4. O PSNR é diagnóstico, sem limiar de aprovação: não substitui inspeção visual nem comprova sincronismo perceptivo. O teste verifica duração da faixa de áudio, não alinhamento audível. Os artefatos persistem para inspeção e devem ser removidos pelo operador quando não forem mais necessários.
+
+Execução local em 2026-11-29 no HEAD `35f5206`, modelo small em cache, Python 3.12 e vendor principal: 16 palavras no trecho e tempos aprovados; exportação estrita `cef-vulkan` com áudio concluída; duração do áudio aprovada. PSNR dos quadros 2, 12 e 16: 20,93, 20,37 e 20,14 dB. A divergência visual exige investigação; equivalência visual e sincronismo audível não foram comprovados. A execução não envia mídia à rede e não altera a fonte nem `.env`.
