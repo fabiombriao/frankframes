@@ -1419,7 +1419,11 @@ textarea {
 .panel-switcher { display: none; }
 .frame-controls { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; z-index: 5; background: var(--panel); }
 .frame-controls button, .panel-switcher button { padding: 5px 9px; }
-.player-guides:not([hidden]) { position: absolute; inset: 10%; border: 1px solid white; pointer-events: none; z-index: 3; }
+.player-guides:not([hidden]) { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.player-guides > div { position: absolute; border: 1px solid white; box-shadow: 0 0 2px 1px #000; }
+.player-guides .guide-action { inset: 5%; }
+.player-guides .guide-text { inset: 10%; border-style: dashed; }
+.player-guides span { position: absolute; top: 0; left: 0; padding: 1px 3px; color: white; background: #000; font: 11px sans-serif; }
 @media (max-width: 1120px) {
   body { display: flex; flex-direction: column; height: 100dvh; }
   .topbar { flex-wrap: wrap; gap: 6px; max-height: 25vh; overflow: auto; }

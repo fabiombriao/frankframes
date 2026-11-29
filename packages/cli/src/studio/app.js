@@ -3274,7 +3274,7 @@ import { createLayerEditor } from "/layers.js";
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.code === "Space" && !isTyping(event)) {
+    if (event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle")) {
       event.preventDefault();
       togglePlayback();
       return;

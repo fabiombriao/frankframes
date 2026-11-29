@@ -1540,3 +1540,5 @@ No painel de legendas, Enter nos campos numéricos não aplica o texto; a ediç�
 O mixer de faixas também permite informar ganho em dB, convertido para ganho linear por 10^(dB/20), sem arredondar o valor salvo. Ganho zero aparece como silêncio; valores vazios ou não representáveis em dB são recusados. A exibição em dB é arredondada a três casas e não altera o ganho até ser editada.
 
 **Tamanho do export no Studio (etapa 7).** Ao concluir, a API informa `result.sizeBytes` medido no arquivo final, incluindo áudio e contêiner. Se a leitura falhar, informa `null` e um aviso; o resultado continua concluído. O diálogo anuncia o tamanho em bytes quando disponível. Não é uma estimativa antes do render.
+
+**Guias do player.** O botão acessível ativa ou oculta, apenas na sessão do Studio, as margens proporcionais de 5% para ação e 10% para texto em cada borda do quadro. São referências genéricas, não garantias para plataformas específicas. As guias ficam fora do iframe da composição, não modificam o projeto ou a mídia e não integram a exportação.

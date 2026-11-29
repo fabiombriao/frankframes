@@ -62,7 +62,7 @@
   <main class="workspace">
     <section id="playerPanel" class="panel player-panel" aria-label="Player">
       <div id="playerFrame" class="player-frame">
-        <div id="playerGuides" class="player-guides" hidden></div>
+        <div id="playerGuides" class="player-guides" aria-hidden="true" hidden><div class="guide-action"><span>Ação 5%</span></div><div class="guide-text"><span>Texto 10%</span></div></div>
         <iframe id="player" src="/preview" width="1920" height="1080" allow="autoplay" title="Preview da composição"></iframe>
         <div id="layerOverlay" class="layer-overlay" aria-hidden="true" title="Alt+clique para selecionar a camada atrás" hidden>
           <div id="layerOutline" class="layer-outline" hidden>
@@ -71,7 +71,7 @@
           </div>
         </div>
       </div>
-      <div class="frame-controls"><button id="framePrev" type="button" aria-label="Quadro anterior">◀</button><input id="timecode" type="text" value="00:00:00:00" aria-label="Timecode (horas:minutos:segundos:quadros)" spellcheck="false" autocomplete="off"><button id="frameNext" type="button" aria-label="Próximo quadro">▶</button><button id="guidesToggle" type="button" aria-pressed="false">Guias</button></div>
+      <div class="frame-controls"><button id="framePrev" type="button" aria-label="Quadro anterior">◀</button><input id="timecode" type="text" value="00:00:00:00" aria-label="Timecode (horas:minutos:segundos:quadros)" spellcheck="false" autocomplete="off"><button id="frameNext" type="button" aria-label="Próximo quadro">▶</button><button id="guidesToggle" type="button" aria-pressed="false" aria-label="Guias de área segura: ação 5%, texto 10%">Guias</button></div>
     </section>
 
     <section class="panel inspector-panel" aria-label="Inspetor do clip">
