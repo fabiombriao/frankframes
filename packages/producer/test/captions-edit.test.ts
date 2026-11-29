@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComposition } from "@frankframes/contract";
-import { buildCaptionComposition, editCaptionText, hasCaptionMeta, readCaptionFile } from "../src/captions.ts";
+import { buildCaptionComposition, editCaptionTiming, editCaptionText, hasCaptionMeta, readCaptionFile } from "../src/captions.ts";
 import type { CaptionOptions, CaptionSegment } from "../src/captions.ts";
 import { EditError } from "../src/edit.ts";
 
@@ -353,4 +353,16 @@ test("texto vazio, legenda inexistente e arquivo sem a meta falham com código e
   }
   // Legenda mexida para fora do formato gerado não é adivinhada.
   refused("E_CAPTIONS_LEGACY", () => readCaptionFile(html.replace(">fim</span>", "><b>fim</b></span> <i>x</i>")));
+});
+
+
+test("tempos preservam markup e estilo autoral, palavras e recusam cortes ou motion", () => {
+  const html = buildCaptionComposition(three(), VERTICAL).replace("</head>", "<style>.caption { color: rebeccapurple; animation: pulse 2s }</style></head>").replace('data-clip-id="cap-1"', 'data-clip-id="cap-1" data-author="preservar"');
+  const edited = editCaptionTiming(html, "cap-1", 1.4, 3.6);
+  assert.equal(edited, html.replace('data-start="1.500" data-duration="2.000"', 'data-start="1.4" data-duration="2.2"'));
+  assert.deepEqual(lit(edited, "cap-1"), lit(html, "cap-1"));
+  refused("E_CAPTION_WORD_OUTSIDE", () => editCaptionTiming(html, "cap-1", 2, 3.4));
+  refused("E_ATTRIBUTE_INVALID", () => editCaptionTiming(html, "cap-1", 1.4001, 3.4));
+  const motion = buildCaptionComposition(three(), { ...VERTICAL, motion: { enter: "subir dur=0.3" } });
+  refused("E_CAPTIONS_LEGACY", () => editCaptionTiming(motion, "cap-1", 1.4, 3.6));
 });

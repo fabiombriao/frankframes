@@ -737,3 +737,30 @@ export function editCaptionText(html: string, cueId: string, text: string): stri
   }
   return html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
 }
+
+/** Edita limites em milissegundos preservando os instantes absolutos das palavras. */
+export function editCaptionTiming(html: string, cueId: string, start: number, end: number): string {
+  if (![start, end].every(Number.isFinite) || start < 0 || end <= start || Math.abs(start * 1000 - Math.round(start * 1000)) > 1e-7 || Math.abs(end * 1000 - Math.round(end * 1000)) > 1e-7)
+    throw new EditError("E_ATTRIBUTE_INVALID", "Intervalo inválido ou com precisão maior que milissegundos", "informe início e fim em segundos com até três casas decimais");
+  const { cues } = parseCaptions(html);
+  const cue = cues.find((item) => item.id === cueId);
+  if (!cue) throw new EditError("E_CAPTIONS_CUE_NOT_FOUND", `legenda não encontrada: ${cueId}`, "recarregue as legendas");
+  if (cue.words?.some((word) => word.fromMs < Math.round(start * 1000) || word.fromMs + word.forMs > Math.round(end * 1000)))
+    throw new EditError("E_CAPTION_WORD_OUTSIDE", "O intervalo deixa uma palavra fora da legenda", "inclua os tempos de todas as palavras");
+  const duration = (Math.round(end * 1000) - Math.round(start * 1000)) / 1000;
+  let element = html.slice(cue.startOffset, cue.endOffset);
+  // Só altera atributos inequívocos da tag de abertura; animações exigem validação própria.
+  const tagEnd = element.indexOf(">");
+  const tag = element.slice(0, tagEnd + 1);
+  if (tagEnd < 0 || /\bdata-(?:split|enter|exit)\s*=/i.test(tag) || /\bdata-unit\s*=/i.test(element))
+    throw new EditError("E_CAPTIONS_LEGACY", "Tempo de legenda animada não suportado", "remova a animação ou edite o HTML manualmente");
+  const replaceTime = (source: string, name: string, value: string): string => {
+    const pattern = new RegExp(`(\\s${name}\\s*=\\s*)(["'])([^"']*)\\2`, "gi");
+    const matches = [...source.matchAll(pattern)];
+    if (matches.length !== 1) throw unreadable(`atributo ${name} não suportado`);
+    return source.replace(pattern, (_all, prefix: string, quote: string) => `${prefix}${quote}${value}${quote}`);
+  };
+  const updated = replaceTime(replaceTime(tag, "data-start", String(start)), "data-duration", String(duration));
+  element = updated + element.slice(tagEnd + 1);
+  return html.slice(0, cue.startOffset) + element + html.slice(cue.endOffset);
+}

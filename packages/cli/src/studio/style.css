@@ -658,11 +658,14 @@ textarea {
 
 .caption-edit {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
+.caption-edit input[type="number"] { width: 7em; min-height: 44px; font-size: 16px; }
+
 .caption-text {
-  flex: 1 1 auto;
+  flex: 1 1 65%;
   width: 100%;
   min-width: 0;
   min-height: 44px;

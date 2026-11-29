@@ -305,6 +305,32 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         "tempos da timeline: início do host mais o da legenda",
       );
 
+      // Editar os dois limites e percorrer o histórico pelo Studio.
+      const timingRow = row("cap-1");
+      const setTime = async (label: string, value: string): Promise<void> => {
+        const selector = `${timingRow} input[aria-label^="${label}"]`;
+        await page.click(selector, { count: 3 });
+        await page.keyboard.press("Backspace");
+        await page.type(selector, value);
+      };
+      const waitTime = (label: string, value: string): Promise<unknown> => page.waitForFunction(
+        (selector, expected) => (document.querySelector(selector) as HTMLInputElement | null)?.value === expected,
+        { timeout: 15000 }, `${timingRow} input[aria-label^="${label}"]`, value);
+      await setTime("Início", "1.4");
+      await setTime("Fim", "3.1");
+      await page.click(`${timingRow} button:last-child`);
+      await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-1"] input[aria-label^="Fim"]') as HTMLInputElement)?.dataset.saved === "3.1", { timeout: 15000 });
+      assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
+      await page.click("#undoButton");
+      await waitTime("Início", "1.5");
+      await waitTime("Fim", "3");
+      await page.click("#redoButton");
+      await waitTime("Início", "1.4");
+      await waitTime("Fim", "3.1");
+      await page.click("#undoButton");
+      await waitTime("Início", "1.5");
+      await waitTime("Fim", "3");
+
       // Busca filtra sem remover os cues, e rascunho impede baixar SRT desatualizado.
       await page.type("#captionsSearch", "VÍDEO");
       assert.equal(await page.$eval(row("cap-0"), (el) => (el as HTMLElement).hidden), true);
@@ -386,7 +412,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
           overflow: section.scrollWidth - section.clientWidth,
         };
       });
-      assert.ok(sizes.heights.length === 3 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
+      assert.ok(sizes.heights.length === 6 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
       assert.ok(sizes.font >= 16, "abaixo de 16px o celular dá zoom ao focar");
       assert.equal(sizes.scroll, "auto");
       assert.ok(sizes.overflow <= 0, JSON.stringify(sizes));
@@ -546,3 +572,28 @@ test("Studio mostra recusa de CSS manual e mantém as legendas", { timeout: 180_
     } finally { await browser.close(); }
   });
 });
+
+
+test("EDT-130: intervalos preservam palavras, recusam cortes e exigem revisão atual", () =>
+  withStudio(async (studio) => {
+    const url = `${studio.url}api/captions/legendas/cap-1`;
+    const before = await get(`${studio.url}api/captions/legendas`);
+    const original = await readFile(studio.captions, "utf8");
+    const revisions = { revision: before.json.revision, compositionRevision: before.json.compositionRevision };
+    const rejected = await send(url, { ...revisions, start: 2, end: 3 });
+    refused(rejected, 400, "E_CAPTION_WORD_OUTSIDE");
+    assert.equal(await readFile(studio.captions, "utf8"), original);
+    const changed = await send(url, { ...revisions, start: 1.4, end: 3.1 });
+    assert.equal(changed.status, 200, JSON.stringify(changed.json));
+    const after = await get(`${studio.url}api/captions/legendas`);
+    assert.deepEqual(after.json.cues[1].words, before.json.cues[1].words);
+    assert.equal(after.json.cues[1].start, 1.4);
+    assert.equal(after.json.cues[1].end, 3.1);
+    assert.equal((await send(url, { ...revisions, start: 1.3, end: 3.1 })).status, 409);
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), original);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    const reopened = await startStudio({ entry: studio.entry });
+    try { assert.deepEqual((await get(`${reopened.url}api/captions/legendas`)).json.cues, after.json.cues); }
+    finally { await reopened.close(); }
+  }));

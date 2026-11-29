@@ -699,7 +699,7 @@ import { createLayerEditor } from "/layers.js";
   function captionsDirty() {
     if (state.captions === null) return false;
     for (const row of state.captions.rows.values()) {
-      if (row.input.value !== row.input.dataset.serverText) return true;
+      if (row.input.value !== row.input.dataset.serverText || row.start.value !== row.start.dataset.saved || row.end.value !== row.end.dataset.saved) return true;
     }
     return false;
   }
@@ -772,6 +772,10 @@ import { createLayerEditor } from "/layers.js";
       row.time.textContent = formatSeconds(base + cue.start) + " – " + formatSeconds(base + cue.end);
       if (row.input.value === row.input.dataset.serverText) row.input.value = cue.text;
       row.input.dataset.serverText = cue.text;
+      for (const [field, value] of [[row.start, cue.start], [row.end, cue.end]]) {
+        if (field.value === field.dataset.saved) field.value = String(value);
+        field.dataset.saved = String(value);
+      }
       if (captionsList.children[index] !== row.item) captionsList.insertBefore(row.item, captionsList.children[index] ?? null);
     });
     filterCaptions();
@@ -862,10 +866,31 @@ import { createLayerEditor } from "/layers.js";
     apply.type = "submit";
     apply.className = "primary-button caption-apply";
     apply.textContent = "Aplicar";
+    const start = document.createElement("input");
+    const end = document.createElement("input");
+    for (const [field, label] of [[start, "Início"], [end, "Fim"]]) {
+      field.type = "number"; field.min = "0"; field.step = "0.001"; field.placeholder = label + " (s)"; field.title = label + " em segundos locais ao host";
+      field.setAttribute("aria-label", label + " da legenda " + cueId + " (segundos locais)");
+      field.dataset.saved = "";
+      field.addEventListener("input", updateExportButton);
+    }
+    const timingApply = document.createElement("button");
+    timingApply.type = "button"; timingApply.className = "caption-apply"; timingApply.textContent = "Aplicar tempos";
+    timingApply.addEventListener("click", () => {
+      if (!panel.revision || !panel.compositionRevision || start.value === "" || end.value === "") return;
+      const body = { start: Number(start.value), end: Number(end.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
+      mutationQueue = mutationQueue.then(async () => {
+        const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), body);
+        if (result.payload && result.payload.history) applyHistory(result.payload.history);
+        if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
+        start.dataset.saved = String(body.start); end.dataset.saved = String(body.end);
+        renderDiagnostics(diagnostics, []); await refreshComposition(); reloadPreview();
+      }).catch((error) => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]));
+    });
     const diagnostics = document.createElement("div");
     diagnostics.className = "diagnostics";
     diagnostics.setAttribute("role", "status");
-    edit.append(input, apply);
+    edit.append(input, apply, start, end, timingApply);
     form.append(time, edit, diagnostics);
     item.append(form);
 
@@ -879,7 +904,7 @@ import { createLayerEditor } from "/layers.js";
       event.preventDefault();
       queueCaption(panel.hostId, input, diagnostics, cueId);
     });
-    return { item, time, input, diagnostics };
+    return { item, time, input, start, end, diagnostics };
   }
 
   /* POST /api/captions/<host>/<legenda>; recusa aparece na própria linha, com o arquivo intacto. */

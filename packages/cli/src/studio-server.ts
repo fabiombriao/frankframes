@@ -24,6 +24,7 @@ import {
   authoredClipText,
   authoredClipLabels,
   editCaptionText,
+  editCaptionTiming,
   editKeyframes,
   editStudioLayer,
   separateStudioBackground,
@@ -713,15 +714,21 @@ data: ${JSON.stringify(job)}
 
   /** `POST /api/captions/<hostId>/<cueId>` com `{text}`; ver `editCaptionText`. A árvore valida antes de gravar. */
   const editCaption = async (hostId: string, cueId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const text = objectBody(await bodyJson(req)).text;
-    if (typeof text !== "string") throw hintedError(400, "E_BODY_INVALID", '"text" precisa ser texto', 'envie {"text": "texto da legenda"}');
+    const body = objectBody(await bodyJson(req));
+    const text = body.text;
+    const timing = body.start !== undefined || body.end !== undefined;
+    if (!timing && typeof text !== "string") throw hintedError(400, "E_BODY_INVALID", '"text" precisa ser texto', 'envie {"text": "texto da legenda"}');
     const { file, html } = await captionsFile(hostId);
-    const next = captionsStep(() => editCaptionText(html, cueId, text));
-    const composition = await validatedTree(await readFile(entryPath, "utf8"), "a legenda deixaria o contrato inválido", new Map([[file, next]]));
+    const entry = await readFile(entryPath, "utf8");
+    if (timing && (typeof body.start !== "number" || typeof body.end !== "number" || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")) throw hintedError(400, "E_BODY_INVALID", "Tempos e revisões são obrigatórios.", "recarregue as legendas");
+    if (timing && (sourceRevision(html) !== body.revision || sourceRevision(entry) !== body.compositionRevision)) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
+    if (timing) await exclusiveCaption(entry, file);
+    const next = captionsStep(() => timing ? editCaptionTiming(html, cueId, body.start as number, body.end as number) : editCaptionText(html, cueId, text as string));
+    const composition = await validatedTree(entry, "a legenda deixaria o contrato inválido", new Map([[file, next]]));
     const changed = next !== html;
     if (changed) {
       await safeProjectFile(file);
-      if (await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda mudou durante a edição.");
+      if (await readFile(file, "utf8") !== html || await readFile(entryPath, "utf8") !== entry) throw new ReplyError(409, "E_EDIT_CONFLICT", "A legenda ou composição mudou durante a edição.");
       await commit(`editar legenda ${cueId}`, html, next, file);
     }
     sendJson(res, 200, {

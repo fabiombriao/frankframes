@@ -62,6 +62,7 @@ export const EDIT_ERROR_CODES = [
   "E_KEYFRAME_OUT_OF_RANGE",
   "E_CAPTIONS_LEGACY",
   "E_CAPTIONS_CUE_NOT_FOUND",
+  "E_CAPTION_WORD_OUTSIDE",
 ] as const;
 export type EditCode = (typeof EDIT_ERROR_CODES)[number];
 
