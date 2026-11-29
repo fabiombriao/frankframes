@@ -1,8 +1,9 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { renderReference } from "../../../scripts/generate-reference.ts";
 
@@ -12,8 +13,7 @@ test("referência de diagnósticos está sincronizada com o código", async () =
 });
 
 // Literais "E_XXX" (entre aspas ou crase) no src de cada pacote, com os arquivos onde aparecem.
-async function emittedCodes(): Promise<Map<string, string[]>> {
-  const packages = fileURLToPath(new URL("../../", import.meta.url));
+async function emittedCodes(packages = fileURLToPath(new URL("../../", import.meta.url))): Promise<Map<string, string[]>> {
   const found = new Map<string, string[]>();
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -42,4 +42,18 @@ test("todo código E_* emitido no src dos pacotes está no catálogo gerado (EDT
   assert.ok(emitted.size > 80, `a varredura achou só ${emitted.size} códigos: o padrão quebrou?`);
   const missing = [...emitted].filter(([code]) => !catalog.has(code)).map(([code, files]) => `${code} (${[...new Set(files)].join(", ")})`);
   assert.deepEqual(missing, [], "registre cada código no módulo de códigos do pacote e rode `node scripts/generate-reference.ts`");
+});
+
+test("varredura encontra códigos em módulos e pacotes novos", async () => {
+  const root = await mkdtemp(join(tmpdir(), "frankframes-codes-"));
+  try {
+    await mkdir(join(root, "novo", "src", "interno"), { recursive: true });
+    await writeFile(join(root, "novo", "src", "interno", "novo.ts"), 'throw new Error(`E_NOVO_MODULO: falhou`);');
+    await mkdir(join(root, "sem-src"));
+    const found = await emittedCodes(root);
+    assert.deepEqual([...found.keys()], ["E_NOVO_MODULO"]);
+    assert.equal(new Set(renderReference().match(/E_[A-Z][A-Z0-9_]*/g)).has("E_NOVO_MODULO"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

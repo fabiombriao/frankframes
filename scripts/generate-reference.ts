@@ -8,6 +8,7 @@ import { EDIT_ERROR_CODES, FRAMES_ERROR_CODES, GOLDEN_ERROR_CODES, PREVIEW_AUDIO
 import { FAILURE_ERROR_CODES, PLATFORM_ERROR_CODES } from "@frankframes/engine";
 import { TRANSCRIBE_ERROR_CODES } from "@frankframes/transcribe";
 import { POLICY_CODES } from "@frankframes/encode";
+import { PRODUCER_DIAGNOSTIC_CODES } from "../packages/producer/src/diagnostic-codes.ts";
 import { CLI_ERROR_CODES, STUDIO_ERROR_CODES } from "../packages/cli/src/cli-errors.ts";
 import { GENERATE_ERROR_CODES, GENERATE_REPAIR_CODES } from "../packages/cli/src/generate-errors.ts";
 
@@ -16,6 +17,7 @@ const target = fileURLToPath(new URL("../docs/reference/diagnostics.md", import.
 export function renderReference(): string {
   const rows: Array<[string, string]> = [
     ...Object.values(CODES).map((code): [string, string] => [code, "contrato"]),
+    ...PRODUCER_DIAGNOSTIC_CODES.map((code): [string, string] => [code, "render"]),
     ...RENDER_ERROR_CODES.map((code): [string, string] => [code, "render"]),
     ...FRAMES_ERROR_CODES.map((code): [string, string] => [code, "frames"]),
     ...[...GENERATE_ERROR_CODES, ...GENERATE_REPAIR_CODES].map((code): [string, string] => [code, "geração"]),

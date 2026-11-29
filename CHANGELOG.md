@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Referência de diagnósticos: inclui códigos existentes do Studio, intervalos de frames e módulos de vídeo.
+
 - Studio: preserva rascunhos de palavras entre releituras e seleções, bloqueia exportação e informa conflitos de origem.
 
 - Studio: correção individual de palavras temporizadas no painel de legendas (EDT-131).
