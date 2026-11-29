@@ -3214,8 +3214,9 @@ import { createLayerEditor } from "/layers.js";
     const selected = state.selectedMarker;
     if (selected !== null) saveMarkers((markers) => markers.filter((time) => time !== selected));
   });
-  function saveRange(range) {
+  function saveRange(update) {
     return runTool(async () => {
+      const range = update();
       const result = await mutate("POST", "/api/composition", { frameRange: range, revision: state.markerRevision });
       if (result.payload?.history) applyHistory(result.payload.history);
       if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
@@ -3225,14 +3226,16 @@ import { createLayerEditor } from "/layers.js";
   function setRangePoint(point) {
     if (state.total <= 0) return;
     const frame = Math.round(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()) * state.fps);
-    let input = state.rangeIn, output = state.rangeOut;
-    if (point === "in") { input = frame; if (output !== null && output < frame) output = frame; }
-    else { output = frame; if (input !== null && input > frame) input = frame; }
-    saveRange({ in: input, out: output });
+    saveRange(() => {
+      let input = state.rangeIn, output = state.rangeOut;
+      if (point === "in") { input = frame; if (output !== null && output < frame) output = frame; }
+      else { output = frame; if (input !== null && input > frame) input = frame; }
+      return { in: input, out: output };
+    });
   }
   document.getElementById("rangeIn").addEventListener("click", () => setRangePoint("in"));
   document.getElementById("rangeOut").addEventListener("click", () => setRangePoint("out"));
-  document.getElementById("rangeClear").addEventListener("click", () => saveRange(null));
+  document.getElementById("rangeClear").addEventListener("click", () => saveRange(() => null));
   document.getElementById("addMarker").addEventListener("click", () => {
     if (state.total <= 0) return;
     const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);

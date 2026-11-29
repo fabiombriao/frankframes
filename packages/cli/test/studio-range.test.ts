@@ -45,6 +45,48 @@ test("EDT-123: intervalo em quadros, teclado, digitação e reabertura", { timeo
 });
 
 
+test("atalhos rápidos preservam ambos os pontos e o histórico", { timeout: 45000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-range-queue-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="24" data-duration="2"><div data-clip-id="a" data-start="0" data-duration="2">Teste</div></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        const original = window.fetch;
+        let held = false;
+        window.fetch = async (...args) => {
+          const response = await original(...args);
+          if (!held && String(args[0]).includes('/api/composition') && args[1]?.method === 'POST') {
+            held = true;
+            (window as any).rangeResponseHeld = true;
+            await new Promise<void>(resolve => { (window as any).releaseRangeResponse = resolve; });
+          }
+          return response;
+        };
+      });
+      await page.goto(studio.url);
+      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame); await frame.waitForSelector("[data-ff-scrub]");
+      await page.keyboard.press("KeyI");
+      await page.waitForFunction(() => (window as any).rangeResponseHeld);
+      await page.keyboard.press("KeyO");
+      await page.evaluate(() => (window as any).releaseRangeResponse());
+      const expectRange = async (input: string, output: string) => page.waitForFunction((text) => document.querySelector('#rangeStatus')?.textContent?.includes(text), {}, `Entrada: ${input} · Saída: ${output}`);
+      await expectRange('0', '0');
+      const shortcut = async (key: 'KeyZ' | 'KeyY') => { await page.keyboard.down('Control'); await page.keyboard.press(key); await page.keyboard.up('Control'); };
+      await shortcut('KeyZ'); await expectRange('0', '—');
+      await shortcut('KeyZ'); await expectRange('—', '—');
+      await shortcut('KeyY'); await expectRange('0', '—');
+      await shortcut('KeyY'); await expectRange('0', '0');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+
 test("intervalo persistido valida quadros fracionários, revisão e histórico", async () => {
   await withTempDir("ff-range-api-", async dir => {
     const entry = join(dir, "index.html");

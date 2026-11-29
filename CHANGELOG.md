@@ -5,7 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: relatório de exportação informa o tamanho medido do arquivo concluído.
-- Studio: intervalo In/Out persiste na composição com revisão e desfazer/refazer.
+- Studio: intervalo In/Out persiste na composição com revisão e desfazer/refazer; gestos rápidos preservam ambos os pontos.
 
 - Studio: botão acessível para limpar os filtros de nome, pasta e tipo da biblioteca.
 
