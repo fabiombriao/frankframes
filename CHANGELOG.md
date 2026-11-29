@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio identifica instâncias de subcomposições no preview e no render e permite editar sua cor de texto, com histórico e detecção de conflitos de fontes.
+
 - Studio recusa a criação de âncora de fade incompatível com automação de volume ou velocidade antes de gravar.
 
 - Cortes em fades de áudio preservam a janela original quando suportados; combinações sem equivalência comprovada são recusadas.

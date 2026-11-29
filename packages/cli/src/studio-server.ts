@@ -525,7 +525,7 @@ data: ${JSON.stringify(job)}
     return hash.digest("hex");
   };
 
-  const writeAtomic = async (target: string, content: string): Promise<void> => {
+  const writeAtomic = async (target: string, content: string, expected?: string): Promise<void> => {
     await safeProjectFile(target);
     const tmp = join(dirname(target), `.${basename(target)}.${crypto.randomUUID()}.tmp`);
     // Exclusividade impede truncar o original por um link ou temporário de outra operação.
@@ -533,7 +533,13 @@ data: ${JSON.stringify(job)}
     try {
       try { await handle.writeFile(content, "utf8"); }
       finally { await handle.close(); }
-      await fileSerial(target, () => rename(tmp, target));
+      await fileSerial(target, async () => {
+        if (expected !== undefined) {
+          await safeProjectFile(target);
+          if (await readFile(target, "utf8") !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+        }
+        await rename(tmp, target);
+      });
     } catch (error) {
       await rm(tmp, { force: true }).catch((cleanupError: unknown) => warnCleanup(tmp, cleanupError));
       throw error;
@@ -547,9 +553,9 @@ data: ${JSON.stringify(job)}
   };
 
   /** Grava uma versão nova e registra no histórico. */
-  const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false): Promise<void> => {
+  const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false, checkBeforeWrite = false): Promise<void> => {
     if (file === entryPath && !editLinkMembership) preserveLinkedTiming(before, after);
-    await writeAtomic(file, after);
+    await writeAtomic(file, after, checkBeforeWrite ? before : undefined);
     history.record(label, file, before, after);
     if (file !== entryPath) subCompositionChanged();
   };
@@ -946,6 +952,7 @@ data: ${JSON.stringify(job)}
     const labels = authoredClipLabels(source);
     const linkGroups = clipLinkGroups(source);
     const instances: Array<{ id: string; instanceId: string; parentInstanceId: string | null; origin: string; absoluteStart: number | null; absoluteEnd: number | null }> = [];
+    const instanceSources = new Map<string, string>([[entryPath, sourceRevision(source)]]);
     const visitInstances = async (clips: ResolvedClip[], origin: string, path: string[], base: number | null, ancestors: string[]): Promise<void> => {
       for (const clip of clips) {
         const segments = [...path, clip.id];
@@ -958,6 +965,9 @@ data: ${JSON.stringify(job)}
           if (file === undefined || ancestors.includes(file) || ancestors.length - 1 >= MAX_DEPTH) continue;
           await safeProjectFile(file);
           const html = await readIfPresent(file);
+          const digest = html === undefined ? "missing" : sourceRevision(html);
+          if (instanceSources.has(file) && instanceSources.get(file) !== digest) throw new ReplyError(409, "E_SOURCE_STALE", "A fonte mudou durante a leitura; recarregue.");
+          instanceSources.set(file, digest);
           if (html !== undefined) await visitInstances(loadComposition(html).clips, relative(entryDir, file).replaceAll("\\", "/"), segments, absoluteStart, [...ancestors, file]);
         }
       }
@@ -989,6 +999,8 @@ data: ${JSON.stringify(job)}
       revision: sourceRevision(source),
       id: composition.id,
       instances,
+      instanceRevision: sourceRevision(JSON.stringify([...instanceSources].sort(([a], [b]) => a.localeCompare(b)))),
+      instanceColors: Object.fromEntries([...source.matchAll(/<style data-ff-instance-color-([A-Za-z0-9_-]+)>[^<]*\{color:(#[0-9a-f]{6})\}<\/style>/g)].map(match => [Buffer.from(match[1]!, "base64url").toString(), match[2]])),
       fps: composition.fps,
       duration: composition.duration.kind === "unresolved" ? null : composition.duration.seconds,
       // Raiz como o arquivo a declara (inspetor de Composição): `durationKind` diz se `data-duration` manda;
@@ -2110,6 +2122,7 @@ data: ${JSON.stringify(job)}
   };
 
   const travel = async (direction: "undo" | "redo", res: ServerResponse): Promise<void> => {
+    const before = await compositionPayload() as { revision: string; instanceRevision: string };
     const file = history.target(direction) ?? entryPath;
     // Sub-composição apagada fora do Studio é histórico vencido (409), não erro interno.
     await safeProjectFile(file);
@@ -2133,7 +2146,8 @@ data: ${JSON.stringify(job)}
     }
     if (file !== entryPath) subCompositionChanged();
     const entry = file === entryPath ? target : await readLocked(entryPath, "utf8");
-    sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state() });
+    const after = await compositionPayload() as { revision: string; instanceRevision: string };
+    sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state(), instanceRevisions: { before: { revision: before.revision, instanceRevision: before.instanceRevision }, after: { revision: after.revision, instanceRevision: after.instanceRevision } } });
   };
 
   /** Picos do arquivo-fonte de um clip com som. É leitura: não entra em `serial()`. */
@@ -2498,6 +2512,30 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/reframe/swap") {
         await serial(() => swapFaces(req, res));
+        return;
+      }
+      if (pathname === "/api/instances/color") {
+        await serial(async () => {
+          const body = objectBody(await bodyJson(req));
+          if (typeof body.instanceId !== "string" || typeof body.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(body.color) || typeof body.revision !== "string" || typeof body.instanceRevision !== "string") throw new ReplyError(400, "E_BODY_INVALID", "Informe instância, cor hexadecimal e revisões.");
+          const source = await readLocked(entryPath, "utf8");
+          if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+          const payload = await compositionPayload() as { instanceRevision: string; instances: Array<{ instanceId: string; origin: string }> };
+          if (payload.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
+          if (!payload.instances.some(item => item.instanceId === body.instanceId && item.origin !== relative(entryDir, entryPath).replaceAll("\\", "/"))) throw new ReplyError(400, "E_INSTANCE_INVALID", "Instância de subcomposição não encontrada.");
+          const key = Buffer.from(body.instanceId).toString("base64url");
+          const marker = `ff-instance-color-${key}`;
+          const pattern = new RegExp(`<style data-${marker}>[^<]*</style>`, "g");
+          const cssId = body.instanceId.replace(/[\\"<>\x00-\x1f\x7f]/g, char => `\\${char.codePointAt(0)!.toString(16)} `);
+          const rule = `<style data-${marker}>[data-ff-public-instance-id="${cssId}"]{color:${body.color.toLowerCase()}}</style>`;
+          const next = source.replace(pattern, "") + "\n" + rule + "\n";
+          await validatedTree(next, "A edição deixaria a composição inválida.");
+          if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+          const currentTree = await compositionPayload() as { instanceRevision: string };
+          if (currentTree.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
+          await commit("cor da instância", source, next, entryPath, false, true);
+          sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+        });
         return;
       }
       if (pathname === "/api/layers") {

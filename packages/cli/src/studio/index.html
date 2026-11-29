@@ -133,6 +133,12 @@
         </div>
         <div id="layerDiagnostics" class="diagnostics" role="status" aria-live="polite"></div>
       </form>
+      <form id="instanceColorForm" hidden>
+        <p>Instância: <code id="instanceColorId"></code></p>
+        <label>Cor do texto <input id="instanceColor" type="color" value="#000000"></label>
+        <button type="submit">Salvar cor</button>
+        <p id="instanceColorStatus" role="status"></p>
+      </form>
       <p id="inspectorEmpty" class="panel-status">Selecione um clip na timeline para editá-lo.</p>
 
       <form id="compositionForm" class="composition-form" hidden novalidate aria-label="Composição (raiz)">

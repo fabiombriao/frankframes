@@ -421,6 +421,8 @@ import { createLayerEditor } from "/layers.js";
     state.audioNormalization = data.audioNormalization !== false;
     state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
+    state.instanceRevision = data.instanceRevision;
+    state.instanceColors = data.instanceColors || {};
     state.instances = Array.isArray(data.instances) ? data.instances : [];
     if (!state.instances.some(item => item.instanceId === state.selectedInstance)) state.selectedInstance = null;
 
@@ -604,6 +606,7 @@ import { createLayerEditor } from "/layers.js";
   /* Inspector */
 
   function clearInspector() {
+    document.getElementById("instanceColorForm").hidden = true;
     state.selectedId = null;
     state.selectedIds.clear();
     layerEditor.sync(null);
@@ -1610,6 +1613,7 @@ import { createLayerEditor } from "/layers.js";
   function selectClip(id, toggle = false) {
     if (!findClip(id)) return;
     state.selectedInstance = null;
+    document.getElementById("instanceColorForm").hidden = true;
     highlightInstance();
     if (toggle && state.selectedIds.has(id)) {
       state.selectedIds.delete(id);
@@ -1967,6 +1971,9 @@ import { createLayerEditor } from "/layers.js";
 
   function travel(direction) {
     return runTool(async () => {
+      const selected = state.selectedInstance;
+      const selectedRevision = state.selectedInstanceRevision;
+      const selectedCompositionRevision = state.selectedInstanceCompositionRevision;
       const result = await mutate("POST", "/api/" + direction, {});
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
@@ -1977,6 +1984,16 @@ import { createLayerEditor } from "/layers.js";
       if (result.payload.changed === false) return;
       state.inspectorDirty = false;
       await refreshComposition();
+      const revisions = result.payload.instanceRevisions;
+      if (selected && state.selectedInstance === selected &&
+          state.selectedInstanceRevision === selectedRevision && state.selectedInstanceCompositionRevision === selectedCompositionRevision &&
+          revisions?.before.revision === selectedCompositionRevision && revisions?.before.instanceRevision === selectedRevision &&
+          revisions?.after.revision === state.markerRevision && revisions?.after.instanceRevision === state.instanceRevision) {
+        state.selectedInstanceRevision = state.instanceRevision;
+        state.selectedInstanceCompositionRevision = state.markerRevision;
+        document.getElementById("instanceColor").value = state.instanceColors[selected] || "#000000";
+        document.getElementById("instanceColorStatus").textContent = "";
+      }
       reloadPreview();
     });
   }
@@ -2635,10 +2652,17 @@ import { createLayerEditor } from "/layers.js";
       const sub = document.createElement("div"); sub.className = "sublane";
       const bar = document.createElement("button"); bar.type = "button"; bar.className = "clip-bar instance-bar";
       bar.dataset.instanceId = instance.instanceId;
-      bar.textContent = instance.id + " (somente leitura)";
+      bar.textContent = instance.id;
       bar.style.left = (instance.absoluteStart * state.pxPerSecond) + "px";
       bar.style.width = (Math.max(0, instance.absoluteEnd - instance.absoluteStart) * state.pxPerSecond) + "px";
-      bar.addEventListener("click", () => { clearInspector(); state.selectedInstance = instance.instanceId; updateSelectionStyles(); highlightInstance(); });
+      bar.addEventListener("click", () => {
+        clearInspector(); state.selectedInstance = instance.instanceId; state.selectedInstanceRevision = state.instanceRevision; state.selectedInstanceCompositionRevision = state.markerRevision; updateSelectionStyles(); highlightInstance();
+        const form = document.getElementById("instanceColorForm");
+        form.hidden = false;
+        document.getElementById("instanceColorId").textContent = instance.instanceId;
+        document.getElementById("instanceColor").value = state.instanceColors[instance.instanceId] || "#000000";
+        document.getElementById("instanceColorStatus").textContent = "";
+      });
       sub.append(bar); lane.append(sub); row.append(label, lane); timelineRows.append(row);
     }
     updateSelectionStyles();
@@ -4223,6 +4247,28 @@ import { createLayerEditor } from "/layers.js";
     await refreshComposition();
     renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Painéis invertidos." }]);
   }));
+  document.getElementById("instanceColorForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const status = document.getElementById("instanceColorStatus");
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    button.disabled = true;
+    const colorInput = document.getElementById("instanceColor");
+    colorInput.disabled = true;
+    const selected = state.selectedInstance;
+    try {
+      const result = await mutate("POST", "/api/instances/color", { instanceId: selected, color: document.getElementById("instanceColor").value, revision: state.selectedInstanceCompositionRevision, instanceRevision: state.selectedInstanceRevision });
+      if (!result.ok) { if (state.selectedInstance === selected) status.textContent = result.diagnostics.map(item => item.message).join(" "); return; }
+      if (result.payload?.history) applyHistory(result.payload.history);
+      await refreshComposition(); reloadPreview();
+      if (state.selectedInstance === selected) {
+        state.selectedInstanceRevision = state.instanceRevision;
+        state.selectedInstanceCompositionRevision = state.markerRevision;
+        status.textContent = "Cor salva.";
+      }
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; colorInput.disabled = false; }
+  });
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
   exportButton.addEventListener("click", () => openExportDialog());
@@ -4280,11 +4326,8 @@ import { createLayerEditor } from "/layers.js";
       doc.head.append(style);
     }
     if (!state.selectedInstance) return;
-    const ids = state.selectedInstance.split("/").map(decodeURIComponent);
-    const matches = [...doc.querySelectorAll("[data-ff-local-id]")].filter(el => {
-      const path = []; for (let node = el; node; node = node.parentElement) if (node.hasAttribute("data-ff-local-id")) path.unshift(node.getAttribute("data-ff-local-id"));
-      return path.length === ids.length && path.every((id, i) => id === ids[i]);
-    });
+    const matches = [...doc.querySelectorAll("[data-ff-public-instance-id]")]
+      .filter(el => el.getAttribute("data-ff-public-instance-id") === state.selectedInstance);
     if (matches.length === 1) {
       const target = matches[0];
       const mediaId = target.getAttribute("data-ff-instance-id") ?? target.getAttribute("data-clip-id");

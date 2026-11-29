@@ -217,6 +217,8 @@ function materializeSourceIds(html: string, source = ""): string {
   const document = parse(html) as unknown as P5Node;
   for (const node of walk(document.childNodes)) {
     removeAttr(node, "data-ff-instance-id");
+    removeAttr(node, "data-ff-public-instance-id");
+    removeAttr(node, "data-ff-public-local-id");
     removeAttr(node, "data-ff-start-ref");
     removeAttr(node, "data-ff-local-id");
     removeAttr(node, "data-ff-auto-id");
@@ -254,6 +256,7 @@ function materializeSourceIds(html: string, source = ""): string {
       setAttr(node, "data-ff-auto-id", `${node.nodeName}#${ordinal}`);
       if (!isCompositionRoot && raw === undefined) { setAttr(node, "data-clip-id", local); setAttr(node, "data-ff-generated-id", local); }
       setAttr(node, "data-ff-local-id", local);
+      setAttr(node, "data-ff-public-local-id", local);
       if (raw !== undefined && raw !== local) setAttr(node, "data-ff-instance-id", local);
     }
     if (host || !timed) {
@@ -304,7 +307,7 @@ export function materializeClipIds(html: string, prepared = false): string {
     removeAttr(node, "data-ff-auto-id");
   }
   // Cada host expandido cria um namespace próprio sem alterar seletores CSS autorais.
-  const scope = (parent: P5Node, path: string, inherited: Map<string, string>): void => {
+  const scope = (parent: P5Node, path: string, inherited: Map<string, string>, publicPath: string[]): void => {
     const clips: P5Node[] = [];
     const gather = (nodes: P5Node[] | undefined): void => {
       for (const node of nodes ?? []) {
@@ -319,6 +322,7 @@ export function materializeClipIds(html: string, prepared = false): string {
     for (const node of clips) {
       const authored = attr(node, "data-ff-local-id") ?? attr(node, "data-clip-id") ?? attr(node, "data-composition-id");
       if (authored === undefined) continue;
+      setAttr(node, "data-ff-public-instance-id", [...publicPath, attr(node, "data-ff-public-local-id") ?? authored].map(encodeURIComponent).join("/"));
       if (path) {
         const id = "ff:" + createHash("sha256").update(JSON.stringify([path, authored])).digest("hex");
         setAttr(node, "data-ff-instance-id", id);
@@ -351,12 +355,13 @@ export function materializeClipIds(html: string, prepared = false): string {
       if (attr(node, "data-composition-id") !== undefined || attr(node, "data-ff-subcomposition") === "true") {
         const id = attr(node, "data-ff-instance-id") ?? attr(node, "data-ff-local-id") ?? attr(node, "data-clip-id") ?? attr(node, "data-composition-id")!;
         const nested = path || attr(node, "data-ff-subcomposition") === "true" ? id : "";
-        scope(node, nested, ids);
+        const local = attr(node, "data-ff-local-id") ?? attr(node, "data-clip-id") ?? attr(node, "data-composition-id")!;
+        scope(node, nested, ids, [...publicPath, attr(node, "data-ff-public-local-id") ?? local]);
       }
     }
   };
   const root = [...walk(document.childNodes)].find(node => attr(node, "data-composition-id") !== undefined);
-  if (root) scope(root, "", new Map());
+  if (root) scope(root, "", new Map(), []);
   return serialize(document as never);
 }
 
