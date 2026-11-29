@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { resolveFfmpeg } from '@frankframes/producer';
 import { startStudio } from '../../packages/cli/src/studio-server.ts';
 const dir=resolve('out/edt146-acceptance'), {ffmpeg,ffprobe}=await resolveFfmpeg();
-const run=(args)=>execFileSync(ffmpeg,args,{encoding:'utf8',maxBuffer:20_000_000});
+const run=(args: string[])=>execFileSync(ffmpeg,args,{encoding:'utf8',maxBuffer:20_000_000});
 run(['-v','error','-f','lavfi','-i','testsrc2=size=256x256:rate=12:duration=2','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=2','-c:v','libopenh264','-c:a','aac','-y',dir+'/source.mp4']);
 await writeFile(dir+'/index.html',`<!doctype html><style>html,body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.box{position:absolute;top:30px;left:20px;width:50px;height:50px;background:red;animation:move 2s linear both}@keyframes move{to{transform:translateX(150px)}}</style><main data-composition-id="accept" data-width="256" data-height="256" data-fps="12" data-duration="2"><video src="source.mp4" data-duration="2" data-has-audio="true"></video><div class="box"></div></main>`);
 const server=await startStudio({entry:dir+'/index.html'});
