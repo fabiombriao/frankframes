@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Infraestrutura experimental de transações e histórico para operações em vários arquivos; a duplicação independente no Studio ainda não está conectada.
+
 - A inspeção CEF lê metadados incrementalmente, sem manter toda a saída bruta em memória.
 
 - O corte vinculado mantém referências temporais entre membros sobrepostos, preservando os demais elementos.

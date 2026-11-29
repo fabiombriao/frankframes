@@ -1,0 +1,63 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, parse, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { parseChangeManifest, type ChangeManifest } from "./studio-change-manifest.ts";
+
+export class JournalError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
+}
+export interface Journal { version: 1; manifest: ChangeManifest; completed: number; project: string }
+
+/** Exclusão cooperativa. Um bloqueio abandonado exige intervenção com processos parados. */
+export function withJournalLock<T>(directory: string, action: () => T): T {
+  const absolute = resolve(directory);
+  let current = parse(absolute).root;
+  for (const part of absolute.slice(current.length).split(/[\\/]+/).filter(Boolean)) {
+    current = join(current, part);
+    const stat = lstatSync(current);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new JournalError("E_TRANSACTION_PATH", "diretório do journal contém link ou não é diretório");
+  }
+  const lock = join(directory, "lock");
+  try { mkdirSync(lock); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new JournalError("E_JOURNAL_LOCKED", "journal bloqueado; encerre os processos antes de remover um bloqueio abandonado");
+    throw error;
+  }
+  try { return action(); } finally { rmdirSync(lock); }
+}
+
+function validate(value: unknown): Journal {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new JournalError("E_JOURNAL_INVALID", "journal inválido");
+  const data = value as Record<string, unknown>;
+  const manifest = parseChangeManifest(data.manifest);
+  if (data.version !== 1 || typeof data.project !== "string" || !isAbsolute(data.project) || !Number.isInteger(data.completed) || (data.completed as number) < 0 || (data.completed as number) > manifest.changes.length)
+    throw new JournalError("E_JOURNAL_INVALID", "etapa do journal inválida");
+  return { version: 1, manifest, completed: data.completed as number, project: data.project as string };
+}
+
+/** Deve ser chamado apenas dentro de withJournalLock. */
+export function readJournal(directory: string): Journal | null {
+  const file = join(directory, "journal.json");
+  try {
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) throw new JournalError("E_TRANSACTION_PATH", "journal não é arquivo regular exclusivo");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  return validate(JSON.parse(readFileSync(file, "utf8")));
+}
+
+/** Publica uma etapa inteira; não executa alterações nos arquivos do projeto. */
+export function writeJournal(directory: string, value: Journal): void {
+  const next = validate(value);
+  const current = readJournal(directory);
+  if (current && (current.project !== next.project || JSON.stringify(current.manifest) !== JSON.stringify(next.manifest) || next.completed !== current.completed + 1))
+    throw new JournalError("E_JOURNAL_CONFLICT", "journal já existe ou etapa não é sequencial");
+  if (!current && next.completed !== 0) throw new JournalError("E_JOURNAL_CONFLICT", "journal deve iniciar na etapa zero");
+  const temporary = join(directory, `journal-${randomUUID()}.tmp`);
+  const fd = openSync(temporary, "wx");
+  try { writeFileSync(fd, JSON.stringify(next), "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(temporary, join(directory, "journal.json"));
+}

@@ -101,3 +101,25 @@ test("escrita nova sobre arquivo mudado fora descarta o histórico, mesmo com pa
   assert.equal(history.undo("l2"), "externo");
   assert.equal(history.state().canUndo, false);
 });
+
+test("histórico planeja operação multi-arquivo e protege alterações posteriores", () => {
+  const history = new StudioHistory();
+  history.recordMulti("duplicar bloco", [
+    { file: "index.html", before: "original", after: "com cópia" },
+    { file: "copia.html", before: null, after: "bloco" },
+  ]);
+  history.record("editar cópia", "copia.html", "bloco", "editado");
+  assert.equal(history.undo("editado"), "bloco");
+  const current = new Map<string, string | null>([["index.html", "com cópia"], ["copia.html", "bloco"]]);
+  assert.deepEqual(history.planMulti("undo", current), [
+    { file: "index.html", before: "com cópia", after: "original" },
+    { file: "copia.html", before: "bloco", after: null },
+  ]);
+  assert.equal(history.state().canUndo, true);
+  history.confirmMulti("undo");
+  const restored = StudioHistory.restore(history.snapshot(), new Map([["index.html", "original"], ["copia.html", null]]));
+  assert.equal(restored.planMulti("redo", new Map([["index.html", "original"], ["copia.html", null]]))?.length, 2);
+  restored.confirmMulti("redo");
+  assert.equal(restored.redo("bloco"), "editado");
+  assert.throws(() => history.planMulti("redo", new Map([["index.html", "original"], ["copia.html", "externo"]])), HistoryStaleError);
+});
