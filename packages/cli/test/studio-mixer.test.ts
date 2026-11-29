@@ -7,6 +7,30 @@ import { join } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
+test("fades por faixa são atômicos, versionados e persistem no histórico", async () => {
+  await withTempDir("ff-track-fades-", async dir => {
+    const entry = join(dir, "index.html");
+    const html = '<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="2"></audio><audio data-clip-id="b" src="b.wav" data-start="2" data-duration="1"></audio></main>';
+    await writeFile(entry, html);
+    let studio = await startStudio({ entry });
+    try {
+      const get = async () => await (await fetch(new URL('/api/composition', studio.url))).json() as any;
+      const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) });
+      const rev = (await get()).revision;
+      assert.equal((await post('/api/clips/fade-track', {track:0, fadeIn:1.5, fadeOut:0, revision:rev})).status, 400);
+      assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal((await post('/api/clips/fade-track', {track:0, fadeIn:0.5, fadeOut:0.25, revision:rev})).status, 200);
+      const changed = await readFile(entry, 'utf8');
+      assert.equal((changed.match(/data-fade-in="0.5"/g) ?? []).length, 2);
+      assert.equal((await post('/api/clips/fade-track', {track:0, fadeIn:0, fadeOut:0, revision:rev})).status, 409);
+      assert.equal((await post('/api/undo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal((await post('/api/redo', {})).status, 200); assert.equal(await readFile(entry, 'utf8'), changed);
+      await studio.close(); studio = await startStudio({entry});
+      assert.equal(await readFile(entry, 'utf8'), changed);
+    } finally { await studio.close(); }
+  });
+});
+
 test("mixer persiste pares distintos, valida, detecta conflito e desfaz/refaz", async () => {
   await withTempDir("ff-mixer-studio-", async dir => {
     const entry = join(dir, "index.html");
@@ -49,6 +73,12 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
       await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks input[type=number]');
       await page.click('details.mixer-panel summary');
+      await page.type('[data-track-fade-in]', '0.5');
+      await page.type('[data-track-fade-out]', '0.25');
+      await page.locator('#mixerTracks button').click();
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).clips?.some((c: any) => c.id === 'a' && c.fadeIn === 0.5 && c.fadeOut === 0.25));
+      await page.waitForFunction(() => (document.querySelector('[data-track-fade-in]') as HTMLInputElement)?.value === '');
+      await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement)?.disabled);
       await page.click('#audioNormalization');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioNormalization === false);
       await page.reload();

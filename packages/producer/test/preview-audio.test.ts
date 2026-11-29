@@ -18,8 +18,31 @@ import {
   renderPreviewAudio,
 } from "../src/preview-audio.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { fadeAudioTrack } from "../src/edit.ts";
 
 const run = promisify(execFile);
+
+test("fades em lote alteram as extremidades do áudio sintético", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-track-fade-"); await writeFile(join(dir, "tone.wav"), tone(1));
+  const html = '<main data-composition-id="c" data-duration="1"><audio data-clip-id="a" src="tone.wav" data-duration="1"></audio></main>';
+  const edited = fadeAudioTrack(html, 0, 0.4, 0.4);
+  const clips = audioClipsFor({ composition: loadComposition(edited), entryDir: dir, seconds: 1 });
+  const outPath = join(dir, "out.wav");
+  await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 1, outPath, format: "wav", loudness: false });
+  const { stdout } = await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 });
+  const level = (start: number, end: number) => { let sum = 0; for (let i = start * 2; i < end * 2; i += 2) sum += Math.abs(stdout.readInt16LE(i)); return sum; };
+  const middle = level(3600, 4000);
+  assert.ok(level(0, 400) < middle * 0.2); assert.ok(level(7600, 8000) < middle * 0.2);
+});
+
+test("fades em lote recusam tempos referenciais e automação", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="1"></audio><audio data-clip-id="b" src="b.wav" data-start="a" data-duration="1"></audio></main>';
+  assert.throws(() => fadeAudioTrack(source, 0, 0.2, 0.2));
+  assert.throws(() => fadeAudioTrack(source.replace('data-start="a"', 'data-start="1" data-keyframes=\'[{"time":0,"volume":1}]\''), 0, 0.2, 0.2));
+  assert.throws(() => fadeAudioTrack(source.replace('data-start="a"', 'data-start="1" data-ff-link-group="g"').replace('data-clip-id="a"', 'data-clip-id="a" data-ff-link-group="g"'), 0, 0.2, 0.2));
+  assert.throws(() => fadeAudioTrack(source.replace('</main>', '<div data-composition-src="child.html" data-duration="1"></div></main>'), 0, 0.2, 0.2));
+});
 
 function compositionOf(body: string, duration = 3) {
   const html = `<!doctype html><html><body>

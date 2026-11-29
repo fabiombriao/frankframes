@@ -2197,7 +2197,23 @@ import { createLayerEditor } from "/layers.js";
         }
         save(linear);
       });
-      field.append(legend, label, dbLabel, muteLabel); container.append(field);
+      field.append(legend, label, dbLabel, muteLabel);
+      if (row.group === "audio") {
+        const inLabel = document.createElement("label"); inLabel.textContent = "Fade entrada (s) ";
+        const fadeIn = document.createElement("input"); fadeIn.type = "number"; fadeIn.min = "0"; fadeIn.step = "any"; fadeIn.dataset.trackFadeIn = ""; inLabel.append(fadeIn);
+        const outLabel = document.createElement("label"); outLabel.textContent = "Fade saída (s) ";
+        const fadeOut = document.createElement("input"); fadeOut.type = "number"; fadeOut.min = "0"; fadeOut.step = "any"; fadeOut.dataset.trackFadeOut = ""; outLabel.append(fadeOut);
+        const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Aplicar fades à faixa";
+        apply.addEventListener("click", () => runTool(async () => {
+          if (!Number.isFinite(fadeIn.valueAsNumber) || !Number.isFinite(fadeOut.valueAsNumber)) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe os dois fades em segundos." }]); return; }
+          const result = await mutate("POST", "/api/clips/fade-track", { track: row.track, fadeIn: fadeIn.valueAsNumber, fadeOut: fadeOut.valueAsNumber, revision: state.markerRevision });
+          if (result.payload?.history) applyHistory(result.payload.history);
+          renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
+          await refreshComposition(); if (result.ok) reloadPreview();
+        }));
+        field.append(inLabel, outLabel, apply);
+      }
+      container.append(field);
     }
   }
 

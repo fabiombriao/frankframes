@@ -45,6 +45,7 @@ import {
   renderPreviewAudio,
   resolveFfmpeg,
   extractClipAudio,
+  fadeAudioTrack,
   splitClip,
   deleteClip,
   duplicateClip,
@@ -936,6 +937,20 @@ data: ${JSON.stringify(job)}
     validated(next, "o vínculo deixaria o contrato inválido");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
     if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next, entryPath, true);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+  };
+
+  const fadeTrack = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const source = await readFile(entryPath, "utf8");
+    if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    if (typeof body.track !== "number" || typeof body.fadeIn !== "number" || typeof body.fadeOut !== "number") throw new ReplyError(400, "E_BODY_INVALID", "Informe faixa e fades numéricos.");
+    let next: string;
+    try { next = fadeAudioTrack(source, body.track, body.fadeIn, body.fadeOut); }
+    catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+    validated(next, "fades inválidos");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição.");
+    if (next !== source) await commit("aplicar fades à faixa", source, next);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
@@ -2147,6 +2162,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/clips/link" || pathname === "/api/clips/unlink") {
         await serial(() => editLinks(pathname.endsWith("/unlink") ? "unlink" : "link", req, res));
+        return;
+      }
+      if (pathname === "/api/clips/fade-track") {
+        await serial(() => fadeTrack(req, res));
         return;
       }
       if (pathname === "/api/clips/close-gap") {

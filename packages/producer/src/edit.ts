@@ -623,6 +623,31 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   return result;
 }
 
+/** Aplica os mesmos fades a todos os clips de áudio seguros de uma faixa. */
+export function fadeAudioTrack(source: string, track: number, fadeIn: number, fadeOut: number): string {
+  const fail = (): never => { throw new EditError("E_ATTRIBUTE_INVALID", "Faixa contém áudio ou composição incompatível com fades em lote."); };
+  if (!Number.isSafeInteger(track) || ![fadeIn, fadeOut].every(n => Number.isFinite(n) && n >= 0)) return fail();
+  const composition = loadComposition(source);
+  const doc = parseSource(source);
+  const nodes = Array.from(walk(doc.childNodes));
+  if (!composition.ok || nodes.some(n => attr(n, "data-composition-src") !== undefined) || nodes.filter(n => attr(n, "data-composition-id") !== undefined).length !== 1) return fail();
+  const clips = composition.clips.filter(c => c.tag === "audio" && c.track === track);
+  if (!clips.length || flatten(composition.clips).filter(c => c.tag === "audio" && c.track === track).length !== clips.length) return fail();
+  const ids = explicitClipIds(source);
+  const links = clipLinkGroups(source);
+  const numericTime = (value: string | undefined) => value !== undefined && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()) && Number.isFinite(Number(value));
+  for (const clip of clips) {
+    if (!ids.has(clip.id) || links.has(clip.id) || clip.isSubComposition || clip.children.length || clip.keyframes !== undefined || composition.motion[clip.id] !== undefined) return fail();
+    const node = locateClip(source, clip.id).node;
+    const start = attr(node, "data-start");
+    const duration = attr(node, "data-duration");
+    if ((start !== undefined && !numericTime(start)) || ["data-end", "data-offset"].some(name => attr(node, name) !== undefined && !numericTime(attr(node, name))) || !numericTime(duration) || fadeIn > Number(duration) || fadeOut > Number(duration) || attr(node, "data-keyframes") !== undefined || (node.childNodes ?? []).some(n => n.nodeName !== "#text" || (n.value ?? "").trim() !== "")) return fail();
+  }
+  const next = applyPatches(source, clips.map(clip => ({ clipId: clip.id, attributes: { "data-fade-in": String(fadeIn), "data-fade-out": String(fadeOut) } })));
+  if (!loadComposition(next).ok) return fail();
+  return next;
+}
+
 export interface SplitRequest {
   clipId: string;
   /** Instante do corte, em segundos desde o início da composição. */

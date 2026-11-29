@@ -1539,6 +1539,8 @@ No painel de legendas, Enter nos campos numéricos não aplica o texto; a ediç�
 
 O mixer de faixas também permite informar ganho em dB, convertido para ganho linear por 10^(dB/20), sem arredondar o valor salvo. Ganho zero aparece como silêncio; valores vazios ou não representáveis em dB são recusados. A exibição em dB é arredondada a três casas e não altera o ganho até ser editada.
 
+O mixer permite aplicar os mesmos fades de entrada e saída a todos os clips de áudio de uma faixa da raiz. Ambos são números finitos não negativos, limitados à duração explícita de cada clip; zero desativa o fade. A operação exige revisão atual e início numérico ou ausente, duração numérica, IDs explícitos e clips sem vínculos, filhos ou automação. Subcomposições e casos inseguros recusam a operação inteira. A alteração forma uma única entrada no histórico e persiste na reabertura; prévia e exportação usam os fades dos clips.
+
 **Tamanho do export no Studio (etapa 7).** Ao concluir, a API informa `result.sizeBytes` medido no arquivo final, incluindo áudio e contêiner. Se a leitura falhar, informa `null` e um aviso; o resultado continua concluído. O diálogo anuncia o tamanho em bytes quando disponível. Não é uma estimativa antes do render.
 
 **Cópia do caminho (etapa 7).** No relatório de exportação concluída, o Studio permite copiar o caminho informado pelo job. O resultado é anunciado em região acessível; indisponibilidade ou recusa da área de transferência é informada sem anunciar sucesso. A ação e seu feedback desaparecem ao iniciar outro export.
