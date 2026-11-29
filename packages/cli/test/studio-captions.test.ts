@@ -476,6 +476,7 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       const cues = readCaptionFile(html).cues;
       assert.deepEqual(cues.map((cue) => [cue.start, cue.end, cue.text]), [[1.25, 2.5, "Olá & mundo"], [3, 4.75, "Segunda legenda"]]);
       assert.match(html, /Olá &amp; mundo/);
+      assert.match(html, /data-fps="10\/1"/);
       await page.click("#undoButton");
       await page.waitForFunction(() => !document.querySelector('.clip-bar[data-clip-id="clip-1"]'), { timeout: 15000 });
       assert.equal(await readFile(studio.entry, "utf8"), before);

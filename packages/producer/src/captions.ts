@@ -2,7 +2,7 @@
 import { parse } from "parse5";
 import { createHash } from "node:crypto";
 import { DEFAULT_STAGGER, loadComposition, parseMotionValue, presetsOf, splitText, springMinSeconds } from "@frankframes/contract";
-import type { PresetDef } from "@frankframes/contract";
+import type { Fps, PresetDef } from "@frankframes/contract";
 import { EditError } from "./edit.ts";
 
 export interface CaptionWord {
@@ -35,7 +35,7 @@ export interface CaptionOptions {
   style?: CaptionStyle;
   width?: number;
   height?: number;
-  fps?: number;
+  fps?: number | Fps;
   font?: string;
   fontSize?: number;
   /** Safra: margem inferior em pixels. */
@@ -328,7 +328,11 @@ export function renderCue(cue: CueSource, layout: Pick<CaptionLayout, "fontSize"
 export function buildCaptionComposition(segments: CaptionSegment[], options: CaptionOptions = {}): string {
   const width = options.width ?? 1920;
   const height = options.height ?? 1080;
-  const fps = options.fps ?? 30;
+  const fpsOption = options.fps ?? 30;
+  if (typeof fpsOption !== "number" && (!Number.isSafeInteger(fpsOption.num) || fpsOption.num <= 0 || !Number.isSafeInteger(fpsOption.den) || fpsOption.den <= 0)) {
+    throw new Error("FPS racional inválido para legendas");
+  }
+  const fps = typeof fpsOption === "number" ? fpsOption : `${fpsOption.num}/${fpsOption.den}`;
   const font = options.font ?? "Inter";
   // Proporcional à altura (16:9) e à largura (vertical): 1920×1080 → 59 px, 1080×1920 → 70 px.
   const baseFontSize = options.fontSize ?? Math.round(Math.min(height * 0.055, width * 0.065));

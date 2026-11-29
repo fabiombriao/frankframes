@@ -2,6 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildCaptionComposition, changeCaptionPosition, changeCaptionFontSize, changeCaptionPreset, readCaptionFile } from "../src/captions.ts";
 
+test("legendas preservam FPS racional e recusam fração inválida", () => {
+  const segments = [{ start: 0, end: 2, text: "olá" }];
+  assert.match(buildCaptionComposition(segments, { fps: { num: 30000, den: 1001 } }), /data-fps="30000\/1001"/);
+  assert.throws(() => buildCaptionComposition(segments, { fps: { num: 30, den: 0 } }), /FPS racional inválido/);
+  assert.throws(() => buildCaptionComposition(segments, { fps: { num: NaN, den: 1 } }), /FPS racional inválido/);
+});
+
 test("posição preserva modelos e cues em retrato e paisagem e recusa alterações inseguras", () => {
   for (const [width, height] of [[1080, 1920], [1920, 1080]] as const) {
     const original = buildCaptionComposition([{ start: 0, end: 2, text: "olá" }], { width, height, style: "glow" });

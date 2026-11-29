@@ -1243,7 +1243,7 @@ data: ${JSON.stringify(job)}
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
     const composition = loadComposition(source);
     const id = nextClipId(source);
-    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, ...(style ? { style } : {}) })
+    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, fps: composition.fps, ...(style ? { style } : {}) })
       .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
     const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
     const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
