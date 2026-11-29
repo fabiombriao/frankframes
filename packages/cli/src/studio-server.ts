@@ -21,6 +21,7 @@ import {
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionPosition,
+  changeCaptionFontSize,
   CAPTION_STYLES,
   applyPatches,
   applyTransition,
@@ -707,20 +708,20 @@ data: ${JSON.stringify(job)}
     if (references !== 1) deny();
   };
 
-  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position = false): Promise<void> => {
+  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position: boolean | "fontSize" = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position && typeof body.bottom !== "number") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
-      throw hintedError(400, "E_BODY_INVALID", position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
+    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
     const entry = await readFile(entryPath, "utf8");
     if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
     await exclusiveCaption(entry, file);
-    const next = captionsStep(() => position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
-    const composition = await validatedTree(entry, position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
+    const next = captionsStep(() => position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
+    const composition = await validatedTree(entry, position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
-    if (next !== html) await commit(`${position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
+    if (next !== html) await commit(`${position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
@@ -2285,6 +2286,8 @@ data: ${JSON.stringify(job)}
         await serial(() => patchClip(rest, req, res));
         return;
       }
+      const fontSizeMatch = /^\/api\/captions\/([^/]+)\/font-size$/.exec(pathname);
+      if (req.method === "POST" && fontSizeMatch) { await serial(() => changePreset(fontSizeMatch[1]!, req, res, "fontSize")); return; }
       const positionMatch = /^\/api\/captions\/([^/]+)\/position$/.exec(pathname);
       if (positionMatch !== null) {
         await serial(() => changePreset(positionMatch[1]!, req, res, true));

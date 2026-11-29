@@ -897,3 +897,53 @@ test("Studio aplica posição e mostra o valor ao reabrir a página", { timeout:
     } finally { await browser.close(); }
   });
 });
+
+
+test("API tamanho da fonte: valida, persiste, recusa conflito e desfaz", () => withStudio(async studio => {
+  const initial = await get(`${studio.url}api/captions/legendas`);
+  const body = { fontSize: 90, revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/font-size`, { ...body, fontSize: 0 })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/font-size`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.equal(readCaptionFile(saved).options.fontSize, 90);
+  assert.equal((await send(`${studio.url}api/captions/legendas/font-size`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+  assert.equal((await get(`${studio.url}api/captions/legendas`)).json.options.fontSize, 90);
+}));
+
+
+test("Studio tamanho da fonte persiste ao reabrir e desfaz", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => {
+        await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+        await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try { await page.click('.clip-bar[data-clip-id="legendas"]'); break; }
+          catch (error) { if (attempt === 2) throw error; }
+        }
+        await page.waitForFunction(() => !(document.getElementById("captionsFontSize") as HTMLInputElement).disabled);
+      };
+      await open();
+      await page.$eval("#captionsFontSize", el => { (el as HTMLInputElement).value = "90"; });
+      const response = page.waitForResponse(r => r.url().endsWith("/font-size") && r.request().method() === "POST");
+      await page.click("#captionsFontSizeApply");
+      assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => {
+        const frame = (document.getElementById("player") as HTMLIFrameElement).contentDocument;
+        return frame?.querySelector<HTMLElement>('[data-clip-id="cap-0"]')?.style.fontSize === "90px";
+      });
+      await open();
+      assert.equal(await page.$eval("#captionsFontSize", el => (el as HTMLInputElement).value), "90");
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      await open();
+      assert.equal(Number(await page.$eval("#captionsFontSize", el => (el as HTMLInputElement).value)), readCaptionFile(CAPTIONS).options.fontSize);
+    } finally { await browser.close(); }
+  });
+});

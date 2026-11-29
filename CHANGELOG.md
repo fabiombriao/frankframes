@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: Ctrl+C captura snapshot independente para clips simples, com colagem reversível e fallback explícito por referência para dependências não suportadas.
+- Studio: ajuste do tamanho base da fonte da faixa de legendas com histórico e validação (EDT-130).
 
 - Studio: ajuste da distância da faixa de legendas à borda inferior, com histórico e validação de CSS.
 

@@ -468,6 +468,33 @@ export function changeCaptionPosition(html: string, bottom: number): string {
   return changeCaptionVisual(html, undefined, bottom);
 }
 
+/** Ajusta a fonte base sem reescrever o conteúdo das legendas. */
+export function changeCaptionFontSize(html: string, fontSize: number): string {
+  const { options, cues } = parseCaptions(html);
+  if (!Number.isInteger(fontSize) || fontSize < 1 || fontSize > Math.min(options.width, options.height))
+    throw new EditError("E_ATTRIBUTE_INVALID", "Tamanho de fonte fora do quadro", "informe pixels inteiros entre 1 e a menor dimensão do quadro");
+  // Reutiliza a verificação de assinatura, CSS extra e estilos inline reconhecidos.
+  changeCaptionVisual(html, undefined, options.bottom);
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+  for (const cue of cues) {
+    const fragment = html.slice(cue.startOffset, cue.endOffset);
+    const expected = fitFontSize(wrapLines(cue.text, options.maxChars), options.fontSize, options.maxChars, options.maxLines);
+    const size = fitFontSize(wrapLines(cue.text, options.maxChars), fontSize, options.maxChars, options.maxLines);
+    const tagEnd = fragment.indexOf(">");
+    const tag = fragment.slice(0, tagEnd + 1);
+    const pattern = /style="font-size:(\d+)px"/;
+    const match = pattern.exec(tag);
+    if (!match || Number(match[1]) !== expected) throw unreadable(`legenda ${cue.id}: tamanho personalizado ou incompatível`);
+    replacements.push({ start: cue.startOffset, end: cue.startOffset + tag.length, value: tag.replace(pattern, `style="font-size:${size}px"`) });
+  }
+  const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
+  const loc = captionsMetaOf(document)?.sourceCodeLocation;
+  if (!loc) throw unreadable("metadados sem posição");
+  replacements.push({ start: loc.startOffset, end: loc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, fontSize }))}'>` });
+  for (const item of replacements.sort((a, b) => b.start - a.start)) html = html.slice(0, item.start) + item.value + html.slice(item.end);
+  return html;
+}
+
 function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");

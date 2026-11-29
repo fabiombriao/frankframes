@@ -94,6 +94,8 @@ import { createLayerEditor } from "/layers.js";
   const inspectorDiagnostics = document.getElementById("inspectorDiagnostics");
   const captionsSection = document.getElementById("captionsSection");
   const captionsStatus = document.getElementById("captionsStatus");
+  const captionsFontSize = document.getElementById("captionsFontSize");
+  const captionsFontSizeApply = document.getElementById("captionsFontSizeApply");
   const captionsBottom = document.getElementById("captionsBottom");
   const captionsBottomApply = document.getElementById("captionsBottomApply");
   const captionsPreset = document.getElementById("captionsPreset");
@@ -746,6 +748,7 @@ import { createLayerEditor } from "/layers.js";
     panel.revision = null;
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
+    captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
     captionsBottom.disabled = true; captionsBottomApply.disabled = true;
     const request = panel.request;
     const stale = () => state.captions !== panel || panel.request !== request;
@@ -767,6 +770,9 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
+      captionsFontSize.value = payload.options.fontSize;
+      captionsFontSize.max = Math.min(payload.options.width, payload.options.height);
+      captionsFontSize.disabled = false; captionsFontSizeApply.disabled = false;
       captionsBottom.value = payload.options.bottom;
       captionsBottom.max = payload.options.height - 1;
       captionsBottom.disabled = false; captionsBottomApply.disabled = false;
@@ -817,6 +823,22 @@ import { createLayerEditor } from "/layers.js";
   }
 
   document.getElementById("captionsReload").addEventListener("click", () => loadCaptions());
+  captionsFontSizeApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsFontSize.reportValidity() || captionsFontSize.value === "") return;
+    const fontSize = Number(captionsFontSize.value);
+    const revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/font-size", { fontSize, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar tamanho: " + error.message }]); });
+  });
+
+
   captionsBottomApply.addEventListener("click", () => {
     const panel = state.captions;
     if (!panel || !panel.revision || !panel.compositionRevision || !captionsBottom.reportValidity() || captionsBottom.value === "") return;
