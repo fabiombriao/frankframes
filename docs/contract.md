@@ -843,6 +843,8 @@ análise, a mesma medida do aceite) e a garantia é `true peak ≤ −1 dBTP` ne
 
 **Inspeção de quadros (`frames`, EDT-112).** Para cada instante solicitado, o FFmpeg decodifica o vídeo uma vez e divide o mesmo quadro entre o PNG e a miniatura cinza de 64 × 36 usada nas estatísticas de luminância. A saída, os limites de tempo e os códigos de erro permanecem os mesmos. Essa rota não solicita aceleração de decodificação por GPU nem comprova redução de transferências ao host.
 
+Ao encerrar o servidor do Studio, as requisições iniciadas e os streams de mídia são concluídos ou fechados antes de o encerramento retornar, mesmo se o cliente se desconectar.
+
 ## 9. Determinismo esperado do runtime
 
 O contrato promete isto ao autor, e o engine tem que cumprir:

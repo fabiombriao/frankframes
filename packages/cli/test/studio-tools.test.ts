@@ -904,3 +904,26 @@ test("relink mede cobertura e protege revisão durante a medição", async () =>
     } finally { await server.close(); }
   });
 });
+
+test("fechar Studio espera requisição de mídia desconectada", async () => {
+  await withTempDir("ff-studio-close-", async dir => {
+    const entry = join(dir, "comp.html");
+    await writeFile(entry, HTML.replace("</div>\n</body>", '<audio src="audio.wav" data-start="0" data-duration="1"></audio></div>\n</body>'));
+    await writeFile(join(dir, "audio.wav"), wav(1));
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const server = await startStudio({ entry, measureLibraryMedia: async () => { entered.resolve(); await release.promise; return 1; } });
+    const abort = new AbortController();
+    const request = fetch(`${server.url}api/library/insert`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ src: "audio.wav", start: 1 }), signal: abort.signal }).catch(() => undefined);
+    try {
+      await entered.promise;
+      abort.abort();
+      let closed = false;
+      const closing = server.close().then(() => { closed = true; });
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.equal(closed, false, "close deve esperar a sondagem iniciada");
+      release.resolve();
+      await closing;
+    } finally { release.resolve(); await request; await server.close(); }
+  });
+});

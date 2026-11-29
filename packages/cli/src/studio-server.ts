@@ -1613,6 +1613,8 @@ data: ${JSON.stringify(job)}
     req.on("close", () => clients.delete(res));
   };
 
+  const streams = new Set<Promise<void>>();
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     let pathname: string;
@@ -1668,6 +1670,9 @@ data: ${JSON.stringify(job)}
         });
         if (size === 0) { res.end(); return; }
         const stream = createReadStream(file, { start, end });
+        const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+        streams.add(closed);
+        void closed.then(() => streams.delete(closed));
         stream.on("error", (error) => res.destroy(error));
         res.on("close", () => stream.destroy());
         stream.pipe(res);
@@ -1974,8 +1979,9 @@ data: ${JSON.stringify(job)}
     send(res, 405, "método não permitido\n", "text/plain; charset=utf-8");
   }
 
+  const requests = new Set<Promise<void>>();
   const server = createServer((req, res) => {
-    handle(req, res).catch((error: unknown) => {
+    const request = handle(req, res).catch((error: unknown) => {
       if (res.headersSent) {
         res.destroy();
         return;
@@ -1990,6 +1996,8 @@ data: ${JSON.stringify(job)}
       }
       sendJson(res, 500, { code: errorCode(error), message: (error as Error).message });
     });
+    requests.add(request);
+    void request.then(() => requests.delete(request));
   });
 
   const listening = Promise.withResolvers<void>();
@@ -2002,21 +2010,24 @@ data: ${JSON.stringify(job)}
   await listening.promise;
   const address = server.address() as AddressInfo;
 
+  let closing: Promise<void> | undefined;
   return {
     url: `http://127.0.0.1:${address.port}/`,
-    close: async () => {
+    close: () => closing ??= (async () => {
       if (debounce !== undefined) clearTimeout(debounce);
       debounce = undefined;
       watcher?.close();
       watcher = undefined;
+      const closed = Promise.withResolvers<void>();
+      server.close((error) => (error ? closed.reject(error) : closed.resolve()));
+      server.closeAllConnections();
       // Fechar o Studio com export rodando aborta o render e espera a limpeza.
       await exporter.close();
       for (const client of clients) client.end();
       clients.clear();
-      const closed = Promise.withResolvers<void>();
-      server.closeAllConnections();
-      server.close((error) => (error ? closed.reject(error) : closed.resolve()));
       await closed.promise;
-    },
+      await Promise.all(requests);
+      await Promise.all(streams);
+    })(),
   };
 }
