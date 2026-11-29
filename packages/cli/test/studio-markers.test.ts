@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
-test("marcador temporário navega e é removido após atualização do preview", { timeout: 45000 }, async (t) => {
+test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-marker-", async (dir) => {
@@ -20,16 +20,28 @@ test("marcador temporário navega e é removido após atualização do preview",
       const page = await browser.newPage();
       page.setDefaultTimeout(5000);
       await page.goto(studio.url);
-      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      let frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
       await frame.waitForSelector("[data-ff-scrub]");
       await page.waitForSelector(".clip-bar");
+      assert.equal(await readFile(entry, "utf8"), html);
       await page.click("#frameNext");
       await page.waitForFunction(() => (document.querySelector('#player') as HTMLIFrameElement)?.contentDocument?.querySelector<HTMLInputElement>('[data-ff-scrub]')?.value === '1');
       await page.waitForFunction(() => document.querySelector("#timecode")?.textContent === "00:00:00:01");
       await page.click("#addMarker");
       await page.waitForSelector(".timeline-marker");
-      await frame.evaluate(() => location.reload());
+      await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#undoButton')?.disabled));
+      assert.match(await readFile(entry, 'utf8'), /data-ff-markers=/);
+      await page.reload();
+      await page.waitForSelector('.timeline-marker');
+      await page.waitForSelector('#undoButton:not([disabled])');
+      await page.click('#undoButton');
+      await page.waitForFunction(() => !document.querySelector('.timeline-marker'));
+      await page.waitForSelector('#redoButton:not([disabled])');
+      await page.click('#redoButton');
+      await page.waitForSelector('.timeline-marker');
+      frame = await (await page.waitForSelector("#player"))!.contentFrame();
+      assert.ok(frame);
       await frame.waitForSelector("[data-ff-scrub]");
       assert.equal(await page.$$(".timeline-marker").then((items) => items.length), 1);
       await page.click("#frameNext");
@@ -39,7 +51,52 @@ test("marcador temporário navega e é removido após atualização do preview",
       await page.focus(".timeline-marker");
       await page.keyboard.press("Delete");
       await page.waitForFunction(() => !(document.querySelector('.timeline-marker')));
-      assert.equal(await (await import('node:fs/promises')).readFile(entry, 'utf8'), html);
+      assert.equal(await readFile(entry, 'utf8'), html);
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().endsWith("/api/composition")) void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "falha simulada" }) });
+        else void request.continue();
+      });
+      await page.click("#addMarker");
+      await page.waitForFunction(() => document.body.textContent?.includes("falha simulada"));
+      assert.equal(await page.$$(".timeline-marker").then((items) => items.length), 0);
+      assert.equal(await readFile(entry, 'utf8'), html);
     } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+ test("rejeita revisão antiga sem sobrescrever alteração externa", async () => {
+  await withTempDir("ff-marker-conflict-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const html = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>';
+    await writeFile(entry, html);
+    const studio = await startStudio({ entry });
+    try {
+      const info = await (await fetch(new URL('/api/composition', studio.url))).json() as { revision: string };
+      await writeFile(entry, html + '<!-- externo -->');
+      const response = await fetch(new URL('/api/composition', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ markers: [1], revision: info.revision }) });
+      assert.equal(response.status, 409);
+      assert.equal(await readFile(entry, 'utf8'), html + '<!-- externo -->');
+    } finally { await studio.close(); }
+  });
+});
+
+test("marcadores mantêm tempos ao alterar FPS e duração e reabrir", async () => {
+  await withTempDir("ff-marker-fps-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    let studio = await startStudio({ entry });
+    try {
+      const info = await (await fetch(new URL('/api/composition', studio.url))).json() as { revision: string };
+      const post = (body: unknown) => fetch(new URL('/api/composition', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal((await post({ markers: [1, 4], revision: info.revision })).status, 200);
+      assert.equal((await post({ fps: 24, duration: 2 })).status, 200);
+      await studio.close();
+      studio = await startStudio({ entry });
+      const reopened = await (await fetch(new URL('/api/composition', studio.url))).json() as { markers: number[]; fps: { num: number; den: number }; duration: number };
+      assert.deepEqual(reopened.markers, [1, 4]);
+      assert.deepEqual(reopened.fps, { num: 24, den: 1 });
+      assert.equal(reopened.duration, 2);
+    } finally { await studio.close(); }
   });
 });

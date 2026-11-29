@@ -354,6 +354,7 @@ export interface CompositionPatch {
   height?: number;
   /** `"30"` ou racional exato `"30000/1001"`; o contrato valida. */
   fps?: string;
+  markers?: number[];
 }
 
 /**
@@ -381,6 +382,10 @@ export function editComposition(source: string, patch: CompositionPatch): string
     }
     attributes[ATTRS.fps] = patch.fps.trim();
   }
+  if (patch.markers !== undefined) {
+    if (!Array.isArray(patch.markers) || patch.markers.some((n) => !Number.isFinite(n) || n < 0)) throw new EditError("E_ATTRIBUTE_INVALID", "marcadores inválidos");
+    attributes["data-ff-markers"] = patch.markers.length ? patch.markers.join(",") : null;
+  }
   if (Object.keys(attributes).length === 0) {
     throw new EditError("E_ATTRIBUTE_INVALID", "nenhum campo da composição para editar (duration, width, height, fps)");
   }
@@ -391,6 +396,16 @@ export function editComposition(source: string, patch: CompositionPatch): string
     throw new EditError("E_CLIP_NOT_FOUND", "raiz da composição (data-composition-id) não encontrada no arquivo");
   }
   return applyReplacements(source, attributeReplacements(source, location.startTag, location.attrs, { clipId: "", attributes }));
+}
+
+/** Lê metadados do Studio sem modificar a composição. */
+export function readCompositionMarkers(source: string): number[] {
+  const root = findRoot(parseSource(source) as unknown as Parameters<typeof findRoot>[0]) as unknown as P5Node | undefined;
+  const value = root && attr(root, "data-ff-markers");
+  if (value === undefined) return [];
+  const parts = value.split(",");
+  if (parts.some((part) => !/^(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(part) || !Number.isFinite(Number(part)))) throw new EditError("E_ATTRIBUTE_INVALID", "marcadores inválidos na composição");
+  return parts.map(Number);
 }
 
 export interface ClipLocation {

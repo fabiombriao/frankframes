@@ -343,6 +343,8 @@ import { createLayerEditor } from "/layers.js";
 
     state.fileName = baseName(data.entry ?? data.file ?? data.fileName ?? data.id);
     state.fps = normalizeFps(data.fps);
+    state.markers = Array.isArray(data.markers) ? data.markers : [];
+    state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
 
     const declared = asNumber(data.duration) ?? asNumber(data.seconds);
@@ -1606,7 +1608,7 @@ import { createLayerEditor } from "/layers.js";
       fragment.append(tick);
     }
     for (const time of state.markers) {
-      if (time > state.total) continue;
+      if (time >= state.total) continue;
       const marker = document.createElement("button");
       marker.type = "button";
       marker.className = "timeline-marker";
@@ -1614,8 +1616,7 @@ import { createLayerEditor } from "/layers.js";
       marker.setAttribute("aria-label", "Ir ao marcador em " + time.toFixed(2) + " segundos; Alt+clique ou Delete para remover");
       marker.title = marker.getAttribute("aria-label");
       const removeMarker = () => {
-        state.markers = state.markers.filter((item) => item !== time);
-        scheduleRuler();
+        saveMarkers((markers) => markers.filter((item) => item !== time));
       };
       marker.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -2663,11 +2664,20 @@ import { createLayerEditor } from "/layers.js";
     fitPlayer();
   }));
 
+  function saveMarkers(update) {
+    return runTool(async () => {
+      const markers = update(state.markers);
+      if (markers === null) return;
+      const result = await mutate("POST", "/api/composition", { markers, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+    });
+  }
   document.getElementById("addMarker").addEventListener("click", () => {
     if (state.total <= 0) return;
     const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);
-    if (!state.markers.includes(time)) state.markers.push(time);
-    scheduleRuler();
+    saveMarkers((markers) => markers.some((item) => Math.round(item * state.fps) === Math.round(time * state.fps)) ? null : [...markers, time].sort((a, b) => a - b));
   });
 
   function seekTimeline(clientX) {

@@ -105,6 +105,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_REVEAL_FAILED` | erro | studio |
 | `E_ROOT_NOT_FOUND` | erro | studio |
 | `E_SIZE_INVALID` | erro | contrato |
+| `E_SOURCE_STALE` | erro | studio |
 | `E_SPLIT_OUT_OF_RANGE` | erro | edição |
 | `E_SPLIT_UNSUPPORTED` | erro | edição |
 | `E_SRT_EXISTS` | erro | studio |

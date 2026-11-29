@@ -37,6 +37,7 @@ import {
   deleteClip,
   duplicateClip,
   editComposition,
+  readCompositionMarkers,
   trimClipStart,
 } from "@frankframes/producer";
 import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRequest, PreparedComposition } from "@frankframes/producer";
@@ -641,6 +642,8 @@ data: ${JSON.stringify(job)}
     }
     return {
       entry: entryPath,
+      markers: readCompositionMarkers(source),
+      revision: sourceRevision(source),
       id: composition.id,
       fps: composition.fps,
       duration: composition.duration.kind === "unresolved" ? null : composition.duration.seconds,
@@ -750,6 +753,11 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (body.markers !== undefined) {
+      if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição antes de editar marcadores");
+      if (!Array.isArray(body.markers) || body.markers.some((n: unknown) => typeof n !== "number" || !Number.isFinite(n) || n < 0)) throw new ReplyError(400, "E_BODY_INVALID", "marcadores inválidos");
+      patch.markers = body.markers as number[];
+    }
     let next: string;
     try {
       next = editComposition(source, patch);
