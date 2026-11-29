@@ -10,6 +10,8 @@ O comando `node packages/cli/src/cli.ts reframe <fonte> -o <pasta-nova> --durati
 
 Em `out/cena-dupla.mp4`, os primeiros cinco segundos produziram zero detecções em 20 amostras; o primeiro quadro inspecionado era preto. Dois arquivos em Downloads com dimensões codificadas 1920×1080 foram recusados como verticais após rotação. Nenhuma dessas observações demonstra defeito no rastreio.
 
+Uma nova execução usou o FFmpeg LGPL do vendor, com hashes dos binários conferidos pelo manifesto, e repetiu o rastreio na RTX 4060: 16 detecções por lado em 16 amostras. Um keyframe de foco foi editado pelo Studio e permaneceu após reabertura. A composição resultante foi exportada com `strictVram: true`: rota `cef-vulkan`, 120 quadros, uma textura e zero callbacks em software. O arquivo `out/face-real-vendor-20261129/result-vram-1795987039371.mp4` na worktree de ensaio contém AV1 1080×1920 e AAC, ambos com quatro segundos. A rota informada e os callbacks não medem cópias internas do driver. O enquadramento e o sincronismo ainda não foram conferidos visualmente.
+
 ## Regressão repetível
 
 `node --test packages/producer/test/face-tracks.test.ts packages/producer/test/face-analysis.test.ts packages/cli/test/studio-reframe.test.ts`: 14 testes passaram. Incluem perda simulada de detecção, trajetória, inversão e preservação de uma trilha de áudio. São testes sintéticos e não substituem uma gravação real com movimento, oclusão e fala sincronizada. Não houve alteração de comportamento nem correção identificada para testar antes e depois.
