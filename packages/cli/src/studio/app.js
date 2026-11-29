@@ -178,6 +178,7 @@ import { createLayerEditor } from "/layers.js";
   const exportDiagnostics = document.getElementById("exportDiagnostics");
   const exportCloseButton = document.getElementById("exportClose");
   const exportCancelButton = document.getElementById("exportCancel");
+  const exportOpenButton = document.getElementById("exportOpen");
   const exportRevealButton = document.getElementById("exportReveal");
   const exportCopyButton = document.getElementById("exportCopy");
   const exportCopyStatus = document.getElementById("exportCopyStatus");
@@ -1638,6 +1639,7 @@ import { createLayerEditor } from "/layers.js";
     exportStartButton.disabled = state.exportSubmitting || exportProbePending;
     exportCancelButton.hidden = !(showJob && job.status === "running");
     exportCancelButton.disabled = state.exportCanceling;
+    exportOpenButton.hidden = !(showJob && job.status === "done");
     exportRevealButton.hidden = !(showJob && job.status === "done");
     exportCopyButton.hidden = !(showJob && job.status === "done");
     if (exportCopyButton.hidden) exportCopyStatus.textContent = "";
@@ -1753,6 +1755,11 @@ import { createLayerEditor } from "/layers.js";
       state.exportCanceling = false;
       renderExport();
     }
+  }
+
+  async function openExport() {
+    const result = await mutate("POST", "/api/export/open", {});
+    if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
   }
 
   async function revealExport() {
@@ -4044,6 +4051,7 @@ import { createLayerEditor } from "/layers.js";
     renderExport();
   });
   exportCancelButton.addEventListener("click", () => cancelExport());
+  exportOpenButton.addEventListener("click", () => openExport());
   exportRevealButton.addEventListener("click", () => revealExport());
   exportCopyButton.addEventListener("click", () => copyExportPath());
   exportAgainButton.addEventListener("click", () => {

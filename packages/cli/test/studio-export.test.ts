@@ -318,3 +318,18 @@ test("export: erro comum após cancelamento não é mascarado", async () => {
     assert.equal(exporter.job()?.status, "failed"); assert.match(exporter.job()?.error?.message ?? "", /falha real/);
   });
 });
+
+test("export: abre somente arquivo concluído e informa quando foi removido", async () => {
+  const opened: string[] = [];
+  await withExporter({ render: async options => { await writeFile(options.outPath, "resultado"); return RESULT; }, open: async file => { opened.push(file); } }, async (exporter, dir) => {
+    assert.equal((await rejection(exporter.open())).code, "E_EXPORT_NOT_DONE");
+    await exporter.start({ preset: "draft", output: "revisão.mp4", vram: true, strictVram: true });
+    await exporter.idle();
+    await exporter.open();
+    assert.deepEqual(opened, [join(dir, "revisão.mp4")]);
+    const { unlink } = await import("node:fs/promises");
+    await unlink(join(dir, "revisão.mp4"));
+    assert.equal((await rejection(exporter.open())).code, "E_EXPORT_FILE_MISSING");
+    assert.equal(opened.length, 1);
+  });
+});

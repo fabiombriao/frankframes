@@ -2523,6 +2523,12 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, { ok: true });
         return;
       }
+      if (pathname === "/api/export/open") {
+        await exporter.open();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (pathname === "/api/export/reveal") {
         await exporter.reveal();
         sendJson(res, 200, { ok: true });

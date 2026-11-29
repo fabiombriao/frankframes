@@ -1683,3 +1683,5 @@ Diagnóstico local: `node --test packages/cli/test/studio-duplicate-layer.test.t
 A busca permite substituir todas as ocorrências literais, respeitando maiúsculas e acentos, nos textos em rascunho. A substituição não grava nem cria histórico; cada legenda deve ser revisada e aplicada pelo controle existente. A exportação SRT continua bloqueada enquanto houver rascunhos.
 
 Durante a gravação pendente de texto de legendas, os botões de desfazer e refazer ficam desativados e indicam a espera. Os atalhos globais entram na fila e operam sobre o histórico após a resposta, inclusive quando a gravação falha ou não há histórico. O desfazer nativo em campos de texto continua disponível e rascunhos não enviados são preservados.
+
+**Revisão da exportação (EDT-148).** O relatório concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa somente o último job concluído, verifica que o destino ainda é arquivo e informa falhas; a abertura não comprova reprodução, codec ou compatibilidade do dispositivo.

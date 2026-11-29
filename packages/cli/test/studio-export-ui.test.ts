@@ -210,3 +210,30 @@ test("último relatório pode ser reaberto após fechar, inclusive em falha", { 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("revisão abre o último arquivo concluído e mostra erro se removido", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-open-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">teste</div></main>');
+    const opened: string[] = [];
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, open: async file => { opened.push(file); }, render: async options => { await writeFile(options.outPath, "fake"); return { outPath: options.outPath, frames: 150, durationSeconds: 5, codec: "av1", preset: "draft", hasAudio: false, warnings: [], hashes: new Map(), workDir: "" }; } } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton');
+      assert.equal(await page.$eval('#exportOpen', el => (el as HTMLElement).hidden), true);
+      await page.select('#exportAcceleration', 'standard'); await page.$eval('#exportOutput', el => { (el as HTMLInputElement).value = 'revisao.mp4'; }); await page.click('#exportStart');
+      await page.waitForFunction(() => !(document.querySelector('#exportOpen') as HTMLElement).hidden);
+      const response = page.waitForResponse(r => r.url().endsWith('/api/export/open'));
+      await page.click('#exportOpen'); assert.equal((await response).status(), 200);
+      assert.equal(opened.length, 1);
+      const { unlink } = await import('node:fs/promises'); await unlink(opened[0]!);
+      await page.click('#exportOpen');
+      await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('arquivo exportado não foi encontrado'));
+      assert.equal(opened.length, 1);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

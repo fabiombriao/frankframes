@@ -71,6 +71,7 @@ export interface ExporterOptions {
   render?: (options: RenderOptions) => Promise<RenderResult>;
   /** Padrão: abre o gerenciador de arquivos do sistema com o arquivo selecionado. */
   reveal?: (file: string) => Promise<void>;
+  open?: (file: string) => Promise<void>;
   /** Padrão: a guarda de licença que o `frankframes render` usa. */
   guard?: (options: { pair: FfmpegPair; codec: VideoCodec; onWarning?: (warning: string) => void }) => Promise<void>;
   resolveFfmpeg?: () => Promise<FfmpegPair>;
@@ -84,6 +85,7 @@ export interface Exporter {
   /** Aborta o export em andamento e espera a limpeza (FFmpeg, Chrome, temporários). */
   cancel: () => Promise<void>;
   reveal: () => Promise<void>;
+  open: () => Promise<void>;
   /** Resolve quando não há export rodando. */
   idle: () => Promise<void>;
   /** Aborta o export em andamento (fechar o Studio). */
@@ -116,6 +118,17 @@ export async function openFolder(file: string): Promise<void> {
   await done.promise;
 }
 
+/** Solicita ao sistema a abertura pelo aplicativo associado, sem interpretar o caminho no shell. */
+export async function openExportFile(file: string): Promise<void> {
+  const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+  const child = spawn(command, [file], { stdio: "ignore", shell: false });
+  await new Promise<void>((resolve, reject) => {
+    child.once("error", error => reject(new ExportError(500, "E_EXPORT_OPEN_FAILED", `não foi possível abrir o arquivo: ${error.message}`)));
+    if (process.platform === "win32") child.once("spawn", () => resolve());
+    else child.once("close", code => code === 0 ? resolve() : reject(new ExportError(500, "E_EXPORT_OPEN_FAILED", `não foi possível abrir o arquivo (${command}: ${String(code)})`)));
+  });
+}
+
 function fail(code: string, message: string, diagnostics?: unknown): never {
   throw new ExportError(400, code, message, diagnostics);
 }
@@ -125,6 +138,7 @@ export function createExporter(options: ExporterOptions): Exporter {
   const entryDir = dirname(entry);
   const render = options.render ?? renderComposition;
   const reveal = options.reveal ?? openFolder;
+  const open = options.open ?? openExportFile;
   const guard = options.guard ?? guardEncoder;
   const ffmpegPair = options.resolveFfmpeg ?? resolveFfmpeg;
   const emit = options.onEvent ?? (() => {});
@@ -312,6 +326,16 @@ export function createExporter(options: ExporterOptions): Exporter {
     start,
     cancel,
     reveal: revealOutput,
+    open: async () => {
+      if (current?.status !== "done") throw new ExportError(409, "E_EXPORT_NOT_DONE", "o export ainda não terminou");
+      const file = current.output;
+      const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") throw new ExportError(404, "E_EXPORT_FILE_MISSING", "o arquivo exportado não foi encontrado; verifique o destino");
+        throw error;
+      });
+      if (!info.isFile()) throw new ExportError(400, "E_EXPORT_OUTPUT_INVALID", "o destino não é um arquivo");
+      await open(file);
+    },
     idle: () => finished,
     close: async () => {
       if (current?.status === "running") controller?.abort();
