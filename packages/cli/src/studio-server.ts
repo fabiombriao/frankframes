@@ -977,14 +977,14 @@ data: ${JSON.stringify(job)}
     }
   };
 
-  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string): Promise<void> => {
+  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle): Promise<void> => {
     const source = await readFile(entryPath, "utf8");
     if (expected !== undefined && sourceRevision(source) !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "elemento com data-composition-id não encontrado");
     const composition = loadComposition(source);
     const id = nextClipId(source);
-    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080 })
+    const html = buildCaptionComposition(segments, { width: composition.width ?? 1920, height: composition.height ?? 1080, ...(style ? { style } : {}) })
       .replace(/data-clip-id="cap-(\d+)"/g, `data-clip-id="${id}-cap-$1"`);
     const hash = createHash("sha256").update(html).digest("hex").slice(0, 16);
     const src = `${COMPOSITIONS_DIR}/srt-${hash}.html`;
@@ -1672,7 +1672,8 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/transcribe/apply") {
         await serial(async () => {
-          const { token, clipId, revision } = objectBody(await bodyJson(req));
+          const { token, clipId, revision, style } = objectBody(await bodyJson(req));
+          if (style !== undefined && (typeof style !== "string" || !["classic", "box", "karaoke", "outline", "glow"].includes(style))) throw new ReplyError(400, "E_CAPTION_STYLE", "Modelo de legenda inválido.");
           const pending = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
           if (!pending || clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
           const source = await readFile(entryPath, "utf8");
@@ -1689,7 +1690,7 @@ data: ${JSON.stringify(job)}
             if (!group || group.length >= 7 || word.end - group[0]!.start > 4 || text.length + word.word.length + 1 > 42 || /[.!?…]["'”’)]*$/.test(group.at(-1)!.word)) groups.push([word]);
             else group.push(word);
           }
-          await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision);
+          await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
           pendingTranscriptions.delete(token as string);
         });
         return;

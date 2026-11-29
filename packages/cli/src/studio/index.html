@@ -136,6 +136,16 @@
         <h3>Transcrição</h3>
         <label>Provedor <select id="transcribeProvider"><option value="">Escolha um provedor</option><option value="local">Local</option><option value="groq">Groq (remoto)</option><option value="openai-compatible">OpenAI-compatible (remoto)</option></select></label>
         <label>Idioma <input id="transcribeLanguage" placeholder="pt (opcional)"></label>
+        <fieldset class="caption-presets">
+          <legend>Modelo de legenda</legend>
+          <label><input type="radio" name="captionPreset" value="classic" checked><span class="caption-preview">Clássico</span></label>
+          <label><input type="radio" name="captionPreset" value="box"><span class="caption-preview caption-preview-box">Caixa</span></label>
+          <label><input type="radio" name="captionPreset" value="karaoke"><span class="caption-preview caption-preview-karaoke">Karaokê</span></label>
+          <label><input type="radio" name="captionPreset" value="outline"><span class="caption-preview caption-preview-outline">Contorno</span></label>
+          <label><input type="radio" name="captionPreset" value="glow"><span class="caption-preview caption-preview-glow">Brilho</span></label>
+        </fieldset>
+        <button id="generateCaptionsButton" type="button">Gerar legendas</button>
+        <button id="cancelTranscription" type="button" hidden>Parar espera</button>
         <button id="transcribeButton" type="button">Transcrever fonte selecionada</button>
         <button id="transcribeApply" type="button" hidden>Aplicar legendas</button><p>Provedores remotos recebem o arquivo de mídia. Revise a transcrição antes de aplicar.</p><p id="transcribeResult" aria-live="polite" style="white-space: pre-wrap"></p>
       </section>

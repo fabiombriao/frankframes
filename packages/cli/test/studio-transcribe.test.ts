@@ -48,6 +48,10 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Escolha/);
     await page.select('#transcribeProvider', 'local'); await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Transcrevendo'));
+    await page.click('#cancelTranscription');
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /cancelada/);
+    await page.click('#generateCaptionsButton');
+    await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Transcrevendo'));
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Vídeo pronto'));
@@ -64,6 +68,12 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await page.select('#transcribeProvider', 'local');
+    assert.equal(await page.$$eval('input[name="captionPreset"]', items => items.length), 5);
+    await page.click('input[name="captionPreset"][value="glow"]');
+    await page.click('#generateCaptionsButton');
+    await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Legendas aplicadas'));
+    assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
+    await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     failUi = true; await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Falha na transcrição'));
     assert.doesNotMatch(await page.$eval('#transcribeResult', e => e.textContent!), /secret-token/);
@@ -84,7 +94,8 @@ test("EDT-130 aplica palavras no tempo do clip e rejeita revisão antiga", async
     const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
     assert.equal(await readFile(entry, "utf8"), html);
     assert.equal((await post("api/transcribe/apply", { ...transcription, clipId: "outro" })).status, 409);
-    const applied = await post("api/transcribe/apply", transcription); assert.equal(applied.status, 200, await applied.clone().text());
+    assert.equal((await post("api/transcribe/apply", { ...transcription, style: "red; color: red" })).status, 400);
+    const applied = await post("api/transcribe/apply", { ...transcription, style: "karaoke" }); assert.equal(applied.status, 200, await applied.clone().text());
     const result = await applied.json() as any;
     const caption = await readFile(join(dir, result.src), "utf8");
     const { readCaptionFile } = await import("@frankframes/producer");
@@ -159,4 +170,28 @@ test("legendas recusam diretório redirecionado e undo não escreve fora do proj
     assert.equal((await post("api/undo", {})).status, 400);
     assert.equal(await readFile(join(outside, result.src.split("/").at(-1)), "utf8"), editedCaption);
   } finally { await studio.close(); }
+});
+
+
+test("EDT-130 valida e aplica cada modelo nas duas orientações", async (t) => {
+  const { CAPTION_STYLES } = await import("@frankframes/producer");
+  for (const [width, height] of [[640, 360], [360, 640]] as const) {
+    for (const style of ["classic", "box", "karaoke", "outline", "glow"] as const) {
+      const dir = await tempDir(t, "ff-styles-");
+      const entry = join(dir, "index.html");
+      await writeFile(entry, `<div data-composition-id="x" data-width="${width}" data-height="${height}" data-fps="30" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>`);
+      await writeFile(join(dir, "a.wav"), "audio");
+      const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+      const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      try {
+        const transcription = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as any;
+        const response = await post("api/transcribe/apply", { ...transcription, style });
+        assert.equal(response.status, 200, await response.clone().text());
+        const result = await response.json() as any;
+        const html = await readFile(join(dir, result.src), "utf8");
+        assert.ok(html.includes(CAPTION_STYLES[style].shadow));
+        assert.match(html, new RegExp(`bottom: ${Math.round(height * (height > width ? 0.18 : 0.12))}px`));
+      } finally { await studio.close(); }
+    }
+  }
 });

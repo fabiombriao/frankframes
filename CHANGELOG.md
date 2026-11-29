@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: galeria acessível de cinco modelos e geração direta de legendas, preservando transcrição para revisão (EDT-130).
+
 - Legendas: cinco modelos visuais originais em CSS editável, com margens adaptadas e seleção pela CLI.
 - Studio: valida mídia durante transcrição, divide legendas e protege caminhos de saída.
 

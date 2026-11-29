@@ -533,6 +533,9 @@ import { createLayerEditor } from "/layers.js";
     state.inspectorDirty = false;
     transcribeSection.hidden = true;
     transcribeSelection = null;
+    transcribeController?.abort();
+    cancelTranscription.hidden = true;
+    document.getElementById("generateCaptionsButton").disabled = false;
     ++transcribeRequest;
     document.getElementById("transcribeButton").disabled = false;
     inspector.hidden = true;
@@ -553,7 +556,11 @@ import { createLayerEditor } from "/layers.js";
   let transcribeRequest = 0;
   let transcription = null;
   const transcribeApply = document.getElementById("transcribeApply");
-  document.getElementById("transcribeButton").addEventListener("click", async () => {
+  let transcribeController = null;
+  const cancelTranscription = document.getElementById("cancelTranscription");
+  const preset = () => document.querySelector('input[name="captionPreset"]:checked').value;
+  cancelTranscription.addEventListener("click", () => { ++transcribeRequest; transcribeController?.abort(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Espera cancelada. O provedor remoto pode continuar processando."; });
+  async function runTranscription(generate) {
     const clipId = state.selectedId;
     const provider = document.getElementById("transcribeProvider").value;
     if (!clipId) return;
@@ -561,32 +568,40 @@ import { createLayerEditor } from "/layers.js";
     transcription = null; transcribeApply.hidden = true;
     const request = ++transcribeRequest;
     const button = document.getElementById("transcribeButton");
-    button.disabled = true;
+    const generateButton = document.getElementById("generateCaptionsButton");
+    const style = preset();
+    transcribeController = new AbortController();
+    cancelTranscription.hidden = false;
+    button.disabled = true; generateButton.disabled = true;
     transcribeResult.textContent = "Transcrevendo…";
     try {
       const language = document.getElementById("transcribeLanguage").value.trim();
-      const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }) });
+      const response = await fetch("/api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId, provider, ...(language && { language }) }), signal: transcribeController.signal });
       const result = await response.json();
       if (request === transcribeRequest && state.selectedId === clipId) {
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.");
-        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId }; transcribeApply.hidden = false; }
+        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId }; transcribeApply.hidden = false; if (generate) { cancelTranscription.hidden = true; await applyTranscription(style); } }
       }
     } catch (error) {
       if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = "Falha ao solicitar transcrição.";
-    } finally { if (request === transcribeRequest) button.disabled = false; }
-  });
+    } finally { if (request === transcribeRequest) { button.disabled = false; generateButton.disabled = false; cancelTranscription.hidden = true; transcribeController = null; } }
+  }
+  document.getElementById("transcribeButton").addEventListener("click", () => runTranscription(false));
+  document.getElementById("generateCaptionsButton").addEventListener("click", () => runTranscription(true));
 
-  transcribeApply.addEventListener("click", async () => {
+  async function applyTranscription(style) {
     if (!transcription || state.selectedId !== transcription.clipId) return;
     transcribeApply.disabled = true;
+    transcribeResult.textContent = "Aplicando legendas…";
     try {
-      const result = await mutate("POST", "/api/transcribe/apply", transcription);
+      const result = await mutate("POST", "/api/transcribe/apply", { ...transcription, style });
       if (!result.ok) { transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido"); return; }
       applyHistory(result.payload.history); transcription = null; transcribeApply.hidden = true;
       await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas.";
     } catch (error) { transcribeResult.textContent = "Falha ao aplicar: " + error.message; }
     finally { transcribeApply.disabled = false; }
-  });
+  }
+  transcribeApply.addEventListener("click", () => applyTranscription(preset()));
 
   function fillInspector() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
@@ -595,7 +610,7 @@ import { createLayerEditor } from "/layers.js";
       return;
     }
     transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio;
-    if (transcribeSelection !== clip.id) { transcription = null; transcribeApply.hidden = true; ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
+    if (transcribeSelection !== clip.id) { transcribeController?.abort(); cancelTranscription.hidden = true; document.getElementById("generateCaptionsButton").disabled = false; transcription = null; transcribeApply.hidden = true; ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
     inspector.hidden = false;
     inspectorEmpty.hidden = true;
     compositionForm.hidden = true;

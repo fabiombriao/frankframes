@@ -1428,3 +1428,13 @@ textarea {
 .layer-bar { position: absolute; top: 3px; height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text); background: #34495c; border: 1px solid #5b7592; border-radius: 3px; cursor: pointer; }
 
 .layer-bar.is-selected { border-color: #ffcf81; background: #775c3c; }
+
+.caption-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin: 12px 0; }
+.caption-presets label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.caption-presets input { flex: none; }
+.caption-preview { display: grid; place-items: center; min-height: 54px; flex: 1; padding: 6px; color: white; background: #313744; text-align: center; font-weight: 700; text-shadow: 0 2px 5px #000; }
+.caption-preview-box { background: #111; }
+.caption-preview-karaoke { color: #ffd400; background: #222; }
+.caption-preview-outline { -webkit-text-stroke: 1px #000; }
+.caption-preview-glow { text-shadow: 0 0 6px #a5d8ff; }
+.caption-presets input:focus-visible + .caption-preview { outline: 3px solid #8ec5ff; outline-offset: 2px; }
