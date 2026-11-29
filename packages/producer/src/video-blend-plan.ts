@@ -37,3 +37,11 @@ export async function planExperimentalVideoBlend(session: Session, clips: VideoT
     throw new Error("E_VIDEO_BLEND_ALPHA: alfa não comprovado");
   return { inputs, ...experimentalOpaqueVideoBlend(true, scene.videoLayers[1]!.opacity) };
 }
+
+/** Seleciona exatamente os quadros planejados antes de compor; não sincroniza uma sequência. */
+export function experimentalVideoFrameGraph(plan: { inputs: readonly { sourceFrame: number }[]; graph: string }): string {
+  if (plan.inputs.length !== 2 || plan.inputs.some(({ sourceFrame }) => !Number.isSafeInteger(sourceFrame) || sourceFrame < 0 || sourceFrame === Number.MAX_SAFE_INTEGER))
+    throw new Error("E_VIDEO_BLEND_SOURCE: quadros de origem inválidos");
+  return plan.inputs.map(({ sourceFrame }, i) =>
+    `[${i}:v]trim=start_frame=${sourceFrame}:end_frame=${sourceFrame + 1},setpts=PTS-STARTPTS[${i === 0 ? "base" : "top"}]`).join(";") + ";" + plan.graph;
+}

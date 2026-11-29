@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planExperimentalVideoBlend } from "../src/video-blend-plan.ts";
+import { experimentalVideoFrameGraph, planExperimentalVideoBlend } from "../src/video-blend-plan.ts";
 
 const fps = { num: 4, den: 1 };
 const clips = [
@@ -26,4 +26,12 @@ test("experimento rejeita alfa, geometria e fontes não comprovados", async () =
   await assert.rejects(() => planExperimentalVideoBlend(session([samples[0], { ...samples[1], video: { ...video("b"), zoom: 2 } }]), clips, fps, 5, sources, viewport, true), /GEOMETRY/);
   await assert.rejects(() => planExperimentalVideoBlend(session(samples), clips, fps, 5, [sources[0]], viewport, true), /SOURCE/);
   await assert.rejects(() => planExperimentalVideoBlend(session(samples), clips, fps, 5, sources, viewport, false), /GEOMETRY/);
+});
+
+test("grafo seleciona quadros independentes e rejeita índices inválidos", async () => {
+  const plan = await planExperimentalVideoBlend(session([{ video: video("a"), opacity: 1 }, { video: video("b"), opacity: .5 }]), clips, fps, 5, sources, viewport, true);
+  const graph = experimentalVideoFrameGraph(plan);
+  assert.match(graph, /\[0:v\]trim=start_frame=9:end_frame=10,setpts=PTS-STARTPTS\[base\]/);
+  assert.match(graph, /\[1:v\]trim=start_frame=2:end_frame=3,setpts=PTS-STARTPTS\[top\]/);
+  assert.throws(() => experimentalVideoFrameGraph({ inputs: [{ sourceFrame: -1 }, { sourceFrame: 0 }], graph: "" }), /E_VIDEO_BLEND_SOURCE/);
 });

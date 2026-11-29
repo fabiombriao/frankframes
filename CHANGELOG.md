@@ -8,6 +8,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: orienta como configurar o executável local do Whisper quando ele está ausente.
 
+- Experimento Vulkan seleciona quadros independentes do plano de duas fontes antes da composição, sem alterar o render.
+
 - Studio: destaca todas as legendas simultâneas no inspetor; a importação SRT sobreposta continua bloqueada por risco de caixas encobrirem texto.
 
 - Studio: reposiciona o marcador selecionado no playhead com desfazer e refazer.

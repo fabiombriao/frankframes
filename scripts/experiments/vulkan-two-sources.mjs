@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { experimentalVideoFrameGraph, planExperimentalVideoBlend } from '../../packages/producer/src/video-blend-plan.ts';
 import { experimentalOpaqueVideoBlend } from '../../packages/producer/src/video-opacity-shader.ts';
 
 const ff = resolve(process.env.FFMPEG_PATH || 'vendor/ffmpeg/bin/ffmpeg.exe');
@@ -37,6 +38,20 @@ try {
     assert.match(verifyLog, /graph -?\d+ input from stream 0:0[^\n]*pixfmt:vulkan/i, `decodificação Vulkan ausente: ${name}`);
     assert.match(verifyLog, /Video: rawvideo[^\n]*64x64/i, `amostra reduzida ausente: ${name}`);
   }
+  if (producerBlend && !process.argv.includes('--negative-alpha') && !process.argv.includes('--negative-delay')) {
+    const video = clipId => ({ clipId, fit: 'fill', position: [.5, .5], zoom: 1, fx: .5, fy: .5, filter: 'none' });
+    const session = { evaluate: async () => [{ video: video('a'), opacity: 1 }, { video: video('b'), opacity: .5 }] };
+    const clips = [{ clipId: 'a', start: 0, duration: 2, offset: 0, playbackRate: 1 }, { clipId: 'b', start: .5, duration: 1.5, offset: 0, playbackRate: 1 }];
+    const sources = ['a', 'b'].map(clipId => ({ clipId, path: `${clipId}.mp4`, alpha: 'opaque', width: 256, height: 256 }));
+    const plan = await planExperimentalVideoBlend(session, clips, { num: 4, den: 1 }, 3, sources, { width: 256, height: 256 }, true);
+    assert.deepEqual(plan.inputs.map(input => [input.path, input.sourceFrame]), [['a.mp4', 3], ['b.mp4', 1]]);
+    const frameGraph = experimentalVideoFrameGraph(plan);
+    const frameLog = run(['-loglevel', 'verbose', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'a.mp4', ...decode, '-i', 'b.mp4', '-filter_complex', frameGraph + ';[out]libplacebo=format=nv12:colorspace=bt709:range=tv:disable_linear=1,format=vulkan[v]', '-map', '[v]', '-frames:v', '1', '-c:v', 'av1_vulkan', '-bf', '0', 'frame.mp4']);
+    assert.doesNotMatch(frameLog, /hwdownload|auto_scale/i);
+    assert.equal((frameLog.match(/graph 0 input from stream [01]:0[^\n]*pixfmt:vulkan/g) || []).length, 2);
+    assert.match(frameLog, /Using input frames context \(format vulkan\) with av1_vulkan encoder/i);
+    run(['-loglevel', 'error', '-init_hw_device', 'vulkan=ffgpu:NVIDIA', '-filter_hw_device', 'ffgpu', ...decode, '-i', 'frame.mp4', '-vf', 'libplacebo=w=64:h=64:format=rgba,hwdownload,format=rgba', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'frame.rgb']);
+  }
   const [a, b, out] = ['a', 'b', 'result'].map(name => readFileSync(join(dir, `${name}.rgb`)));
   const size = 64 * 64 * 3;
   assert.equal(out.length, 8 * size);
@@ -51,6 +66,14 @@ try {
   const early = distance(0, false), late = distance(3, true), wrong = distance(3, false);
   assert.ok(early < 10, `antes do início: ${early}`);
   assert.ok(late < 12 && wrong > late + 15, `mistura: ${late}, sem mistura: ${wrong}`);
+  if (producerBlend && !process.argv.includes('--negative-alpha') && !process.argv.includes('--negative-delay')) {
+    const frame = readFileSync(join(dir, 'frame.rgb'));
+    assert.equal(frame.length, size);
+    let error = 0;
+    for (let i = 0; i < size; i++) error += Math.abs(frame[i] - (a[3 * size + i] + b[size + i]) / 2);
+    assert.ok(error / size < 12, `quadro planejado: ${error / size}`);
+    console.log(`Quadro planejado: erro RGB ${(error / size).toFixed(2)}`);
+  }
   assert.notDeepEqual(out.subarray(0, size), out.subarray(3 * size, 4 * size));
   console.log(`Vulkan: 8 quadros; erro RGB inicial=${early.toFixed(2)}, mistura=${late.toFixed(2)}, sem mistura=${wrong.toFixed(2)}; sem hwdownload no grafo`);
 } finally { rmSync(dir, { recursive: true, force: true }); }
