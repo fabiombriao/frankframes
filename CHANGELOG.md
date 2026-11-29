@@ -4,8 +4,6 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Corrige a perda dos atalhos de desfazer e refazer quando o documento do preview é substituído.
-
 - Corrige o diagnóstico da verificação AV1 da sonda: a decodificação de teste é em software.
 
 - Studio identifica como “Fundo” uma camada `div.fundo` sem texto ou nome explícito.

@@ -4394,19 +4394,13 @@ import { createLayerEditor } from "/layers.js";
     if (drag === null) renderTimeline();
   }
   player.addEventListener("load", checkLayerEffect);
-  const shortcutDocuments = new WeakSet();
-  function bindPlayerShortcuts() {
-    const doc = player.contentDocument;
-    if (!doc || shortcutDocuments.has(doc)) return;
-    doc.addEventListener("keydown", historyShortcut);
-    doc.addEventListener("keydown", previewNavigationShortcut);
-    shortcutDocuments.add(doc);
-  }
-  bindPlayerShortcuts();
+  player.contentDocument?.addEventListener("keydown", historyShortcut);
+  player.contentDocument?.addEventListener("keydown", previewNavigationShortcut);
   player.addEventListener("load", () => {
     const doc = player.contentDocument;
     if (!doc) return;
-    bindPlayerShortcuts();
+    doc.addEventListener("keydown", historyShortcut);
+    doc.addEventListener("keydown", previewNavigationShortcut);
     doc.addEventListener("dragenter", (event) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
@@ -4531,7 +4525,6 @@ import { createLayerEditor } from "/layers.js";
   }
 
   setInterval(() => {
-    bindPlayerShortcuts();
     const timeMs = readPlayerTime();
     if (timeMs === null) return;
     const previous = state.playhead;
