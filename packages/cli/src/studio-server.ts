@@ -778,7 +778,8 @@ data: ${JSON.stringify(job)}
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(entry) !== body.compositionRevision || sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda ou composição mudou; recarregue.");
     await exclusiveCaption(entry, file);
-    const host = loadComposition(entry).clips.find(clip => clip.id === hostId)!;
+    const host = loadComposition(entry).clips.find(clip => clip.id === hostId);
+    if (!host) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
     if (host.start === undefined || host.end === undefined || !Number.isFinite(host.start) || !Number.isFinite(host.end) || host.offset !== 0 || host.playbackRate !== 1)
       throw hintedError(400, "E_ATTRIBUTE_INVALID", "Host sem intervalo simples resolvido.", "use um host sem offset ou alteração de velocidade");
     const next = captionsStep(() => shiftCaptions(html, body.delta as number, 0, host.end! - host.start!));
