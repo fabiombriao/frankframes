@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:
 import { loadComposition } from "@frankframes/contract";
 import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { renderComposition, resolveFfmpeg, toErrorPayload } from "@frankframes/producer";
+import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
 
@@ -18,6 +18,8 @@ export type ExportStatus = "running" | "done" | "failed" | "canceled";
 /** Estado do export que vai para o navegador (`GET /api/export` e `event: export`). */
 export interface ExportJob {
   id: string;
+  kind?: "review";
+  published?: boolean;
   status: ExportStatus;
   stage: RenderStage | null;
   percent: number;
@@ -67,6 +69,7 @@ export interface ExportDefaults {
 
 export interface ExporterOptions {
   entry: string;
+  review?: typeof createIphoneReview;
   /** Padrão: o pipeline real. Injetável para testar sem Chrome nem FFmpeg. */
   render?: (options: RenderOptions) => Promise<RenderResult>;
   /** Padrão: abre o gerenciador de arquivos do sistema com o arquivo selecionado. */
@@ -81,6 +84,7 @@ export interface ExporterOptions {
 export interface Exporter {
   job: () => ExportJob | null;
   defaults: () => ExportDefaults;
+  startReview: (request: { input?: unknown; output?: unknown; allowH264?: unknown }) => Promise<{ id: string; output: string }>;
   start: (request: ExportRequest) => Promise<{ id: string; output: string }>;
   /** Aborta o export em andamento e espera a limpeza (FFmpeg, Chrome, temporários). */
   cancel: () => Promise<void>;
@@ -308,6 +312,34 @@ export function createExporter(options: ExporterOptions): Exporter {
     return { id, output };
   };
 
+  const startReview: Exporter["startReview"] = async (request) => {
+    if (reserved || current?.status === "running") throw new ExportError(409, "E_EXPORT_BUSY", "já existe um job em andamento");
+    reserved = true;
+    try {
+      if (request.allowH264 !== true) fail("E_H264_NOT_OPTED_IN", "aceite explicitamente o uso de H.264 e o aviso de patentes");
+      if (typeof request.input !== "string" || !request.input.trim() || request.input.includes("\0") || typeof request.output !== "string" || !request.output.trim() || request.output.includes("\0")) fail("E_BODY_INVALID", "informe origem e destino válidos");
+      const input = resolve(entryDir, request.input.trim());
+      const output = resolve(entryDir, request.output.trim());
+      if (extname(output).toLowerCase() !== ".mp4" || input.toLowerCase() === output.toLowerCase() || output.toLowerCase() === entry.toLowerCase()) fail("E_REVIEW_DESTINATION", "escolha outro arquivo MP4 para a cópia");
+      const pair = await ffmpegPair();
+      const abort = new AbortController(); controller = abort;
+      const id = randomUUID();
+      current = { id, kind: "review", status: "running", stage: null, percent: 0, message: null, output, preset: "standard", codec: "h264", warnings: [...pair.warnings], error: null, result: null };
+      emit(current);
+      finished = (async () => {
+        try {
+          await (options.review ?? createIphoneReview)({ input, output, ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, allowH264: true, signal: abort.signal });
+          publish({ status: "done", percent: 100 });
+        } catch (error) {
+          const failure = error as { code?: string; name?: string } | null;
+          if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) publish({ status: "canceled" });
+          else publish({ status: "failed", error: toErrorPayload(error), published: (error as { published?: unknown } | null)?.published === true });
+        }
+      })();
+      return { id, output };
+    } finally { reserved = false; }
+  };
+
   const cancel = async (): Promise<void> => {
     if (current?.status !== "running" || controller === undefined) {
       throw new ExportError(409, "E_EXPORT_IDLE", "não há export em andamento");
@@ -324,6 +356,7 @@ export function createExporter(options: ExporterOptions): Exporter {
   return {
     job: () => current,
     defaults,
+    startReview,
     start,
     cancel,
     reveal: revealOutput,

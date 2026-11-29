@@ -291,3 +291,68 @@ test("API de sondagem valida intervalo", async () => {
     } finally { await studio.close(); }
   });
 });
+
+
+test("revisão iPhone mostra aviso e envia consentimento explícito", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-review-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">teste</div></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton'); await page.select('#exportKind', 'review');
+      assert.match(await page.$eval('#reviewFields', e => e.textContent || ''), /patentes/);
+      await page.type('#reviewInput', 'master.mp4');
+      await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'copia.mp4'; });
+      let body: any;
+      await page.setRequestInterception(true);
+      page.on('request', request => {
+        if (request.url().endsWith('/api/export/iphone-review')) { body = JSON.parse(request.postData()!); void request.respond({ status: 400, contentType: 'application/json', body: '{"code":"E_TEST","message":"teste"}' }); }
+        else void request.continue();
+      });
+      await page.click('#exportStart'); await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('teste'));
+      assert.equal(body.allowH264, false); assert.equal(body.input, 'master.mp4'); assert.equal(body.output, 'copia.mp4');
+      await page.click('#reviewConsent'); await page.click('#exportStart');
+      await page.waitForFunction(() => !(document.querySelector('#exportStart') as HTMLButtonElement).disabled);
+      assert.equal(body.allowH264, true);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("revisão: interface mostra publicação após corrida e falha de limpeza", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-review-race-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const ready = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let fail = false;
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), review: async options => {
+      await writeFile(options.output, "publicado"); ready.resolve(); await release.promise;
+      if (fail) throw Object.assign(new AggregateError([], "E_REVIEW_CLEANUP: limpeza falhou"), { published: true });
+    } } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton'); await page.select('#exportKind', 'review'); await page.type('#reviewInput', 'master.mp4');
+      await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'copia.mp4'; });
+      await page.click('#reviewConsent'); await page.click('#exportStart'); await ready.promise;
+      await page.waitForFunction(() => !(document.querySelector('#exportCancel') as HTMLElement).hidden);
+      const response = page.waitForResponse(r => r.url().endsWith('/api/export/cancel'));
+      await page.click('#exportCancel'); release.resolve(); await response;
+      await page.waitForFunction(() => document.querySelector('#exportMessage')?.textContent?.includes('Exportado:'));
+      assert.doesNotMatch((await page.$eval('#exportProgress', e => e.textContent)) ?? '', /nenhum arquivo foi gravado/);
+      // Mostra também o caminho quando a limpeza falha após a publicação.
+      fail = true;
+      await page.click('#exportAgain'); await page.click('#reviewConsent'); await page.click('#exportStart');
+      await page.waitForFunction(() => document.querySelector('#exportMessage')?.textContent?.includes('a limpeza falhou'));
+      assert.match((await page.$eval('#exportMessage', e => e.textContent)) ?? '', /copia\.mp4/);
+      assert.match((await page.$eval('#exportDiagnostics', e => e.textContent)) ?? '', /limpeza falhou/);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

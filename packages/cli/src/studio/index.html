@@ -403,6 +403,13 @@
       <h2 id="exportTitle">Exportar vídeo</h2>
 
       <div id="exportSetup" class="export-setup">
+        <label class="text-field"><span>Tipo de saída</span><select id="exportKind"><option value="render">Exportar composição</option><option value="review">Cópia de revisão para iPhone</option></select></label>
+        <div id="reviewFields" hidden>
+          <label class="text-field"><span>Master AV1 (caminho relativo à composição ou absoluto)</span><input id="reviewInput" type="text" autocomplete="off"></label>
+          <p class="field-note">Usa NVIDIA NVDEC/CUDA/NVENC; mantém o master e não substitui arquivos. Reprodução em iPhone físico ainda não foi testada.</p>
+          <label><input id="reviewConsent" type="checkbox"> Autorizo H.264/AVC; seu uso pode exigir licença de patentes.</label>
+        </div>
+        <div id="renderFields">
         <div class="field-grid">
           <label>
             <span>Qualidade (preset)</span>
@@ -427,11 +434,12 @@
         </label>
         <p class="field-note">Ao exportar a seleção com GPU, CEF e Vulkan são obrigatórios; uma falha interrompe o export.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
+        </div>
         <label class="text-field">
           <span>Destino (relativo à pasta da composição ou caminho absoluto)</span>
           <input id="exportOutput" name="output" type="text" spellcheck="false" autocomplete="off">
         </label>
-        <p class="field-note">Exporta o arquivo salvo, com o mesmo pipeline e as mesmas guardas de licença do <code>frankframes render</code>.</p>
+
       </div>
 
       <div id="exportProgress" class="export-progress" hidden>

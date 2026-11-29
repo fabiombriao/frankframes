@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio oferece cópia de revisão para iPhone com opt-in H.264, acompanhamento e cancelamento.
+
 - Cancelar a transcrição interrompe também a leitura de integridade da mídia.
 
 - Studio recusa palavras reconhecidas sem duração antes de disponibilizar legendas inválidas.

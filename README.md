@@ -112,3 +112,8 @@ O gate roda local, sem serviço externo: `node scripts/ci.ts` (7 etapas; tempos 
 
 Proprietária — todos os direitos reservados. Ver `LICENSE`. Dependências de terceiros em
 `THIRD-PARTY-NOTICES.md`. Método de desenvolvimento independente em `PROVENANCE.md`.
+
+
+### Cópia de revisão para iPhone no Studio
+
+Em **Exportar vídeo**, selecione **Cópia de revisão para iPhone**, informe o caminho do master AV1 e um destino MP4 diferente e aceite o aviso de patentes H.264/AVC. Caminhos relativos são resolvidos a partir da pasta da composição. O Studio mostra o andamento e permite cancelar; o destino existente nunca é substituído e o master é preservado. A conversão exige NVIDIA NVDEC/CUDA/NVENC e falha se essa rota não estiver disponível. A reprodução em iPhone físico ainda não foi validada.

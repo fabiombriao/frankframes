@@ -97,7 +97,7 @@ export async function createIphoneReview(options: {
   }
   try { await (dependencies.cleanup ?? rm)(dir, { recursive: true, force: true }); }
   catch (error) {
-    throw new AggregateError(failure ? [failure, error] : [error], published ? `E_REVIEW_CLEANUP: publicado em ${output}, mas limpeza falhou: ${dir}` : `E_REVIEW_CLEANUP: limpeza falhou: ${dir}`);
+    throw Object.assign(new AggregateError(failure ? [failure, error] : [error], published ? `E_REVIEW_CLEANUP: publicado em ${output}, mas limpeza falhou: ${dir}` : `E_REVIEW_CLEANUP: limpeza falhou: ${dir}`), { published });
   }
   if (failure) throw failure;
 }

@@ -335,3 +335,76 @@ test("export: abre somente arquivo concluído e informa quando foi removido", as
     assert.equal(opened.length, 1);
   });
 });
+
+
+test("revisão iPhone: exige aceite, compartilha reserva e cancela", async () => {
+  let called = 0;
+  await withExporter({ review: async options => { called++; await new Promise<void>((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new DOMException("cancelado", "AbortError")), { once: true })); } }, async exporter => {
+    assert.equal((await rejection(exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: false }))).code, "E_H264_NOT_OPTED_IN");
+    assert.equal((await rejection(exporter.startReview({ input: "master.mp4", output: "master.mp4", allowH264: true }))).code, "E_REVIEW_DESTINATION");
+    assert.equal(called, 0);
+    await exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: true });
+    assert.equal(exporter.job()?.kind, "review");
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "out.mp4" }))).code, "E_EXPORT_BUSY");
+    await exporter.cancel();
+    assert.equal(exporter.job()?.status, "canceled");
+    assert.equal(called, 1);
+  });
+});
+
+test("API revisão iPhone: repassa caminhos e opt-in ao produtor simulado", async () => {
+  await withTempDir("ff-review-api-", async dir => {
+    const entry = join(dir, "comp.html"); await writeFile(entry, HTML);
+    let received: Parameters<NonNullable<ExporterOptions["review"]>>[0] | undefined;
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => PAIR, review: async options => { received = options; } } });
+    try {
+      const post = (body: unknown) => fetch(new URL("api/export/iphone-review", studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      assert.equal((await post({ input: "master.mp4", output: "review.mp4" })).status, 400);
+      assert.equal((await post({ input: "master.mp4", output: "review.mp4", allowH264: true })).status, 202);
+      assert.equal(received?.input, join(dir, "master.mp4"));
+      assert.equal(received?.output, join(dir, "review.mp4"));
+      assert.equal(received?.allowH264, true);
+    } finally { await studio.close(); }
+  });
+});
+
+test("revisão: publicação vence cancelamento e close aguarda limpeza simulada", async () => {
+  const published = Promise.withResolvers<void>(), cleanup = Promise.withResolvers<void>();
+  await withExporter({ review: async options => {
+    await writeFile(options.output, "publicado"); published.resolve(); await cleanup.promise;
+  } }, async (exporter, dir, events) => {
+    await exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: true });
+    await published.promise;
+    const cancel = exporter.cancel(); let closed = false;
+    const close = exporter.close().then(() => { closed = true; });
+    await Promise.resolve(); assert.equal(closed, false); assert.equal(exporter.job()?.status, "running");
+    cleanup.resolve(); await Promise.all([cancel, close]);
+    assert.equal(exporter.job()?.status, "done");
+    assert.equal(await readFile(join(dir, "copia.mp4"), "utf8"), "publicado");
+    assert.equal(events.some(job => job.status === "canceled"), false);
+  });
+});
+
+test("revisão: limpeza falha após publicação mesmo com cancelamento", async () => {
+  const published = Promise.withResolvers<void>(), cleanup = Promise.withResolvers<void>();
+  await withExporter({ review: async options => {
+    await writeFile(options.output, "publicado"); published.resolve(); await cleanup.promise;
+    throw Object.assign(new AggregateError([new Error("limpeza")], "E_REVIEW_CLEANUP: limpeza falhou"), { published: true });
+  } }, async (exporter, dir) => {
+    await exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: true });
+    await published.promise; const cancel = exporter.cancel(); cleanup.resolve(); await cancel;
+    assert.equal(exporter.job()?.status, "failed"); assert.equal(exporter.job()?.published, true);
+    assert.equal(exporter.job()?.output, join(dir, "copia.mp4"));
+    assert.match(exporter.job()?.error?.message ?? "", /limpeza falhou/);
+    assert.equal(await readFile(join(dir, "copia.mp4"), "utf8"), "publicado");
+  });
+});
+
+test("revisão: valida caminhos antes de iniciar", async () => {
+  await withExporter({ review: async () => assert.fail("não deve iniciar") }, async exporter => {
+    for (const request of [{ input: "", output: "a.mp4" }, { input: "a\0.mp4", output: "b.mp4" }, { input: "a.mp4", output: "b\0.mp4" }])
+      assert.equal((await rejection(exporter.startReview({ ...request, allowH264: true }))).code, "E_BODY_INVALID");
+    for (const output of ["master.mp4", "comp.html", "saida.webm"])
+      assert.equal((await rejection(exporter.startReview({ input: "master.mp4", output, allowH264: true }))).code, "E_REVIEW_DESTINATION");
+  });
+});

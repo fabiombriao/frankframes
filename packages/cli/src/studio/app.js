@@ -1775,7 +1775,7 @@ import { createLayerEditor } from "/layers.js";
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
-    exportStartButton.disabled = state.exportSubmitting || exportProbePending;
+    exportStartButton.disabled = state.exportSubmitting || (exportProbePending && document.getElementById("exportKind").value !== "review");
     exportCancelButton.hidden = !(showJob && job.status === "running");
     exportCancelButton.disabled = state.exportCanceling;
     exportOpenButton.hidden = !(showJob && job.status === "done");
@@ -1796,8 +1796,10 @@ import { createLayerEditor } from "/layers.js";
         return item;
       }),
     );
-    exportBar.value = job.status === "done" ? 100 : job.percent;
-    if (job.status === "running") exportMessage.textContent = job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
+    exportStages.hidden = job.kind === "review";
+    if (job.kind === "review" && job.status === "running") exportBar.removeAttribute("value");
+    else exportBar.value = job.status === "done" ? 100 : job.percent;
+    if (job.status === "running") exportMessage.textContent = job.kind === "review" ? "Gerando cópia de revisão na GPU…" : job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
     else if (job.status === "done") {
       const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
       const route = job.result && routes[job.result.videoRoute];
@@ -1808,8 +1810,8 @@ import { createLayerEditor } from "/layers.js";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
       exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (route ? " · " + route : "");
     }
-    else if (job.status === "canceled") exportMessage.textContent = "Export cancelado; nenhum arquivo foi gravado.";
-    else exportMessage.textContent = "O export falhou.";
+    else if (job.status === "canceled") exportMessage.textContent = "Export cancelado.";
+    else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
     renderDiagnostics(exportDiagnostics, exportJobDiagnostics(job));
   }
 
@@ -1858,6 +1860,12 @@ import { createLayerEditor } from "/layers.js";
       if (state.inspectorDirty || captionsDirty() || layerEditor.dirty()) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
+      }
+      if (document.getElementById("exportKind").value === "review") {
+        const result = await mutate("POST", "/api/export/iphone-review", { input: document.getElementById("reviewInput").value, output: exportOutput.value, allowH264: document.getElementById("reviewConsent").checked });
+        if (!result.ok) { renderDiagnostics(exportDiagnostics, result.diagnostics); return; }
+        document.getElementById("reviewConsent").checked = false;
+        state.exportShownId = result.payload.id; state.exportView = "job"; await loadExport(); return;
       }
       const selectedRange = document.getElementById("exportRange").value === "selection";
       if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
@@ -4317,6 +4325,7 @@ import { createLayerEditor } from "/layers.js";
   });
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
+  document.getElementById("exportKind").addEventListener("change", (event) => { document.getElementById("reviewFields").hidden = event.target.value !== "review"; document.getElementById("renderFields").hidden = event.target.value === "review"; renderExport(); });
   exportButton.addEventListener("click", () => openExportDialog());
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
   exportPreset.addEventListener("change", updateExportCapability);

@@ -2826,6 +2826,11 @@ data: ${JSON.stringify(job)}
         sendJson(res, 202, { id, output });
         return;
       }
+      if (pathname === "/api/export/iphone-review") {
+        const { id, output } = await exporter.startReview(objectBody(await bodyJson(req)));
+        sendJson(res, 202, { id, output });
+        return;
+      }
       if (pathname === "/api/export/cancel") {
         await exporter.cancel();
         sendJson(res, 200, { ok: true });
