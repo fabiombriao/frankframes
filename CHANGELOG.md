@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Cancelar a transcrição interrompe também a leitura de integridade da mídia.
+
 - Studio recusa palavras reconhecidas sem duração antes de disponibilizar legendas inválidas.
 
 - Studio transcreve a janela de áudio do clip e divide envios remotos longos, validando tempos e fronteiras para evitar perda silenciosa de palavras.

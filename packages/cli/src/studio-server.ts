@@ -154,6 +154,12 @@ function sourceRevision(source: string): string {
   return createHash("sha256").update(source).digest("hex");
 }
 
+export async function hashMedia(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
 function parseTextParts(input: unknown): NonNullable<ClipPatch["textParts"]> {
   if (!Array.isArray(input)) throw new ReplyError(400, "E_TEXT_NOT_EDITABLE", "os trechos precisam ser uma lista");
   return input.map((item: unknown) => {
@@ -522,12 +528,6 @@ data: ${JSON.stringify(job)}
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-  };
-
-  const hashMedia = async (file: string): Promise<string> => {
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
-    return hash.digest("hex");
   };
 
   const writeAtomic = async (target: string, content: string, expected?: string): Promise<void> => {
@@ -2444,6 +2444,7 @@ data: ${JSON.stringify(job)}
         const controller = new AbortController();
         const disconnected = () => { if (!res.writableFinished) controller.abort(); };
         res.on("close", disconnected);
+        if (res.destroyed) disconnected();
         try {
         const body = objectBody(await bodyJson(req));
         const { clipId, provider, language, modelId } = body;
@@ -2471,7 +2472,7 @@ data: ${JSON.stringify(job)}
         } catch {
           throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Arquivo de mídia inacessível ou fora do projeto.");
         }
-        const mediaHash = await hashMedia(realFile);
+        const mediaHash = await hashMedia(realFile, controller.signal);
         try {
           controller.signal.throwIfAborted();
           const config = await studioTranscribeConfig(provider as "local" | "faster-whisper" | "groq" | "openai-compatible");
@@ -2567,7 +2568,7 @@ data: ${JSON.stringify(job)}
           }
           if (!result) throw new Error("Extrator não produziu transcrição.");
           controller.signal.throwIfAborted();
-          if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
+          if (await realpath(file!) !== realFile || await hashMedia(realFile, controller.signal) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           controller.signal.throwIfAborted();
           const token = crypto.randomUUID();
           savePending(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
