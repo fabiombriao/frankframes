@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: API de relink de mídia da composição raiz com revisão, validação e histórico.
+
 - Studio: evita navegar duas vezes ao confirmar ou cancelar o timecode.
 
 - Studio: seleção visual de marcador e botão para removê-lo, com histórico existente.

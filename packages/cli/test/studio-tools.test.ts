@@ -816,3 +816,48 @@ test("biblioteca preserva alteração externa durante medição", async () => {
     } finally { release(); await server.close(); }
   });
 });
+
+test("relink de mídia preserva a composição, valida revisão e restringe fontes", () => withStudio(async (server, dir, entry) => {
+  await mkdir(join(dir, "assets"));
+  await writeFile(join(dir, "assets", "nova.png"), "nova");
+  await writeFile(join(dir, "assets", "audio.mp3"), "audio");
+  const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/ausente.png" data-start="0" data-duration="1" class="x"></div>\n</body>');
+  await writeFile(entry, original);
+  const revision = (await (await fetch(`${server.url}api/composition`)).json() as {revision:string}).revision;
+  const relink = (clipId: string, src: string, rev = revision) => post(`${server.url}api/library/relink`, { clipId, src, revision: rev });
+  assert.equal((await relink("foto", "assets/nova.png", "antiga")).status, 409);
+  for (const src of ["assets/audio.mp3", "assets/ausente.png", "../fora.png", "https://example.com/a.png"]) assert.notEqual((await relink("foto", src)).status, 200);
+  assert.notEqual((await relink("a", "assets/nova.png")).status, 200);
+  assert.equal(await readFile(entry, "utf8"), original);
+  assert.equal((await relink("foto", "assets/nova.png")).status, 200);
+  const changed = original.replace('src="assets/ausente.png"', 'src="assets/nova.png"');
+  assert.equal(await readFile(entry, "utf8"), changed);
+  assert.equal((await relink("foto", "assets/nova.png")).status, 409);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), original);
+  assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), changed);
+}));
+
+test("relink persiste após reabrir e recusa destino por junction externo", () => withStudio(async (server, dir, entry) => {
+  await withTempDir("ff-relink-outside-", async (outside) => {
+    const { symlink } = await import("node:fs/promises");
+    await mkdir(join(dir, "assets"));
+    await writeFile(join(dir, "assets", "nova.png"), "ok");
+    await writeFile(join(outside, "fora.png"), "fora");
+    await symlink(outside, join(dir, "assets", "externo"), process.platform === "win32" ? "junction" : "dir");
+    const original = HTML.replace('</div>\n</body>', '<img data-clip-id="foto" src="assets/externo/fora.png" data-start="0" data-duration="1"></div>\n</body>');
+    await writeFile(entry, original);
+    const revision = (await (await fetch(`${server.url}api/composition`)).json() as { revision: string }).revision;
+    assert.notEqual((await post(`${server.url}api/library/relink`, {clipId:"foto", src:"assets/nova.png", revision})).status, 200);
+    await writeFile(entry, original.replace('assets/externo/fora.png', 'assets/falta.png'));
+    const current = (await (await fetch(`${server.url}api/composition`)).json() as { revision: string }).revision;
+    assert.notEqual((await post(`${server.url}api/library/relink`, {clipId:"foto", src:"assets/externo/fora.png", revision:current})).status, 200);
+    assert.equal((await post(`${server.url}api/library/relink`, {clipId:"foto", src:"assets/nova.png", revision:current})).status, 200);
+    const reopened = await startStudio({ entry });
+    try {
+      const composition = await (await fetch(`${reopened.url}api/composition`)).json() as { clips: {id:string; mediaSrc:string}[] };
+      assert.equal(composition.clips.find(c => c.id === "foto")?.mediaSrc, "assets/nova.png");
+    } finally { await reopened.close(); }
+  });
+}));

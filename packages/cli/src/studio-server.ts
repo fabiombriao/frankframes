@@ -1228,6 +1228,32 @@ data: ${JSON.stringify(job)}
     }));
   };
 
+  const relinkLibrary = async (req: IncomingMessage, res: ServerResponse) => {
+    const { clipId, src, revision: expected } = objectBody(await bodyJson(req));
+    if (typeof clipId !== "string" || !clipId || typeof src !== "string" || !src || typeof expected !== "string")
+      throw new ReplyError(400, "E_BODY_INVALID", "informe clipId, src e revision");
+    const source = await readFile(entryPath, "utf8");
+    if (expected !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    const clip = loadComposition(source).clips.find((item) => item.id === clipId);
+    if (!clip || !explicitClipIds(source).has(clipId) || !["img", "audio", "video"].includes(clip.tag) || clip.isSubComposition || !clip.mediaSrc || !subCompositionPath(clip.mediaSrc))
+      throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "clip de mídia da composição raiz não suportado");
+    await safeProjectFile(subCompositionPath(clip.mediaSrc)!);
+    const item = (await library()).find((entry) => entry.src === src);
+    if (!item || !item.kind || item.kind !== clip.tag || !subCompositionPath(src))
+      throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "fonte não listada ou de tipo diferente");
+    if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
+    let next: string;
+    try { next = applyPatches(source, [{ clipId, attributes: { src } }]); }
+    catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    await validatedTree(next, "o relink deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (next !== source) await commit(`relink ${clipId}`, source, next);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+  };
+
   const insertLibrary = async (req: IncomingMessage, res: ServerResponse) => {
     const body = objectBody(await bodyJson(req));
     const src = body.src;
@@ -1872,6 +1898,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/blocks") {
         await serial(() => insertBlock(req, res));
+        return;
+      }
+      if (pathname === "/api/library/relink") {
+        await serial(() => relinkLibrary(req, res));
         return;
       }
       if (pathname === "/api/library/insert") {
