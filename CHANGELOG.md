@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A inspeção CEF lê metadados incrementalmente, sem manter toda a saída bruta em memória.
+
 - O corte vinculado mantém referências temporais entre membros sobrepostos, preservando os demais elementos.
 
 - A divisão de mídia vinculada preserva o instante de elementos externos que referenciam o fim dos clipes cortados.

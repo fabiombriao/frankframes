@@ -2,11 +2,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { CEF_FRAME_LIMIT, CEF_RGB24_FRAME_LIMIT, cefFrameLimit, CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
+import { CEF_FRAME_LIMIT, CEF_RGB24_FRAME_LIMIT, cefFrameLimit, cefMetadataReader, CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
+
+test("trace incremental grava exatamente as linhas fragmentadas", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-trace-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js"), log = join(root, "trace.log");
+    await writeFile(helper, `process.stdout.write('meta 0 '); setTimeout(() => process.stdout.write('{"video":{"clipId":"v"},"glass":[]}\\r\\nfinal\\n'), 20);`);
+    const reader = cefMetadataReader(1), fd = openSync(log, "w");
+    try {
+      const result = await runCef(helper, [], root, 5000, undefined, reader.line, true, fd);
+      assert.equal(result.stdout, "");
+      assert.equal(reader.finish().length, 1);
+    } finally { closeSync(fd); }
+    assert.equal(await readFile(log, "utf8"), 'meta 0 {"video":{"clipId":"v"},"glass":[]}\r\nfinal\n');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
@@ -186,4 +203,51 @@ test("negociação de capacidade preserva limite antigo e propaga erro e cancela
     setTimeout(() => controller.abort(), 300);
     await assert.rejects(execution, { name: "AbortError" });
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("inspeção incremental valida ordem, duplicados e ausência", () => {
+  const valid = (i: number) => `meta ${i} {"video":{"clipId":"v"},"glass":[]}`;
+  const reader = cefMetadataReader(2);
+  reader.line(valid(0));
+  assert.throws(() => reader.line(valid(0)), /fora de ordem/);
+  assert.throws(() => reader.finish(), /1 de 2/);
+  reader.line(valid(1));
+  assert.equal(reader.finish().length, 2);
+  assert.throws(() => reader.line(valid(2)), /fora de ordem/);
+});
+
+test("supervisor reconstitui linhas fragmentadas sem acumular saída", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-stream-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `process.stdout.write('meta 0 {"video":'); setTimeout(() => { process.stdout.write('{"clipId":"v"},"glass":[]}\\n'); for(let i=0;i<100000;i++) process.stdout.write('log '.repeat(20)+'\\n'); console.error('FF_CEF_JOB_TERMINATED_V1'); }, 20);`);
+    const reader = cefMetadataReader(1);
+    const result = await runCef(helper, [], root, 15000, undefined, reader.line, true);
+    assert.equal(result.stdout, "");
+    assert.equal(reader.finish().length, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("inspeção incremental com CEF Vulkan real", { timeout: 45000 }, async (t) => {
+  const executable = process.env.FRANKFRAMES_CEF_TEST_EXE;
+  if (process.platform !== "win32" || !executable) return t.skip("informe FRANKFRAMES_CEF_TEST_EXE no Windows");
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-scan-"));
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end(req.url === "/page" ? `<body style="background:#39c"><script>window.__ff={ready:Promise.resolve(),seek:async()=>{},settle:async()=>{}};window.__ffCefProbeInspect=()=>({video:{clipId:"v"},glass:[]});</script>` : `<style>body{margin:0}iframe{border:0}</style><iframe id="composition" src="/page" width="64" height="64"></iframe>`);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const port = (server.address() as { port: number }).port;
+    const reader = cefMetadataReader(10);
+    const result = await runCef(executable, [`http://127.0.0.1:${port}/`, "64", "64", "10", "30", "1", "--scan"], root, 30000, undefined, reader.line, true);
+    assert.equal(reader.finish().length, 10);
+    assert.equal(result.stdout, "");
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    await rm(root, { recursive: true, force: true });
+  }
 });

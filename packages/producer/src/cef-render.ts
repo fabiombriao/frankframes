@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { spawn } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { closeSync, openSync, writeSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import type { Fps } from "@frankframes/contract";
 import type { Preset } from "@frankframes/encode";
@@ -10,6 +11,15 @@ import { inspectFrame, LayeredError } from "./layered-capture.ts";
 import type { PageFrame } from "./layered-capture.ts";
 import { writeCefRenderPlan } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
+
+function writeTrace(fd: number, text: string): void {
+  const data = Buffer.from(text, "utf8");
+  for (let offset = 0; offset < data.length;) {
+    const written = writeSync(fd, data, offset, data.length - offset);
+    if (written <= 0) throw new Error("não foi possível gravar o trace CEF");
+    offset += written;
+  }
+}
 
 export class CefTerminationError extends Error {
   readonly code = "E_CEF_TERMINATION";
@@ -23,13 +33,14 @@ export function requireCefTermination(code: number | null, stderr: string, force
   }
 }
 
-export function runCef(executable: string, args: string[], cwd: string, timeout: number, signal?: AbortSignal, onLine?: (line: string) => void): Promise<{ stdout: string; stderr: string }> {
+export function runCef(executable: string, args: string[], cwd: string, timeout: number, signal?: AbortSignal, onLine?: (line: string) => void, streaming = false, traceFd?: number): Promise<{ stdout: string; stderr: string }> {
   signal?.throwIfAborted();
   return new Promise((resolvePromise, reject) => {
     const supervisor = resolve(dirname(executable), "ff-cef-supervisor.exe");
     const child = spawn(supervisor, [executable, ...args], { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "", stderr = "", timedOut = false;
-    let lineStart = 0;
+    let pending = "", stdoutSize = 0, outputLimit = false;
+    const limit = 64 << 20;
     let callbackFailure: { error: unknown } | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let forced = false;
@@ -50,16 +61,23 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
     child.stdout.setEncoding("utf8").on("data", (data: string) => {
-      stdout += data;
-      if (stdout.length > 64 << 20) { cancel(); return; }
+      if (!streaming) stdout += data;
+      stdoutSize += data.length;
+      if (traceFd !== undefined) {
+        try { writeTrace(traceFd, data); } catch (error) { callbackFailure = { error }; cancel(); return; }
+      }
+      pending += data;
+      if ((!streaming && stdoutSize > limit) || pending.length > limit && !pending.includes("\n")) { outputLimit = true; cancel(); return; }
       let end: number;
-      while ((end = stdout.indexOf("\n", lineStart)) !== -1) {
-        const line = stdout.slice(lineStart, end).replace(/\r$/, "");
-        lineStart = end + 1;
+      while ((end = pending.indexOf("\n")) !== -1) {
+        if (end > limit) { outputLimit = true; cancel(); return; }
+        const line = pending.slice(0, end).replace(/\r$/, "");
+        pending = pending.slice(end + 1);
         if (!interrupted) {
           try { onLine?.(line); } catch (error) { callbackFailure = { error }; cancel(); }
         }
       }
+      if (pending.length > limit) { outputLimit = true; cancel(); }
     });
     child.stderr.setEncoding("utf8").on("data", (data: string) => { stderr += data; if (stderr.length > 64 << 20) cancel(); });
     child.stdin.on("error", () => { /* O supervisor já encerrou o pipe. */ });
@@ -71,7 +89,7 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
       try { requireCefTermination(code, stderr, forced, cwd, interrupted || !!signal?.aborted || timedOut); } catch (error) { return reject(error); }
       if (signal?.aborted) return reject(signal.reason);
       if (callbackFailure) return reject(Object.assign(new Error("callback de progresso CEF falhou", { cause: callbackFailure.error }), { stdout, stderr }));
-      if (timedOut || code !== 0 || stdout.length > 64 << 20 || stderr.length > 64 << 20) {
+      if (timedOut || outputLimit || code !== 0 || stdout.length > 64 << 20 || stderr.length > 64 << 20) {
         return reject(Object.assign(new Error(timedOut ? "supervisor CEF excedeu o prazo" : `supervisor CEF terminou com código ${code}`), { code, stdout, stderr }));
       }
       resolvePromise({ stdout, stderr });
@@ -167,16 +185,24 @@ export function cefStatistics(output: string, expected: number): CefStatistics {
   return result;
 }
 
-function readMetadata(output: string, expected: number): PageFrame[] {
-  const lines = output.split(/\r?\n/).filter((line) => line.startsWith("meta "));
-  if (lines.length !== expected) throw new Error(`CEF inspecionou ${lines.length} de ${expected} frames`);
-  return lines.map((line, index) => {
-    const marker = `meta ${index} `;
-    if (!line.startsWith(marker)) throw new Error(`CEF entregou metadados fora de ordem no frame ${index}`);
-    const state = JSON.parse(line.slice(marker.length)) as PageFrame;
-    if (!state.video?.clipId || !Array.isArray(state.glass)) throw new Error(`CEF entregou uma cena inválida no frame ${index}`);
-    return state;
-  });
+export function cefMetadataReader(expected: number): { frames: PageFrame[]; line: (line: string) => void; finish: () => PageFrame[] } {
+  const frames: PageFrame[] = [];
+  return {
+    frames,
+    line(line) {
+      if (!line.startsWith("meta ")) return;
+      const index = frames.length;
+      const marker = `meta ${index} `;
+      if (index >= expected || !line.startsWith(marker)) throw new Error(`CEF entregou metadados fora de ordem no frame ${index}`);
+      const state = JSON.parse(line.slice(marker.length)) as PageFrame;
+      if (!state.video?.clipId || !Array.isArray(state.glass)) throw new Error(`CEF entregou uma cena inválida no frame ${index}`);
+      frames.push(state);
+    },
+    finish() {
+      if (frames.length !== expected) throw new Error(`CEF inspecionou ${frames.length} de ${expected} frames`);
+      return frames;
+    },
+  };
 }
 
 export function cefProgressLines(phase: "scan" | "encode", total: number, report?: (phase: "scan" | "encode", count: number) => void): (line: string) => void {
@@ -215,14 +241,18 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
 <iframe id="composition" src="/${encodeURIComponent(entryName)}" width="${viewport.width}" height="${viewport.height}"${style === undefined ? "" : ' style="visibility:hidden"'}></iframe>`));
     },
   });
-  const execute = async (mode: string, name: string): Promise<string> => {
-    const onLine = cefProgressLines(mode === "--scan" ? "scan" : "encode", total, options.onFrames);
+  const execute = async (mode: string, name: string, metadata?: ReturnType<typeof cefMetadataReader>): Promise<string> => {
+    const progress = cefProgressLines(mode === "--scan" ? "scan" : "encode", total, options.onFrames);
+    let startConfirmed = options.startFrame === 0;
+    const onLine = (line: string) => { if (line === `frame-inicial=${options.startFrame}`) startConfirmed = true; metadata?.line(line); progress(line); };
     const url = new URL(wrapperName, server.url);
     const args = [url.href, viewport.width, viewport.height, total, fps.num, fps.den, mode, ...(options.startFrame === 0 ? [] : [options.startFrame])].map(String);
+    let traceFd: number | undefined;
     try {
-      const { stdout, stderr } = await runCef(options.executable, args, options.directory, Math.max(60_000, total * 300), signal, onLine);
-      requireCefStartFrame(stdout, options.startFrame);
-      if (process.env.FRANKFRAMES_CEF_TRACE) await writeFile(resolve(options.directory, `cef-${mode.replace(/^--/, "")}.log`), stdout + "\n" + stderr);
+      if (process.env.FRANKFRAMES_CEF_TRACE) traceFd = openSync(resolve(options.directory, `cef-${mode.replace(/^--/, "")}.log`), "w");
+      const { stdout, stderr } = await runCef(options.executable, args, options.directory, Math.max(60_000, total * 300), signal, onLine, !!metadata, traceFd);
+      if (!startConfirmed) requireCefStartFrame("", options.startFrame);
+      if (traceFd !== undefined) writeTrace(traceFd, "\n" + stderr);
       return stdout.replaceAll("\r\n", "\n");
     } catch (cause) {
       if (cause instanceof CefTerminationError) throw cause;
@@ -231,10 +261,12 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       const tail = [error.stdout?.trim().split(/\r?\n/).at(-1), error.stderr?.trim().split(/\r?\n/).slice(-10).join("\n")]
         .filter(Boolean).join("\n");
       throw new Error(`CEF ${name} encerrou com ${error.signal ?? error.code ?? error.message}${tail === "" ? "" : `\n${tail}`}`, { cause });
-    }
+    } finally { if (traceFd !== undefined) closeSync(traceFd); }
   };
   try {
-    const frames = readMetadata(await execute("--scan", "na inspeção da cena"), total);
+    const metadata = cefMetadataReader(total);
+    await execute("--scan", "na inspeção da cena", metadata);
+    const frames = metadata.finish();
     background = frames[0]?.background;
     if (frames.some((frame) => frame.background !== background)) throw new LayeredError("o gradiente de fundo precisa ser estático");
     await writeCefRenderPlan({
