@@ -59,3 +59,26 @@ node --test scripts/experiments/vulkan-timed-xfade.test.mjs
 ```
 
 O teste passa ao reproduzir a falha e os controles, não indica sucesso visual. Para observar os erros individuais, execute `node scripts/experiments/vulkan-two-sources.mjs --producer-blend --timed-xfade`; o comando deve terminar com erro de comparação.
+
+### Parâmetro de shader via `extra_opts` (EDT-140)
+
+Em 29/11/2026, com o FFmpeg fixado (SHA-256 `B70E75DE18CE17C53D228BCE738C661E1B351145C49847401F5D8D3DD2D26087`), `libplacebo=extra_opts=opacity=0.5` foi rejeitado na inicialização com `Unrecognized option 'opacity', in 'opacity=0.5'`, inclusive ao informar um shader que declara `opacity` como parâmetro dinâmico. O filtro falhou antes de produzir quadros. Isso não prova que comandos em tempo de execução ou outras interfaces sejam inviáveis, nem fornece prova de pixels ou sincronização. Nenhuma rota de produção foi ativada.
+
+Reprodução no PowerShell (a fonte sintética é enviada à GPU; o encoder escolhido é `av1_vulkan`, mas não chega a executar):
+
+```powershell
+$shaderPath = Join-Path $env:TEMP 'ff-edt140-param.hook'
+@'
+//!PARAM opacity
+//!TYPE DYNAMIC float
+//!MINIMUM 0.0
+//!MAXIMUM 1.0
+0.25
+//!HOOK MAIN
+//!BIND HOOKED
+vec4 hook() { vec4 c = HOOKED_tex(HOOKED_pos); return vec4(c.rgb, c.a * opacity); }
+'@ | Set-Content -Encoding ascii $shaderPath
+$filter = "hwupload,libplacebo=custom_shader_path='" + ($shaderPath -replace '\\','/' -replace ':','\:') + "':extra_opts=opacity=0.5"
+& 'C:/Users/rober/Sync/FrankFrames/frankframes/vendor/ffmpeg/bin/ffmpeg.exe' -hide_banner -loglevel error -init_hw_device vulkan=ffgpu:NVIDIA -filter_hw_device ffgpu -f lavfi -i 'testsrc2=size=64x64:rate=4:duration=1' -vf $filter -c:v av1_vulkan -frames:v 1 -f null -
+Remove-Item -LiteralPath $shaderPath
+```
