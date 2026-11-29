@@ -2754,10 +2754,11 @@ import { createLayerEditor } from "/layers.js";
       }
       const render = () => {
         list.replaceChildren();
-        const query = search.value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const terms = search.value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().split(/\s+/).filter(Boolean);
         for (const sound of sounds) {
           if (category.value && sound.category !== category.value) continue;
-          if (!(sound.name + " " + sound.category).toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(query)) continue;
+          const searchable = (sound.name + " " + sound.category).toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+          if (!terms.every(term => searchable.includes(term))) continue;
           const item = document.createElement("li");
           const label = document.createElement("span"); label.textContent = sound.name;
           const audio = document.createElement("audio"); audio.controls = true; audio.preload = "none"; audio.src = "/sounds/" + sound.file; audio.setAttribute("aria-label", "Pré-escutar " + sound.name);

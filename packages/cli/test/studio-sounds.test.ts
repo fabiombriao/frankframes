@@ -50,6 +50,8 @@ test("busca e inserção pela interface do Studio", async t => {
     await page.select('#soundCategory', 'impacto');
     assert.equal(await page.$eval('#soundStatus', el => el.textContent), 'Nenhum efeito encontrado.');
     await page.select('#soundCategory', 'clique');
+    await page.$eval('#soundSearch', el => { (el as HTMLInputElement).value = '  SUAVE   clique  '; el.dispatchEvent(new Event('input')); });
+    assert.equal(await page.$$eval('#soundList li', items => items.length), 1);
     const audio = await page.$('audio[aria-label="Pré-escutar Clique suave"]');
     assert.ok(audio);
     assert.equal(await audio.evaluate(async el => { el.load(); await new Promise((resolve, reject) => { el.onloadeddata = resolve; el.onerror = reject; }); return el.duration > 0; }), true);

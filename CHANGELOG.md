@@ -56,7 +56,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: borda e sombra acompanham a camada de fundo separada de cards (EDT-116).
 - Studio: separa fundos de cards com filhos e CSS de classe no subconjunto seguro, preservando irmãos e histórico (EDT-116).
 
-- Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros.
+- Studio: filtro de categoria combinado com busca na biblioteca de efeitos sonoros; a busca aceita palavras em qualquer ordem e ignora espaços excedentes.
 - Studio: inverter painéis de rostos rastreados com histórico e áudio único (EDT-132).
 - Studio: a inversão de rostos recusa keyframes com propriedades além da câmera.
 

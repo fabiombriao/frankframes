@@ -1439,7 +1439,7 @@ O player oferece botões e setas esquerda/direita para buscar o quadro anterior 
 
 ### Efeitos sonoros do Studio
 
-O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
+O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A busca ignora maiúsculas, acentos e espaços excedentes; todas as palavras devem aparecer no nome ou categoria, em qualquer ordem. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
 
 O ducking considera janelas de clips com papel `voice` e ganho efetivo maior que zero. Ganho zero no clip ou mute/ganho zero da faixa elimina sua janela; o conteúdo silencioso de um clip com ganho positivo continua contando como voz. A mesma regra vale no preview e no arquivo exportado.
 
