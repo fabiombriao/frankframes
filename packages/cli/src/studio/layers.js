@@ -31,7 +31,7 @@ function styleProperty(property, element) {
   return property;
 }
 
-export function createLayerEditor({ player, button, panel, overlay, outline, save, dirtyChanged, showDiagnostics }) {
+export function createLayerEditor({ player, button, panel, overlay, outline, save, dirtyChanged, showDiagnostics, selectionChanged }) {
   const picker = panel.querySelector("#layerPicker");
   const fields = panel.querySelector("#layerProperties");
   const textFields = panel.querySelector("#layerTextFields");
@@ -118,6 +118,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   function pick(id) {
     selected = layers.find((layer) => layer.id === id) ?? null;
     picker.value = selected?.id ?? "";
+    selectionChanged(selected?.id ?? null);
     showDiagnostics([]);
     setDirty(false);
     renderFields();
@@ -371,5 +372,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   overlay.addEventListener("pointerup", pointerEnd);
   overlay.addEventListener("pointercancel", pointerEnd);
   player.addEventListener("load", refresh);
-  return { sync, refresh, paint, dirty: () => dirty };
+  async function select(layer) {
+    if (dirty || saving || drag) return;
+    if (!active) button.click();
+    await refresh();
+    if (layers.some((item) => item.id === layer.id && item.sourceId === layer.sourceId && item.revision === layer.revision)) pick(layer.id);
+    else { pick(""); showDiagnostics([{ severity: "error", message: "O arquivo da camada mudou. Selecione novamente após atualizar a timeline." }]); }
+  }
+  return { sync, refresh, paint, select, dirty: () => dirty };
 }

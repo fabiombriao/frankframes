@@ -55,6 +55,7 @@ import { createLayerEditor } from "/layers.js";
   const inspectorPanel = inspector.closest(".inspector-panel");
   const applyButton = document.getElementById("applyButton");
   const layerDiagnostics = document.getElementById("layerDiagnostics");
+  let selectedLayerId = null;
   const layerEditor = createLayerEditor({
     player,
     button: document.getElementById("layersButton"),
@@ -62,6 +63,14 @@ import { createLayerEditor } from "/layers.js";
     overlay: document.getElementById("layerOverlay"),
     outline: document.getElementById("layerOutline"),
     dirtyChanged: () => updateExportButton(),
+    selectionChanged: (id) => {
+      selectedLayerId = id;
+      for (const bar of timelineRows.querySelectorAll(".layer-bar")) {
+        const selected = bar.dataset.layerId === id;
+        bar.classList.toggle("is-selected", selected);
+        bar.setAttribute("aria-pressed", String(selected));
+      }
+    },
     showDiagnostics: (diagnostics) => renderDiagnostics(layerDiagnostics, diagnostics),
     save: async (changes) => {
       const result = await mutate("POST", "/api/layers", changes);
@@ -381,6 +390,7 @@ import { createLayerEditor } from "/layers.js";
     syncCaptions();
     if (previousCaptions !== null && state.captions === previousCaptions) loadCaptions();
     checkLayerEffect();
+    loadTimelineLayers();
   }
 
   let compositionRequest = 0;
@@ -1571,6 +1581,14 @@ import { createLayerEditor } from "/layers.js";
       if (strip) positionStrip(strip, clip);
       positionKeyframeMarks(clip);
     }
+    for (const bar of timelineRows.querySelectorAll(".layer-bar, .layer-expand")) {
+      const clip = findClip(bar.dataset.ownerId);
+      if (clip) {
+        const label = bar.getAttribute("aria-label");
+        positionBar(bar, clip);
+        bar.setAttribute("aria-label", label);
+      }
+    }
     paintPlayhead();
     scheduleRuler();
     scheduleWaveforms();
@@ -1754,6 +1772,40 @@ import { createLayerEditor } from "/layers.js";
     }
   }
 
+  const expandedLayers = new Set();
+  let timelineLayers = [];
+  let layerRequest = 0;
+  let layersRenderPending = false;
+  async function loadTimelineLayers() {
+    const request = ++layerRequest;
+    try {
+      const response = await fetch("/api/layers", { cache: "no-store" });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const payload = await response.json();
+      if (request !== layerRequest) return;
+      timelineLayers = payload.layers;
+      if (drag !== null || keyframeDrag !== null) layersRenderPending = true;
+      else renderTimeline();
+    } catch (error) {
+      renderDiagnostics(layerDiagnostics, [{ severity: "error", message: "Camadas indisponíveis: " + error.message }]);
+    }
+  }
+  function childrenOfClip(id) {
+    const index = timelineLayers.findIndex((layer) => layer.clipId === id);
+    if (index < 0) return [];
+    const parent = timelineLayers[index];
+    const children = [];
+    let skippedDepth = null;
+    for (const layer of timelineLayers.slice(index + 1)) {
+      if (layer.depth <= parent.depth) break;
+      if (skippedDepth !== null && layer.depth > skippedDepth) continue;
+      skippedDepth = null;
+      if (layer.clipId !== null && layer.clipId !== undefined) { skippedDepth = layer.depth; continue; }
+      children.push(layer);
+    }
+    return children;
+  }
+
   /* Uma linha por (tipo, faixa); clips que se sobrepõem na mesma linha ganham sub-raias (docs/contract.md §9d). */
   function renderTimeline() {
     const scrollTop = timelineScroll.scrollTop;
@@ -1773,7 +1825,14 @@ import { createLayerEditor } from "/layers.js";
     const hasVisual = rows.some((row) => row.group === "visual");
     const hasAudio = rows.some((row) => row.group === "audio");
     if (hasVisual) timelineRows.append(trackZone("visual"));
-    for (const row of rows) timelineRows.append(trackRowElement(row));
+    for (const row of rows) {
+      timelineRows.append(trackRowElement(row));
+      for (const clip of row.lanes.flat()) {
+        if (expandedLayers.has(clip.id)) {
+          for (const layer of childrenOfClip(clip.id)) timelineRows.append(layerRow(clip, layer));
+        }
+      }
+    }
     if (hasAudio) timelineRows.append(trackZone("audio"));
 
     timelineScroll.scrollTop = scrollTop;
@@ -1885,9 +1944,54 @@ import { createLayerEditor } from "/layers.js";
     }
 
     sub.append(bar);
+    if (childrenOfClip(clip.id).length) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "layer-expand";
+      toggle.dataset.ownerId = clip.id;
+      toggle.textContent = expandedLayers.has(clip.id) ? "▾" : "▸";
+      toggle.setAttribute("aria-label", "Camadas de " + clip.id);
+      toggle.setAttribute("aria-expanded", String(expandedLayers.has(clip.id)));
+      positionBar(toggle, clip);
+      toggle.setAttribute("aria-label", "Camadas de " + clip.id);
+      toggle.addEventListener("click", () => {
+        if (expandedLayers.has(clip.id)) expandedLayers.delete(clip.id);
+        else expandedLayers.add(clip.id);
+        renderTimeline();
+      });
+      sub.append(toggle);
+    }
     const strip = transitionStrip(clip);
     if (strip !== null) sub.append(strip);
     for (const mark of keyframeMarkElements(clip)) sub.append(mark);
+  }
+
+  function layerRow(clip, layer) {
+    const row = document.createElement("div");
+    row.className = "timeline-row layer-row";
+    const label = document.createElement("div");
+    label.className = "row-label";
+    label.textContent = layer.label;
+    const lane = document.createElement("div");
+    lane.className = "lane";
+    const bar = document.createElement("button");
+    bar.type = "button";
+    bar.className = "layer-bar";
+    bar.dataset.layerId = layer.id;
+    bar.dataset.ownerId = clip.id;
+    bar.classList.toggle("is-selected", selectedLayerId === layer.id);
+    bar.setAttribute("aria-pressed", String(selectedLayerId === layer.id));
+    bar.textContent = layer.label;
+    positionBar(bar, clip);
+    bar.setAttribute("aria-label", "Selecionar camada " + layer.label);
+    bar.addEventListener("click", async () => {
+      if (layerEditor.dirty()) return;
+      selectClip(clip.id);
+      await layerEditor.select(layer);
+    });
+    lane.append(bar);
+    row.append(label, lane);
+    return row;
   }
 
   /* Faixa hachurada da transição: largura = sobreposição (dur), no começo da barra de B. */
@@ -2190,6 +2294,7 @@ import { createLayerEditor } from "/layers.js";
     clearDropMarks();
     finished.bar.style.transform = "";
     finished.bar.classList.remove("is-dragging");
+    if (layersRenderPending) { layersRenderPending = false; setTimeout(() => { if (drag === null && keyframeDrag === null) renderTimeline(); else layersRenderPending = true; }, 0); }
     if (!finished.moved) {
       if (event.type === "pointerup" && finished.mode === "move") seekTimeline(finished.originX);
       return;
@@ -2282,6 +2387,7 @@ import { createLayerEditor } from "/layers.js";
     if (!keyframeDrag || event.pointerId !== keyframeDrag.pointerId) return;
     const finished = keyframeDrag;
     keyframeDrag = null;
+    if (layersRenderPending) { layersRenderPending = false; setTimeout(() => { if (drag === null && keyframeDrag === null) renderTimeline(); else layersRenderPending = true; }, 0); }
     window.removeEventListener("pointermove", onKeyframeDragMove);
     window.removeEventListener("pointerup", onKeyframeDragEnd);
     window.removeEventListener("pointercancel", onKeyframeDragEnd);

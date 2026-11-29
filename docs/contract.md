@@ -1440,3 +1440,7 @@ O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara p
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.
 
 Ao atualizar a composição no Studio, respostas e erros de leituras anteriores a uma leitura mais recente são descartados, inclusive quando chegam após desfazer ou refazer.
+
+### Studio: componentes na timeline (EDT-116, parcial)
+
+Clips com descendentes autorais podem ser expandidos na timeline. Cada linha representa um elemento existente e seleciona o editor de camadas, sujeito à revisão da fonte e ao bloqueio de alterações não salvas. As barras indicam o intervalo do clip para elementos sem tempo independente; clips descendentes independentes e suas subárvores não aparecem como componentes do pai. Respostas de camadas não substituem a timeline durante arrastos; seleção exige identidade e revisão atuais. Abrir ou expandir não grava a composição. Pintura e texto no mesmo elemento continuam uma unidade; não há separação automática.

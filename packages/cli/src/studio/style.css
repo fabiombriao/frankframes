@@ -1420,3 +1420,11 @@ textarea {
   body[data-panel="timeline"] .workspace { display: none; }
   body[data-panel="timeline"] .timeline-panel { display: flex; }
 }
+
+.layer-expand { position: absolute; top: 5px; width: 20px !important; height: 22px; z-index: 3; cursor: pointer; }
+.clip-bar:has(+ .layer-expand) { padding-left: 24px; }
+.layer-row .row-label { padding-left: 24px; }
+.layer-row .lane { height: 28px; }
+.layer-bar { position: absolute; top: 3px; height: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text); background: #34495c; border: 1px solid #5b7592; border-radius: 3px; cursor: pointer; }
+
+.layer-bar.is-selected { border-color: #ffcf81; background: #775c3c; }

@@ -44,6 +44,7 @@ const FAST_TESTS = [
   "packages/cli/test/studio-markers.test.ts",
   "packages/cli/test/studio-server.test.ts",
   "packages/cli/test/studio-move-batch.test.ts",
+  "packages/cli/test/studio-layer-timeline.test.ts",
   "packages/cli/test/temp-leaks.test.ts",
   "packages/engine/test/clock.test.ts",
   "packages/engine/test/motion-runtime.test.ts",
