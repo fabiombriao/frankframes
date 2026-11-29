@@ -471,11 +471,11 @@ test("aparar clip aninhado, clip com filhos ou clip sem fim resolvido é E_TRIM_
   assert.equal(trimError(TRIM, "nope", 2).code, "E_CLIP_NOT_FOUND");
 });
 
-test("aparar clip com movimento próprio é permitido e não mexe nos atributos de movimento", () => {
+test("aparar clip com movimento próprio ou interno é bloqueado para não reiniciar a animação", () => {
   const source = TRIM.replace(`<div data-clip-id="a" data-start="6"`, `<div data-clip-id="a" data-enter="surgir" data-start="6"`);
-  const out = trimClipStart(source, { clipId: "a", start: 7 });
-  assert.match(out, /data-clip-id="a" data-enter="surgir" data-start="7" data-duration="1"/);
-  assert.equal(clipsOf(out).get("a")!.end, 8);
+  assert.equal(trimError(source, "a", 7).code, "E_TRIM_UNSUPPORTED");
+  const child = TRIM.replace(`data-duration="2">a</div>`, `data-duration="2"><span data-enter="surgir">a</span></div>`);
+  assert.equal(trimError(child, "a", 7).code, "E_TRIM_UNSUPPORTED");
 });
 
 test("aparar sem mudar nada devolve o arquivo idêntico", () => {

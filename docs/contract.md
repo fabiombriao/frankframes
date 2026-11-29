@@ -1306,8 +1306,8 @@ Qualquer outra falha de medição continua falhando alto.
   (início absoluto) ou `"<ref>"` + o deslocamento antigo somado a `delta` (início por referência); em
   `<video>`/`<audio>`, `data-offset` avança `delta × data-playback-rate` (o quadro que estava sob o novo início
   continua sob ele; `data-fade-in` não muda). Como o fim não muda, quem começa no fim do clip
-  (`data-start="<id>"`) não se move. O movimento próprio do clip (`data-enter`/`data-exit`) é local ao clip e
-  passa a tocar a partir do novo início. Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
+  (`data-start="<id>"`) não se move. Enquanto não houver preservação da fase, alterações de início de clips
+  com motion no próprio clip ou em descendentes são recusadas. Erros (400, arquivo intacto): `E_TRIM_OUT_OF_RANGE` quando `start < 0`,
   `start > fim - 1/60 s` ou o `data-offset` resultante ficaria negativo (a mídia não tem material antes do
   começo da fonte; a mensagem diz o início mais cedo possível); `E_TRIM_UNSUPPORTED` para clip dentro de
   sub-composição, clip que contém outros clips, clip com `data-keyframes`, clip com `data-transition` (dica

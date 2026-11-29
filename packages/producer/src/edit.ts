@@ -935,8 +935,8 @@ export interface TrimStartRequest {
 /**
  * Apara o clip pela borda esquerda: o início vai para `start` e o fim fica onde estava. Em vídeo/áudio
  * `data-offset` avança `delta × data-playback-rate` (o trecho cortado é o começo da fonte); `data-start`
- * por referência continua referência, só muda o deslocamento. O motion (`data-enter` etc.) é local ao
- * clip e passa a tocar no novo início. Como o fim não muda, quem referencia o clip não se move.
+ * por referência continua referência, só muda o deslocamento. Clips com motion são recusados enquanto
+ * sua fase não puder ser preservada. Como o fim não muda, quem referencia o clip não se move.
  */
 export function trimClipStart(source: string, request: TrimStartRequest): string {
   const { clipId, start } = request;
@@ -966,6 +966,9 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
+  if (delta !== 0 && (composition.motion[clipId]?.length ?? 0) > 0) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}" tem movimento; aparar ainda não preserva a fase da animação`);
+  }
   const media = clip.tag === "video" || clip.tag === "audio";
   if (media && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
       (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)))) {
