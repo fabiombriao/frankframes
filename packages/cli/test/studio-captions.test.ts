@@ -1790,14 +1790,54 @@ test("histórico aguarda gravação de legenda e preserva rascunho", { timeout: 
       assert.equal(await page.$eval('#undoButton', el => (el as HTMLButtonElement).disabled), true);
       await page.focus('body');
       await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
-      assert.match(await page.$eval('#toolDiagnostics', el => el.textContent ?? ''), /Aguarde/);
       assert.equal((await get(`${studio.url}api/history`)).json.undo, 'editar legenda cap-0');
       await page.evaluate(() => (window as any).releaseCaptionResponse());
-      await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled, { timeout: 15000 });
-      await page.click('#undoButton');
-      await page.waitForFunction(() => (document.querySelector('#redoButton') as HTMLButtonElement).disabled === false, { timeout: 15000 });
+      await page.waitForFunction(() => (document.querySelector('#redoButton') as HTMLButtonElement).disabled === false, { timeout: 5000 });
       assert.deepEqual(await textsOf(studio.captions), ['essa é a legneda', 'agora vem outra', 'edição anterior']);
+      await page.click('#redoButton');
+      await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
+      assert.equal((await textsOf(studio.captions))[0], 'salvo novo');
       assert.equal(await page.$eval('#captionsList li[data-cue-id="cap-1"] .caption-text', el => (el as HTMLTextAreaElement).value), 'rascunho preservado');
     } finally { await browser.close(); }
   });
 });
+
+for (const previous of [false, true]) {
+  test(`atalho após falha de legenda com ${previous ? "histórico anterior" : "histórico vazio"}`, { timeout: 60_000 }, async (t) => {
+    try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+    await withStudio(async studio => {
+      if (previous) assert.equal((await editCue(studio, "legendas", "cap-2", "edição anterior")).status, 200);
+      const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+      try {
+        const page = await browser.newPage();
+        await page.evaluateOnNewDocument(() => {
+          const original = window.fetch;
+          window.fetch = async (...args) => {
+            if (String(args[0]).endsWith('/api/captions/legendas/cap-0') && args[1]?.method === 'POST') {
+              (window as any).captionResponseHeld = true;
+              await new Promise<void>(resolve => { (window as any).releaseCaptionResponse = resolve; });
+              return new Response(JSON.stringify({ message: 'falha simulada' }), { status: 500, headers: { 'content-type': 'application/json' } });
+            }
+            return original(...args);
+          };
+        });
+        await page.goto(studio.url);
+        await page.click('.clip-bar[data-clip-id="legendas"]');
+        const row = '#captionsList li[data-cue-id="cap-0"]';
+        await page.waitForSelector(row + ' .caption-text');
+        await page.$eval(row + ' .caption-text', el => { (el as HTMLTextAreaElement).value = 'rascunho falho'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+        await page.click(row + ' .caption-apply');
+        await page.waitForFunction(() => (window as any).captionResponseHeld);
+        assert.match(await page.$eval('#undoButton', el => el.title), /Aguarde/);
+        await page.focus('body');
+        await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+        const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+        await page.evaluate(() => (window as any).releaseCaptionResponse());
+        assert.equal((await undo).status(), 200);
+        if (previous) await page.waitForFunction(() => !(document.querySelector('#redoButton') as HTMLButtonElement).disabled);
+        assert.equal((await textsOf(studio.captions))[2], 'fim do vídeo');
+        assert.equal(await page.$eval(row + ' .caption-text', el => (el as HTMLTextAreaElement).value), 'rascunho falho');
+      } finally { await browser.close(); }
+    });
+  });
+}

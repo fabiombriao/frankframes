@@ -3699,10 +3699,6 @@ import { createLayerEditor } from "/layers.js";
     if (target?.isContentEditable ||
         target?.matches?.("textarea, input:not([type=range]):not([type=checkbox]):not([type=radio])")) return false;
     event.preventDefault();
-    if (pendingCaptionSaves > 0) {
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Aguarde a gravação das legendas para desfazer ou refazer." }]);
-      return true;
-    }
     travel(key === "y" || event.shiftKey ? "redo" : "undo");
     return true;
   }
