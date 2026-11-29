@@ -515,9 +515,12 @@ import { createLayerEditor } from "/layers.js";
     compSizePreset.value = Object.keys(sizePresets).find((key) => sizePresets[key][0] === compWidth.value && sizePresets[key][1] === compHeight.value) || "custom";
   }
 
+  let compositionDraftBase = null;
+
   function fillComposition() {
     const data = state.composition;
     if (data === null) return;
+    compositionDraftBase = { ...data, revision: state.markerRevision };
     const fields = compositionFields(data);
     compositionIdEl.textContent = data.id;
     compDuration.value = fields.duration;
@@ -541,8 +544,8 @@ import { createLayerEditor } from "/layers.js";
   }
 
   function submitComposition() {
-    if (state.composition === null) return mutationQueue;
-    const { body, error } = compositionPatch(state.composition, {
+    if (compositionDraftBase === null) return mutationQueue;
+    const { body, error } = compositionPatch(compositionDraftBase, {
       duration: compDuration.value,
       derived: compDerived.checked,
       width: compWidth.value,
@@ -558,7 +561,7 @@ import { createLayerEditor } from "/layers.js";
       renderDiagnostics(compositionFormDiagnostics, [{ severity: "info", message: "Nada mudou na composição." }]);
       return mutationQueue;
     }
-    return queueComposition(body);
+    return queueComposition({ ...body, revision: compositionDraftBase.revision });
   }
 
   /* POST /api/composition: contrato inválido volta como E_CONTRACT_INVALID e o arquivo fica como estava. */
@@ -569,7 +572,7 @@ import { createLayerEditor } from "/layers.js";
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (result.ok) state.inspectorDirty = false;
         await refreshComposition();
-        renderDiagnostics(compositionFormDiagnostics, result.ok ? [] : result.diagnostics);
+        renderDiagnostics(compositionFormDiagnostics, result.ok ? [] : withCodes(result.diagnostics, result.payload));
       })
       .catch((error) => {
         renderDiagnostics(compositionFormDiagnostics, [{ severity: "error", message: "Falha ao salvar a composição: " + error.message }]);

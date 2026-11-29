@@ -1045,6 +1045,7 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (body.revision !== undefined && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     if (body.audioNormalization !== undefined) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
       if (typeof body.audioNormalization !== "boolean") throw new ReplyError(400, "E_BODY_INVALID", "normalização precisa ser booleana");
@@ -1081,7 +1082,7 @@ data: ${JSON.stringify(job)}
       const frames = duration === null || !fps ? 0 : Math.ceil(duration * fps.num / fps.den);
       if ([range.in, range.out].some(n => n !== null && n >= frames)) throw new ReplyError(400, "E_BODY_INVALID", "intervalo fora da composição");
     }
-    if (body.frameRange !== undefined && await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    if (body.revision !== undefined && await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     if (next !== source) await commit("editar composição", source, next);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };

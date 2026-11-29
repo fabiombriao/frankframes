@@ -27,6 +27,16 @@ test("presets de quadro são rascunho até aplicar e participam do histórico", 
         assert.equal(await page.$eval('#compHeight', (e) => (e as HTMLInputElement).value), height);
         assert.equal(await readFile(entry, 'utf8'), original);
       }
+      const external = original.replace("teste</div>", "externo</div>");
+      await writeFile(entry, external);
+      const conflict = page.waitForResponse(r => r.url().endsWith('/api/composition') && r.request().method() === 'POST');
+      await page.click('#compositionApply');
+      assert.equal((await conflict).status(), 409);
+      await page.waitForFunction(() => document.querySelector('#compositionFormDiagnostics')?.textContent?.includes('E_SOURCE_STALE'));
+      assert.equal(await page.$eval('#compSizePreset', e => (e as HTMLSelectElement).value), 'square');
+      assert.equal(await page.$eval('#compWidth', e => (e as HTMLInputElement).value), '1080');
+      assert.equal(await readFile(entry, 'utf8'), external);
+      await writeFile(entry, original);
       await page.click('#compositionApply');
       await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
       assert.match(await readFile(entry, 'utf8'), /data-width="1080" data-height="1080"/);

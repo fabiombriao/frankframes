@@ -1167,3 +1167,18 @@ test("cópia por referência mantém composição com style e script e aceita Ct
     } finally { await browser.close(); }
   });
 });
+
+
+test("composição rejeita revisão antiga e aceita cliente legado", () =>
+  withStudio(async (server, _dir, entry) => {
+    const info = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
+    const external = HTML.replace("Primeiro", "Externo");
+    await writeFile(entry, external);
+    const stale = await post(`${server.url}api/composition`, { width: 800, revision: info.revision });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.code, "E_SOURCE_STALE");
+    assert.equal(await readFile(entry, "utf8"), external);
+    const legacy = await post(`${server.url}api/composition`, { width: 800 });
+    assert.equal(legacy.status, 200);
+    assert.match(await readFile(entry, "utf8"), /data-width="800"/);
+  }));
