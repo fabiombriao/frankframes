@@ -212,6 +212,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
 
   async function persist(style, text = [], layerName) {
     if (saving || selected === null) return false;
+    const draftFields = () => [name, raw, ...inputs.values()].map((field) => field.input ?? field)
+      .concat([...textFields.querySelectorAll("textarea")]);
+    const sentFields = draftFields().map((field) => field.value);
     saving = true;
     apply.disabled = true;
     panel.setAttribute("aria-busy", "true");
@@ -232,11 +235,15 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       for (const [id, identity] of locked) {
         if (identity.sourceId === selected.sourceId) locked.set(id, { ...identity, revision });
       }
+      const laterFields = draftFields().map((field, index) => field.value !== sentFields[index] ? field.value : null);
       setDirty(false);
       renderFields();
+      const currentFields = draftFields();
+      laterFields.forEach((value, index) => { if (value !== null && currentFields[index]) currentFields[index].value = value; });
+      if (laterFields.some((value) => value !== null)) setDirty(true);
     } finally {
       saving = false;
-      apply.disabled = !dirty;
+      setDirty(dirty);
       panel.removeAttribute("aria-busy");
     }
     await refresh();

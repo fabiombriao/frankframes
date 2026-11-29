@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: preserva como rascunho as alterações de campos feitas durante a aplicação de uma camada.
+
 - Studio: limita a memória e o tempo de retenção de transcrições pendentes, orientando nova transcrição quando expirarem.
 
 - EDT-140: sonda isolada mede seleção de quadro NVDEC e checksum após transferência explícita ao host, sem integrar o render.

@@ -612,3 +612,39 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("edição durante gravação continua como rascunho após recarga", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-layer-save-draft-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, ENTRY); await writeFile(join(dir, "bloco.html"), BLOCK);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 }); page.setDefaultTimeout(5000);
+      await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Folha de pagamento")));
+      const id = await page.$$eval("#layerPicker option", options => (options.find(o => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      const edit = (selector: string, value: string) => page.$eval(selector, (el, value) => { (el as HTMLInputElement).value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, value);
+      await edit('[data-layer-property="width"]', "300");
+      await page.setRequestInterception(true);
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      let intercepted!: () => void;
+      const pending = new Promise<void>(resolve => { intercepted = resolve; });
+      page.on("request", async request => { if (request.url().endsWith("/api/layers") && request.method() === "POST") { intercepted(); await held; } await request.continue(); });
+      await page.click("#layerApply"); await pending;
+      await edit('[data-layer-property="opacity"]', "0.4");
+      release();
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
+      assert.equal(await page.$eval('[data-layer-property="opacity"]', el => (el as HTMLInputElement).value), "0.4");
+      assert.equal(await page.$eval("#layerApply", el => (el as HTMLButtonElement).disabled), false);
+      assert.doesNotMatch(await readFile(entry, "utf8"), /opacity:\s*0\.4/);
+      await page.click("#layerApply");
+      await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
+      assert.match(await readFile(entry, "utf8"), /opacity:\s*0\.4/);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

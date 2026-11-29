@@ -1117,6 +1117,7 @@ Qualquer outra falha de medição continua falhando alto.
   A escrita passa pelo contrato da árvore e entra no histórico. Identificadores de seleção só existem no preview.
   Se o preview recarregar durante um rascunho, os gestos e a trava de posição aguardam a atualização das camadas;
   ao descartar o rascunho, o Studio retoma essa atualização e confere a revisão antes de liberar a interação.
+  Alterações feitas nos campos enquanto uma aplicação está em andamento permanecem como novo rascunho após a resposta; exigem nova aplicação explícita e usam a revisão retornada.
   Quando a origem da seleção muda ou a camada deixa de existir ao atualizar o preview, o Studio limpa a seleção
   e pede que a pessoa selecione novamente. Isso evita reutilizar uma posição legada após alteração externa;
   não fornece identidade persistente nem resolve mudanças em hosts de subcomposições compartilhadas.
