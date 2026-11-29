@@ -1156,6 +1156,8 @@ import { createLayerEditor } from "/layers.js";
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), body);
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
+        // Uma leitura iniciada antes da gravação não pode restaurar tempos antigos.
+        panel.request += 1;
         const cue = panel.cues.find(entry => entry.id === cueId);
         if (cue) { cue.start = body.start; cue.end = body.end; }
         start.dataset.saved = String(body.start); end.dataset.saved = String(body.end);
