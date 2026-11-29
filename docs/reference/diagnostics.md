@@ -48,8 +48,10 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_ENCODER_MISSING` | erro | licença/encode |
 | `E_EXPORT_BUSY` | erro | studio |
 | `E_EXPORT_EXISTS` | erro | studio |
+| `E_EXPORT_FILE_MISSING` | erro | studio |
 | `E_EXPORT_IDLE` | erro | studio |
 | `E_EXPORT_NOT_DONE` | erro | studio |
+| `E_EXPORT_OPEN_FAILED` | erro | studio |
 | `E_EXPORT_OUTPUT_INVALID` | erro | studio |
 | `E_EXTRACT_AUDIO_UNSUPPORTED` | erro | edição |
 | `E_FADE_INVALID` | erro | contrato |
