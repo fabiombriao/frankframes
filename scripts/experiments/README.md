@@ -101,4 +101,18 @@ além de `hwdownload` e `auto_scale`. A verificação de pixels continua baixand
 amostras reduzidas; os logs não medem cópias internas nem quantificam transferências.
 A medição inclui fontes sintéticas, verificações e controles, não é benchmark de
 render nem demonstra melhoria de tempo ou fidelidade em produção. O cenário de
-regressão do cursor CEF de EDT-111 ainda precisa de teste na rota real.
+regressão do cursor CEF de EDT-111 foi testada na seção seguinte.
+
+### Cursor sobre vídeo em CEF/Vulkan (EDT-111)
+
+Em 29/11/2026, RTX 4060, driver 610.88, com FFmpeg e helper CEF do vendor local, `node --test scripts/acceptance/cef-cursor-gpu.test.ts` passou. A fonte `testsrc2` é gerada com `h264_nvenc`, sem usar ou alterar mídia do usuário. O render estrito usa hardware, um worker, AV1 e 12 quadros. A rota retornada foi `cef-vulkan`; o resumo informou 12 quadros, quatro texturas e zero callbacks software. O cursor magenta aparece nas posições esperadas em todos os quadros, inclusive os primeiros após mudanças nos quadros 3, 6 e 9, e está ausente das demais posições. O fundo varia entre os quadros 0 e 11 (soma de diferenças do canal vermelho na região: 337647). Controles no próprio teste substituem o quadro 3 pelo anterior e congelam a região do fundo no quadro 11; ambos são rejeitados. Não foi identificado defeito nesse cenário.
+
+Reprodução no PowerShell, com GPU NVIDIA, helper instalado e pelo menos 1,5 GB livres:
+
+```powershell
+$env:FRANKFRAMES_HOME='C:/Users/rober/Sync/FrankFrames/frankframes/vendor'
+$env:FRANKFRAMES_CEF_EXE='C:/Users/rober/Sync/FrankFrames/frankframes/vendor/cef/win64/ff-cef-probe.exe'
+node --test scripts/acceptance/cef-cursor-gpu.test.ts
+```
+
+O teste exige hardware e falha se a rota não estiver disponível; não é uma suíte portátil. A verificação lê pixels do MP4 decodificado no host apenas para análise, com limites de cor tolerantes à codificação; não mede PSNR, fidelidade de bordas, alfa, cursor real do sistema operacional, outras animações ou fontes. A rota reportada e os contadores não medem diretamente transferências de quadros nem cópias internas do driver. Não se conclui ausência de transferências ao host. Nenhum gate, CI ou push foi executado nesta rodada.
