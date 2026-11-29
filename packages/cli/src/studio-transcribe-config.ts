@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { parseEnv } from "node:util";
+import { discoverFasterWhisper } from "./studio-faster-discovery.ts";
 
 /** Lê apenas configuração de transcrição; nunca altera o ambiente do processo. */
 export async function studioTranscribeConfig(
@@ -15,7 +16,9 @@ export async function studioTranscribeConfig(
     try { local = parseEnv(await readFile(file, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     const value = (key: string) => env[key] || local[key] || "";
-    return { fasterWhisper: { python: value("FRANKFRAMES_FASTER_WHISPER_PYTHON"), modelPath: value("FRANKFRAMES_FASTER_WHISPER_MODEL"), cudaPaths: value("FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS").split(delimiter).filter(Boolean) } };
+    const python = value("FRANKFRAMES_FASTER_WHISPER_PYTHON"), cuda = value("FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS");
+    const detected = !python || !cuda ? await discoverFasterWhisper() : { python: "", cudaPaths: [] };
+    return { fasterWhisper: { python: python || detected.python, modelPath: value("FRANKFRAMES_FASTER_WHISPER_MODEL"), cudaPaths: cuda ? cuda.split(delimiter).filter(Boolean) : detected.cudaPaths } };
   }
   const key = provider === "groq" ? "GROQ_API_KEY" : "OPENAI_API_KEY";
   let local: Record<string, string | undefined> = {};

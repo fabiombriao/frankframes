@@ -6,6 +6,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Studio: base versionada para restaurar histórico com validação de conteúdo e rejeição de conflitos; ainda não integrada à persistência em disco (EDT-125, parcial).
 
+- Studio: detecta instalações locais conhecidas de Python e bibliotecas NVIDIA para Faster Whisper, mantendo overrides e operação offline.
 - Studio: seleção acessível de modelos Faster Whisper locais, preservando o modelo configurado (EDT-130).
 
 - Studio: API descobre snapshots Faster Whisper locais e aceita seleção segura por ID, sem expor caminhos ou baixar modelos.

@@ -2366,7 +2366,7 @@ data: ${JSON.stringify(job)}
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof ReplyError) throw error;
-          if (provider === "faster-whisper") throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com Faster Whisper.", "Confira FRANKFRAMES_FASTER_WHISPER_PYTHON, FRANKFRAMES_FASTER_WHISPER_MODEL, FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS e a instalação CUDA e faster-whisper locais.");
+          if (provider === "faster-whisper") throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com Faster Whisper.", "Selecione um modelo instalado e confira Python com faster-whisper, GPU NVIDIA e bibliotecas cuBLAS/cuDNN compatíveis. Se necessário configure FRANKFRAMES_FASTER_WHISPER_PYTHON, FRANKFRAMES_FASTER_WHISPER_MODEL e FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS no servidor.");
           if (error instanceof TranscribeError && error.code === "E_WHISPER_MISSING") throw hintedError(502, "E_WHISPER_MISSING", "Executável do Whisper local não encontrado.", "Configure FRANKFRAMES_WHISPER_BIN com o executável. O comando de modelos baixa apenas o modelo, não o executável.");
           throw hintedError(502, "E_TRANSCRIBE_PROVIDER", "Não foi possível transcrever com o provedor selecionado.", "Confira a configuração, as credenciais e o arquivo de mídia; para uso local, instale o modelo previamente.");
         }

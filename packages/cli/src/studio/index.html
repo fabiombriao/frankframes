@@ -247,7 +247,7 @@
         <h3>Transcrição</h3>
         <label>Provedor <select id="transcribeProvider"><option value="">Escolha um provedor</option><option value="local">Local (whisper.cpp)</option><option value="faster-whisper">Faster Whisper (local, CUDA)</option><option value="groq">Groq (remoto)</option><option value="openai-compatible">OpenAI-compatible (remoto)</option></select></label>
         <div id="transcribeModels" hidden><label>Modelo Faster Whisper <select id="transcribeModel" aria-describedby="transcribeModelsStatus"><option value="">Modelo configurado</option></select></label><p id="transcribeModelsStatus" role="status"></p></div>
-        <p>Faster Whisper usa Python, modelo e CUDA configurados localmente no ambiente ou .env; não baixa modelos nem envia mídia.</p>
+        <p>Faster Whisper procura uma instalação local com CUDA; também aceita configuração no ambiente ou .env. Não baixa modelos nem envia mídia.</p>
         <label>Idioma <input id="transcribeLanguage" placeholder="pt (opcional)"></label>
         <fieldset class="caption-presets">
           <legend>Modelo de legenda</legend>

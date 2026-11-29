@@ -26,7 +26,7 @@ export function createFasterWhisper(config: FasterWhisperConfig): Transcriber {
     options?.signal?.throwIfAborted();
     const worker = config.workerPath ?? fileURLToPath(new URL("./faster-whisper-worker.py", import.meta.url));
     const raw = await new Promise<string>((done, reject) => {
-      const child = spawn(config.python, [worker, resolve(config.modelPath), resolve(file), options?.language ?? ""], {
+      const child = spawn(config.python, [...(config.workerPath ? [] : ["-I"]), worker, resolve(config.modelPath), resolve(file), options?.language ?? ""], {
         windowsHide: true, env: { ...process.env, PATH: [...config.cudaPaths, process.env.PATH ?? ""].join(delimiter), LD_LIBRARY_PATH: [...config.cudaPaths, process.env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter), HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", OMP_NUM_THREADS: "2", PYTHONIOENCODING: "utf-8" }, stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "", bytes = 0, overflow = false, failure: Error | undefined;
