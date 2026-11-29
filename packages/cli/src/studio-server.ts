@@ -50,6 +50,8 @@ import {
   splitClip,
   deleteClip,
   duplicateClip,
+  locateClip,
+  topLevelClip,
   editComposition,
   readCompositionFrameRange,
   readCompositionMarkers,
@@ -1578,6 +1580,57 @@ data: ${JSON.stringify(job)}
     sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), history: history.state() });
   };
 
+  // A área de transferência pertence à sessão do servidor e conserva a versão capturada.
+  const clipSnapshots = new Map<string, { source: string; id: string }>();
+  const snapshotCopy = async (id: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    await bodyJson(req);
+    const source = await readFile(entryPath, "utf8");
+    try {
+      const composition = validated(source, "composição inválida");
+      topLevelClip(composition, id, "E_COPY_UNSUPPORTED");
+      refuseLinkedTiming(source, [id]);
+      const location = locateClip(source, id);
+      const node = location.node as any;
+      const allowed = new Set(["data-clip-id", "data-start", "data-duration", "data-track", "style"]);
+      if (node.nodeName !== "div" || node.childNodes?.some((child: any) => child.nodeName !== "#text") ||
+          node.attrs.some((a: any) => !allowed.has(a.name)) ||
+          !node.attrs.some((a: any) => a.name === "data-duration" && /^(?:\d+)(?:\.\d+)?$/.test(a.value)) ||
+          node.attrs.some((a: any) => a.name === "style" && /url\s*\(|var\s*\(|animation|@|\\/i.test(a.value)) ||
+          /<(?:style|script|link)\b/i.test(source)) {
+        throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia aceita apenas div simples com texto e estilos inline, sem dependências externas");
+      }
+      const token = crypto.randomUUID();
+      clipSnapshots.set(token, { source, id });
+      sendJson(res, 200, { ok: true, id, token, mode: "snapshot" });
+    } catch (error) {
+      if ((error instanceof ReplyError && ["E_COPY_UNSUPPORTED", "E_LINKED_TIMING_UNSUPPORTED"].includes(error.code)) || error instanceof EditError) {
+        sendJson(res, 200, { ok: true, id, mode: "reference" });
+        return;
+      }
+      throw error;
+    }
+  };
+  const snapshotPaste = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const at = numeric(body, "at");
+    const clipSnapshot = typeof body.token === "string" ? clipSnapshots.get(body.token) : undefined;
+    if (!clipSnapshot) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "nenhum snapshot copiado");
+    const source = await readFile(entryPath, "utf8");
+    if (/<(?:style|script|link)\b/i.test(source)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "a composição agora contém dependências não suportadas");
+    const root = findRootClose(source);
+    if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "raiz não encontrada");
+    const id = nextClipId(source + "\n" + clipSnapshot.source);
+    let copy: ReturnType<typeof duplicateClip>;
+    try { copy = duplicateClip(clipSnapshot.source, { clipId: clipSnapshot.id, at, newId: id }); }
+    catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+    const location = locateClip(copy.source, id);
+    const next = source.slice(0, root.index) + "\n  " + copy.source.slice(location.start, location.end) + "\n" + source.slice(root.index);
+    const composition = validated(next, "colar deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    await commit(`colar ${clipSnapshot.id}`, source, next);
+    sendJson(res, 200, { ok: true, id, duration: durationOf(composition), warnings: [], history: history.state() });
+  };
+
   /**
    * `POST /api/clips/<id>/duplicate` com `{}` (cópia no fim do original) ou `/paste` com `{at}`; ver
    * `duplicateClip`. O id novo sai do servidor; nenhum clip existente se move.
@@ -2181,6 +2234,9 @@ data: ${JSON.stringify(job)}
         await serial(() => removeBatch(req, res));
         return;
       }
+      if (pathname === "/api/clipboard/paste") { await serial(() => snapshotPaste(req, res)); return; }
+      const snapshotMatch = /^\/api\/clipboard\/([^/]+)\/copy$/.exec(pathname);
+      if (snapshotMatch) { await serial(() => snapshotCopy(snapshotMatch[1]!, req, res)); return; }
       if (pathname.startsWith("/api/clips/")) {
         const rest = pathname.slice("/api/clips/".length);
         const extractMatch = /^([^/]+)\/extract-audio$/.exec(rest);

@@ -1319,8 +1319,7 @@ Qualquer outra falha de medição continua falhando alto.
   ou não finito, `E_AMBIGUOUS_CLIP` quando algum id novo já existe, `E_CLIP_NOT_FOUND` para id inexistente ou sem
   `data-clip-id` explícito (em `paste`, a mensagem é "o clip copiado não existe mais"). Sucesso devolve
   `{ok, id, duration, warnings, history}` e entra no histórico como `duplicar <id>` ou `colar <id>` (Ctrl+Z
-  restaura o arquivo byte a byte). Copiar guarda só a referência (`state.clipboard = <id>`), não o conteúdo:
-  se o original for excluído ou editado antes de colar, vale o que existir na hora de colar. Depois de colar ou
+  restaura o arquivo byte a byte). Para casos complexos, copiar guarda a referência e informa isso: se o original for excluído ou editado antes de colar, vale o que existir na hora de colar. Depois de colar ou
   duplicar a cópia fica selecionada e os avisos aparecem no painel de ferramentas.
 
 - **Zoom da timeline** (EDT-45; só cliente, nada é gravado no arquivo). A timeline é desenhada em px:
@@ -1560,3 +1559,5 @@ Cada clip é um botão que informa seu estado de seleção por `aria-pressed`. C
 No painel de legendas, a busca filtra também rascunhos; Enter e Shift+Enter ou os botões percorrem resultados circularmente e posicionam o player no início aplicado da legenda na timeline. A busca não grava nem cria histórico.
 
 O Studio permite ajustar a distância da legenda à borda inferior em pixels inteiros, de zero até a altura do quadro menos um. `GET /api/captions/<host>` inclui `options`; `POST /api/captions/<host>/position` recebe `bottom` e as duas revisões. A operação conserva cues e modelo, atualiza CSS e metadados assinados, valida a árvore, exige exclusividade e participa do histórico. CSS alterado ou adicional e arquivos sem assinatura são recusados. A posição não garante que legendas longas caibam no quadro; a prévia permite conferir o resultado. O caminho de renderização e GPU não é alterado.
+
+**Snapshot de cópia no Studio.** Ctrl+C captura no servidor o HTML e os metadados do clip no instante da cópia; Ctrl+V insere uma cópia no playhead com ID novo e uma etapa de undo. Alterar ou excluir o original não altera o snapshot. Este primeiro recorte aceita apenas div de topo com texto simples, duração numérica, atributos de tempo, faixa e estilo inline; usa cópia por referência para vínculos, subcomposições, descendentes, atributos adicionais, dependências de estilo ou script e composição com style, script ou link, informando o usuário. O snapshot dura apenas enquanto o servidor estiver aberto. Duplicar continua seguindo o comportamento anterior. O caminho de GPU não é alterado.

@@ -1062,3 +1062,89 @@ test("EDT-127: SVG no upload, relink, undo e conflito", () => withStudio(async (
   assert.equal(await readFile(entry, "utf8"), original);
   assert.deepEqual(await readFile(join(dir, "assets", "figura.svg")), svg);
 }));
+
+
+test("snapshot conserva o clip após edição e exclusão e colagem é reversível", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = '<html><body><div data-composition-id="main" data-width="1920" data-height="1080" data-duration="10"><div data-clip-id="a" data-start="0" data-duration="1" style="color:red">Antes</div></div></body></html>';
+    await writeFile(entry, source, "utf8");
+    const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(copied.status, 200, JSON.stringify(copied.json));
+    await writeFile(entry, source.replace("Antes", "Depois"), "utf8");
+    const deleted = await post(`${server.url}api/clips/a/delete`, {});
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.json));
+    const beforePaste = await readFile(entry, "utf8");
+    const pasted = await post(`${server.url}api/clipboard/paste`, { at: 4, token: copied.json.token });
+    assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+    const after = await readFile(entry, "utf8");
+    assert.match(after, />Antes<\/div>/);
+    assert.doesNotMatch(after, />Depois<\/div>/);
+    assert.notEqual(pasted.json.id, "a");
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), beforePaste);
+  }));
+
+
+test("interface copia snapshot, exclui original, cola e desfaz", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, _dir, entry) => {
+    const original = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">Antes</div></main>';
+    await writeFile(entry, original);
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("copiado a"));
+      await writeFile(entry, original.replace("Antes", "Depois"));
+      const deleted = await post(`${server.url}api/clips/a/delete`, {}); assert.equal(deleted.status, 200);
+      const beforePaste = await readFile(entry, "utf8");
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyV"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("colado a como"));
+      assert.match(await readFile(entry, "utf8"), />Antes<\/div>/);
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyZ"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.querySelectorAll('.clip-bar').length === 0);
+      assert.equal(await readFile(entry, "utf8"), beforePaste);
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("snapshot recusa dependências e subcomposição sem gravar", () => withStudio(async (server, _dir, entry) => {
+  const root = '<main data-composition-id="test" data-width="640" data-height="360" data-duration="5">';
+  for (const clip of [
+    '<div data-clip-id="a" data-start="0" data-duration="1" class="external">x</div>',
+    '<div data-clip-id="a" data-start="0" data-duration="1"><span>x</span></div>',
+    '<div data-clip-id="a" data-start="0" data-duration="1" data-composition-src="other.html"></div>',
+    '<div data-clip-id="a" data-start="0" data-duration="1" style="background:url(x)">x</div>',
+  ]) {
+    const source = root + clip + '</main>'; await writeFile(entry, source);
+    const result = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    assert.equal(result.json.mode, "reference");
+    assert.equal(await readFile(entry, "utf8"), source);
+  }
+}));
+
+test("cópia por referência mantém composição com style e script e aceita Ctrl+V imediato", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, _dir, entry) => {
+    const source = '<html><head><style>.title{color:red}</style></head><body><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="1" class="title">Antes</div></main><script>window.example = 1</script></body></html>';
+    await writeFile(entry, source);
+    const result = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(result.status, 200); assert.equal(result.json.mode, "reference");
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.press("KeyV"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("colado a como"));
+      const after = await readFile(entry, "utf8");
+      assert.equal((after.match(/<script>/g) || []).length, 1);
+      assert.equal((after.match(/class="title"/g) || []).length, 2);
+      assert.match(after, /<style>\.title\{color:red\}<\/style>/);
+    } finally { await browser.close(); }
+  });
+});

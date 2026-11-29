@@ -1626,15 +1626,25 @@ import { createLayerEditor } from "/layers.js";
       renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Selecione um clip editável para copiar." }]);
       return;
     }
-    state.clipboard = clip.id;
-    renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "copiado " + clip.id }]);
+    const clipboard = { id: clip.id, mode: "pending", token: null };
+    state.clipboard = clipboard;
+    return runTool(async () => {
+      let result;
+      try { result = await mutate("POST", "/api/clipboard/" + encodeURIComponent(clip.id) + "/copy", {}); }
+      catch (error) { clipboard.mode = "failed"; if (state.clipboard === clipboard) state.clipboard = null; throw error; }
+      if (!result.ok) { clipboard.mode = "failed"; if (state.clipboard === clipboard) state.clipboard = null; renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      clipboard.mode = result.payload.mode;
+      clipboard.token = result.payload.token;
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: clipboard.mode === "snapshot" ? "copiado " + clip.id + " como snapshot independente." : "copiado " + clip.id + " por referência; alterações ou exclusão do original afetam a colagem." }]);
+    });
   }
 
   /** Cola (`paste`, no playhead) ou duplica (`duplicate`, logo depois do original); seleciona a cópia. */
-  function copyClip(mode, id) {
+  function copyClip(mode, id, clipboard = null) {
     return runTool(async () => {
-      const body = mode === "paste" ? { at: toFrame(Math.max(0, state.playhead)) } : {};
-      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/" + mode, body);
+      if (mode === "paste" && clipboard && clipboard.mode === "failed") return;
+      const body = mode === "paste" ? { at: toFrame(Math.max(0, state.playhead)), token: clipboard && clipboard.token } : {};
+      const result = await mutate("POST", mode === "paste" && clipboard && clipboard.mode === "snapshot" ? "/api/clipboard/paste" : "/api/clips/" + encodeURIComponent(id) + "/" + mode, body);
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
         renderDiagnostics(toolDiagnostics, result.diagnostics);
@@ -1653,7 +1663,7 @@ import { createLayerEditor } from "/layers.js";
 
   function pasteClipboard() {
     if (state.clipboard === null) return mutationQueue;
-    return copyClip("paste", state.clipboard);
+    return copyClip("paste", state.clipboard.id, state.clipboard);
   }
 
   function duplicateSelected() {
