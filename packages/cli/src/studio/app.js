@@ -2298,10 +2298,11 @@ import { createLayerEditor } from "/layers.js";
       const save = (value = gain.valueAsNumber) => {
         if (!Number.isFinite(value) || value < 0) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe ganho finito não negativo." }]); return; }
         const muted = mute.checked;
+        const isolated = solo.checked;
         return runTool(async () => {
           const revision = state.markerRevision;
           const mixer = state.audioMixer.filter(item => item.group !== row.group || item.track !== row.track);
-          mixer.push({ group: row.group, track: row.track, gain: value, mute: muted, ...(solo.checked ? { solo: true } : {}) });
+          mixer.push({ group: row.group, track: row.track, gain: value, mute: muted, ...(isolated ? { solo: true } : {}) });
           const result = await mutate("POST", "/api/composition", { audioMixer: mixer, revision });
           if (result.payload?.history) applyHistory(result.payload.history);
           renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
