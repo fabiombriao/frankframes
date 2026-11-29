@@ -9,4 +9,5 @@ export function numericChanges(entries: NumericEntry[]): { attributes: Record<st
 
 export function captionsSrt(cues: ReadonlyArray<{start: number; end: number; text: string}>, base: number, duration: number): string;
 export function captionsSrtCanReimport(cues: ReadonlyArray<{start: number; end: number}>, base: number, duration: number): boolean;
+export function quickAudioFades(duration: number): number | null;
 export function captionMatches(text: string, query: string): boolean;
