@@ -98,6 +98,8 @@ import { createLayerEditor } from "/layers.js";
   const captionsHighlightApply = document.getElementById("captionsHighlightApply");
   const captionsColor = document.getElementById("captionsColor");
   const captionsColorApply = document.getElementById("captionsColorApply");
+  const captionsFont = document.getElementById("captionsFont");
+  const captionsFontApply = document.getElementById("captionsFontApply");
   const captionsFontSize = document.getElementById("captionsFontSize");
   const captionsFontSizeApply = document.getElementById("captionsFontSizeApply");
   const captionsBottom = document.getElementById("captionsBottom");
@@ -754,6 +756,7 @@ import { createLayerEditor } from "/layers.js";
     captionsPresetApply.disabled = true;
     captionsColor.disabled = true; captionsColorApply.disabled = true;
     captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
+    captionsFont.disabled = true; captionsFontApply.disabled = true;
     captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
     captionsBottom.disabled = true; captionsBottomApply.disabled = true;
     const request = panel.request;
@@ -780,6 +783,14 @@ import { createLayerEditor } from "/layers.js";
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
       captionsColor.value = payload.options.textColor ?? "#ffffff";
       captionsColor.disabled = false; captionsColorApply.disabled = false;
+      captionsFont.replaceChildren();
+      for (const font of payload.fonts) {
+        const option = document.createElement("option"); option.value = font.name; option.textContent = font.name + (font.available ? "" : " (indisponível)"); option.disabled = !font.available; captionsFont.append(option);
+      }
+      if (!payload.fonts.some(font => font.name === payload.currentFont && font.available)) {
+        const option = document.createElement("option"); option.value = ""; option.textContent = "Fonte atual personalizada ou indisponível"; option.disabled = true; captionsFont.prepend(option); captionsFont.value = "";
+      } else captionsFont.value = payload.currentFont;
+      captionsFont.disabled = false; captionsFontApply.disabled = false;
       captionsFontSize.value = payload.options.fontSize;
       captionsFontSize.max = Math.min(payload.options.width, payload.options.height);
       captionsFontSize.disabled = false; captionsFontSizeApply.disabled = false;
@@ -858,6 +869,19 @@ import { createLayerEditor } from "/layers.js";
       if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
       await refreshComposition(); reloadPreview();
     }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar destaque: " + error.message }]); });
+  });
+  captionsFontApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsFont.value) return;
+    const font = captionsFont.value, revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsFont.disabled = true; captionsFontApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/font", { font, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar fonte: " + error.message }]); });
   });
   captionsFontSizeApply.addEventListener("click", () => {
     const panel = state.captions;

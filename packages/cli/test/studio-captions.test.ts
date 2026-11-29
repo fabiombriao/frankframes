@@ -1059,3 +1059,50 @@ test("Studio aplica cor de destaque", { timeout: 180_000 }, async t => {
     } finally { await browser.close(); }
   });
 });
+
+
+test("API fonte local: valida disponibilidade, conflito e histórico", async t => withStudio(async studio => {
+  const initial = await get(`${studio.url}api/captions/legendas`);
+  const revisions = { revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+  const refusedFont = await send(`${studio.url}api/captions/legendas/font`, { ...revisions, font: "arquivo.woff2" });
+  assert.equal(refusedFont.status, 400);
+  assert.equal(refusedFont.json.code, "E_FONT_UNAVAILABLE");
+  const family = initial.json.fonts.find((f: any) => f.available && f.name !== "Inter");
+  if (!family) { t.skip("fontes locais alternativas indisponíveis"); return; }
+  const body = { ...revisions, font: family.name };
+  assert.equal((await send(`${studio.url}api/captions/legendas/font`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.equal(readCaptionFile(saved).options.font, family.name);
+  assert.equal((await send(`${studio.url}api/captions/legendas/font`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+  assert.equal((await get(`${studio.url}api/captions/legendas`)).json.currentFont, family.name);
+}));
+
+test("Studio reabre seleção de fonte local", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const info = await get(`${studio.url}api/captions/legendas`);
+    const family = info.json.fonts.find((f: any) => f.available && f.name !== "Inter");
+    if (!family) { t.skip("fontes locais alternativas indisponíveis"); return; }
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => {
+        await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+        await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
+      };
+      await open();
+      await page.select("#captionsFont", family.name);
+      const response = page.waitForResponse(r => r.url().endsWith("/font") && r.request().method() === "POST");
+      await page.click("#captionsFontApply");
+      assert.equal((await response).status(), 200);
+      await open();
+      assert.equal(await page.$eval("#captionsFont", el => (el as HTMLSelectElement).value), family.name);
+    } finally { await browser.close(); }
+  });
+});

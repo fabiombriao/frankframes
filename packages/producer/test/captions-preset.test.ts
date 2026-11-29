@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -54,4 +54,16 @@ test("cor base preserva legendas e destaque e recusa CSS personalizado", () => {
   assert.throws(() => changeCaptionHighlightColor(original, "red"));
   assert.throws(() => changeCaptionHighlightColor(original.replace("color: #123456", "color: red"), "#123456"));
   assert.equal(readCaptionFile(changeCaptionPreset(changed, "karaoke")).options.highlight, "#ffd400");
+});
+
+
+test("fonte local preserva texto, tempos e opções, e recusa CSS alterado ou fonte não autorizada", () => {
+  const original = changeCaptionTextColor(buildCaptionComposition(segments), "#123456");
+  const changed = changeCaptionFont(original, "Poppins", ["Poppins"]);
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.deepEqual(readCaptionFile(changed).options, { ...readCaptionFile(original).options, font: "Poppins" });
+  assert.match(changed, /font-family: "Poppins", sans-serif/);
+  assert.throws(() => changeCaptionFont(original, "Poppins", []), /Fonte indisponível/);
+  assert.throws(() => changeCaptionFont(original.replace('font-family: "Inter"', 'font-family: "Outro"'), "Poppins", ["Poppins"]));
+  assert.throws(() => changeCaptionFont(buildCaptionComposition(segments, { font: "Outra" }), "Poppins", ["Poppins"]), /fonte personalizada/);
 });

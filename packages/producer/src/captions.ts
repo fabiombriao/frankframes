@@ -3,6 +3,7 @@ import { parse } from "parse5";
 import { createHash } from "node:crypto";
 import { DEFAULT_STAGGER, loadComposition, parseMotionValue, presetsOf, splitText, springMinSeconds } from "@frankframes/contract";
 import type { Fps, PresetDef } from "@frankframes/contract";
+import { FONT_CATALOG } from "@frankframes/engine";
 import { EditError } from "./edit.ts";
 
 export interface CaptionWord {
@@ -261,6 +262,7 @@ export interface CaptionLayout {
   height: number;
   /** Fonte base, antes do encolhimento por legenda. */
   fontSize: number;
+  font?: string;
   maxChars: number;
   maxLines: number;
   bottom: number;
@@ -514,7 +516,14 @@ export function changeCaptionHighlightColor(html: string, color: string): string
   return changeCaptionVisual(html, undefined, undefined, undefined, color.toLowerCase());
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string): string {
+const allowedCaptionFont = (name: string): boolean => FONT_CATALOG.some((family) => family.name === name);
+
+export function changeCaptionFont(html: string, font: string, allowed: readonly string[]): string {
+  if (!allowedCaptionFont(font) || !allowed.includes(font)) throw new EditError("E_ATTRIBUTE_INVALID", "Fonte indisponível", "escolha uma fonte instalada pelo FrankFrames");
+  return changeCaptionVisual(html, undefined, undefined, undefined, undefined, font);
+}
+
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -530,6 +539,12 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!match || cssHash(match[1]!) !== attributeOf(signatures[0]!, "content")) throw unreadable("CSS gerado foi alterado manualmente");
   const target = preset === undefined ? undefined : CAPTION_STYLES[preset];
   let css = match[1]!;
+  if (font !== undefined) {
+    const pattern = /^(      font-family: ")([^"\r\n]+)(", sans-serif;)$/m;
+    const found = pattern.exec(css);
+    if (!found || !allowedCaptionFont(found[2]!)) throw unreadable("fonte personalizada ou incompatível");
+    css = css.replace(pattern, (_whole, prefix, _old, suffix) => prefix + font + suffix);
+  }
   if (bottom !== undefined) {
     const pattern = /^(      bottom: )(\d+)px;$/m;
     const found = pattern.exec(css);
@@ -564,7 +579,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
@@ -620,6 +635,7 @@ function readLayout(raw: string): CaptionLayout {
     ![layout.width, layout.height, layout.fontSize, layout.maxChars, layout.maxLines, layout.maxWords].every(positive) ||
     !Number.isFinite(layout.bottom) ||
     typeof layout.highlight !== "string" ||
+    (layout.font !== undefined && typeof layout.font !== "string") ||
     (layout.textColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.textColor)) ||
     (motion !== undefined && (typeof motion?.enter !== "string" || (motion.exit !== undefined && typeof motion.exit !== "string")))
   ) {

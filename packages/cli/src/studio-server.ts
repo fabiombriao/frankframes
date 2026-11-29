@@ -14,7 +14,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from "node:url";
 import { describePresets, listPresets, loadComposition, parseComposition, parseMotionValue } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
-import { MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
+import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips,
@@ -22,6 +22,7 @@ import {
   changeCaptionPreset,
   changeCaptionPosition,
   changeCaptionFontSize,
+  changeCaptionFont,
   changeCaptionTextColor,
   changeCaptionHighlightColor,
   CAPTION_STYLES,
@@ -669,10 +670,15 @@ data: ${JSON.stringify(job)}
     return { src, file, html };
   };
 
+  const fontAvailable = async (family: (typeof FONT_CATALOG)[number]): Promise<boolean> =>
+    (await Promise.all(family.weights.map(async weight => (await statIfPresent(join(assetPath("fonts"), fontFileName(family, weight))))?.isFile() === true))).every(Boolean);
+
   /** `GET /api/captions/<hostId>`: as legendas do arquivo, com tempos locais ao host. */
   const listCaptions = async (hostId: string, res: ServerResponse): Promise<void> => {
     const { src, html } = await captionsFile(hostId);
-    sendJson(res, 200, { src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
+    const fonts = await Promise.all(FONT_CATALOG.map(async family => ({ name: family.name, available: await fontAvailable(family) })));
+    const currentFont = /^      font-family: "([^"\r\n]+)", sans-serif;$/m.exec(html)?.[1];
+    sendJson(res, 200, { fonts, currentFont, src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
   };
 
   /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
@@ -710,20 +716,27 @@ data: ${JSON.stringify(job)}
     if (references !== 1) deny();
   };
 
-  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position: boolean | "fontSize" | "color" | "highlight" = false): Promise<void> => {
+  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse, position: boolean | "font" | "fontSize" | "color" | "highlight" = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
-    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || ((position === "color" || position === "highlight") && typeof body.color !== "string") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
-      throw hintedError(400, "E_BODY_INVALID", (position === "color" || position === "highlight") ? "Cor e revisões são obrigatórias." : position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", (position === "color" || position === "highlight") ? "envie color, revision e compositionRevision obtidas na leitura" : position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
+    if ((!position && (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset))) || (position === true && typeof body.bottom !== "number") || (position === "fontSize" && typeof body.fontSize !== "number") || (position === "font" && typeof body.font !== "string") || ((position === "color" || position === "highlight") && typeof body.color !== "string") || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", (position === "color" || position === "highlight") ? "Cor e revisões são obrigatórias." : position === "font" ? "Fonte e revisões são obrigatórias." : position === "fontSize" ? "Tamanho e revisões são obrigatórios." : position ? "Posição e revisões são obrigatórias." : "Preset e revisões são obrigatórios.", (position === "color" || position === "highlight") ? "envie color, revision e compositionRevision obtidas na leitura" : position === "font" ? "envie font, revision e compositionRevision obtidas na leitura" : position === "fontSize" ? "envie fontSize, revision e compositionRevision obtidas na leitura" : position ? "envie bottom, revision e compositionRevision obtidas na leitura" : "envie preset, revision e compositionRevision obtidas na leitura");
     const entry = await readFile(entryPath, "utf8");
     if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     const { file, html } = await captionsFile(hostId);
     if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
     await exclusiveCaption(entry, file);
-    const next = captionsStep(() => position === "highlight" ? changeCaptionHighlightColor(html, body.color as string) : position === "color" ? changeCaptionTextColor(html, body.color as string) : position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
-    const composition = await validatedTree(entry, (position === "color" || position === "highlight") ? "a cor deixaria o contrato inválido" : position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
+    let availableFonts: string[] = [];
+    if (position === "font") {
+      const family = FONT_CATALOG.find(item => item.name === body.font);
+      if (!family || !(await fontAvailable(family)))
+        throw hintedError(400, "E_FONT_UNAVAILABLE", "Fonte indisponível no FrankFrames.", "instale as fontes com frankframes setup e escolha uma fonte do catálogo");
+      availableFonts = [family.name];
+    }
+    const next = captionsStep(() => position === "font" ? changeCaptionFont(html, body.font as string, availableFonts) : position === "highlight" ? changeCaptionHighlightColor(html, body.color as string) : position === "color" ? changeCaptionTextColor(html, body.color as string) : position === "fontSize" ? changeCaptionFontSize(html, body.fontSize as number) : position ? changeCaptionPosition(html, body.bottom as number) : changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
+    const composition = await validatedTree(entry, position === "font" ? "a fonte deixaria o contrato inválido" : (position === "color" || position === "highlight") ? "a cor deixaria o contrato inválido" : position === "fontSize" ? "o tamanho deixaria o contrato inválido" : position ? "a posição deixaria o contrato inválido" : "o preset deixaria o contrato inválido", new Map([[file, next]]));
     await safeProjectFile(file);
     if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
-    if (next !== html) await commit(`${(position === "color" || position === "highlight") ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
+    if (next !== html) await commit(`${position === "font" ? "fonte" : (position === "color" || position === "highlight") ? "cor" : position === "fontSize" ? "tamanho" : position ? "posição" : "preset"} legenda ${hostId}`, html, next, file);
     sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
@@ -2292,6 +2305,8 @@ data: ${JSON.stringify(job)}
       if (req.method === "POST" && highlightMatch) { await serial(() => changePreset(highlightMatch[1]!, req, res, "highlight")); return; }
       const colorMatch = /^\/api\/captions\/([^/]+)\/color$/.exec(pathname);
       if (req.method === "POST" && colorMatch) { await serial(() => changePreset(colorMatch[1]!, req, res, "color")); return; }
+      const fontMatch = /^\/api\/captions\/([^/]+)\/font$/.exec(pathname);
+      if (req.method === "POST" && fontMatch) { await serial(() => changePreset(fontMatch[1]!, req, res, "font")); return; }
       const fontSizeMatch = /^\/api\/captions\/([^/]+)\/font-size$/.exec(pathname);
       if (req.method === "POST" && fontSizeMatch) { await serial(() => changePreset(fontSizeMatch[1]!, req, res, "fontSize")); return; }
       const positionMatch = /^\/api\/captions\/([^/]+)\/position$/.exec(pathname);

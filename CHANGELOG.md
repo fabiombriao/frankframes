@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: solo de faixas no mixer, compartilhado por prévia e exportação.
+- Studio: seleção local de fonte do catálogo para legendas geradas (EDT-130).
 
 - Studio: edição revisionada da cor do destaque de karaokê.
 - Studio: edição de legendas preserva quebras de linha importadas de SRT (EDT-130).
