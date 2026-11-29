@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
@@ -29,12 +29,16 @@ export async function resolveCachedModel(id: ModelId, hub = join(homedir(), '.ca
     }
     let vocabulary = false;
     for (const name of ['vocabulary.json', 'vocabulary.txt']) {
+      const candidate = join(snapshot, name);
       try {
-        const file = await realpath(join(snapshot, name));
-        if (contained(repo, file) && (await stat(file)).isFile()) vocabulary = true;
+        await lstat(candidate);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
       }
+      const file = await realpath(candidate);
+      if (!contained(repo, file) || !(await stat(file)).isFile()) return undefined;
+      vocabulary = true;
     }
     if (!vocabulary) return undefined;
     return snapshot;

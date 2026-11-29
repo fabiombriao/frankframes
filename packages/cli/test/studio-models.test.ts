@@ -40,3 +40,22 @@ test('descoberta e seleção de snapshots locais não expõem caminhos', async t
     assert.equal(await resolveCachedModel('base', hub), undefined);
   } finally { await studio.close(); }
 });
+
+test('modelo não aceita vocabulário alternativo inseguro mesmo com outro válido', async t => {
+  const dir = await tempDir(t, 'ff-models-vocab-');
+  const hub = join(dir, 'hub'), repo = join(hub, 'models--Systran--faster-whisper-base');
+  const hash = 'b'.repeat(40), snapshot = join(repo, 'snapshots', hash);
+  await mkdir(snapshot, { recursive: true }); await mkdir(join(repo, 'refs'));
+  await writeFile(join(repo, 'refs', 'main'), hash);
+  for (const name of ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt']) await writeFile(join(snapshot, name), 'x');
+  assert.equal(await resolveCachedModel('base', hub), await realpath(snapshot));
+  const outside = join(dir, 'outside.json'); await writeFile(outside, 'x');
+  const alternate = join(snapshot, 'vocabulary.json');
+  try { await symlink(outside, alternate, 'file'); }
+  catch (error) { if (['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) return t.skip('Criação de symlink indisponível'); throw error; }
+  assert.equal(await resolveCachedModel('base', hub), undefined);
+  await rm(outside);
+  assert.equal(await resolveCachedModel('base', hub), undefined);
+  await rm(alternate);
+  assert.equal(await resolveCachedModel('base', hub), await realpath(snapshot));
+});
