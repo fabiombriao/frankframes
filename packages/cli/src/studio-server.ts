@@ -993,6 +993,7 @@ data: ${JSON.stringify(job)}
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
     if (typeof body.track !== "number" || typeof body.fadeIn !== "number" || typeof body.fadeOut !== "number") throw new ReplyError(400, "E_BODY_INVALID", "Informe faixa e fades numéricos.");
     if (body.group !== undefined && body.group !== "audio" && body.group !== "visual") throw new ReplyError(400, "E_BODY_INVALID", "Grupo inválido.");
+    if (body.replaceExisting !== undefined && typeof body.replaceExisting !== "boolean") throw new ReplyError(400, "E_BODY_INVALID", "Opção de substituição inválida.");
     let videoIds: Set<string> | undefined;
     const checked: { file: string; realFile: string; hash: string }[] = [];
     if (body.group === "visual") {
@@ -1019,7 +1020,7 @@ data: ${JSON.stringify(job)}
       }
     }
     let next: string;
-    try { next = fadeAudioTrack(source, body.track, body.fadeIn, body.fadeOut, videoIds); }
+    try { next = fadeAudioTrack(source, body.track, body.fadeIn, body.fadeOut, videoIds, body.replaceExisting === true); }
     catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
     validated(next, "fades inválidos");
     for (const media of checked) if (await realpath(media.file) !== media.realFile || await hashMedia(media.realFile) !== media.hash) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante a edição.");

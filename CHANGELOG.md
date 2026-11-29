@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: opção explícita para substituir fades existentes em faixas visuais.
+
 - Studio: fades em lote para o áudio comprovado dos vídeos de uma faixa visual.
 
 - Studio: setas, Page Up/Down e Home/End navegam também com foco no conteúdo do preview, sem interferir nos seus controles.

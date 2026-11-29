@@ -625,7 +625,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
 }
 
 /** Aplica os mesmos fades a todos os clips de áudio seguros de uma faixa. */
-export function fadeAudioTrack(source: string, track: number, fadeIn: number, fadeOut: number, videoIds?: ReadonlySet<string>): string {
+export function fadeAudioTrack(source: string, track: number, fadeIn: number, fadeOut: number, videoIds?: ReadonlySet<string>, replaceExisting = false): string {
   const fail = (): never => { throw new EditError("E_ATTRIBUTE_INVALID", "Faixa contém áudio ou composição incompatível com fades em lote."); };
   if (!Number.isSafeInteger(track) || ![fadeIn, fadeOut].every(n => Number.isFinite(n) && n >= 0)) return fail();
   const composition = loadComposition(source);
@@ -641,7 +641,7 @@ export function fadeAudioTrack(source: string, track: number, fadeIn: number, fa
   for (const clip of clips) {
     if (!ids.has(clip.id) || links.has(clip.id) || clip.isSubComposition || clip.children.length || clip.keyframes !== undefined || composition.motion[clip.id] !== undefined) return fail();
     const node = locateClip(source, clip.id).node;
-    if (videoIds && ((attr(node, "data-fade-in") !== undefined && Number(attr(node, "data-fade-in")) !== fadeIn) || (attr(node, "data-fade-out") !== undefined && Number(attr(node, "data-fade-out")) !== fadeOut))) return fail();
+    if (videoIds && !replaceExisting && ((attr(node, "data-fade-in") !== undefined && Number(attr(node, "data-fade-in")) !== fadeIn) || (attr(node, "data-fade-out") !== undefined && Number(attr(node, "data-fade-out")) !== fadeOut))) return fail();
     const start = attr(node, "data-start");
     const duration = attr(node, "data-duration");
     if ((start !== undefined && !numericTime(start)) || ["data-end", "data-offset"].some(name => attr(node, name) !== undefined && !numericTime(attr(node, name))) || !numericTime(duration) || fadeIn > Number(duration) || fadeOut > Number(duration) || attr(node, "data-keyframes") !== undefined || (node.childNodes ?? []).some(n => n.nodeName !== "#text" || (n.value ?? "").trim() !== "")) return fail();

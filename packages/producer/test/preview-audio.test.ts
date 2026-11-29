@@ -42,7 +42,10 @@ test("fades em lote de vídeo alteram PCM sintético", async t => {
   const html = '<main data-composition-id="c" data-duration="1"><video data-clip-id="v" src="tone.wav" data-duration="1"></video></main>';
   assert.throws(() => fadeAudioTrack(html.replace('data-duration="1"></video>', `data-duration="1" data-keyframes='[{"time":0,"volume":1}]'></video>`), 0, 0.4, 0.4, new Set(["v"])));
   assert.throws(() => fadeAudioTrack(html.replace('data-duration="1"></video>', 'data-duration="1" data-fade-in="0.1"></video>'), 0, 0.4, 0.4, new Set(["v"])));
-  const edited = fadeAudioTrack(html, 0, 0.4, 0.4, new Set(["v"]));
+  const existing = html.replace('data-duration="1"></video>', 'data-duration="1" data-fade-in="0.1"></video>');
+  assert.throws(() => fadeAudioTrack(existing.replace('</video>', `<span data-keyframes='[]'></span></video>`), 0, 0.4, 0.4, new Set(["v"]), true));
+  assert.throws(() => fadeAudioTrack(existing.replace('data-fade-in="0.1"', `data-fade-in="0.1" data-keyframes='[{"time":0,"volume":1}]'`), 0, 0.4, 0.4, new Set(["v"]), true));
+  const edited = fadeAudioTrack(existing, 0, 0.4, 0.4, new Set(["v"]), true);
   const clips = audioClipsFor({ composition: loadComposition(edited), entryDir: dir, seconds: 1 });
   const outPath = join(dir, "out.wav");
   await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 1, outPath, format: "wav", loudness: false });

@@ -2467,15 +2467,20 @@ import { createLayerEditor } from "/layers.js";
         const fadeIn = document.createElement("input"); fadeIn.type = "number"; fadeIn.min = "0"; fadeIn.step = "any"; fadeIn.dataset.trackFadeIn = ""; inLabel.append(fadeIn);
         const outLabel = document.createElement("label"); outLabel.textContent = "Fade saída (s) ";
         const fadeOut = document.createElement("input"); fadeOut.type = "number"; fadeOut.min = "0"; fadeOut.step = "any"; fadeOut.dataset.trackFadeOut = ""; outLabel.append(fadeOut);
+        const replaceLabel = document.createElement("label");
+        const replace = document.createElement("input"); replace.type = "checkbox"; replace.dataset.trackFadeReplace = "";
+        replaceLabel.append(replace, " Substituir fades existentes");
         const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Aplicar fades à faixa";
         apply.addEventListener("click", () => runTool(async () => {
           if (!Number.isFinite(fadeIn.valueAsNumber) || !Number.isFinite(fadeOut.valueAsNumber)) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe os dois fades em segundos." }]); return; }
-          const result = await mutate("POST", "/api/clips/fade-track", { group: row.group, track: row.track, fadeIn: fadeIn.valueAsNumber, fadeOut: fadeOut.valueAsNumber, revision: state.markerRevision });
+          const result = await mutate("POST", "/api/clips/fade-track", { group: row.group, track: row.track, fadeIn: fadeIn.valueAsNumber, fadeOut: fadeOut.valueAsNumber, replaceExisting: row.group === "visual" && replace.checked, revision: state.markerRevision });
           if (result.payload?.history) applyHistory(result.payload.history);
           renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
           await refreshComposition(); if (result.ok) reloadPreview();
         }));
-        field.append(inLabel, outLabel, apply);
+        field.append(inLabel, outLabel);
+        if (row.group === "visual") field.append(replaceLabel);
+        field.append(apply);
       }
       container.append(field);
     }
