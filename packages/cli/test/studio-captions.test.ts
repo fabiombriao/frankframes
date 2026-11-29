@@ -548,6 +548,17 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, original);
       await page.click("#redoButton");
       await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
+      await page.locator("#captionsBackground").fill("#123456");
+      await page.locator("#captionsOpacity").fill("50");
+      const backgroundResponse = page.waitForResponse(r => r.url().endsWith("/background") && r.request().method() === "POST");
+      await page.click("#captionsBackgroundApply");
+      assert.equal((await backgroundResponse).status(), 200);
+      await page.waitForFunction(() => {
+        const frame = (document.getElementById("player") as HTMLIFrameElement).contentDocument;
+        const cue = frame?.querySelector<HTMLElement>(".caption");
+        return cue && getComputedStyle(cue).backgroundColor === "rgba(18, 52, 86, 0.5)";
+      }, { timeout: 15000 });
+      assert.equal(readCaptionFile(await readFile(join(dir, "projeto", src), "utf8")).cues[0]!.text, edited);
       assert.match(html, /data-fps="10\/1"/);
       const reopened = await startStudio({ entry: studio.entry });
       try {
@@ -1153,6 +1164,42 @@ test("Studio reabre seleção de fonte local", { timeout: 180_000 }, async t => 
       await previewPage.close();
       await open();
       assert.equal(await page.$eval("#captionsFont", el => (el as HTMLSelectElement).value), family.name);
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("API fundo valida revisão e histórico", () => withStudio(async studio => {
+  const initial = await get(`${studio.url}api/captions/legendas`);
+  const body = { color: "#123456", opacity: 0, revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/background`, { ...body, opacity: 101 })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/background`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.equal(readCaptionFile(saved).options.backgroundOpacity, 0);
+  assert.deepEqual(readCaptionFile(saved).cues, readCaptionFile(CAPTIONS).cues);
+  assert.equal((await send(`${studio.url}api/captions/legendas/background`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+}));
+
+test("Studio aplica fundo e reabre", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => { await page.goto(studio.url, { waitUntil: "domcontentloaded" }); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsBackground") as HTMLInputElement).disabled); };
+      await open();
+      await page.locator("#captionsBackground").fill("#123456");
+      await page.locator("#captionsOpacity").fill("0");
+      const response = page.waitForResponse(r => r.url().endsWith("/background") && r.request().method() === "POST");
+      await page.click("#captionsBackgroundApply");
+      assert.equal((await response).status(), 200);
+      await open();
+      assert.equal(await page.$eval("#captionsOpacity", el => (el as HTMLInputElement).value), "0");
+      assert.equal(await page.$eval("#captionsBackground", el => (el as HTMLInputElement).value), "#123456");
     } finally { await browser.close(); }
   });
 });

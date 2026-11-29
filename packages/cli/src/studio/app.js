@@ -94,6 +94,9 @@ import { createLayerEditor } from "/layers.js";
   const inspectorDiagnostics = document.getElementById("inspectorDiagnostics");
   const captionsSection = document.getElementById("captionsSection");
   const captionsStatus = document.getElementById("captionsStatus");
+  const captionsBackground = document.getElementById("captionsBackground");
+  const captionsOpacity = document.getElementById("captionsOpacity");
+  const captionsBackgroundApply = document.getElementById("captionsBackgroundApply");
   const captionsHighlight = document.getElementById("captionsHighlight");
   const captionsHighlightApply = document.getElementById("captionsHighlightApply");
   const captionsColor = document.getElementById("captionsColor");
@@ -755,6 +758,7 @@ import { createLayerEditor } from "/layers.js";
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
     captionsColor.disabled = true; captionsColorApply.disabled = true;
+    captionsBackground.disabled = true; captionsOpacity.disabled = true; captionsBackgroundApply.disabled = true;
     captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
     captionsFont.disabled = true; captionsFontApply.disabled = true;
     captionsFontSize.disabled = true; captionsFontSizeApply.disabled = true;
@@ -779,6 +783,9 @@ import { createLayerEditor } from "/layers.js";
       }
       panel.revision = payload.revision;
       panel.compositionRevision = payload.compositionRevision;
+      captionsBackground.value = payload.options.backgroundColor ?? "#000000";
+      captionsOpacity.value = payload.options.backgroundOpacity ?? 62;
+      captionsBackground.disabled = false; captionsOpacity.disabled = false; captionsBackgroundApply.disabled = false;
       captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
       captionsColor.value = payload.options.textColor ?? "#ffffff";
@@ -844,6 +851,19 @@ import { createLayerEditor } from "/layers.js";
   }
 
   document.getElementById("captionsReload").addEventListener("click", () => loadCaptions());
+  captionsBackgroundApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsOpacity.reportValidity()) return;
+    const color = captionsBackground.value, opacity = Number(captionsOpacity.value), revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsBackground.disabled = true; captionsOpacity.disabled = true; captionsBackgroundApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/background", { color, opacity, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar fundo: " + error.message }]); });
+  });
   captionsColorApply.addEventListener("click", () => {
     const panel = state.captions;
     if (!panel || !panel.revision || !panel.compositionRevision) return;

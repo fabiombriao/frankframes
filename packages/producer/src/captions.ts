@@ -268,6 +268,8 @@ export interface CaptionLayout {
   bottom: number;
   highlight: string;
   textColor?: string;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
   maxWords: number;
   motion?: CaptionMotion;
 }
@@ -369,6 +371,8 @@ export function buildCaptionComposition(segments: CaptionSegment[], options: Cap
     maxLines: options.maxLines ?? 3,
     bottom,
     highlight,
+    backgroundColor: "#000000",
+    backgroundOpacity: style?.background === "transparent" ? 0 : style?.background === "rgba(0, 0, 0, 0.82)" ? 82 : 62,
     maxWords,
     ...(options.motion === undefined ? {} : { motion: options.motion }),
   };
@@ -511,6 +515,12 @@ export function changeCaptionTextColor(html: string, color: string): string {
   return changeCaptionVisual(html, undefined, undefined, color.toLowerCase());
 }
 
+export function changeCaptionBackground(html: string, color: string, opacity: number): string {
+  if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color) || !Number.isInteger(opacity) || opacity < 0 || opacity > 100)
+    throw new EditError("E_ATTRIBUTE_INVALID", "Fundo inválido", "informe cor #RRGGBB e opacidade inteira entre 0 e 100");
+  return changeCaptionVisual(html, undefined, undefined, undefined, undefined, undefined, { color: color.toLowerCase(), opacity });
+}
+
 export function changeCaptionHighlightColor(html: string, color: string): string {
   if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)) throw new EditError("E_ATTRIBUTE_INVALID", "Cor inválida", "informe uma cor no formato #RRGGBB");
   return changeCaptionVisual(html, undefined, undefined, undefined, color.toLowerCase());
@@ -523,7 +533,7 @@ export function changeCaptionFont(html: string, font: string, allowed: readonly 
   return changeCaptionVisual(html, undefined, undefined, undefined, undefined, font);
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string): string {
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string, background?: { color: string; opacity: number }): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -564,6 +574,12 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
     if (!pattern.test(css)) throw unreadable("regra de destaque incompatível");
     css = css.replace(pattern, (_whole, prefix, suffix) => prefix + highlight + suffix);
   }
+  if (background) {
+    const pattern = /^(      background: )[^;]+;$/m;
+    if (!pattern.test(css)) throw unreadable("regra de fundo incompatível");
+    const rgb = [1, 3, 5].map(i => parseInt(background.color.slice(i, i + 2), 16));
+    css = css.replace(pattern, (_whole, prefix) => `${prefix}rgba(${rgb.join(", ")}, ${background.opacity / 100});`);
+  }
   if (target) for (const [pattern, replacement] of [
     [/^(      background: ).*;$/m, `$1${target.background};`],
     [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
@@ -579,7 +595,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff" } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff", backgroundColor: "#000000", backgroundOpacity: target.background === "transparent" ? 0 : Math.round(Number(/, ([\d.]+)\)/.exec(target.background)![1]) * 100) } : {}), ...(background ? { backgroundColor: background.color, backgroundOpacity: background.opacity } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
@@ -637,6 +653,8 @@ function readLayout(raw: string): CaptionLayout {
     typeof layout.highlight !== "string" ||
     (layout.font !== undefined && typeof layout.font !== "string") ||
     (layout.textColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.textColor)) ||
+    (layout.backgroundColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.backgroundColor)) ||
+    (layout.backgroundOpacity !== undefined && (!Number.isInteger(layout.backgroundOpacity) || layout.backgroundOpacity < 0 || layout.backgroundOpacity > 100)) ||
     (motion !== undefined && (typeof motion?.enter !== "string" || (motion.exit !== undefined && typeof motion.exit !== "string")))
   ) {
     throw unreadable(`a meta ${CAPTIONS_META} não está no formato v: 1`);
@@ -742,6 +760,10 @@ export interface CaptionCue {
 
 export function readCaptionFile(html: string): { options: CaptionLayout; cues: CaptionCue[] } {
   const { options, cues } = parseCaptions(html);
+  if (options.backgroundOpacity === undefined) {
+    const match = /^      background: (transparent|rgba\(0, 0, 0, ([\d.]+)\));$/m.exec(html);
+    if (match) { options.backgroundColor = "#000000"; options.backgroundOpacity = match[1] === "transparent" ? 0 : Math.round(Number(match[2]) * 100); }
+  }
   return {
     options,
     cues: cues.map((cue) => ({

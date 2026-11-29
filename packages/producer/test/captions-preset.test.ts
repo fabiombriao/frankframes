@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -66,4 +66,18 @@ test("fonte local preserva texto, tempos e opções, e recusa CSS alterado ou fo
   assert.throws(() => changeCaptionFont(original, "Poppins", []), /Fonte indisponível/);
   assert.throws(() => changeCaptionFont(original.replace('font-family: "Inter"', 'font-family: "Outro"'), "Poppins", ["Poppins"]));
   assert.throws(() => changeCaptionFont(buildCaptionComposition(segments, { font: "Outra" }), "Poppins", ["Poppins"]), /fonte personalizada/);
+});
+
+
+test("fundo validado preserva legendas e recusa CSS alterado", () => {
+  const original = changeCaptionTextColor(buildCaptionComposition(segments), "#123456");
+  const changed = changeCaptionBackground(original, "#AbCdEf", 0);
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.equal(readCaptionFile(changed).options.textColor, "#123456");
+  assert.equal(readCaptionFile(changed).options.backgroundColor, "#abcdef");
+  assert.match(changed, /background: rgba\(171, 205, 239, 0\)/);
+  assert.throws(() => changeCaptionBackground(original, "red", 0));
+  assert.throws(() => changeCaptionBackground(original, "#123456", 101));
+  assert.throws(() => changeCaptionBackground(original.replace("background: rgba", "background: rgba "), "#123456", 50));
+  assert.equal(readCaptionFile(changeCaptionPreset(changed, "box")).options.backgroundOpacity, 82);
 });
