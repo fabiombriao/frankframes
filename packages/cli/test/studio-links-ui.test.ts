@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { startStudio } from "../src/studio-server.ts";
+import { tempDir } from "../../../scripts/test-support/temp.ts";
+
+test("EDT-120 seleção e indicação de vínculos na reabertura", async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-links-ui-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="2"></div><div data-clip-id="b" data-start="4" data-duration="2"></div></main>');
+  const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+    await page.click('.clip-bar[data-clip-id="a"]');
+    await page.keyboard.down("Control"); await page.click('.clip-bar[data-clip-id="b"]'); await page.keyboard.up("Control");
+    const response = page.waitForResponse(r => r.url().endsWith('/api/clips/link'));
+    await page.click('#linkButton');
+    assert.equal((await response).status(), 200);
+    await page.waitForFunction(() => document.querySelectorAll('.clip-bar[title^="Vínculo:"]').length === 2);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.clip-bar[title^="Vínculo:"]').length === 2);
+  } finally { await browser.close(); await studio.close(); }
+});

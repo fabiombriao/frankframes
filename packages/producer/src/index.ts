@@ -39,4 +39,4 @@ export { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTi
 export type { FrameStat, FramesCode, FramesReport, InspectFramesOptions } from "./frames.ts";
 export { analyzeFaces } from "./face-analysis.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
-export { linkClips, unlinkClips, linkedClipMembers } from "./edit.ts";
+export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";

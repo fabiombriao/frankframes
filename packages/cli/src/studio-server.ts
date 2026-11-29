@@ -17,6 +17,7 @@ import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contra
 import { MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
+  clipLinkGroups, linkClips, unlinkClips,
   buildCaptionComposition,
   changeCaptionPreset,
   CAPTION_STYLES,
@@ -797,6 +798,7 @@ data: ${JSON.stringify(job)}
     const explicit = explicitClipIds(source);
     const authoredText = authoredClipText(source);
     const labels = authoredClipLabels(source);
+    const linkGroups = clipLinkGroups(source);
     // Elemento próprio de cada clip (ordinal 0): é o que o inspetor edita.
     const ownMotion = new Map<string, MotionSource>();
     // Tempos (locais ao clip) dos keyframes dos descendentes: o Studio os mostra, só leitura.
@@ -828,6 +830,7 @@ data: ${JSON.stringify(job)}
       ),
       clips: flattenClips(composition.clips).map(({ clip, parentId }) => ({
         id: clip.id,
+        linkGroup: parentId === null ? linkGroups.get(clip.id) ?? null : null,
         label: parentId === null && explicit.has(clip.id) ? labels.get(clip.id) ?? null : null,
         tag: clip.tag,
         start: clip.start ?? null,
@@ -855,6 +858,7 @@ data: ${JSON.stringify(job)}
         keyframes: mergeKeyframePoints(clip.keyframes ?? [], ownMotion.get(clip.id)?.keyframes ?? []),
         descendantKeyframeTimes: [...(descendantTimes.get(clip.id) ?? [])].sort((a, b) => a - b),
         hasChildren: clip.children.length > 0 || clip.isSubComposition,
+        isSubComposition: clip.isSubComposition,
         captions: parentId === null && captionHosts.has(clip.id),
         parentId,
         // Só clip de topo com data-clip-id explícito aceita ferramentas de edição.
@@ -862,6 +866,44 @@ data: ${JSON.stringify(job)}
       })),
       diagnostics: composition.diagnostics,
     };
+  };
+
+  const refuseLinkedTiming = (source: string, ids: string[]): void => {
+    const groups = clipLinkGroups(source);
+    const linked = ids.find((id) => groups.has(id));
+    if (linked) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", `O clip "${linked}" está vinculado; desvincule antes de cortar ou mover.`);
+  };
+
+  const preserveLinkedTiming = (before: string, after: string): void => {
+    const groups = clipLinkGroups(before);
+    if (!groups.size) return;
+    const oldClips = loadComposition(before).clips;
+    const newClips = loadComposition(after).clips;
+    for (const id of groups.keys()) {
+      const a = oldClips.find((clip) => clip.id === id);
+      const b = newClips.find((clip) => clip.id === id);
+      if (a && b && (a.start !== b.start || a.end !== b.end || a.offset !== b.offset)) {
+        throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", `A edição alteraria o tempo do clip vinculado "${id}"; desvincule antes de mover ou cortar.`);
+      }
+    }
+  };
+
+  const editLinks = async (mode: "link" | "unlink", req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const source = await readFile(entryPath, "utf8");
+    if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) throw new ReplyError(400, "E_BODY_INVALID", "Informe os IDs dos clips.");
+    let next: string;
+    try {
+      next = mode === "link" ? linkClips(source, body.ids as string[], body.groupId as string) : unlinkClips(source, body.ids as string[]);
+    } catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    validated(next, "o vínculo deixaria o contrato inválido");
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
+    if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
   const patchClip = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -889,6 +931,8 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readFile(entryPath, "utf8");
+    if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-link-group")) throw new ReplyError(400, "E_ATTRIBUTE_INVALID", "Use a API de vínculos.");
+    if (patch.attributes && ["data-start", "data-duration", "data-end", "data-offset"].some((key) => Object.hasOwn(patch.attributes!, key))) refuseLinkedTiming(source, [clipId]);
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-label")) {
       if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
       if (!explicitClipIds(source).has(clipId) || !loadComposition(source).clips.some((clip) => clip.id === clipId)) throw new ReplyError(400, "E_CLIP_NOT_FOUND", "nome editável apenas em clip de topo com ID explícito");
@@ -900,6 +944,7 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "a edição deixaria o contrato inválido");
     await commit(`editar ${clipId}`, source, next);
     sendJson(res, 200, {
@@ -1415,6 +1460,7 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     const at = numeric(body, "at");
     const source = await readFile(entryPath, "utf8");
+    refuseLinkedTiming(source, [clipId]);
     const newId = nextClipId(source);
     let next: string;
     try {
@@ -1423,6 +1469,7 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "o corte deixaria o contrato inválido");
     await commit(`dividir ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), history: history.state() });
@@ -1467,11 +1514,13 @@ data: ${JSON.stringify(job)}
     const source = await readFile(entryPath, "utf8");
     let next: string;
     try {
+      refuseLinkedTiming(source, [clipId]);
       next = trimClipStart(source, { clipId, start });
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "aparar deixaria o contrato inválido");
     if (next !== source) await commit(`aparar ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
@@ -1487,6 +1536,7 @@ data: ${JSON.stringify(job)}
     const delta = numeric(body, "delta");
     const source = await readFile(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    refuseLinkedTiming(source, ids as string[]);
     const composition = loadComposition(source);
     const selected = new Set<string>(ids);
     const explicit = explicitClipIds(source);
@@ -1527,6 +1577,7 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const result = validated(next, "o movimento deixaria o contrato inválido");
     const resultClips = flatten(result.clips);
     for (const clip of allClips) {
@@ -1556,6 +1607,7 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
     if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
     await commit(`excluir ${ids.length} clips`, source, next);
@@ -1573,6 +1625,7 @@ data: ${JSON.stringify(job)}
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
     await commit(`excluir ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
@@ -1596,11 +1649,13 @@ data: ${JSON.stringify(job)}
     const source = await readFile(entryPath, "utf8");
     let next: string;
     try {
+      refuseLinkedTiming(source, [clipId]);
       next = applyTransition(source, request);
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
+    preserveLinkedTiming(source, next);
     const composition = validated(next, "a transição deixaria o contrato inválido");
     if (next !== source) await commit(`transição ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
@@ -1969,6 +2024,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/layers/separate-background") {
         await serial(() => separateBackground(req, res));
+        return;
+      }
+      if (pathname === "/api/clips/link" || pathname === "/api/clips/unlink") {
+        await serial(() => editLinks(pathname.endsWith("/unlink") ? "unlink" : "link", req, res));
         return;
       }
       if (pathname === "/api/clips/move-batch") {

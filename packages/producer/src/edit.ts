@@ -1035,6 +1035,11 @@ function selectedLinkNodes(source: string, ids: string[]): P5Node[] {
   });
 }
 
+/** Grupos autorais indexados por ID de clip. */
+export function clipLinkGroups(source: string): Map<string, string> {
+  return new Map([...clipLinkIndex(source)].map(([clipId, entry]) => [clipId, entry.id]));
+}
+
 /** Retorna IDs dos membros na ordem do documento. */
 export function linkedClipMembers(source: string, groupId: string): string[] {
   if (typeof groupId !== "string" || !LINK_ID.test(groupId)) throw new EditError("E_ATTRIBUTE_INVALID", "ID de grupo inválido");

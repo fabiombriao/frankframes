@@ -122,6 +122,8 @@ import { createLayerEditor } from "/layers.js";
   const insertTextButton = document.getElementById("insertTextButton");
   const extractAudioButton = document.getElementById("extractAudioButton");
   const splitButton = document.getElementById("splitButton");
+  const linkButton = document.getElementById("linkButton");
+  const unlinkButton = document.getElementById("unlinkButton");
   const deleteButton = document.getElementById("deleteButton");
   const undoButton = document.getElementById("undoButton");
   const redoButton = document.getElementById("redoButton");
@@ -262,6 +264,8 @@ import { createLayerEditor } from "/layers.js";
     return {
       id: typeof raw.id === "string" && raw.id ? raw.id : "clip-" + index,
       label: typeof raw.label === "string" ? raw.label : null,
+      linkGroup: typeof raw.linkGroup === "string" ? raw.linkGroup : null,
+      isSubComposition: raw.isSubComposition === true,
       tag: typeof raw.tag === "string" && raw.tag ? raw.tag : "div",
       start,
       duration,
@@ -1138,6 +1142,9 @@ import { createLayerEditor } from "/layers.js";
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
+    const selectedClips = [...state.selectedIds].map(findClip);
+    linkButton.disabled = state.busy || selectedClips.length < 2 || selectedClips.some((clip) => !clip || !clip.editable || clip.isSubComposition);
+    unlinkButton.disabled = state.busy || !selectedClips.some((clip) => clip && clip.linkGroup);
     importButton.disabled = state.busy;
     insertTextButton.disabled = state.busy;
     insertRectangleButton.disabled = state.busy;
@@ -2145,7 +2152,8 @@ import { createLayerEditor } from "/layers.js";
 
     const title = document.createElement("span");
     title.className = "bar-name";
-    title.textContent = clip.label || clip.id;
+    title.textContent = (clip.label || clip.id) + (clip.linkGroup ? " 🔗" : "");
+    if (clip.linkGroup) bar.title = "Vínculo: " + clip.linkGroup + " — desvincule para cortar ou mover";
     bar.append(title);
     if (state.layerWarnings.has(clip.id)) {
       const warn = document.createElement("span");
@@ -3341,6 +3349,24 @@ import { createLayerEditor } from "/layers.js";
   insertTextButton.addEventListener("click", () => insertText());
   insertRectangleButton.addEventListener("click", () => insertRectangle());
   extractAudioButton.addEventListener("click", extractSelectedAudio);
+  async function changeLinks(mode) {
+    const ids = [...state.selectedIds];
+    const groups = [...new Set(ids.map((id) => findClip(id)?.linkGroup).filter(Boolean))];
+    if (mode === "link" && groups.length > 1) {
+      renderDiagnostics(toolDiagnostics, [{ severity: "error", message: "A seleção contém grupos diferentes; desvincule antes de reuni-los." }]);
+      return;
+    }
+    return runTool(async () => {
+      const groupId = groups[0] || "grupo-" + crypto.randomUUID();
+      const result = await mutate("POST", "/api/clips/" + mode, { ids, groupId, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: mode === "link" ? "Clips vinculados. Desvincule antes de cortar ou mover." : "Clips desvinculados." }]);
+    });
+  }
+  linkButton.addEventListener("click", () => changeLinks("link"));
+  unlinkButton.addEventListener("click", () => changeLinks("unlink"));
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
   document.getElementById("swapFaces").addEventListener("click", () => runTool(async () => {
