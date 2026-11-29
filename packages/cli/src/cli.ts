@@ -10,6 +10,7 @@ import type { BrowserPin } from "@frankframes/engine";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import {
   CAPTION_STYLES,
+  createIphoneReview,
   PreviewAudioError,
   RenderError,
   buildCaptionComposition,
@@ -200,6 +201,27 @@ async function main(): Promise<void> {
       process.stderr.write(`${CLI_VERSION_ERROR}: ${(error as Error).message}\n  dica: reinstale o pacote (npm i -g @frankframes/cli) ou rode a partir de um clone completo\n`);
       process.exitCode = 1;
     }
+    return;
+  }
+  if (argv[0] === "iphone-review") {
+    const args = argv.slice(1);
+    if (args.length !== 4 || args[1] !== "-o" || args[3] !== "--allow-h264" || !args[0] || !args[2] || args[0].startsWith("-") || args[2].startsWith("-")) {
+      process.stderr.write("erro: uso: frankframes iphone-review <master> -o <revisão.mp4> --allow-h264\n");
+      process.exitCode = 1;
+      return;
+    }
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once("SIGINT", stop);
+    process.stderr.write("aviso: H.264/AVC pode estar sujeito a patentes e licenças; o opt-in não concede direitos.\n");
+    try {
+      const pair = await resolveFfmpeg();
+      await createIphoneReview({ input: args[0], output: args[2], ...pair, allowH264: true, signal: controller.signal });
+      process.stdout.write(`revisão publicada: ${args[2]}\n`);
+    } catch (error) {
+      process.stderr.write(`erro: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = controller.signal.aborted ? 130 : 1;
+    } finally { process.off("SIGINT", stop); }
     return;
   }
   if (argv[0] === "reframe") {

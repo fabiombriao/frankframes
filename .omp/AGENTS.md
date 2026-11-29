@@ -54,7 +54,7 @@ Node ≥ 22.18 (TypeScript roda direto, sem build). Nada de bundler.
 
 | Tema | Decisão |
 |---|---|
-| Contêiner/codec | MP4 com AV1 por padrão; VP9/WebM muxa Opus; H.264 só via `libopenh264` com opt-in e aviso de patente |
+| Contêiner/codec | MP4 com AV1 por padrão; VP9/WebM muxa Opus; H.264 no render via `libopenh264`; revisão iPhone usa `h264_nvenc` por preferência atual do titular pela GPU, ambos com opt-in e aviso de patente |
 | GPU | `auto` = hardware quando existe, SwiftShader quando não |
 | CI | gate local (`scripts/ci.ts`); **GitHub Actions proibido** (`.omp/RULES.md`) |
 | Plataformas | `win64` e `linux64` com browser e FFmpeg pinados por SHA-256; outra plataforma falha alto. Gate Linux em Docker (`scripts/linux/gate.ts`) |

@@ -7,6 +7,7 @@ export const COMMANDS = [
   "render",
   "frames",
   "reframe",
+  "iphone-review",
   "generate",
   "preview",
   "studio",
@@ -53,6 +54,7 @@ uso:
                                     [--force] [--keep-context] [--json]
                                     (gera o vídeo a partir de texto com o Codex CLI; exige \`codex login\` com conta ChatGPT)
   frankframes preview <arquivo.html> [--open]
+  frankframes iphone-review <master> -o <revisão.mp4> --allow-h264
   frankframes reframe <vídeo> -o <pasta> [--start S] [--duration S] [--swap]
   frankframes studio <arquivo.html> [--port N]
   frankframes transcribe <audio> [--provider local|groq|openai-compatible] [--language pt] [--json]

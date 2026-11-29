@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- CLI e API geram cópia de revisão H.264 em GPU NVIDIA a partir de master AV1, com opt-in e sem sobrescrever destino; reprodução em iPhone físico ainda não foi validada.
+
 - Studio permite separar fundos e duplicar camadas em subcomposições de referência exclusiva, com histórico e seleção do fundo criado.
 
 - Studio separa fundos estáticos com raio uniforme em pixels inteiros, mantendo borda, sombra e texto independentes.
