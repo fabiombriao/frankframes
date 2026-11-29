@@ -8,10 +8,11 @@
     "frankframes": "./src/cli.ts"
   },
   "dependencies": {
+    "@frankframes/catalog": "*",
     "@frankframes/contract": "*",
     "@frankframes/transcribe": "*",
-    "@frankframes/catalog": "*",
-    "@puppeteer/browsers": "3.2.7"
+    "@puppeteer/browsers": "3.2.7",
+    "parse5": "^7.3.0"
   },
   "scripts": {
     "prepack": "node ../../scripts/prepack.mjs"

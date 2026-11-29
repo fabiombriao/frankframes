@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: biblioteca descobre mídias locais em assets e oferece busca por nome e tipo (EDT-126).
+- Studio: API para aplicar preset ao host de legendas exclusivo, com revisão, validação e histórico.
 
 - Studio: separa fundo inline simples da camada selecionada com revisão e desfazer (EDT-116, parcial).
 

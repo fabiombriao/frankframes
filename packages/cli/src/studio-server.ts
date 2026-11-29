@@ -1,4 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
+import { parse } from "parse5";
 import { createReadStream, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
@@ -15,6 +16,8 @@ import { MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frank
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   buildCaptionComposition,
+  changeCaptionPreset,
+  CAPTION_STYLES,
   applyPatches,
   applyTransition,
   annotateStudioLayers,
@@ -651,7 +654,59 @@ data: ${JSON.stringify(job)}
   /** `GET /api/captions/<hostId>`: as legendas do arquivo, com tempos locais ao host. */
   const listCaptions = async (hostId: string, res: ServerResponse): Promise<void> => {
     const { src, html } = await captionsFile(hostId);
-    sendJson(res, 200, { src, cues: captionsStep(() => readCaptionFile(html)).cues });
+    sendJson(res, 200, { src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readFile(entryPath, "utf8")), cues: captionsStep(() => readCaptionFile(html)).cues });
+  };
+
+  /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
+  const exclusiveCaption = async (entry: string, target: string): Promise<void> => {
+    const deny = (): never => { throw hintedError(400, "E_CAPTIONS_SHARED", "Não foi possível provar exclusividade da legenda.", "remova referências compartilhadas ou inseguras e recarregue"); };
+    const targetReal = await realpath(target);
+    if ((await stat(target)).nlink !== 1) deny();
+    let references = 0;
+    const walk = async (html: string, ancestors: Set<string>): Promise<void> => {
+      const doc = parse(html) as any;
+      const sources: string[] = [];
+      const visit = (node: any): void => {
+        for (const attr of node.attrs ?? []) if (attr.name === "data-composition-src") sources.push(attr.value);
+        for (const child of node.childNodes ?? []) visit(child);
+        if (node.content) visit(node.content);
+      };
+      visit(doc);
+      for (const src of sources) {
+        const file = subCompositionPath(src);
+        if (!file) return deny();
+        try {
+          await safeProjectFile(file);
+          const actual = await realpath(file);
+          if (actual === targetReal) { references++; continue; }
+          if (ancestors.has(actual)) return deny();
+          const child = await readFile(file, "utf8");
+          await walk(child, new Set([...ancestors, actual]));
+        } catch (error) {
+          if (error instanceof ReplyError && error.code === "E_CAPTIONS_SHARED") throw error;
+          return deny();
+        }
+      }
+    };
+    await walk(entry, new Set([await realpath(entryPath)]));
+    if (references !== 1) deny();
+  };
+
+  const changePreset = async (hostId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    if (typeof body.preset !== "string" || !Object.hasOwn(CAPTION_STYLES, body.preset) || typeof body.revision !== "string" || typeof body.compositionRevision !== "string")
+      throw hintedError(400, "E_BODY_INVALID", "Preset e revisões são obrigatórios.", "envie preset, revision e compositionRevision obtidas na leitura");
+    const entry = await readFile(entryPath, "utf8");
+    if (sourceRevision(entry) !== body.compositionRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    const { file, html } = await captionsFile(hostId);
+    if (sourceRevision(html) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A legenda mudou; recarregue.");
+    await exclusiveCaption(entry, file);
+    const next = captionsStep(() => changeCaptionPreset(html, body.preset as import("@frankframes/producer").CaptionStyle));
+    const composition = await validatedTree(entry, "o preset deixaria o contrato inválido", new Map([[file, next]]));
+    await safeProjectFile(file);
+    if (await readFile(entryPath, "utf8") !== entry || await readFile(file, "utf8") !== html) throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou legenda mudou durante a edição.");
+    if (next !== html) await commit(`preset legenda ${hostId}`, html, next, file);
+    sendJson(res, 200, { ok: true, changed: next !== html, revision: sourceRevision(next), compositionRevision: sourceRevision(entry), duration: durationOf(composition), diagnostics: composition.diagnostics, history: history.state() });
   };
 
   /** `POST /api/captions/<hostId>/<cueId>` com `{text}`; ver `editCaptionText`. A árvore valida antes de gravar. */
@@ -1794,6 +1849,11 @@ data: ${JSON.stringify(job)}
           return;
         }
         await serial(() => patchClip(rest, req, res));
+        return;
+      }
+      const presetMatch = /^\/api\/captions\/([^/]+)\/preset$/.exec(pathname);
+      if (presetMatch !== null) {
+        await serial(() => changePreset(presetMatch[1]!, req, res));
         return;
       }
       const captionMatch = /^\/api\/captions\/([^/]+)\/([^/]+)$/.exec(pathname);

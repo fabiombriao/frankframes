@@ -2,7 +2,7 @@
 // EDT-97: editar no Studio o texto das legendas geradas por `frankframes captions` (API e interface no Chrome).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
@@ -428,3 +428,69 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
     } finally { await browser.close(); }
   });
 });
+
+
+test("API preset: persiste, preserva cues, desfaz, refaz e rejeita revisões antigas", () =>
+  withStudio(async (studio) => {
+    const initial = await get(`${studio.url}api/captions/legendas`);
+    const payload = { preset: "box", revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+    const changed = await send(`${studio.url}api/captions/legendas/preset`, payload);
+    assert.equal(changed.status, 200, JSON.stringify(changed.json));
+    const saved = await readFile(studio.captions, "utf8");
+    assert.notEqual(saved, CAPTIONS);
+    assert.deepEqual(readCaptionFile(saved).cues, readCaptionFile(CAPTIONS).cues);
+    assert.deepEqual((await get(`${studio.url}api/captions/legendas`)).json.cues, initial.json.cues);
+    assert.equal((await send(`${studio.url}api/captions/legendas/preset`, payload)).status, 409);
+    assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+    assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(studio.captions, "utf8"), saved);
+    await writeFile(studio.entry, (await readFile(studio.entry, "utf8")) + "\n");
+    assert.equal((await send(`${studio.url}api/captions/legendas/preset`, { ...payload, revision: changed.json.revision })).status, 409);
+  }));
+
+test("API preset: recusa compartilhamento e CSS manual", () =>
+  withStudio(async (studio) => {
+    const request = async () => {
+      const info = await get(`${studio.url}api/captions/legendas`);
+      return send(`${studio.url}api/captions/legendas/preset`, { preset: "box", revision: info.json.revision, compositionRevision: info.json.compositionRevision });
+    };
+    const entry = await readFile(studio.entry, "utf8");
+    await writeFile(studio.entry, entry.replace('data-clip-id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html"', 'data-clip-id="outro" data-composition-id="outro" data-composition-src="compositions/legendas.html"'));
+    refused(await request(), 400, "E_CAPTIONS_SHARED");
+    await writeFile(studio.entry, entry);
+    await writeFile(studio.captions, CAPTIONS.replace("background:", "background: red; /* manual */ background:"));
+    refused(await request(), 400, "E_CAPTIONS_LEGACY");
+    await writeFile(studio.captions, CAPTIONS.replace(/\s*<meta name="frankframes:caption-css"[^>]*>/, ""));
+    refused(await request(), 400, "E_CAPTIONS_LEGACY");
+  }));
+
+
+test("API preset: reabertura e referência aninhada compartilhada", () =>
+  withStudio(async (studio) => {
+    const info = await get(`${studio.url}api/captions/legendas`);
+    const body = { preset: "glow", revision: info.json.revision, compositionRevision: info.json.compositionRevision };
+    assert.equal((await send(`${studio.url}api/captions/legendas/preset`, body)).status, 200);
+    const reopened = await startStudio({ entry: studio.entry });
+    try {
+      const actual = await get(`${reopened.url}api/captions/legendas`);
+      assert.deepEqual(actual.json.cues, info.json.cues);
+      assert.notEqual(actual.json.revision, info.json.revision);
+    } finally { await reopened.close(); }
+    const other = join(studio.entry, "..", "compositions", "outro.html");
+    await writeFile(other, PLAIN.replace('sem meta</div>', 'sem meta</div><div data-composition-src="compositions/legendas.html"></div>'));
+    const current = await get(`${studio.url}api/captions/legendas`);
+    refused(await send(`${studio.url}api/captions/legendas/preset`, { preset: "box", revision: current.json.revision, compositionRevision: current.json.compositionRevision }), 400, "E_CAPTIONS_SHARED");
+  }));
+
+test("API preset: recusa symlink para fora do projeto", () =>
+  withStudio(async (studio, dir) => {
+    const info = await get(`${studio.url}api/captions/legendas`);
+    const outside = join(dir, "fora.html");
+    await writeFile(outside, CAPTIONS);
+    await rm(studio.captions);
+    await symlink(outside, studio.captions, "file");
+    const response = await send(`${studio.url}api/captions/legendas/preset`, { preset: "box", revision: info.json.revision, compositionRevision: info.json.compositionRevision });
+    assert.equal(response.status, 400);
+    assert.equal(await readFile(outside, "utf8"), CAPTIONS);
+  }));
