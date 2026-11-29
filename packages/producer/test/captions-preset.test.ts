@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, changeCaptionStroke, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -113,4 +113,18 @@ test("alinhamento interno altera apenas text-align no CSS e preserva opções", 
   }
   assert.throws(() => changeCaptionTextAlignment(original, "bad"));
   assert.throws(() => changeCaptionTextAlignment(original.replace("text-align: center", "text-align: left"), "left"));
+});
+
+
+test("contorno assinado preserva cues e rejeita CSS alterado", () => {
+  const original = buildCaptionComposition(segments, { style: "outline" });
+  const changed = changeCaptionStroke(original, "#AbCdEf", 0);
+  assert.equal(readCaptionFile(changed).options.strokeColor, "#abcdef");
+  assert.equal(readCaptionFile(changed).options.strokeWidth, 0);
+  assert.deepEqual(readCaptionFile(changed).cues, readCaptionFile(original).cues);
+  assert.match(changed, /-webkit-text-stroke: 0px #abcdef/);
+  assert.throws(() => changeCaptionStroke(original, "red", 1));
+  assert.throws(() => changeCaptionStroke(original, "#123456", -1));
+  assert.throws(() => changeCaptionStroke(original.replace("2px #000", "3px #000"), "#123456", 2));
+  assert.equal(readCaptionFile(changeCaptionPreset(changed, "outline")).options.strokeWidth, 2);
 });

@@ -100,6 +100,9 @@ import { createLayerEditor } from "/layers.js";
   const captionsBackgroundApply = document.getElementById("captionsBackgroundApply");
   const captionsHighlight = document.getElementById("captionsHighlight");
   const captionsHighlightApply = document.getElementById("captionsHighlightApply");
+  const captionsStrokeColor = document.getElementById("captionsStrokeColor");
+  const captionsStrokeWidth = document.getElementById("captionsStrokeWidth");
+  const captionsStrokeApply = document.getElementById("captionsStrokeApply");
   const captionsColor = document.getElementById("captionsColor");
   const captionsColorApply = document.getElementById("captionsColorApply");
   const captionsFont = document.getElementById("captionsFont");
@@ -772,6 +775,7 @@ import { createLayerEditor } from "/layers.js";
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
     captionsColor.disabled = true; captionsColorApply.disabled = true;
+    captionsStrokeColor.disabled = true; captionsStrokeWidth.disabled = true; captionsStrokeApply.disabled = true;
     captionsBackground.disabled = true; captionsOpacity.disabled = true; captionsBackgroundApply.disabled = true;
     captionsHighlight.disabled = true; captionsHighlightApply.disabled = true;
     captionsFont.disabled = true; captionsFontApply.disabled = true;
@@ -804,6 +808,8 @@ import { createLayerEditor } from "/layers.js";
       captionsBackground.disabled = false; captionsOpacity.disabled = false; captionsBackgroundApply.disabled = false;
       captionsHighlight.value = /^#[0-9a-f]{6}$/i.test(payload.options.highlight) ? payload.options.highlight : "#ffd400";
       captionsHighlight.disabled = false; captionsHighlightApply.disabled = false;
+      captionsStrokeColor.value = payload.options.strokeColor ?? "#000000"; captionsStrokeWidth.value = payload.options.strokeWidth ?? 0;
+      captionsStrokeColor.disabled = false; captionsStrokeWidth.disabled = false; captionsStrokeApply.disabled = false;
       captionsColor.value = payload.options.textColor ?? "#ffffff";
       captionsColor.disabled = false; captionsColorApply.disabled = false;
       captionsFont.replaceChildren();
@@ -881,6 +887,19 @@ import { createLayerEditor } from "/layers.js";
       if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
       await refreshComposition(); reloadPreview();
     }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar fundo: " + error.message }]); });
+  });
+  captionsStrokeApply.addEventListener("click", () => {
+    const panel = state.captions;
+    if (!panel || !panel.revision || !panel.compositionRevision || !captionsStrokeWidth.reportValidity()) return;
+    const color = captionsStrokeColor.value, width = Number(captionsStrokeWidth.value), revision = panel.revision, compositionRevision = panel.compositionRevision;
+    captionsStrokeColor.disabled = true; captionsStrokeWidth.disabled = true; captionsStrokeApply.disabled = true;
+    mutationQueue = mutationQueue.then(async () => {
+      const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/stroke", { color, width, revision, compositionRevision });
+      if (result.payload && result.payload.history) applyHistory(result.payload.history);
+      if (state.captions !== panel) return;
+      if (!result.ok) { panel.revision = null; renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
+      await refreshComposition(); reloadPreview();
+    }).catch(error => { if (state.captions === panel) renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Falha ao ajustar contorno: " + error.message }]); });
   });
   captionsColorApply.addEventListener("click", () => {
     const panel = state.captions;

@@ -1316,3 +1316,48 @@ test("Studio alinha texto multilinha sem mover a caixa e reabre", { timeout: 180
     } finally { await browser.close(); }
   });
 });
+
+
+test("API contorno valida entrada e revisão, desfaz e refaz", () => withStudio(async studio => {
+  const initial = await get(`${studio.url}api/captions/legendas`);
+  const body = { color: "#123456", width: 0, revision: initial.json.revision, compositionRevision: initial.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/stroke`, { ...body, width: -1 })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/stroke`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  assert.equal(readCaptionFile(saved).options.strokeWidth, 0);
+  assert.equal((await send(`${studio.url}api/captions/legendas/stroke`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+}));
+
+test("Studio aplica contorno no preview e reabre", { timeout: 180_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const open = async () => {
+        await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+        await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+        await page.locator('.clip-bar[data-clip-id="legendas"]').click();
+        await page.waitForFunction(() => !(document.getElementById("captionsStrokeWidth") as HTMLInputElement).disabled);
+      };
+      await open();
+      await page.locator("#captionsStrokeColor").fill("#123456");
+      await page.locator("#captionsStrokeWidth").fill("3");
+      const response = page.waitForResponse(r => r.url().endsWith("/stroke") && r.request().method() === "POST");
+      await page.click("#captionsStrokeApply");
+      assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => {
+        const frame = (document.getElementById("player") as HTMLIFrameElement).contentDocument;
+        const el = frame?.querySelector<HTMLElement>('.caption');
+        return el && getComputedStyle(el).webkitTextStrokeWidth === "3px";
+      });
+      await open();
+      assert.equal(await page.$eval("#captionsStrokeColor", el => (el as HTMLInputElement).value), "#123456");
+      assert.equal(await page.$eval("#captionsStrokeWidth", el => (el as HTMLInputElement).value), "3");
+    } finally { await browser.close(); }
+  });
+});

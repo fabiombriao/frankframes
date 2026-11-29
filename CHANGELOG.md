@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: cor e espessura do contorno de legendas geradas, com histórico e preview.
+
 - Studio: alinhamento interno do texto de legendas independente da posição da caixa.
 - Studio: detecta revisão antiga no formulário de composição e preserva o rascunho em conflito.
 

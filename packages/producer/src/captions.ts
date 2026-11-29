@@ -270,6 +270,8 @@ export interface CaptionLayout {
   textAlign?: "left" | "center" | "right";
   highlight: string;
   textColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
   backgroundColor?: string;
   backgroundOpacity?: number;
   maxWords: number;
@@ -527,6 +529,12 @@ export function changeCaptionTextColor(html: string, color: string): string {
   return changeCaptionVisual(html, undefined, undefined, color.toLowerCase());
 }
 
+export function changeCaptionStroke(html: string, color: string, width: number): string {
+  if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color) || !Number.isInteger(width) || width < 0 || width > 100)
+    throw new EditError("E_ATTRIBUTE_INVALID", "Contorno inválido", "informe cor #RRGGBB e espessura inteira entre 0 e 100 px");
+  return changeCaptionVisual(html, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { color: color.toLowerCase(), width });
+}
+
 export function changeCaptionBackground(html: string, color: string, opacity: number): string {
   if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color) || !Number.isInteger(opacity) || opacity < 0 || opacity > 100)
     throw new EditError("E_ATTRIBUTE_INVALID", "Fundo inválido", "informe cor #RRGGBB e opacidade inteira entre 0 e 100");
@@ -545,7 +553,7 @@ export function changeCaptionFont(html: string, font: string, allowed: readonly 
   return changeCaptionVisual(html, undefined, undefined, undefined, undefined, font);
 }
 
-function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string, background?: { color: string; opacity: number }, align?: "left" | "center" | "right", textAlign?: "left" | "center" | "right"): string {
+function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: number, color?: string, highlight?: string, font?: string, background?: { color: string; opacity: number }, align?: "left" | "center" | "right", textAlign?: "left" | "center" | "right", stroke?: { color: string; width: number }): string {
   const { options } = parseCaptions(html);
   if (bottom !== undefined && (!Number.isInteger(bottom) || bottom < 0 || bottom >= options.height)) throw new EditError("E_ATTRIBUTE_INVALID", "Posição fora do quadro", "informe pixels inteiros entre zero e a altura menos um");
   const document = parse(html, { sourceCodeLocationInfo: true }) as unknown as HtmlNode;
@@ -605,6 +613,11 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
     const rgb = [1, 3, 5].map(i => parseInt(background.color.slice(i, i + 2), 16));
     css = css.replace(pattern, (_whole, prefix) => `${prefix}rgba(${rgb.join(", ")}, ${background.opacity / 100});`);
   }
+  if (stroke) {
+    const pattern = /^(      -webkit-text-stroke: )(?:0 transparent|\d+px #[0-9a-fA-F]{3,6});$/m;
+    if (!pattern.test(css)) throw unreadable("regra de contorno incompatível");
+    css = css.replace(pattern, (_whole, prefix) => `${prefix}${stroke.width}px ${stroke.color};`);
+  }
   if (target) for (const [pattern, replacement] of [
     [/^(      background: ).*;$/m, `$1${target.background};`],
     [/^(      text-shadow: ).*;$/m, `$1${target.shadow};`],
@@ -620,7 +633,7 @@ function changeCaptionVisual(html: string, preset?: CaptionStyle, bottom?: numbe
   if (!metaLoc || !sigLoc) throw unreadable("metadados sem posição");
   const replacements = [
     { start: loc.startOffset, end: loc.endOffset, value: `<style>${css}</style>` },
-    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff", backgroundColor: "#000000", backgroundOpacity: target.background === "transparent" ? 0 : Math.round(Number(/, ([\d.]+)\)/.exec(target.background)![1]) * 100) } : {}), ...(background ? { backgroundColor: background.color, backgroundOpacity: background.opacity } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(align !== undefined ? { align } : {}), ...(textAlign !== undefined ? { textAlign } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
+    { start: metaLoc.startOffset, end: metaLoc.endOffset, value: `<meta name="${CAPTIONS_META}" content='${escapeHtml(JSON.stringify({ ...options, ...(target ? { highlight: target.highlight, textColor: "#ffffff", backgroundColor: "#000000", backgroundOpacity: target.background === "transparent" ? 0 : Math.round(Number(/, ([\d.]+)\)/.exec(target.background)![1]) * 100) } : {}), ...(target ? { strokeColor: target.stroke.includes("transparent") ? "#000000" : target.stroke.split(" ")[1]!.replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, "#$1$1$2$2$3$3"), strokeWidth: parseInt(target.stroke) } : {}), ...(stroke ? { strokeColor: stroke.color, strokeWidth: stroke.width } : {}), ...(background ? { backgroundColor: background.color, backgroundOpacity: background.opacity } : {}), ...(color !== undefined ? { textColor: color } : {}), ...(highlight !== undefined ? { highlight } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(align !== undefined ? { align } : {}), ...(textAlign !== undefined ? { textAlign } : {}), ...(font !== undefined ? { font } : {}) }))}'>` },
     { start: sigLoc.startOffset, end: sigLoc.endOffset, value: `<meta name="frankframes:caption-css" content="${cssHash(css)}">` },
   ].sort((a, b) => b.start - a.start);
   for (const item of replacements) html = html.slice(0, item.start) + item.value + html.slice(item.end);
@@ -680,6 +693,8 @@ function readLayout(raw: string): CaptionLayout {
     typeof layout.highlight !== "string" ||
     (layout.font !== undefined && typeof layout.font !== "string") ||
     (layout.textColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.textColor)) ||
+    (layout.strokeColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.strokeColor)) ||
+    (layout.strokeWidth !== undefined && (!Number.isInteger(layout.strokeWidth) || layout.strokeWidth < 0 || layout.strokeWidth > 100)) ||
     (layout.backgroundColor !== undefined && !/^#[0-9a-fA-F]{6}$/.test(layout.backgroundColor)) ||
     (layout.backgroundOpacity !== undefined && (!Number.isInteger(layout.backgroundOpacity) || layout.backgroundOpacity < 0 || layout.backgroundOpacity > 100)) ||
     (motion !== undefined && (typeof motion?.enter !== "string" || (motion.exit !== undefined && typeof motion.exit !== "string")))
@@ -787,6 +802,10 @@ export interface CaptionCue {
 
 export function readCaptionFile(html: string): { options: CaptionLayout; cues: CaptionCue[] } {
   const { options, cues } = parseCaptions(html);
+  if (options.strokeWidth === undefined || options.strokeColor === undefined) {
+    const match = /^      -webkit-text-stroke: (0|\d+px) (transparent|#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6});$/m.exec(html);
+    if (match) { options.strokeWidth = parseInt(match[1]!); options.strokeColor = match[2] === "transparent" ? "#000000" : match[2]!.replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, "#$1$1$2$2$3$3").toLowerCase(); }
+  }
   if (options.backgroundOpacity === undefined) {
     const match = /^      background: (transparent|rgba\(0, 0, 0, ([\d.]+)\));$/m.exec(html);
     if (match) { options.backgroundColor = "#000000"; options.backgroundOpacity = match[1] === "transparent" ? 0 : Math.round(Number(match[2]) * 100); }
