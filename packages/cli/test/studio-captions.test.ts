@@ -510,12 +510,15 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         const list = document.getElementById("captionsList")!;
         return {
           heights: Array.from(list.querySelector("li")!.querySelectorAll("button, input, textarea"), (el) => el.getBoundingClientRect().height),
+          words: list.querySelector("li")!.querySelectorAll(".caption-word").length,
           font: parseFloat(getComputedStyle(list.querySelector("input")!).fontSize),
           scroll: getComputedStyle(list).overflowY,
           overflow: section.scrollWidth - section.clientWidth,
         };
       });
-      assert.ok(sizes.heights.length === 11 && sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
+      assert.ok(sizes.words > 0, JSON.stringify(sizes));
+      assert.equal(sizes.heights.length, 11 + 2 * sizes.words, JSON.stringify(sizes));
+      assert.ok(sizes.heights.every((height) => height >= 44), JSON.stringify(sizes));
       assert.ok(sizes.font >= 16, "abaixo de 16px o celular dá zoom ao focar");
       assert.equal(sizes.scroll, "auto");
       assert.ok(sizes.overflow <= 0, JSON.stringify(sizes));
@@ -1927,6 +1930,79 @@ test("aplicar textos em lote é atômico, reversível e persiste", { timeout: 60
       assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
       const reopened = await startStudio({ entry: studio.entry });
       try { assert.equal((await get(`${reopened.url}api/captions/legendas`)).json.cues[0].text, "essa é a legenda"); } finally { await reopened.close(); }
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("edição de palavra pela transcrição persiste e é reversível (EDT-131)", { timeout: 60000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const original = await readFile(studio.captions, "utf8");
+    const before = readCaptionFile(original).cues;
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row + ' .caption-word');
+      await page.$$eval(row + ' .caption-word', fields => { (fields[3] as HTMLInputElement).value = 'legenda'; });
+      const response = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-0') && r.request().method() === 'POST');
+      await page.click(row + ' .caption-words button:nth-child(8)');
+      assert.equal((await response).status(), 200);
+      const saved = await readFile(studio.captions, "utf8");
+      const after = readCaptionFile(saved).cues;
+      assert.equal(after[0]!.text, 'essa é a legenda');
+      assert.deepEqual(after[0]!.words!.map(w => [w.start, w.end]), before[0]!.words!.map(w => [w.start, w.end]));
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, "utf8"), original);
+      assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+      assert.equal(await readFile(studio.captions, "utf8"), saved);
+      const reopened = await startStudio({ entry: studio.entry });
+      try { assert.equal((await get(`${reopened.url}api/captions/legendas`)).json.cues[0].text, 'essa é a legenda'); } finally { await reopened.close(); }
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("rascunhos de palavras sobrevivem à releitura e troca de seleção e bloqueiam exportação", { timeout: 60000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row + ' .caption-word');
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      const fields = await page.$$(row + ' .caption-word');
+      await fields[0]!.click({count: 3}); await fields[0]!.type('aquela');
+      await fields[3]!.click({count: 3}); await fields[3]!.type('legenda');
+      assert.equal(await page.$eval('#exportButton', el => (el as HTMLButtonElement).disabled), true);
+      await page.click('#captionsReload');
+      await page.waitForFunction(() => !(document.querySelector('#captionsBackgroundApply') as HTMLButtonElement).disabled);
+      assert.deepEqual(await page.$$eval(row + ' .caption-word', els => els.map(el => (el as HTMLInputElement).value)), ['aquela', 'é', 'a', 'legenda']);
+      await page.click('.clip-bar[data-clip-id="titulo"]');
+      assert.equal(await page.$eval('#exportButton', el => (el as HTMLButtonElement).disabled), true);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector(row + ' .caption-word');
+      assert.equal(await page.$eval(row + ' .caption-word', el => (el as HTMLInputElement).value), 'aquela');
+      await page.waitForFunction(() => !(document.querySelector('#captionsBackgroundApply') as HTMLButtonElement).disabled);
+      const response = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-0') && r.request().method() === 'POST');
+      await page.click(row + ' .caption-words button:nth-child(8)');
+      assert.equal((await response).status(), 200);
+      await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-0"] .caption-text') as HTMLTextAreaElement).dataset.serverText === 'essa é a legenda');
+      assert.equal(await page.$eval(row + ' .caption-word', el => (el as HTMLInputElement).value), 'aquela');
+      assert.equal(await page.$eval('#exportButton', el => (el as HTMLButtonElement).disabled), true);
+      const info = await get(`${studio.url}api/captions/legendas`);
+      assert.equal((await send(`${studio.url}api/captions/legendas/cap-0`, { text: 'outra é a legenda', revision: info.json.revision, compositionRevision: info.json.compositionRevision })).status, 200);
+      await page.click('#captionsReload');
+      await page.waitForFunction(() => (document.querySelector('#captionsList .caption-word') as HTMLInputElement)?.dataset.conflict === 'true');
+      assert.match(await page.$eval(row + ' .diagnostics', el => el.textContent ?? ''), /origem mudou/);
+      await page.click(row + ' .caption-discard');
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
     } finally { await browser.close(); }
   });
 });

@@ -766,7 +766,8 @@ import { createLayerEditor } from "/layers.js";
     input.dataset.saved = saved;
   }
 
-  /* Mostra a seção do host selecionado; trocar de host recomeça a lista e descarta o que não foi aplicado. */
+  const captionPanels = new Map();
+  /* Mantém rascunhos ao trocar a seleção. */
   function syncCaptions() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
     if (!clip || !clip.captions) {
@@ -780,9 +781,11 @@ import { createLayerEditor } from "/layers.js";
     captionsSection.hidden = false;
     if (state.captions !== null && state.captions.hostId === clip.id) return;
     /* `request` numera as leituras: resposta atrasada não pinta por cima de uma mais nova. */
-    state.captions = { hostId: clip.id, cues: [], rows: new Map(), request: 0, current: null };
-    for (const input of captionVisualInputs) delete input.dataset.saved;
+    state.captions = captionPanels.get(clip.id) ?? { hostId: clip.id, cues: [], rows: new Map(), request: 0, current: null };
+    captionPanels.set(clip.id, state.captions);
     captionsList.replaceChildren();
+    for (const row of state.captions.rows.values()) captionsList.append(row.item);
+    for (const input of captionVisualInputs) delete input.dataset.saved;
     captionsPreset.value = "";
     captionsPreset.disabled = true;
     captionsPresetApply.disabled = true;
@@ -795,9 +798,8 @@ import { createLayerEditor } from "/layers.js";
 
   /* Texto digitado e ainda não aplicado: como no resto do inspetor, o Exportar espera. */
   function captionsDirty() {
-    if (state.captions === null) return false;
-    for (const row of state.captions.rows.values()) {
-      if (row.input.value !== row.input.dataset.serverText || row.start.value !== row.start.dataset.saved || row.end.value !== row.end.dataset.saved) return true;
+    for (const panel of captionPanels.values()) for (const row of panel.rows.values()) {
+      if (row.input.value !== row.input.dataset.serverText || row.start.value !== row.start.dataset.saved || row.end.value !== row.end.dataset.saved || [...row.words.querySelectorAll(".caption-word")].some(field => field.value !== field.dataset.saved || field.dataset.conflict === "true")) return true;
     }
     return false;
   }
@@ -844,7 +846,7 @@ import { createLayerEditor } from "/layers.js";
         panel.revision = null;
         captionsPreset.disabled = true;
         captionsPresetApply.disabled = true;
-        renderCaptions(panel, []);
+        updateExportButton();
         const diagnostics = normalizeDiagnostics(payload);
         renderDiagnostics(
           captionsDiagnostics,
@@ -906,6 +908,10 @@ import { createLayerEditor } from "/layers.js";
     const keep = new Set(cues.map((cue) => cue.id));
     for (const [id, row] of panel.rows) {
       if (keep.has(id)) continue;
+      if (row.input.value !== row.input.dataset.serverText || row.start.value !== row.start.dataset.saved || row.end.value !== row.end.dataset.saved || [...row.words.querySelectorAll(".caption-word")].some(field => field.value !== field.dataset.saved)) {
+        renderDiagnostics(row.diagnostics, [{ severity: "error", message: "A legenda de origem mudou ou foi removida; descarte o rascunho explicitamente." }]);
+        continue;
+      }
       row.item.remove();
       panel.rows.delete(id);
     }
@@ -918,6 +924,51 @@ import { createLayerEditor } from "/layers.js";
       row.time.textContent = formatSeconds(base + cue.start) + " – " + formatSeconds(base + cue.end);
       if (row.input.value === row.input.dataset.serverText) row.input.value = cue.text;
       row.input.dataset.serverText = cue.text;
+      const existing = [...row.words.querySelectorAll(".caption-word")];
+      const words = cue.words ?? [];
+      if (existing.some((field, index) => field.value !== field.dataset.saved && (!words[index] || words[index].word !== field.dataset.saved))) {
+        for (const field of existing) if (field.value !== field.dataset.saved) field.dataset.conflict = "true";
+        renderDiagnostics(row.diagnostics, [{ severity: "error", message: "A palavra de origem mudou; descarte o rascunho antes de continuar." }]);
+      }
+      for (const [index, word] of words.entries()) {
+        let field = existing[index];
+        if (!field) {
+          field = document.createElement("input");
+          field.className = "caption-word";
+          field.addEventListener("input", updateExportButton);
+          field.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+          field.setAttribute("aria-label", "Palavra " + (index + 1) + " da legenda " + cue.id);
+          const button = document.createElement("button");
+          button.type = "button"; button.textContent = "Salvar palavra " + (index + 1);
+          button.addEventListener("click", () => {
+            const current = panel.cues.find(entry => entry.id === cue.id);
+            if (field.dataset.conflict === "true" || !current?.words?.[index] || field.dataset.saved !== current.words[index].word) {
+              renderDiagnostics(row.diagnostics, [{ severity: "error", message: "A palavra de origem mudou; descarte o rascunho antes de continuar." }]); return;
+            }
+            if (row.input.value !== row.input.dataset.serverText || panel.captionChain || pendingCaptionSaves || state.inflight) {
+              renderDiagnostics(row.diagnostics, [{ severity: "error", message: "Aguarde a gravação ou aplique o texto antes de editar uma palavra." }]); return;
+            }
+            const value = field.value.trim();
+            if (!value || /\s/.test(value)) {
+              renderDiagnostics(row.diagnostics, [{ severity: "error", message: "Informe uma única palavra sem espaços." }]); return;
+            }
+            const tokens = current.words.map(entry => entry.word);
+            tokens[index] = value;
+            row.input.value = tokens.join(" ");
+            updateExportButton();
+            const savedValue = value;
+            queueCaption(panel, row.input, row.diagnostics, cue.id, () => { field.dataset.saved = savedValue; updateExportButton(); });
+          });
+          row.words.append(field, button);
+        }
+        if (field.dataset.saved === undefined || field.value === field.dataset.saved) field.value = word.word;
+        if (field.dataset.conflict !== "true") field.dataset.saved = word.word;
+        field.title = word.start + " – " + word.end + " s";
+      }
+      for (const field of existing.slice(words.length)) {
+        if (field.value !== field.dataset.saved) { field.dataset.conflict = "true"; continue; }
+        field.nextElementSibling?.remove(); field.remove();
+      }
       for (const [field, value] of [[row.start, cue.start], [row.end, cue.end]]) {
         if (field.value === field.dataset.saved) field.value = String(value);
         field.dataset.saved = String(value);
@@ -1321,9 +1372,16 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(diagnostics, [{ severity: "error", message: "Aguarde a gravação ou recarregue as legendas antes de descartar." }]); return;
       }
       input.value = input.dataset.serverText; start.value = start.dataset.saved; end.value = end.dataset.saved;
+      const cue = panel.cues.find(entry => entry.id === cueId);
+      for (const [index, field] of [...words.querySelectorAll(".caption-word")].entries()) {
+        if (!cue?.words?.[index]) { field.nextElementSibling?.remove(); field.remove(); continue; }
+        field.value = cue.words[index].word; field.dataset.saved = field.value; delete field.dataset.conflict;
+      }
       renderDiagnostics(diagnostics, []); filterCaptions(); updateExportButton();
     });
-    edit.append(input, apply, start, end, timingApply, discard, position, splitTime, split, merge);
+    const words = document.createElement("div");
+    words.className = "caption-words";
+    edit.append(input, apply, words, start, end, timingApply, discard, position, splitTime, split, merge);
     form.append(time, edit, diagnostics);
     item.append(form);
 
@@ -1343,11 +1401,11 @@ import { createLayerEditor } from "/layers.js";
       event.preventDefault();
       queueCaption(panel, input, diagnostics, cueId);
     });
-    return { item, time, input, start, end, diagnostics };
+    return { item, time, input, start, end, diagnostics, words };
   }
 
   /* POST /api/captions/<host>/<legenda>; recusa aparece na própria linha, com o arquivo intacto. */
-  function queueCaption(panel, input, diagnostics, cueId) {
+  function queueCaption(panel, input, diagnostics, cueId, onSaved) {
     const text = input.value;
     const chain = panel.captionChain ?? { revision: panel.revision, compositionRevision: panel.compositionRevision, pending: 0 };
     panel.captionChain = chain;
@@ -1377,6 +1435,7 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(diagnostics, []);
         /* O que foi enviado deixa de ser rascunho: a releitura traz o texto como ficou no arquivo. */
         input.dataset.serverText = text;
+        if (onSaved) onSaved();
         updateExportButton();
         await refreshComposition();
       })
@@ -1763,7 +1822,7 @@ import { createLayerEditor } from "/layers.js";
     try {
       // Edição pendente termina antes: o export lê o arquivo que está salvo.
       await mutationQueue;
-      if (state.inspectorDirty) {
+      if (state.inspectorDirty || captionsDirty() || layerEditor.dirty()) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
       }

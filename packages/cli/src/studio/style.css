@@ -681,6 +681,8 @@ textarea {
 
 .caption-edit input[type="number"] { width: 7em; min-height: 44px; font-size: 16px; }
 .caption-edit button { min-height: 44px; }
+.caption-words { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.caption-word { min-height: 44px; min-width: 0; width: 7em; font-size: 16px; }
 
 .caption-text {
   flex: 1 1 65%;
