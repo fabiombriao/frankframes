@@ -45,6 +45,34 @@ test("separa fundo em subcomposição exclusiva e protege definição compartilh
   } finally { await studio.close(); }
 });
 
+test("duplica camada estática apenas em subcomposição exclusiva", async t => {
+  const dir = await tempDir(t, "ff-duplicate-sub-");
+  const entry = join(dir, "index.html"), sub = join(dir, "sub.html");
+  const host = (id: string) => `<div data-clip-id="${id}" data-composition-id="sub" data-composition-src="sub.html" data-start="0" data-duration="5"></div>`;
+  const root = (hosts: string) => `<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="5">${hosts}</main>`;
+  const original = '<main data-composition-id="sub" data-duration="5"><div style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255">Olá</div></main>';
+  await writeFile(entry, root(host("a"))); await writeFile(sub, original);
+  const studio = await startStudio({ entry });
+  const post = (path: string, body: object) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const layer = async () => {
+    const payload = await (await fetch(new URL("/api/layers", studio.url))).json() as { layers: Array<{ id: string; label: string; revision: string }> };
+    const found = payload.layers.find(item => item.label === "Olá"); assert.ok(found); return found;
+  };
+  try {
+    const selected = await layer();
+    assert.equal((await post("/api/layers/duplicate", { id: selected.id, revision: selected.revision })).status, 200);
+    assert.equal((await readFile(sub, "utf8")).match(/Olá/g)?.length, 2);
+    assert.equal((await post("/api/undo", {})).status, 200);
+    assert.equal(await readFile(sub, "utf8"), original);
+    await writeFile(entry, root(host("a") + host("b")));
+    const shared = await layer();
+    const denied = await post("/api/layers/duplicate", { id: shared.id, revision: shared.revision });
+    assert.equal(denied.status, 400);
+    assert.equal((await denied.json() as { code: string }).code, "E_LAYER_SHARED");
+    assert.equal(await readFile(sub, "utf8"), original);
+  } finally { await studio.close(); }
+});
+
 test("separação de fundo valida revisão, recusa CSS incompatível e desfaz", async (t) => {
   const dir = await tempDir(t, "ff-separate-api-");
   const entry = join(dir, "index.html");
