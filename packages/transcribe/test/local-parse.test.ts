@@ -72,3 +72,9 @@ test("parseWhisperJson rejeita JSON sem transcription com E_WHISPER_OUTPUT", () 
     (error) => hasErrorCode(error, "E_WHISPER_OUTPUT"),
   );
 });
+
+test("parseWhisperJson não apresenta uma frase como palavra cronometrada", () => {
+  const result = parseWhisperJson(JSON.stringify({ transcription: [{ offsets: { from: 200, to: 1800 }, text: " Olá mundo" }] }));
+  assert.deepEqual(result.segments, [{ start: 0.2, end: 1.8, text: "Olá mundo" }]);
+  assert.equal(result.words, undefined);
+});

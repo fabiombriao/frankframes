@@ -74,7 +74,7 @@ export function parseWhisperJson(raw: string): { text: string; segments: Segment
     const start = from === undefined ? 0 : from / 1000;
     const end = to === undefined ? 0 : to / 1000;
     segments.push({ start, end, text });
-    if (from === undefined || to === undefined) complete = false;
+    if (from === undefined || to === undefined || /\s/u.test(text)) complete = false;
     else words.push({ start, end, word: text });
   }
 
