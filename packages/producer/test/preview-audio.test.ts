@@ -456,3 +456,41 @@ test("relógio de volume passa do HTML ao mixer e à chave do preview", () => {
   assert.equal(parsed.clips[0]!.volumeWindowDuration, 4);
   for (const invalid of [html.replace(' data-volume-window-duration="4"', ''), html.replace('start="0.5"', 'start="-1"'), html.replace('duration="4"></audio>', 'duration="0"></audio>'), html.replace('start="0.5"', 'start="Infinity"')]) assert.equal(loadComposition(invalid).ok, false);
 });
+
+test("extensão de volume valida conflitos e altera a chave do preview", () => {
+  const base = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="a.wav" data-duration="4" data-volume-window-start="1" data-volume-window-duration="2" data-volume-keyframes='[{"time":1,"volume":0.2},{"time":3,"volume":0.8}]'></audio></main>`;
+  const withPoints = (value: string) => base.replace('<audio ', `<audio data-volume-extension-keyframes='${value}' `);
+  const html = withPoints('[{"time":0,"volume":0},{"time":4,"volume":1}]');
+  const parsed = loadComposition(html);
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.clips[0]!.volumeExtensionKeyframes, [{time:0, volume:0}, {time:4, volume:1}]);
+  const get = (source: string) => audioClipsFor({composition: loadComposition(source), entryDir: ".", seconds: 4});
+  assert.deepEqual(get(html)[0]!.volumeExtensionKeyframes, parsed.clips[0]!.volumeExtensionKeyframes);
+  assert.notEqual(previewAudioKey(get(html), 4, {}), previewAudioKey(get(base), 4, {}));
+  for (const value of ['bad', '[{"time":1,"volume":0}]', '[{"time":2,"volume":0}]', '[{"time":4,"volume":1},{"time":4,"volume":0}]', '[{"time":"4","volume":1}]', '[{"time":4,"volume":1,"x":0}]', JSON.stringify(Array.from({length:33}, (_, i) => ({time:4+i, volume:1})))]) assert.equal(loadComposition(withPoints(value)).ok, false, value);
+  assert.equal(loadComposition(html.replace(' data-volume-window-duration="2"', '')).ok, false);
+  assert.equal(loadComposition(html.replace(/ data-volume-keyframes='[^']*'/, '')).ok, false);
+});
+
+
+test("extensão aceita curva original densa", () => {
+  const original = Array.from({ length: 40 }, (_, i) => ({ time: 1 + i / 40, volume: 0.5 }));
+  const html = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="a.wav" data-duration="4" data-volume-window-start="1" data-volume-window-duration="2" data-volume-keyframes='${JSON.stringify(original)}' data-volume-extension-keyframes='[{"time":0,"volume":0}]'></audio></main>`;
+  const composition = loadComposition(html);
+  assert.equal(composition.ok, true);
+});
+
+test("preview e render preservam limites próximos da extensão no grafo", () => {
+  const composition = compositionOf(`<audio data-clip-id="a" src="a.wav" data-duration="3" data-volume-window-start="1" data-volume-window-duration="1" data-volume-keyframes='[{"time":1,"volume":0.5},{"time":2,"volume":1}]' data-volume-extension-keyframes='[{"time":0.1000001,"volume":0.1},{"time":0.1000002,"volume":0.9}]'></audio>`, 3);
+  const clips = audioClipsFor({composition, entryDir: resolve("."), seconds: 3});
+  const graph = buildAudioGraph(clips, 3).filter;
+  assert.match(graph, /-0\.8999999/);
+  assert.match(graph, /-0\.8999998/);
+});
+
+
+test("preview e render recusam inclinação de volume não representável", () => {
+  const composition = compositionOf(`<audio data-clip-id="a" src="a.wav" data-duration="3" data-volume-keyframes='[{"time":0,"volume":0},{"time":1e-310,"volume":1}]'></audio>`, 3);
+  const clips = audioClipsFor({composition, entryDir: resolve("."), seconds:3});
+  assert.throws(() => buildAudioGraph(clips, 3), /E_AUDIO_KEYFRAME_RANGE/);
+});

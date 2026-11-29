@@ -303,6 +303,25 @@ function buildClip(
     clip.volumeWindowDuration = windowDuration;
   }
 
+  const rawExtension = attr(node, "data-volume-extension-keyframes");
+  if (rawExtension !== undefined) {
+    let points: Array<{ time: number; volume: number }> | undefined;
+    try {
+      const value: unknown = JSON.parse(rawExtension);
+      if (Array.isArray(value) && value.length <= 32 && value.every((item: unknown) => {
+        if (typeof item !== "object" || item === null || Array.isArray(item)) return false;
+        const p = item as Record<string, unknown>;
+        return Object.keys(p).length === 2 && typeof p.time === "number" && Number.isFinite(p.time) && p.time >= 0 &&
+          typeof p.volume === "number" && Number.isFinite(p.volume) && p.volume >= 0;
+      })) points = value;
+    } catch { /* diagnóstico abaixo */ }
+    if (points === undefined || windowStart === undefined || windowDuration === undefined || windowStart < 0 || windowDuration <= 0 ||
+        keyframes === undefined || new Set(points.map(p => p.time)).size !== points.length ||
+        points.some(p => (p.time >= windowStart && p.time <= windowStart + windowDuration) || keyframes.some(original => original.time === p.time))) {
+      diagnostics.push(diag(CODES.KEYFRAME_INVALID, "error", `data-volume-extension-keyframes inválido ou conflitante em "${id}"`, { clipId: id, hint: "use até 32 pontos numéricos únicos fora da janela" }));
+    } else clip.volumeExtensionKeyframes = points;
+  }
+
   const transitionDurationRaw = attr(node, "data-transition-duration");
   const transitionElapsedRaw = attr(node, "data-transition-elapsed");
   if (transitionDurationRaw !== undefined || transitionElapsedRaw !== undefined) {

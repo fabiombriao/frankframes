@@ -157,6 +157,8 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
   if (volumes.some(p => !("volume" in p) || Object.keys(p).some(k => k !== "time" && k !== "volume")) || (separate !== undefined && points.some(p => "volume" in p))) throw new EditError("E_ATTRIBUTE_INVALID", "trilhas de volume conflitantes ou inválidas");
   if (direction === "separate") {
     if (separate !== undefined) return source;
+    if (points.some(p => "volume" in p && "curve" in p && !hasVisual(p)))
+      throw new EditError("E_ATTRIBUTE_INVALID", "migração perderia curve de ponto legado; ajuste o ponto antes de editar");
     const visual: RawPoint[] = [];
     const audio: RawPoint[] = [];
     for (const point of points) {
@@ -189,6 +191,18 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
  */
 export function editKeyframes(source: string, request: KeyframeRequest, volumeAnchor?: number): string {
   const { clipId } = request;
+  const initialNode = locateClip(source, clipId).node;
+  const inferLegacy = attributeOf(initialNode, "data-volume-keyframes") === undefined && attributeOf(initialNode, "data-volume-window-start") !== undefined && request.op === "move" && request.track === undefined;
+  const legacyClip = inferLegacy ? loadComposition(source).clips.find(clip => clip.id === clipId) : undefined;
+  const legacyPoint = inferLegacy ? findAt(readRaw(attributeOf(initialNode, "data-keyframes"), clipId), request.time + (legacyClip?.volumeElapsed ?? 0)) : undefined;
+  const implicitVolumeMove = request.op === "move" && request.track === undefined && legacyPoint !== undefined &&
+    legacyPoint.volume !== undefined && !hasVisual(legacyPoint) && legacyPoint.curve === undefined;
+  if (attributeOf(initialNode, "data-volume-keyframes") === undefined &&
+      attributeOf(initialNode, "data-volume-window-start") !== undefined &&
+      (("prop" in request && request.prop === "volume") || ("track" in request && request.track === "volume") || implicitVolumeMove)) {
+    const migrated = migrateVolumeKeyframes(source, clipId, "separate");
+    if (migrated !== source) return editKeyframes(migrated, request, volumeAnchor);
+  }
   const separated = attributeOf(locateClip(source, clipId).node, "data-volume-keyframes") !== undefined;
   if (separated) {
     const node = locateClip(source, clipId).node;
@@ -201,7 +215,7 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
     let track = prop === undefined ? ("track" in request ? request.track : undefined) : prop === "volume" ? "volume" : "visual";
     if (track === undefined && request.op === "edit" && request.curve !== undefined) track = "visual";
     if (track === undefined) {
-      const hasAudio = findAt(audio, request.time + (clip.volumeElapsed ?? 0)) !== undefined;
+      const hasAudio = findAt([...audio, ...readRaw(attributeOf(node, "data-volume-extension-keyframes"), clipId)], request.time + (clip.volumeElapsed ?? 0)) !== undefined;
       const hasVisualPoint = findAt(visual, request.time + (clip.animationElapsed ?? 0)) !== undefined;
       if (hasAudio && hasVisualPoint) throw new EditError("E_KEYFRAME_PROP", "ponto em ambas as trilhas; informe track visual ou volume");
       track = hasAudio ? "volume" : "visual";
@@ -210,6 +224,58 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
       const parsed = JSON.parse(audioRaw) as RawPoint[];
       if (parsed.length !== audio.length || parsed.some((p, i) => i > 0 && Number(p.time) <= Number(parsed[i - 1]!.time) + SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
       if (request.op === "edit" && request.curve !== undefined || request.op === "add" && request.curve !== undefined) throw new EditError("E_KEYFRAME_PROP", "volume não aceita curva");
+      if (clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined) {
+        const extensionRaw = attributeOf(node, "data-volume-extension-keyframes");
+        const extension = readRaw(extensionRaw, clipId);
+        if (extensionRaw !== undefined && (JSON.parse(extensionRaw) as unknown[]).length !== extension.length)
+          throw new EditError("E_ATTRIBUTE_INVALID", "pontos de extensão próximos demais para edição; corrija o arquivo antes de editar");
+        const original = audio.map(point => ({ ...point }));
+        const extra = extension.map(point => ({ ...point }));
+        if (extra.some(point => original.some(item => Math.abs(Number(item.time) - Number(point.time)) <= SAME_TIME)))
+          throw new EditError("E_ATTRIBUTE_INVALID", "extensão e volume original têm tempos conflitantes; corrija o arquivo antes de editar");
+        const all = () => [...original, ...extra];
+        const absolute = (value: number, name: string) => {
+          const local = roundTime(value, name);
+          if (clip.start === undefined || clip.end === undefined || local < 0 || local > clip.end - clip.start + SAME_TIME)
+            throw new EditError("E_KEYFRAME_OUT_OF_RANGE", `${name} fora do clip`);
+          return round3(local + (clip.volumeElapsed ?? 0));
+        };
+        const outside = (time: number) => time < clip.volumeWindowStart! || time > clip.volumeWindowStart! + clip.volumeWindowDuration!;
+        const time = absolute(request.time, "time");
+        const point = findAt(all(), time);
+        if (request.op === "add") {
+          if (point) throw new EditError("E_KEYFRAME_EXISTS", "já existe keyframe neste tempo");
+          const orderedOriginal = [...original].sort((a, b) => Number(a.time) - Number(b.time));
+          const start = clip.volumeWindowStart, end = start + clip.volumeWindowDuration;
+          const curve = [{time: start, volume: volumeAt(orderedOriginal, clip.volume ?? 1, start)}, ...orderedOriginal.filter(p => Number(p.time) > start && Number(p.time) < end), {time: end, volume: volumeAt(orderedOriginal, clip.volume ?? 1, end)}];
+          const sampled = curve.length <= 32 ? curve : Array.from({length: 32}, (_, i) => curve[Math.round(i * (curve.length - 1) / 31)]!);
+          const effective = [...extra, ...sampled].sort((a, b) => Number(a.time) - Number(b.time));
+          const value = request.value === undefined ? round3(volumeAt(effective, clip.volume ?? 1, time)) : checkValue(request.value);
+          (outside(time) ? extra : original).push({ time, volume: value });
+        } else {
+          if (!point) throw new EditError("E_KEYFRAME_NOT_FOUND", "keyframe não encontrado");
+          const owner = original.includes(point) ? original : extra;
+          if (request.op === "remove") owner.splice(owner.indexOf(point), 1);
+          else if (request.op === "edit") {
+            if (request.value === undefined || request.prop !== "volume") throw new EditError("E_ATTRIBUTE_INVALID", "edição de volume exige valor e propriedade");
+            point.volume = checkValue(request.value);
+          } else {
+            const to = absolute(request.to, "to");
+            const occupied = findAt(all(), to);
+            if (occupied && occupied !== point) throw new EditError("E_KEYFRAME_EXISTS", "já existe keyframe no destino");
+            const target = outside(to) ? extra : original;
+            if (target !== owner) { owner.splice(owner.indexOf(point), 1); target.push(point); }
+            point.time = to;
+          }
+        }
+        if (extra.length > 32) throw new EditError("E_KEYFRAME_OUT_OF_RANGE", "limite de 32 pontos de extensão excedido");
+        if (extra.length && !original.length) throw new EditError("E_ATTRIBUTE_INVALID", "extensão exige pontos originais de volume");
+        const originalChanged = JSON.stringify(original) !== JSON.stringify(audio);
+        return applyPatches(source, [{ clipId, attributes: {
+          ...(originalChanged ? { "data-volume-keyframes": write(original) ?? "[]" } : {}),
+          "data-volume-extension-keyframes": write(extra),
+        }, singleQuoted: ["data-volume-keyframes", "data-volume-extension-keyframes"] }]);
+      }
       const temporary = applyPatches(source, [{ clipId, attributes: { "data-keyframes": audioRaw, "data-volume-keyframes": null, "data-animation-elapsed": null, "data-animation-duration": null }, singleQuoted: ["data-keyframes"] }]);
       const edited = editKeyframes(temporary, request, clip.volumeElapsed ?? 0);
       const result = attributeOf(locateClip(edited, clipId).node, "data-keyframes");

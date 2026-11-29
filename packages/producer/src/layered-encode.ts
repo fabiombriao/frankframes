@@ -326,8 +326,8 @@ async function buildLayeredArgs(
   const { frames } = options.capture;
   const translated = frames.some(({ video, bottomVideo, videoLayers }) =>
     [video, bottomVideo, ...(videoLayers?.map((layer) => layer.video) ?? [])].some((item) => item?.translation !== undefined));
-  if (translated && (cefSources === undefined || frames.some(({ bottomVideo, videoLayers }) => bottomVideo !== undefined || videoLayers?.length !== 2)))
-    throw new LayeredError("translação exige CEF e duas fontes em todos os quadros");
+  if (translated && (cefSources === undefined || !frames.some(({ videoLayers }) => videoLayers?.length === 2) || frames.some(({ bottomVideo }) => bottomVideo !== undefined)))
+    throw new LayeredError("translação exige CEF e duas fontes compatíveis");
   const { sources, viewport, fps, directory } = options;
   const vram = options.vram === true;
   const rate = `${fps.num}/${fps.den}`;
@@ -401,7 +401,8 @@ async function buildLayeredArgs(
       }
       if (requested.some(({ output }, index) => output !== index)) {
         const pts = frameExpression(requested, "N", (_, index) => index, ({ output }) => String(output));
-        timing.push(`setpts='${pts}'`, `fps=fps=${rate}:start_time=0`);
+        // Sem duração após o último PTS, fps pode descartá-lo e o tpad posterior clona o quadro anterior.
+        timing.push(`setpts='${pts}'`, `tpad=stop=${count}:stop_mode=clone`, `fps=fps=${rate}:start_time=0`);
       } else timing.push("setpts=N");
       // O concat estima a duração pelo último PTS; um quadro auxiliar evita duração zero.
       const filters = [
@@ -440,6 +441,11 @@ async function buildLayeredArgs(
       videoLabels.push(label);
     }
   }
+  // Framesync precisa de EOF após o último PTS em cada ramo para compor o último quadro.
+  if (blended && cefSources !== undefined) for (let index = 0; index < videoLabels.length; index++) {
+    graph.push(`${videoLabels[index]}fps=fps=${rate}:eof_action=pass[video-timed${index}]`);
+    videoLabels[index] = `[video-timed${index}]`;
+  }
   let base = videoLabels[0]!;
   if (blended && translated) {
     await writeFile(join(directory, "video-black.hook"), "//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { return vec4(0.0, 0.0, 0.0, 1.0); }\n");
@@ -447,8 +453,9 @@ async function buildLayeredArgs(
       `[video-black-source]libplacebo=${rgbVulkan}:custom_shader_path=video-black.hook,format=vulkan[video-black]`);
     for (let index = 0; index < 2; index++) {
       const shader = experimentalVideoTranslationSequenceShader(frames.map((frame) => {
-        const layer = frame.videoLayers![index]!;
-        return { x: layer.video.translation?.[0] ?? 0, y: layer.video.translation?.[1] ?? 0, opacity: layer.opacity };
+        const layer = frame.videoLayers?.[index];
+        const video = layer?.video ?? frame.video;
+        return { x: video.translation?.[0] ?? 0, y: video.translation?.[1] ?? 0, opacity: layer?.opacity ?? (index === 0 ? 1 : 0) };
       }));
       const file = `video-translation-${index}.hook`;
       await writeFile(join(directory, file), shader);
@@ -552,7 +559,8 @@ async function buildLayeredArgs(
     }
     base = "[withbar]";
   }
-  graph.push(`${base}${vram ? encodeVulkan : "format=yuv420p"}[out]`);
+  // A composição pode propagar duração zero no último quadro; restaura a grade antes do encoder.
+  graph.push(`${base}${blended && cefSources !== undefined ? `fps=fps=${rate}:eof_action=pass,` : ""}${vram ? encodeVulkan : "format=yuv420p"}[out]`);
   await writeFile(join(directory, "layers.filter"), `${graph.join(";\n")}\n`);
   const videoArgs = vram ? vulkanEncoderArgs(viewport, fps, options.preset) : options.av1Nvenc === true
     ? ["-c:v", "av1_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq",

@@ -1246,7 +1246,7 @@ import { createLayerEditor } from "/layers.js";
       if (result.payload?.history) applyHistory(result.payload.history);
       if (!result.ok) { renderDiagnostics(captionsDiagnostics, withCodes(result.diagnostics, result.payload)); return; }
       panel.request += 1;
-      panel.revision = result.payload.revision; panel.compositionRevision = result.payload.compositionRevision;
+      panel.revision = null; panel.compositionRevision = result.payload.compositionRevision;
       for (const edit of edits) { const row = panel.rows.get(edit.id); if (row) row.input.dataset.serverText = edit.text; }
       updateExportButton(); renderDiagnostics(captionsDiagnostics, []);
       await refreshComposition(); reloadPreview();
@@ -1256,6 +1256,10 @@ import { createLayerEditor } from "/layers.js";
   captionsSrtButton.addEventListener("click", () => {
     const panel = state.captions;
     const host = panel && findClip(panel.hostId);
+    if (panel && (pendingCaptionSaves > 0 || !panel.revision)) {
+      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Aguarde a gravação e a releitura das legendas antes de exportar SRT." }]);
+      return;
+    }
     if (!panel || !host || host.start === null || host.duration === null || !panel.cues.length || captionsDirty()) {
       renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Carregue as legendas e aplique os textos antes de exportar SRT." }]);
       return;
@@ -1441,6 +1445,7 @@ import { createLayerEditor } from "/layers.js";
         chain.compositionRevision = result.payload.compositionRevision;
         renderDiagnostics(diagnostics, []);
         /* O que foi enviado deixa de ser rascunho: a releitura traz o texto como ficou no arquivo. */
+        panel.revision = null;
         input.dataset.serverText = text;
         if (onSaved) onSaved();
         updateExportButton();

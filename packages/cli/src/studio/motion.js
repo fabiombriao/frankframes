@@ -579,7 +579,7 @@ export function renderKeyframeSection(container, clip, options) {
   add.type = "button";
   add.disabled = locked || !inside;
   add.title = inside ? "Atalho: K" : "Posicione o playhead dentro do clip";
-  add.addEventListener("click", () => options.onAdd(chosen));
+  add.addEventListener("click", () => options.onAdd(select.value));
   row.append(select, add);
   container.append(row);
 

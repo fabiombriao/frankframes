@@ -2,7 +2,7 @@
 // EDT-97: editar no Studio o texto das legendas geradas por `frankframes captions` (API e interface no Chrome).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { openSessionFor, resolveChrome, startServer } from "@frankframes/engine";
@@ -335,8 +335,9 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         );
       const inputValue = (cue: string): Promise<string> => page.$eval(`${row(cue)} .caption-text`, (el) => (el as HTMLInputElement).value);
       const retype = async (cue: string, text: string): Promise<void> => {
-        await page.click(`${row(cue)} .caption-text`, { count: 3 });
+        await page.focus(`${row(cue)} .caption-text`);
         assert.equal(await page.$eval(`${row(cue)} .caption-text`, el => document.activeElement === el), true, `foco em ${cue}`);
+        await page.keyboard.down("Control"); await page.keyboard.press("A"); await page.keyboard.up("Control");
         await page.keyboard.type(text);
       };
       const disabled = (selector: string): Promise<boolean> => page.$eval(selector, (el) => (el as HTMLButtonElement).disabled);
@@ -421,9 +422,13 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
       assert.equal(await page.$eval(`${timingRow} .caption-time`, el => el.textContent), "1.9s – 3.6s");
       await page.click("#captionsSrt");
-      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
+      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /aguarde/i);
       await page.evaluate(() => (window as any).releaseCaptionRead());
       await page.waitForFunction(() => (window as any).captionReadDone === true);
+      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("exportButton") as HTMLButtonElement).disabled);
+      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
+      await page.click("#captionsSrt");
+      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
       await page.click("#undoButton");
       await waitTime("Início", "1.5");
       await waitTime("Fim", "3");
@@ -674,24 +679,61 @@ test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130
       const selector = `#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-text`;
       const original = cues[0]!.text;
       const edited = "  revisão & <ação>\n\n fim  ";
+      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
       assert.equal(await page.$eval(selector, el => (el as HTMLTextAreaElement).value), original);
       await page.focus(selector);
+      assert.equal(await page.$eval(selector, el => document.activeElement === el), true);
       await page.keyboard.down("Control"); await page.keyboard.press("A"); await page.keyboard.up("Control");
       await page.keyboard.type("  revisão & <ação>");
       await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
       await page.keyboard.type(" fim  ");
-      await page.click(`#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-apply`);
+      assert.equal(await page.$eval(selector, el => (el as HTMLTextAreaElement).value), edited);
+      await page.evaluate(() => {
+        const originalFetch = window.fetch;
+        (window as any).releaseComposition = null;
+        (window as any).releaseImportedCaptionRead = null;
+        window.fetch = async (input, init) => {
+          if (String(input) === "/api/composition") await new Promise<void>(resolve => { (window as any).releaseComposition = resolve; });
+          if (String(input).startsWith("/api/captions/") && (!init?.method || init.method === "GET")) {
+            await new Promise<void>(resolve => { (window as any).releaseImportedCaptionRead = () => { window.fetch = originalFetch; resolve(); }; });
+          }
+          return originalFetch(input, init);
+        };
+      });
+      const savedResponse = page.waitForResponse(r => r.url().endsWith(`/api/captions/${host}/${cues[0]!.id}`) && r.request().method() === "POST");
+      const applySelector = `#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-apply`;
+      await page.focus(applySelector);
+      assert.equal(await page.$eval(applySelector, el => document.activeElement === el), true);
+      await page.keyboard.press("Enter");
+      assert.equal((await savedResponse).status(), 200);
       await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.dataset.serverText === value, { timeout: 15000 }, selector, edited);
       const download = join(dir, "download"); await mkdir(download);
       const cdp = await page.createCDPSession();
-      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: download });
+      const events: unknown[] = [];
+      cdp.on("Browser.downloadWillBegin", event => events.push(event));
+      cdp.on("Browser.downloadProgress", event => events.push(event));
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: download, eventsEnabled: true });
+      await page.waitForFunction(() => typeof (window as any).releaseComposition === "function");
       await page.click("#captionsSrt");
+      assert.match(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), /aguarde/i);
+      const reread = page.waitForResponse(r => r.url().endsWith(`/api/captions/${host}`) && r.request().method() === "GET");
+      await page.evaluate(() => (window as any).releaseComposition());
+      await page.waitForFunction(() => typeof (window as any).releaseImportedCaptionRead === "function");
+      assert.equal(await page.$eval("#captionsBackgroundApply", el => (el as HTMLButtonElement).disabled), true);
+      await page.evaluate(() => (window as any).releaseImportedCaptionRead());
+      await reread;
+      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("exportButton") as HTMLButtonElement).disabled);
+      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
+      await page.focus("#captionsSrt");
+      assert.equal(await page.$eval("#captionsSrt", el => document.activeElement === el), true);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), "");
       const downloaded = join(download, "legendas.srt");
       let contents = "";
       for (let i = 0; i < 100; i++) {
         try { contents = await readFile(downloaded, "utf8"); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
       }
-      assert.equal(contents, `1\n00:00:01,250 --> 00:00:02,500\n${edited}\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n`);
+      assert.equal(contents, `1\n00:00:01,250 --> 00:00:02,500\n${edited}\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n`, JSON.stringify({ events, files: await readdir(download) }));
       await page.click("#undoButton");
       await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, original);
       await page.click("#redoButton");

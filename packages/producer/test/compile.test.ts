@@ -317,3 +317,49 @@ test("host externo sem IDs autorais recebe identidade automática", async t => {
   assert.equal(result.composition.clips[0]!.children[0]!.isMedia, true);
   assert.match(result.html, /data-clip-id="audio#0"[^>]*data-ff-start="3000"/);
 });
+
+test("colisão autoral aninhada é recusada, inclusive após variável; cópias da mesma fonte são válidas", async t => {
+  const { applyVariables } = await import("../src/variables.ts");
+  const { materializeClipIds, validateAuthoredIds } = await import("../src/compile.ts");
+  const dir = await tempDir(t, "ff-authored-collision-");
+  await writeFile(join(dir, "inner.html"), '<main data-composition-id="inner"><div data-clip-id="leaf" data-var-attr="data-clip-id:key" data-start="0" data-duration="1"></div></main>');
+  await writeFile(join(dir, "outer.html"), '<main data-composition-id="outer"><div data-composition-id="inside" data-composition-src="inner.html" data-duration="2"></div></main>');
+  const entry = '<main data-composition-id="root" data-duration="10"><div data-clip-id="clash" data-start="0" data-duration="1"></div><div data-composition-id="host" data-composition-src="outer.html" data-duration="3"></div></main>';
+  const merged = await mergeSubCompositions(entry, dir, undefined, undefined, undefined, undefined, true);
+  const html = materializeClipIds(applyVariables(merged.html, { key: "clash" }).html, true);
+  const composition = loadComposition(html, { trustedCompiled: true });
+  validateAuthoredIds(html, composition);
+  assert.equal(composition.ok, false);
+  assert.ok(composition.diagnostics.some(d => d.code === "E_DUPLICATE_ID"));
+  const repeated = await compileComposition({ entryDir: dir, entryHtml: '<main data-composition-id="root" data-duration="10"><div data-composition-id="a" data-composition-src="outer.html" data-duration="3"></div><div data-composition-id="b" data-composition-src="outer.html" data-duration="3"></div></main>' });
+  assert.equal(repeated.composition.ok, true, JSON.stringify(repeated.composition.diagnostics));
+});
+
+test("ID gerado substituído por variável igual é autoral e marcadores da fonte não o ocultam", async t => {
+  const { applyVariables } = await import("../src/variables.ts");
+  const { materializeClipIds, validateAuthoredIds } = await import("../src/compile.ts");
+  const dir = await tempDir(t, "ff-variable-auto-id-");
+  await writeFile(join(dir, "inner.html"), '<main data-composition-id="inner"><div data-start="0" data-duration="1" data-var-attr="data-clip-id:key" data-ff-generated-id="div#0" data-ff-origin-node="fake"></div></main>');
+  const entry = '<main data-composition-id="root" data-duration="10"><div data-clip-id="div#0" data-start="0" data-duration="1"></div><div data-composition-id="host" data-composition-src="inner.html" data-duration="2"></div></main>';
+  const merged = await mergeSubCompositions(entry, dir, undefined, undefined, undefined, undefined, true);
+  const html = materializeClipIds(applyVariables(merged.html, { key: "div#0" }).html, true);
+  const composition = loadComposition(html, { trustedCompiled: true });
+  validateAuthoredIds(html, composition);
+  assert.equal(composition.ok, false);
+  assert.ok(composition.diagnostics.some(d => d.code === "E_DUPLICATE_ID" && d.clipId === "div#0"));
+  const repeatedEntry = '<main data-composition-id="root" data-duration="10"><div data-composition-id="a" data-composition-src="inner.html" data-duration="2"></div><div data-composition-id="b" data-composition-src="inner.html" data-duration="2"></div></main>';
+  const repeatedMerge = await mergeSubCompositions(repeatedEntry, dir, undefined, undefined, undefined, undefined, true);
+  for (const source of [repeatedMerge.html, applyVariables(repeatedMerge.html, { key: "div#0" }).html]) {
+    const result = materializeClipIds(source, true);
+    const parsed = loadComposition(result, { trustedCompiled: true });
+    validateAuthoredIds(result, parsed);
+    assert.equal(parsed.ok, true, JSON.stringify(parsed.diagnostics));
+  }
+});
+
+test("IDs automáticos iguais em fontes diferentes permanecem válidos", async t => {
+  const dir = await tempDir(t, "ff-auto-different-sources-");
+  for (const name of ["one", "two"]) await writeFile(join(dir, `${name}.html`), `<main data-composition-id="${name}"><div data-start="0" data-duration="1" data-ff-generated-id="forged" data-ff-origin-node="forged"></div></main>`);
+  const result = await compileComposition({ entryDir: dir, entryHtml: '<main data-composition-id="root" data-duration="5"><div data-composition-id="a" data-composition-src="one.html" data-duration="2"></div><div data-composition-id="b" data-composition-src="two.html" data-duration="2"></div></main>' });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+});

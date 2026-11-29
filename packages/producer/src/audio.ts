@@ -51,6 +51,7 @@ export interface AudioClip {
   volumeWindowDuration?: number;
   /** Automação de volume: pontos em segundos e ganho linear. */
   keyframes?: Array<{ time: number; volume: number }>;
+  volumeExtensionKeyframes?: Array<{ time: number; volume: number }>;
   /** Papel no mix: música abaixa sob voz. */
   role?: "voice" | "music" | "sfx";
 }
@@ -113,17 +114,21 @@ export class AudioTruePeakError extends Error {
   }
 }
 
-/** Monta `if(lt(t,...))` encadeado a partir de pontos ordenados (t, ganho). */
-function piecewiseExpression(points: Array<[number, number]>): string {
-  let expression = String(points[points.length - 1]![1]);
-  for (let i = points.length - 1; i >= 1; i -= 1) {
-    const [t0, g0] = points[i - 1]!;
-    const [t1, g1] = points[i]!;
-    if (t1 === t0) continue;
+/** Árvore de intervalos com profundidade logarítmica para o avaliador do FFmpeg. */
+function piecewiseExpression(points: Array<[number, number]>, position = "t"): string {
+  const segment = (i: number): string => {
+    const [t0, g0] = points[i]!;
+    const [t1, g1] = points[i + 1]!;
     const slope = (g1 - g0) / (t1 - t0);
-    expression = `if(lt(t,${fmt(t1)}),${fmt(g0)}+${fmt(slope)}*(t-${fmt(t0)}),${expression})`;
-  }
-  return expression;
+    if (![t0, t1, g0, g1].every(Number.isFinite) || t1 <= t0 || !Number.isFinite(slope)) throw new Error("E_AUDIO_KEYFRAME_RANGE: inclinação de volume não representável; afaste os pontos ou ajuste seus valores");
+    return `${String(g0)}+${String(slope)}*(${position}-${String(t0)})`;
+  };
+  const tree = (lo: number, hi: number): string => {
+    if (lo === hi) return segment(lo);
+    const mid = Math.floor((lo + hi) / 2);
+    return `if(lt(${position},${String(points[mid + 1]![0])}),${tree(lo, mid)},${tree(mid + 1, hi)})`;
+  };
+  return `if(lt(${position},${String(points[0]![0])}),${String(points[0]![1])},if(lt(${position},${String(points.at(-1)![0])}),${tree(0, points.length - 2)},${String(points.at(-1)![1])}))`;
 }
 
 export const MAX_VOLUME_SEGMENTS = 32;
@@ -137,13 +142,40 @@ export function keyframeExpression(
   duration: number,
   elapsed = 0,
   window?: { start: number; duration: number },
+  extension: Array<{ time: number; volume: number }> = [],
 ): { expression: string | null; segments: number; dropped: number } {
   if (window !== undefined) {
     const original = keyframeExpression(points, window.duration, window.start);
     if (original.expression === null) return original;
-    const position = `(t+${fmt(elapsed - window.start)})`;
+    const position = `(t+${String(elapsed - window.start)})`;
     const clamped = `max(0,min(${fmt(window.duration)},${position}))`;
-    return { ...original, expression: original.expression.replace(/\bt\b/g, clamped) };
+    const inside = original.expression.replace(/\bt\b/g, clamped);
+    if (extension.length === 0) return { ...original, expression: inside };
+    // A curva histórica limita a janela a seis casas; conserve essa curva
+    // integralmente, inclusive quando a duração arredondada é zero.
+    const effectiveEnd = Number(fmt(window.duration));
+    const sorted = points.map(p => ({ ...p, time: p.time - window.start })).sort((a, b) => a.time - b.time);
+    const ordered: Array<[number, number]> = [[0, 0], ...sorted.filter(p => p.time > 0 && p.time < window.duration).map((p): [number, number] => [p.time, p.volume]), [window.duration, 0]];
+    const at = (time: number): number => {
+      const i = sorted.findIndex(p => p.time >= time);
+      if (i === 0) return sorted[0]!.volume;
+      if (i < 0) return sorted.at(-1)!.volume;
+      const a = sorted[i - 1]!, b = sorted[i]!;
+      return a.volume + (b.volume - a.volume) * (time - a.time) / (b.time - a.time);
+    };
+    ordered[0]![1] = at(0); ordered[ordered.length - 1]![1] = at(window.duration);
+    const sampled = ordered.length <= MAX_VOLUME_SEGMENTS ? ordered : Array.from({ length: MAX_VOLUME_SEGMENTS }, (_, i) => ordered[Math.round(i * (ordered.length - 1) / (MAX_VOLUME_SEGMENTS - 1))]!);
+    const index = sampled.findIndex(p => p[0] >= effectiveEnd);
+    const endValue = index <= 0 ? sampled[index < 0 ? sampled.length - 1 : 0]![1] : (() => {
+      const a = sampled[index - 1]!, b = sampled[index]!;
+      return a[1] + (b[1] - a[1]) * (effectiveEnd - a[0]) / (b[0] - a[0]);
+    })();
+    const left = extension.filter(p => p.time < window.start).map((p): [number, number] => [p.time - window.start, p.volume]).sort((a, b) => a[0] - b[0]);
+    const right = extension.filter(p => p.time > window.start + window.duration).map((p): [number, number] => [p.time - window.start, p.volume]).sort((a, b) => a[0] - b[0]);
+    let expression = inside;
+    if (left.length) expression = `if(lt(${position},0),${piecewiseExpression([...left, [0, ordered[0]![1]]], position)},${expression})`;
+    if (right.length) expression = `if(gt(${position},${String(window.duration)}),${piecewiseExpression([[window.duration, endValue], ...right], position)},${expression})`;
+    return { ...original, expression };
   }
   points = points.map(point => ({ ...point, time: point.time - elapsed }));
   const inner = points
@@ -280,7 +312,7 @@ export function buildAudioGraph(
     chain.push(`volume=${fmt(clip.volume)}`);
 
     if (clip.keyframes !== undefined && clip.keyframes.length > 0) {
-      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0, clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined ? { start: clip.volumeWindowStart, duration: clip.volumeWindowDuration } : undefined);
+      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0, clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined ? { start: clip.volumeWindowStart, duration: clip.volumeWindowDuration } : undefined, clip.volumeExtensionKeyframes);
       if (automation.expression !== null) chain.push(`volume='${automation.expression}':eval=frame`);
       if (automation.dropped > 0) {
         warnings.push(

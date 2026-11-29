@@ -127,7 +127,7 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
   }
 
   const html = ctx.files.get(absolute) ?? (await ctx.readSource(absolute));
-  const document = parse(ctx.prepareSources ? materializeSourceIds(ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html) : (ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html)) as unknown as P5Node;
+  const document = parse(ctx.prepareSources ? materializeSourceIds(ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html, absolute) : (ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html)) as unknown as P5Node;
   const root = [...walk(document.childNodes)].find((candidate) => candidate.nodeName !== "#text" && attr(candidate, "data-composition-id") !== undefined);
   setAttr(node, "data-ff-subcomposition", "true");
   if (root && attr(root, "data-audio-mixer") !== undefined) setAttr(node, "data-audio-mixer", attr(root, "data-audio-mixer")!);
@@ -200,7 +200,7 @@ export async function mergeSubCompositions(
   prepareSources = false,
 ): Promise<MergeResult> {
   const entry = resolve(entryPath ?? resolve(entryDir, "index.html"));
-  const document = parse(prepareSources ? materializeSourceIds(annotateSource?.(entryHtml, entry) ?? entryHtml) : (annotateSource?.(entryHtml, entry) ?? entryHtml)) as unknown as P5Node;
+  const document = parse(prepareSources ? materializeSourceIds(annotateSource?.(entryHtml, entry) ?? entryHtml, entry) : (annotateSource?.(entryHtml, entry) ?? entryHtml)) as unknown as P5Node;
   const ctx: MergeContext = { files, readSource, prepareSources, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [],
     ...(annotateSource ? { annotateSource } : {}),
   };
@@ -212,7 +212,7 @@ export async function mergeSubCompositions(
  * Escreve `data-clip-id` nos elementos que o contrato identifica por id gerado
  * (`<tag>#<n>`). Sem isso, o tempo anotado não teria a quem se ligar no DOM.
  */
-function materializeSourceIds(html: string): string {
+function materializeSourceIds(html: string, source = ""): string {
   validateReservedVariableTargets(html);
   const document = parse(html) as unknown as P5Node;
   for (const node of walk(document.childNodes)) {
@@ -222,7 +222,11 @@ function materializeSourceIds(html: string): string {
     removeAttr(node, "data-ff-auto-id");
     removeAttr(node, "data-ff-subcomposition");
     removeAttr(node, "data-ff-template-root");
+    removeAttr(node, "data-ff-origin-node");
+    removeAttr(node, "data-ff-generated-id");
   }
+  let originOrdinal = 0;
+  for (const node of walk(document.childNodes)) if (node.tagName) setAttr(node, "data-ff-origin-node", createHash("sha256").update(JSON.stringify([source, originOrdinal++])).digest("hex"));
   const counter = { next: 0 };
   const root = [...walk(document.childNodes)].find(node => attr(node, "data-composition-id") !== undefined);
 
@@ -248,7 +252,7 @@ function materializeSourceIds(html: string): string {
       const raw = attr(node, "data-clip-id") ?? attr(node, "data-composition-id");
       const local = raw?.trim() || `${node.nodeName}#${ordinal}`;
       setAttr(node, "data-ff-auto-id", `${node.nodeName}#${ordinal}`);
-      if (!isCompositionRoot && raw === undefined) setAttr(node, "data-clip-id", local);
+      if (!isCompositionRoot && raw === undefined) { setAttr(node, "data-clip-id", local); setAttr(node, "data-ff-generated-id", local); }
       setAttr(node, "data-ff-local-id", local);
       if (raw !== undefined && raw !== local) setAttr(node, "data-ff-instance-id", local);
     }
@@ -261,6 +265,30 @@ function materializeSourceIds(html: string): string {
   for (const child of document.childNodes ?? []) visit(child);
 
   return serialize(document as never);
+}
+
+/** Detecta colisões autorais antes que os IDs privados de instância as ocultem. */
+export function validateAuthoredIds(html: string, composition: Composition): void {
+  const document = parse(html) as unknown as P5Node;
+  const seen = new Map<string, string>();
+  const root = [...walk(document.childNodes)].find(node => attr(node, "data-composition-id") !== undefined);
+  const visit = (nodes: P5Node[] | undefined): void => { for (const node of nodes ?? []) {
+    const transparent = attr(node, "data-ff-template-root") === "true";
+    const host = !transparent && (attr(node, "data-composition-id") !== undefined || attr(node, "data-ff-subcomposition") === "true" || attr(node, "data-composition-src") !== undefined);
+    const timed = !transparent && (attr(node, "data-start") !== undefined || (attr(node, "data-track") !== undefined && attr(node, "data-duration") !== undefined) || MEDIA[node.nodeName] === true);
+    if (!host && !timed) { visit(node.childNodes); continue; }
+    const origin = attr(node, "data-ff-origin-node");
+    const id = (attr(node, "data-clip-id") ?? attr(node, "data-composition-id"))?.trim();
+    if (origin && id && id !== attr(node, "data-ff-generated-id")) {
+      const previous = seen.get(id);
+      if (previous && previous !== origin) {
+        composition.diagnostics.push({ code: "E_DUPLICATE_ID", severity: "error", message: `id de clip duplicado: "${id}"`, clipId: id, hint: "use IDs distintos para elementos autorais diferentes" });
+        composition.ok = false;
+      } else seen.set(id, origin);
+    }
+    if (host) visit(node.childNodes);
+  } };
+  visit(root?.childNodes);
 }
 
 export function materializeClipIds(html: string, prepared = false): string {
@@ -446,6 +474,7 @@ export async function compileComposition(options: {
   const merged = await mergeSubCompositions(options.entryHtml, options.entryDir, options.entryPath, options.files, undefined, undefined, true);
   const materialized = materializeClipIds(merged.html, true);
   const composition = loadComposition(materialized, { mediaDurations: options.mediaDurations ?? {}, trustedCompiled: true });
+  validateAuthoredIds(materialized, composition);
   if (!composition.ok) {
     return { html: materialized, composition, warnings: merged.warnings, annotations: 0 };
   }

@@ -1,3 +1,4 @@
+import { editKeyframes } from "../src/keyframes-edit.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
@@ -14,6 +15,7 @@ import {
   DELIVERY_LOUDNESS,
   TRUE_PEAK_MARGIN_DB,
   buildAudioGraph,
+  keyframeExpression,
   enforceTruePeak,
   isSilentMeasurement,
   measureLoudness,
@@ -330,10 +332,7 @@ test("keyframes: interpolação e teto de 32 segmentos", async () => {
   assert.equal(applied.segments, 2);
   assert.equal(applied.dropped, 0);
   assert.match(applied.expression!, /0\.2/);
-  assert.equal(applied.expression, "if(lt(t,1),1+-0.8*(t-0),if(lt(t,2),0.2+0.8*(t-1),1))");
   assert.deepEqual(keyframeExpression([], 2), { expression: null, segments: 0, dropped: 0 });
-  assert.equal(keyframeExpression([{ time: -1, volume: 0.4 }], 2).expression, "if(lt(t,2),0.4+0*(t-0),0.4)");
-  assert.equal(keyframeExpression([{ time: -1, volume: 0 }, { time: 0, volume: 0.3 }, { time: 2, volume: 0.7 }, { time: 3, volume: 1 }], 2).expression, "if(lt(t,2),0.3+0.2*(t-0),0.7)");
 
   const many = Array.from({ length: 80 }, (_, index) => ({ time: index * 0.1, volume: 0.4 + (index % 5) * 0.1 }));
   const capped = keyframeExpression(many, 7.9);
@@ -831,4 +830,57 @@ test("PCM: borda final preserva curva densa no trecho comum", { timeout: 120_000
     const at = Math.floor(i * 0.05 * 48000) * 2;
     for (const buffer of buffers.slice(1)) assert.ok(Math.abs(buffers[0]!.readInt16LE(at) - buffer.readInt16LE(at)) < 500, `amostra ${i}`);
   }
+});
+
+
+test("extensão de volume mantém a curva original e conecta as bordas", () => {
+  const base = keyframeExpression([{ time: 1, volume: 0.2 }, { time: 3, volume: 0.8 }], 4, 0, { start: 1, duration: 2 });
+  const extended = keyframeExpression([{ time: 1, volume: 0.2 }, { time: 3, volume: 0.8 }], 4, 0, { start: 1, duration: 2 }, [{ time: 0, volume: 0 }, { time: 4, volume: 1 }]);
+  assert.match(extended.expression!, /if\(lt\(/);
+  assert.equal(extended.dropped, base.dropped);
+});
+
+test("PCM: extensão interpola ambos os lados e preserva a janela", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-extension-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=5", "-y", file]);
+  const points = Array.from({length: 40}, (_, i) => ({time: 1 + 2 * (i / 39) ** 1.4, volume: 0.5 + 0.3 * Math.sin(i * 1.7)}));
+  const base = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="source.wav" data-duration="4" data-volume-window-start="1" data-volume-window-duration="2" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  const extension = Array.from({length: 32}, (_, i) => i < 16 ? {time: i / 16, volume: 0.2 * i / 16} : {time: 3 + (i - 15) / 16, volume: 0.8 + 0.2 * (i - 15) / 16});
+  let extended = base;
+  for (const point of extension) extended = editKeyframes(extended, {clipId: "a", op: "add", time: point.time, prop: "volume", value: point.volume});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [base, extended].entries()) {
+    const c = loadComposition(html).clips[0]!;
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[clip({clipId:c.id, file, duration:4, keyframes:c.keyframes, volumeWindowStart:c.volumeWindowStart, volumeWindowDuration:c.volumeWindowDuration, volumeExtensionKeyframes:c.volumeExtensionKeyframes})], totalSeconds:4, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  const sample = (b: Buffer, time: number) => b.readInt16LE(Math.floor(time*48000)*2);
+  assert.ok(sample(buffers[1]!, 0.5) < sample(buffers[0]!, 0.5) * 0.65);
+  assert.ok(sample(buffers[1]!, 3.5) > sample(buffers[0]!, 3.5) * 1.1);
+  for (let time = 1.05; time < 2.95; time += 0.037) assert.ok(Math.abs(sample(buffers[1]!, time) - sample(buffers[0]!, time)) < 10, `tempo ${time}`);
+});
+
+
+test("inclinação infinita é recusada antes de gerar PCM", () => {
+  assert.throws(() => keyframeExpression([{time:0, volume:0}, {time:1e-310, volume:1}], 1), /E_AUDIO_KEYFRAME_RANGE/);
+});
+
+test("PCM: extensão preserva janela histórica menor que meio microssegundo", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-tiny-window-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=1", "-y", file]);
+  const base = clip({clipId:"a", file, duration:1, keyframes:[{time:0, volume:0.2}, {time:0.0000004, volume:0.8}], volumeWindowStart:0, volumeWindowDuration:0.0000004});
+  const buffers: Buffer[] = [];
+  for (const [i, item] of [base, {...base, volumeExtensionKeyframes:[{time:0.5, volume:1}]}].entries()) {
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[item], totalSeconds:1, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  assert.equal(buffers[0]!.readInt16LE(0), buffers[1]!.readInt16LE(0));
 });

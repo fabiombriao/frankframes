@@ -384,3 +384,24 @@ test("CEF preserva PTS anterior em cortes sem blend", async (t) => {
   assert.match(plan, /concat=n=2:v=1:a=0\[video0\]/);
   assert.doesNotMatch(plan, /select='not\(eq\(n/);
 });
+
+test("CEF prolonga o último PTS selecionado antes de reamostrar", async t => {
+  const directory = await tempDir(t, "ff-cef-last-pts-");
+  const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  await writeCefRenderPlan({ capture: { frames: Array.from({ length: 8 }, () => ({ video, glass: [] })), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { clipId: "a", start: 0, offset: 0, duration: 3, playbackRate: .75, orientation: { rotation: 0, mirrored: false, displayWidth: 256, displayHeight: 256 } } }], viewport: { width: 256, height: 256 }, fps: { num: 30000, den: 1001 }, startFrame: 22, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(plan, /setpts='[^']+',tpad=stop=8:stop_mode=clone,fps=fps=30000\/1001:start_time=0/);
+});
+
+test("CEF aceita translação com sobreposição parcial", async t => {
+  const directory = await tempDir(t, "ff-cef-push-");
+  const a = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  const b = { ...a, clipId: "b" };
+  const timing = { start: 0, offset: 0, duration: 3, playbackRate: 1, orientation: { rotation: 0 as const, mirrored: false, displayWidth: 256, displayHeight: 256 } };
+  const frames = [{ video: a, glass: [] }, { video: a, videoLayers: [{ video: { ...a, translation: [-64, 0] as [number, number] }, opacity: 1 }, { video: { ...b, translation: [192, 0] as [number, number] }, opacity: 1 }], glass: [] }, { video: b, glass: [] }];
+  await writeCefRenderPlan({ capture: { frames, hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [a,b].map(v => ({ input: `${v.clipId}.mp4`, timing: { ...timing, clipId: v.clipId } })), viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(plan, /video-translation-0\.hook/);
+  assert.match(plan, /video-translation-1\.hook/);
+  assert.doesNotMatch(plan, /hwdownload|hwupload/);
+});

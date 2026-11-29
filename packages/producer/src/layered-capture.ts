@@ -73,7 +73,7 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
     const box = media.getBoundingClientRect();
     let x = 0, y = 0;
     if (allowTranslation) {
-      if (style.rotate !== "none" || style.scale !== "none") return fail(`transformação incompatível no vídeo ${clipId}`);
+      if (!/^(none|0(?:deg)?)$/.test(style.rotate) || !/^(none|1(?: 1)?)$/.test(style.scale)) return fail(`transformação incompatível no vídeo ${clipId}`);
       const matrix = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
       if (!matrix.is2D || matrix.a !== 1 || matrix.b !== 0 || matrix.c !== 0 || matrix.d !== 1)
         return fail(`transformação incompatível no vídeo ${clipId}`);
@@ -81,7 +81,7 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
       if (style.translate !== "none") {
         const parts = style.translate.split(/\s+/);
         const length = (part: string, size: number): number => {
-          const match = /^(-?(?:\d+\.?\d*|\.\d+))(px|%)$/.exec(part);
+          const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|%)$/i.exec(part);
           return match ? Number(match[1]) * (match[2] === "%" ? size / 100 : 1) : NaN;
         };
         if (parts.length > 2) return fail(`transformação incompatível no vídeo ${clipId}`);
@@ -89,6 +89,8 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
         y += parts[1] === undefined ? 0 : length(parts[1], media.offsetHeight);
       }
       if (!Number.isFinite(x) || !Number.isFinite(y)) return fail(`transformação incompatível no vídeo ${clipId}`);
+      if (Math.abs(x) < 0.001) x = 0;
+      if (Math.abs(y) < 0.001) y = 0;
       if (stacked && (x !== 0 || y !== 0)) return fail(`translação incompatível no retrato empilhado ${clipId}`);
     }
     const bottom = stacked && Math.abs(box.top - panelHeight) < 0.01;

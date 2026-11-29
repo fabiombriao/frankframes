@@ -219,6 +219,11 @@ export function applyVariables(html: string, vars: Record<string, string>): { ht
   for (const { key, node, name } of attributes) {
     const location = node.sourceCodeLocation;
     if (!location?.startTag) throw invalid(`data-var-attr em ${describe(node)} sem localização no arquivo`, "salve o arquivo em HTML válido");
+    // Um ID escrito por variável é autoral mesmo quando coincide com o automático.
+    if (name === "data-clip-id") {
+      const generated = location.attrs?.["data-ff-generated-id"];
+      if (generated) replacements.push({ start: generated.startOffset, end: generated.endOffset, text: "" });
+    }
     const text = `${name}="${escapeAttribute(vars[key]!)}"`;
     const range = location.attrs?.[name];
     if (range) {

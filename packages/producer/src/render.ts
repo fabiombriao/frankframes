@@ -12,7 +12,7 @@ import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/enc
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
 import type { ClassifiedFailure, LayeredMediaManifest, MediaManifest, VideoProbe } from "@frankframes/engine";
-import { annotateCompiled, layeredPage, materializeClipIds, mergeSubCompositions } from "./compile.ts";
+import { annotateCompiled, layeredPage, materializeClipIds, mergeSubCompositions, validateAuthoredIds } from "./compile.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
 import { AudioTruePeakError, mixAudio } from "./audio.ts";
 import { PipeEncodeError, encodeWhileCapturing } from "./pipe-encode.ts";
@@ -205,6 +205,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 
   const materialized = materializeClipIds(compiledSource, true);
   const parsed = loadComposition(materialized, { trustedCompiled: true });
+  validateAuthoredIds(materialized, parsed);
   if (!parsed.ok) {
     throw new RenderError(
       "E_CONTRACT",

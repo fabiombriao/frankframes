@@ -4,6 +4,16 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- CEF/Vulkan permite quadros com uma fonte antes e depois da sobreposição de vídeos com translação, preservando a recusa de recortes sem sobreposição.
+
+- Corrigida a detecção de IDs autorais duplicados quando uma variável atribui o mesmo valor do ID automático.
+
+- Studio: impede exportar SRT desatualizado durante a gravação e releitura das legendas.
+
+- Compilação volta a recusar IDs autorais duplicados em subcomposições, inclusive após aplicar variáveis, preservando instâncias repetidas.
+
+- Áudio: pontos de extensão de volume preservam a curva original e interpolam fora da janela no render e na prévia.
+
 - Divisão individual preserva transições de entrada e saída quando o corte fica fora da sobreposição.
 
 - Studio preserva a janela de automação ao alterar a duração pela borda final ou inspetor e diagnostica extensões não suportadas.
