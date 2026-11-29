@@ -391,9 +391,58 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       scaleX *= matrix.a; scaleY *= matrix.d;
     }
     const ownMatrix = new DOMMatrixReadOnly(computed.transform === "none" ? undefined : computed.transform);
-    if (computed.rotate !== "none" || computed.scale !== "none" ||
+    const animations = element.getAnimations();
+    const animatedTransform = animations.some((animation) => animation.effect?.getKeyframes?.().some((frame) =>
+      ["transform", "translate", "scale"].some((name) => Object.hasOwn(frame, name)))) ||
+      (animations.length > 0 && element.hasAttribute("data-enter") && (computed.translate !== "none" || computed.scale !== "none"));
+    const animatedRotation = animations.some((animation) => animation.effect?.getKeyframes?.().some((frame) => Object.hasOwn(frame, "rotate")));
+    if (animatedRotation) unsupported = true;
+    let resizeProbe = null;
+    let positionedMove = animatedTransform && !declarations(selected.style).transform && computed.rotate === "none" &&
+      ownMatrix.is2D && ownMatrix.b === 0 && ownMatrix.c === 0 && ownMatrix.a > 0 && ownMatrix.d > 0 && computed.position === "absolute" &&
+      /^-?[\d.]+px$/.test(computed.left) && /^-?[\d.]+px$/.test(computed.top);
+    if (positionedMove) {
+      // Testa o par de bordas no layout real antes de gravar pixels fixos.
+      const names = ["left", "right", "top", "bottom"];
+      const values = Object.fromEntries(names.map((name) => [name, parseFloat(computed[name])]));
+      const saved = names.map((name) => [name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)]);
+      const rect = element.getBoundingClientRect();
+      for (const name of names) element.style.setProperty(name, px(values[name] + (name === "left" || name === "top" ? 1 : -1)), element.style.getPropertyPriority(name));
+      const probe = element.getBoundingClientRect();
+      positionedMove = computed.direction === "ltr" && computed.writingMode === "horizontal-tb" &&
+        names.every((name) => Number.isFinite(values[name])) &&
+        Math.abs(probe.width - rect.width) < 0.01 && Math.abs(probe.height - rect.height) < 0.01 &&
+        Math.abs(probe.x - rect.x - scaleX) < 0.01 && Math.abs(probe.y - rect.y - scaleY) < 0.01;
+      for (const [name, value, priority] of saved) {
+        if (value) element.style.setProperty(name, value, priority); else element.style.removeProperty(name);
+      }
+      if (animations.some((animation) => animation.effect?.getKeyframes?.().some((frame) =>
+        ["left", "top", "right", "bottom", "inset", "width", "height"].some((name) => Object.hasOwn(frame, name))))) positionedMove = false;
+      if (positionedMove && corner !== null) {
+        // Mede o efeito da origem (inclusive percentual) e da escala no retângulo visual.
+        const dims = ["width", "height"];
+        const prior = dims.map((name) => [name, element.style.getPropertyValue(name), element.style.getPropertyPriority(name)]);
+        const w = parseFloat(computed.width), h = parseFloat(computed.height);
+        element.style.setProperty("width", px(w)); element.style.setProperty("height", px(h));
+        const baseRect = element.getBoundingClientRect();
+        element.style.setProperty("width", px(w + 10));
+        const wr = element.getBoundingClientRect();
+        element.style.setProperty("width", px(w)); element.style.setProperty("height", px(h + 10));
+        const hr = element.getBoundingClientRect();
+        resizeProbe = { wx: (wr.x - baseRect.x) / 10, ww: (wr.width - baseRect.width) / 10,
+          hy: (hr.y - baseRect.y) / 10, hh: (hr.height - baseRect.height) / 10 };
+        positionedMove = Math.abs(baseRect.x - rect.x) < .05 && Math.abs(baseRect.y - rect.y) < .05 &&
+          Math.abs(baseRect.width - rect.width) < .05 && Math.abs(baseRect.height - rect.height) < .05 &&
+          Math.abs(wr.y - baseRect.y) < .05 && Math.abs(hr.x - baseRect.x) < .05 &&
+          resizeProbe.ww > .01 && resizeProbe.hh > .01 && Number.isFinite(w * h);
+        for (const [name, value, priority] of prior) {
+          if (value) element.style.setProperty(name, value, priority); else element.style.removeProperty(name);
+        }
+      }
+    }
+    if (!positionedMove && (animatedTransform || computed.rotate !== "none" || computed.scale !== "none" ||
         (corner !== null && (!ownMatrix.is2D || ownMatrix.a !== 1 || ownMatrix.b !== 0 || ownMatrix.c !== 0 || ownMatrix.d !== 1)) ||
-        (computed.transform !== "none" && !declarations(selected.style).transform)) unsupported = true;
+        (computed.transform !== "none" && !declarations(selected.style).transform))) unsupported = true;
     if (unsupported || !Number.isFinite(scaleX * scaleY) || scaleX * scaleY === 0) {
       showDiagnostics([{ severity: "error", message: "Este gesto não preserva a geometria desta camada transformada. Edite os valores no inspetor." }]);
       return;
@@ -407,6 +456,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       width: parseFloat(computed.width) || element.getBoundingClientRect().width,
       height: parseFloat(computed.height) || element.getBoundingClientRect().height,
       inline: computed.display === "inline", saved: new Map(), changes: {},
+      positionedMove, resizeProbe, parentScaleX: scaleX, parentScaleY: scaleY, left: parseFloat(computed.left), right: parseFloat(computed.right), top: parseFloat(computed.top), bottom: parseFloat(computed.bottom),
     };
     overlay.setPointerCapture(event.pointerId);
   }
@@ -422,7 +472,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     if (drag.inline) changes.display = "inline-block";
     let tx = dx;
     let ty = dy;
-    if (drag.corner !== null) {
+    if (drag.corner !== null && !drag.positionedMove) {
       const west = drag.corner.includes("w");
       const north = drag.corner.includes("n");
       let width = Math.max(1, drag.width + (west ? -dx : dx));
@@ -439,7 +489,24 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       tx = west ? drag.width - width : 0;
       ty = north ? drag.height - height : 0;
     }
-    if (tx !== 0 || ty !== 0 || Object.hasOwn(drag.changes, "transform")) {
+    if (drag.positionedMove && drag.corner !== null) {
+      const west = drag.corner.includes("w"), north = drag.corner.includes("n");
+      let dw = (west ? -sx : sx) / (drag.x * drag.resizeProbe.ww);
+      let dh = (north ? -sy : sy) / (drag.y * drag.resizeProbe.hh);
+      if (panel.querySelector("#layerAspectLock").checked) {
+        const factor = Math.max(1 / drag.width, 1 / drag.height, 1 + (Math.abs(dw / drag.width) >= Math.abs(dh / drag.height) ? dw / drag.width : dh / drag.height));
+        dw = drag.width * (factor - 1); dh = drag.height * (factor - 1);
+      }
+      dw = Math.max(1 - drag.width, dw); dh = Math.max(1 - drag.height, dh);
+      changes.width = px(drag.width + dw); changes.height = px(drag.height + dh);
+      changes.left = px(drag.left - (drag.resizeProbe.wx + (west ? drag.resizeProbe.ww : 0)) * dw / drag.parentScaleX);
+      changes.top = px(drag.top - (drag.resizeProbe.hy + (north ? drag.resizeProbe.hh : 0)) * dh / drag.parentScaleY);
+    } else if (drag.positionedMove) {
+      changes.left = px(drag.left + dx);
+      changes.right = px(drag.right - dx);
+      changes.top = px(drag.top + dy);
+      changes.bottom = px(drag.bottom - dy);
+    } else if (tx !== 0 || ty !== 0 || Object.hasOwn(drag.changes, "transform")) {
       changes.transform = `translate(${px(drag.tx + tx)}, ${px(drag.ty + ty)})${drag.transform ? " " + drag.transform : ""}`;
     }
     const style = drag.element.style;

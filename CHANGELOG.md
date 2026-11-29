@@ -11,6 +11,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: correção individual de palavras temporizadas no painel de legendas (EDT-131).
 - Studio: preserva o tempo local do volume após aparo e recusa edições de volume com âncora visual deslocada.
 - Studio: permite editar keyframes após aparos, preservando a âncora e os pontos fora do trecho.
+- Studio: edição de posição e tamanho de camadas absolutas com transformação animada (EDT-115).
 
 - Studio: rejeita arquivos alternativos de vocabulário inválidos na descoberta de modelos locais Faster Whisper (EDT-130).
 - Studio: preserva fase e duração do motion e dos keyframes visuais próprios e descendentes em aparos sucessivos; volume e transições inseguras seguem bloqueados (EDT-121, parcial).

@@ -236,7 +236,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
       await frame.waitForFunction(() => getComputedStyle(document.querySelector(".card small")!).fontSize === "50px");
       assert.match(await readFile(entry, "utf8"), /<small style="font-size: 50px;">Folha de pagamento<\/small>/);
 
-      const background = onCanvas(112, 1005);
+      const background = onCanvas(600, 1000);
       await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
       await page.mouse.click(background.x, background.y);
       assert.equal(await pickerLabel(), "folha");
@@ -250,8 +250,9 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
         assert.ok(response.ok(), await response.text());
         await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
       };
+      const initialCard = await frame.$eval(".card", el => { const r = el.getBoundingClientRect(); return [r.x, r.y]; });
       await dragLayer(background.x, background.y, 14, 9);
-      await frame.waitForFunction(() => getComputedStyle(document.querySelector(".card")!).transform !== "none");
+      await frame.waitForFunction(([x, y]) => { const r = document.querySelector(".card")!.getBoundingClientRect(); return r.x > x + 5 && r.y > y + 3; }, {}, initialCard);
 
       await page.click("#layerAspectLock");
       const beforeSize = await frame.$eval(".card", (element) => {
@@ -582,7 +583,9 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-layer-pending-", async (dir) => {
     const entry = join(dir, "index.html");
-    await writeFile(entry, ENTRY);
+    // O gesto nesta fixture exige um ancestral sem a escala animada de entrada.
+    const fixture = ENTRY.replace(' data-enter="erguer dur=0.4" data-exit="apagar dur=0.2"', "");
+    await writeFile(entry, fixture);
     await writeFile(join(dir, "bloco.html"), BLOCK);
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
@@ -608,17 +611,25 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
       await page.click("#layerReset");
       await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
       assert.equal(await page.$eval("#layerPositionLock", (el) => (el as HTMLInputElement).checked), true);
-      const overlay = await (await page.$("#layerOverlay"))!.boundingBox(); assert.ok(overlay);
-      const x = overlay.x + 400 * overlay.width / 1080, y = overlay.y + 900 * overlay.height / 1920;
-      const gesture = async () => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y + 10, { steps: 4 }); await page.mouse.up(); };
+      const gesture = async () => {
+        const overlay = await (await page.$("#layerOverlay"))!.boundingBox(); assert.ok(overlay);
+        const frame = await (await page.$("#player"))!.contentFrame(); assert.ok(frame);
+        const rect = await frame.$eval(".card small", (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+        const scale = await page.$eval("#player", (el) => ({ x: el.getBoundingClientRect().width / (el as HTMLElement).offsetWidth, y: el.getBoundingClientRect().height / (el as HTMLElement).offsetHeight }));
+        const x = overlay.x + (rect.x + rect.width / 2) * scale.x;
+        const y = overlay.y + (rect.y + rect.height / 2) * scale.y;
+        await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y + 10, { steps: 4 }); await page.mouse.up();
+      };
       await gesture();
-      assert.equal(await readFile(entry, "utf8"), ENTRY.replace('<small>', '<small data-ff-position-locked="true">'));
+      assert.equal(await page.$eval("#layerPicker", (el) => (el as HTMLSelectElement).value), id);
+      assert.equal(await readFile(entry, "utf8"), fixture.replace('<small>', '<small data-ff-position-locked="true">'));
       await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
       await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
       const saved = page.waitForResponse((r) => r.url().endsWith("/api/layers") && r.request().method() === "POST");
       await gesture();
       assert.ok((await saved).ok());
       await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
+      assert.match(await readFile(entry, "utf8"), /<small[^>]*style="[^"]*transform:\s*translate\(/);
       await page.waitForFunction(() => !(document.querySelector("#layerPositionLock") as HTMLInputElement).disabled);
       await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST"), page.click("#layerPositionLock")]);
       await page.waitForFunction(() => !document.querySelector("#layerPanel")!.hasAttribute("aria-busy"));
@@ -949,6 +960,28 @@ test("arraste recusa pai girado sem gravar projeto", {timeout: 45000}, async (t)
   });
 });
 
+test("arraste recusa rotação animada sem gravar projeto", {timeout: 45000}, async (t) => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-rotated-layer-", async dir => {
+    const entry = join(dir, "index.html");
+    const original = `<!doctype html><style>body{margin:0}.parent{position:absolute;left:100px;top:300px;transform:none}.child{width:100px;height:80px;background:red;animation:turn 5s linear infinite}@keyframes turn{from{rotate:0deg}to{rotate:30deg}}</style><main data-composition-id="c" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="parent"><div class="child" data-clip-id="child" data-start="0" data-duration="5"></div></div></main>`;
+    await writeFile(entry, original); const studio = await startStudio({entry});
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:1000}});
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
+      const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value); await page.select("#layerPicker", id);
+      const frame = (await (await page.$("#player"))!.contentFrame())!;
+      const rect = await frame.$eval(".child", e => { const r = e.getBoundingClientRect(); return {x:r.x + r.width / 2,y:r.y + r.height / 2}; });
+      const overlay = (await (await page.$("#layerOverlay"))!.boundingBox())!;
+      const x = overlay.x + rect.x * overlay.width / 1080, y = overlay.y + rect.y * overlay.height / 1920;
+      await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+20,y); await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector("#layerDiagnostics")?.textContent?.includes("não preserva"));
+      assert.equal(await readFile(entry,"utf8"), original);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 
 test("Studio recusa ocultar camada em arquivo compartilhado", { timeout: 45_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
@@ -972,6 +1005,45 @@ test("Studio recusa ocultar camada em arquivo compartilhado", { timeout: 45_000 
       assert.equal((await result.json()).code, "E_LAYER_SHARED");
       assert.equal(await readFile(entry, "utf8"), ENTRY); assert.equal(await readFile(block, "utf8"), BLOCK);
       await page.reload(); assert.equal(await readFile(block, "utf8"), BLOCK);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+
+test("arrasto absoluto preserva transform animado", { timeout: 45_000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-animated-drag-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, `<!doctype html><style>body{margin:0}main{transform:scale(.8);transform-origin:0 0}.f{position:absolute;left:100px;top:800px;width:600px;height:240px;background:red;animation:move 5s linear infinite}@keyframes move{from{translate:0 0;scale:.9}to{translate:0 40px;scale:1}}</style><main data-composition-id="x" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="f" data-clip-id="fundo" data-start="0" data-duration="5"></div></main>`);
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(8000); await page.goto(studio.url);
+      await page.click("#layersButton");
+      await page.waitForFunction(() => [...document.querySelectorAll("#layerPicker option")].some(e => e.textContent === "fundo"));
+      const id = await page.$$eval("#layerPicker option", options => (options.find(e => e.textContent === "fundo") as HTMLOptionElement).value);
+      await page.select("#layerPicker", id);
+      const overlay = await (await page.$("#layerOverlay"))!.boundingBox(); assert.ok(overlay);
+      const pending = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.mouse.move(overlay.x + 250 * overlay.width / 1080, overlay.y + 700 * overlay.height / 1920);
+      await page.mouse.down(); await page.mouse.move(overlay.x + 250 * overlay.width / 1080 + 15, overlay.y + 700 * overlay.height / 1920 + 10, { steps: 4 }); await page.mouse.up();
+      assert.ok((await pending).ok());
+      const result = await readFile(entry, "utf8");
+      assert.match(result, /style="[^"]*left:\s*[\d.]+px/); assert.match(result, /style="[^"]*top:\s*[\d.]+px/);
+      assert.doesNotMatch(result, /style="[^"]*transform/);
+      await page.waitForFunction(() => !document.getElementById("layerPanel")!.hasAttribute("aria-busy"));
+      const frame = await (await page.$("#player"))!.contentFrame(); assert.ok(frame);
+      const before = await frame.$eval(".f", el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; });
+      const handle = await (await page.waitForSelector('[data-corner="se"]', { visible: true }))!.boundingBox(); assert.ok(handle);
+      const resize = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+      await page.mouse.down(); await page.mouse.move(handle.x + handle.width / 2 + 20, handle.y + handle.height / 2 + 10, { steps: 4 }); await page.mouse.up();
+      assert.ok((await resize).ok());
+      await frame.waitForFunction(width => document.querySelector(".f")!.getBoundingClientRect().width > width + 5, {}, before.width);
+      const after = await frame.$eval(".f", el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; });
+      assert.ok(Math.abs(after.x - before.x) < 0.15 && Math.abs(after.y - before.y) < 0.15);
+      assert.ok(after.width > before.width + 5);
     } finally { await browser.close(); await studio.close(); }
   });
 });
