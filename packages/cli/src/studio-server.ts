@@ -880,6 +880,7 @@ data: ${JSON.stringify(job)}
 
   const preserveLinkedTiming = (before: string, after: string): void => {
     const groups = clipLinkGroups(before);
+    validated(after, "a edição deixaria o contrato inválido");
     const afterGroups = clipLinkGroups(after);
     if (groups.size !== afterGroups.size || [...groups].some(([id, group]) => afterGroups.get(id) !== group)) {
       throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "A edição alteraria membros de um vínculo; desvincule antes.");

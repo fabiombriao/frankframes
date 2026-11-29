@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: composição inválida durante edição de vínculos retorna diagnóstico de contrato em vez de erro interno.
+
 - Studio: permite inverter painéis após corrigir pontos parciais de foco ou suas curvas (EDT-133).
 - Studio: controle persistente de normalização do áudio para prévia e exportação.
 
