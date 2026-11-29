@@ -25,6 +25,19 @@ test("trace incremental grava exatamente as linhas fragmentadas", async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("supervisor incremental processa mais de 64 MiB em linhas limitadas", { timeout: 30000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-stream-large-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `const line='x'.repeat(4095)+'\\n';let n=0;function send(){while(n++<18000)if(!process.stdout.write(line))return process.stdout.once('drain',send)}send();`);
+    let lines = 0;
+    const result = await runCef(helper, [], root, 25000, undefined, () => { lines++; }, true);
+    assert.equal(lines, 18000);
+    assert.equal(result.stdout, "");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
   const supervisor = process.env.FRANKFRAMES_CEF_SUPERVISOR ?? resolve("out/cef-ebusy-build/Release/ff-cef-supervisor.exe");
