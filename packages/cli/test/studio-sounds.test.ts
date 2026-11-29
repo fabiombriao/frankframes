@@ -103,6 +103,7 @@ test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
       await page.waitForSelector('#soundList audio');
       const result = await page.evaluate(async () => {
         const [first, second] = Array.from(document.querySelectorAll<HTMLAudioElement>('#soundList audio'));
+        if (!first || !second) throw new Error('As duas prévias de áudio devem estar disponíveis');
         await first.play(); await second.play();
         const exclusive = first.paused && !second.paused;
         const search = document.querySelector<HTMLInputElement>('#soundSearch')!;
