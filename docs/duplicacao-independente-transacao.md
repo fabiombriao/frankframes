@@ -25,3 +25,64 @@ A duplicação atual copia o host e mantém `data-composition-src` compartilhado
 - Verificar tempo, camadas, efeitos CSS e motion no preview e no resultado final para o conjunto suportado, sem assumir equivalência apenas por hashes dos arquivos. O aceite de exportação precisa executar a rota escolhida em ambiente autorizado.
 
 Esses cenários devem usar a entrada real do produto e injeção de falhas reproduzível; registrar comando e evidência nos cartões antes de concluí-los. Até lá a duplicação independente permanece não implementada.
+
+
+## Plano de evidência para liberar EDT-115
+
+A evidência de `d2a4078` é um resultado negativo, não um teste presente no produto. Os commits
+`3ac7cfb` e `ff4121f` preservam o protótipo e sua auditoria no histórico; não devem ser aplicados
+como implementação. Os testes de `studio-duplicate-layer.test.ts` exercitam outro recurso e não
+provam transação entre arquivos nem histórico persistente.
+
+### Modelo de ameaça e pré-condições
+
+A prova deve cobrir dois processos Studio e um processo externo que não respeita seus locks, com
+permissão de renomear diretórios e criar links dentro da árvore do projeto. Um lock cooperativo
+serializa operações do Studio, mas não impede a troca de um ancestral por junction ou symlink.
+A solução precisa manter a contenção durante cada operação de filesystem, inclusive recuperação,
+undo, redo, limpeza e escrita do diário; `realpath`, `lstat`, hash ou revalidação por nome antes
+da escrita não fecham a janela de corrida. Documentar o mecanismo concreto por plataforma e o
+comportamento se não estiver disponível; nesse caso, recusar a operação antes de qualquer mutação.
+Também demonstrar como uma alteração externa entre a última verificação e a publicação deixa de
+poder ser sobrescrita: comparação de hash seguida de rename, por si só, não é compare-and-swap.
+Não alegar proteção contra administrador ou alteração do dispositivo sem evidência específica.
+
+### Roteiro mínimo reproduzível
+
+A futura suíte deve usar diretórios temporários exclusivos, um diretório externo com arquivos
+sentinela e subprocessos controlados por barreiras explícitas, sem depender de sleeps. Registrar
+sistema, filesystem, versão do Node e mecanismo nativo usado. Cada execução captura árvore, tipo,
+identidade e hash dos arquivos antes e depois, inclusive sentinelas externas; a limpeza da fixture
+não deve seguir links. Nenhum teste deve usar arquivos pessoais ou o projeto real.
+
+1. Pausar imediatamente antes de cada operação que abre, cria, renomeia ou remove por caminho;
+   trocar cada ancestral elegível por junction no Windows e symlink no Linux. Retomar e exigir
+   recusa ou operação confinada, sentinelas externas intactas e nenhum arquivo externo criado.
+   Repetir para diário, destino, master, recuperação, undo e redo; testar também troca da raiz.
+2. Pausar após a verificação da revisão do master e de cada dependência; modificar ou substituir
+   o arquivo por outro processo e retomar. Exigir conflito sem perda dos bytes externos. Repetir
+   com destino criado ou substituído após a verificação e com arquivo alterado durante a cópia.
+3. Iniciar duas duplicações, duas recuperações e recuperação concorrente com duplicação, undo e
+   redo em processos distintos. Controlar a disputa pelo lock e encerrar seu detentor em cada
+   fase. Exigir exclusão mútua, recuperação de lock abandonado sem roubar lock ativo e resultado
+   integral ou conflito explícito preservando dados; repetir com nomes alternativos para a raiz.
+4. Para cada fronteira de escrita, flush, rename e atualização do diário, encerrar o processo e
+   reabrir pelo Studio. Injetar também falha e encerramento durante cada etapa de recuperação,
+   inclusive depois de uma recuperação já iniciada. Repetir a reabertura para verificar idempotência.
+   Aceitar apenas estado anterior completo, posterior completo ou bloqueio explícito que preserve
+   todos os bytes divergentes; nenhum estado misto pode ser apresentado como sucesso.
+5. Depois de duplicar, reiniciar e executar undo e redo; para cada arquivo, alterar, remover ou
+   substituir externamente antes e durante cada ação. Exigir preservação da alteração, conflito,
+   cursor coerente após nova reabertura e ausência de sobrescrita de destino ocupado. Testar
+   recuperação de cada ação interrompida com a mesma matriz do item anterior.
+6. Exercitar a entrada real do Studio com CSS, mídia e composição aninhada, e recusas para
+   dependências não analisáveis, caminhos externos e ciclos. Verificar bytes, referências,
+   revisão, preview e exportação na rota autorizada. Registrar os comandos e resultados, sem
+   confundir teste de duplicação de camada com duplicação independente.
+
+Encerramento de subprocesso testa recuperação de processo, não queda de energia. Para prometer
+persistência após falta de energia, registrar ensaio específico em ambiente descartável para
+cada combinação de sistema e filesystem suportada, incluindo persistência dos metadados de
+diretório e do diário. Até demonstrar essas garantias, limitar a promessa e manter a interface
+bloqueada. O relatório deve listar casos executados, falhas, skips e limitações; não transformar
+um skip de plataforma ou mídia em aprovação.
