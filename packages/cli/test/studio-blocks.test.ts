@@ -312,3 +312,32 @@ test("interface: aparo de volume, desfazer e reabrir", async (t) => {
     } finally { await browser.close(); }
   });
 });
+
+test("interface: alça final e keyframe na borda permanecem acessíveis", async (t) => {
+  let chrome;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, _dir, entry) => {
+    const source = ENTRY.replace('data-duration="4"', 'data-duration="6"').replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":4,"volume":1}]'></audio></div>\n</body>`);
+    await writeFile(entry, source, "utf8");
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
+    try {
+      const page = await browser.newPage(); await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="a"] .resize-handle');
+      const bar = await page.$('.clip-bar[data-clip-id="a"]'); assert.ok(bar); await bar.click();
+      const bounds = await bar.boundingBox();
+      const handle = await page.$('.clip-bar[data-clip-id="a"] .resize-handle');
+      const box = await handle?.boundingBox(); assert.ok(bounds && box);
+      const hit = await page.evaluate(({x,y}) => document.elementFromPoint(x,y)?.className, {x:box.x+box.width/2,y:box.y+box.height/2});
+      assert.match(String(hit), /resize-handle/);
+      const mark = await page.$('.kf-mark[data-clip-id="a"][data-time="4"]');
+      const markBox = await mark?.boundingBox(); assert.ok(markBox);
+      const markHit = await page.evaluate(({x,y}) => document.elementFromPoint(x,y)?.className, {x:markBox.x+markBox.width/2,y:markBox.y+markBox.height/2});
+      assert.match(String(markHit), /kf-mark/);
+      const edited = page.waitForResponse(r => r.url().endsWith('/api/clips/a') && r.request().method() === 'POST');
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.down();
+      await page.mouse.move(box.x+box.width/2-bounds.width/4,box.y+box.height/2,{steps:8}); await page.mouse.up();
+      assert.equal((await edited).status(), 200);
+      assert.match(await readFile(entry, 'utf8'), /data-duration="3"/);
+    } finally { await browser.close(); }
+  });
+});

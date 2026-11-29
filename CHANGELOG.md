@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: mantém acessíveis a alça final e o keyframe posicionado na borda do clip.
+
 - Divisão e aparo preservam a janela de mixagem de curvas de volume, inclusive curvas densas; edições de volume fora da janela original são recusadas.
 
 - CEF/Vulkan compõe translação 2D de duas fontes, com opacidade por quadro e exportação parcial; cenários não suportados são recusados.
