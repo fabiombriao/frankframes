@@ -302,9 +302,13 @@ textarea {
   background: #05070a;
 }
 
+.player-scroll { position: absolute; inset: 12px 12px 42px; overflow: auto; display: flex; }
+
 /* Posição e tamanho vêm de app.js (fitPlayer): a proporção é a da raiz, não um 16:9 fixo (EDT-87). */
 .player-frame {
-  position: absolute;
+  position: relative;
+  flex: none;
+  margin: auto;
   overflow: hidden;
   outline: 1px solid var(--border);
   border-radius: 4px;
@@ -1417,7 +1421,7 @@ textarea {
 }
 
 .panel-switcher { display: none; }
-.frame-controls { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; z-index: 5; background: var(--panel); }
+.frame-controls { white-space: nowrap; max-width: 100%; position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; z-index: 5; background: var(--panel); }
 .frame-controls button, .panel-switcher button { padding: 5px 9px; }
 .player-guides:not([hidden]) { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .player-guides > div { position: absolute; border: 1px solid white; box-shadow: 0 0 2px 1px #000; }

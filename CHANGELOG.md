@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: zoom independente do preview com rolagem e guias e seleção proporcionais.
+
 - Studio: guias opcionais de ação e texto proporcionais ao quadro, com ativação por teclado.
 
 - Studio: relatório de exportação informa o tamanho medido do arquivo concluído.

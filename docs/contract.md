@@ -1542,3 +1542,5 @@ O mixer de faixas também permite informar ganho em dB, convertido para ganho li
 **Tamanho do export no Studio (etapa 7).** Ao concluir, a API informa `result.sizeBytes` medido no arquivo final, incluindo áudio e contêiner. Se a leitura falhar, informa `null` e um aviso; o resultado continua concluído. O diálogo anuncia o tamanho em bytes quando disponível. Não é uma estimativa antes do render.
 
 **Guias do player.** O botão acessível ativa ou oculta, apenas na sessão do Studio, as margens proporcionais de 5% para ação e 10% para texto em cada borda do quadro. São referências genéricas, não garantias para plataformas específicas. As guias ficam fora do iframe da composição, não modificam o projeto ou a mídia e não integram a exportação.
+
+**Zoom do preview.** O Studio oferece Ajustar e escalas de 50%, 100% e 200% dos pixels da composição, com rolagem quando necessário. O quadro mantém a proporção e as guias e seleção acompanham a escala. A escolha vale somente na sessão e não altera projeto, mídia ou exportação.

@@ -38,6 +38,8 @@ import { createLayerEditor } from "/layers.js";
   const player = document.getElementById("player");
   const playerPanel = document.getElementById("playerPanel");
   const playerFrame = document.getElementById("playerFrame");
+  const playerScroll = document.getElementById("playerScroll");
+  const playerZoom = document.getElementById("playerZoom");
   const inspector = document.getElementById("inspector");
   const inspectorEmpty = document.getElementById("inspectorEmpty");
   const clipTagEl = document.getElementById("clipTag");
@@ -3006,30 +3008,27 @@ import { createLayerEditor } from "/layers.js";
 
   /* O viewport do preview é o da raiz (data-width/data-height), a mesma fonte do render; escala para caber sem cortar. */
   function fitPlayer() {
-    const style = getComputedStyle(playerPanel);
-    const available = {
-      width: playerPanel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-      height: playerPanel.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
-    };
+    const available = { width: playerScroll.clientWidth, height: playerScroll.clientHeight };
     if (!(available.width > 0) || !(available.height > 0)) return;
     const viewport = playerViewport(state.composition);
-    const key = [available.width, available.height, viewport.width, viewport.height].join("x");
+    const key = [available.width, available.height, viewport.width, viewport.height, playerZoom.value].join("x");
     if (key === lastPlayerFit) return;
     lastPlayerFit = key;
-    const box = fitPlayerBox(available, viewport);
+    const scale = playerZoom.value === "fit" ? fitPlayerBox(available, viewport).scale : Number(playerZoom.value);
     player.style.width = viewport.width + "px";
     player.style.height = viewport.height + "px";
-    player.style.transform = "scale(" + box.scale + ")";
-    playerFrame.style.width = box.frameWidth + "px";
-    playerFrame.style.height = box.frameHeight + "px";
-    playerFrame.style.left = parseFloat(style.paddingLeft) + box.left + "px";
-    playerFrame.style.top = parseFloat(style.paddingTop) + box.top + "px";
+    player.style.transform = "scale(" + scale + ")";
+    playerFrame.style.width = viewport.width * scale + "px";
+    playerFrame.style.height = viewport.height * scale + "px";
+    layerEditor.paint();
   }
+
+  playerZoom.addEventListener("change", fitPlayer);
 
   function observePlayerSize() {
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(() => fitPlayer());
-    observer.observe(playerPanel);
+    observer.observe(playerScroll);
   }
 
   /* Último erro do relógio do preview já mostrado, para não repetir o aviso a cada poll. */
