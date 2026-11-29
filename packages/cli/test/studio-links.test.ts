@@ -6,6 +6,35 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 
+test("cortes vinculados sucessivos com fades preservam histórico", async t => {
+  const dir = await tempDir(t, "ff-links-fades-");
+  const entry = join(dir, "index.html");
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="2"><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="0" data-duration="2" data-fade-in="0.8" data-fade-out="0.8"></audio><audio data-clip-id="b" data-ff-link-group="g" src="b.wav" data-start="0" data-duration="2" data-fade-in="0.6" data-fade-out="0.6"></audio></main>`;
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as { revision: string; clips: { id: string; start: number; linkGroup: string | null }[] };
+    const first = await post("api/clips/a/split", { at: 0.4, revision: (await info()).revision });
+    assert.equal(first.status, 200, await first.clone().text());
+    const firstSource = await readFile(entry, "utf8");
+    const state = await info();
+    const right = state.clips.find(c => c.start === 0.4 && c.linkGroup !== "g")!;
+    assert.ok(right);
+    const second = await post(`api/clips/${right.id}/split`, { at: 1.6, revision: state.revision });
+    assert.equal(second.status, 200, await second.clone().text());
+    const secondSource = await readFile(entry, "utf8");
+    assert.equal((await info()).clips.length, 6);
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), firstSource);
+    assert.equal((await post("api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200);
+    assert.equal((await post("api/redo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), secondSource);
+  } finally { await studio.close(); }
+});
+
 test("corte vinculado com keyframes mantém animação no histórico e após reabrir", async t => {
   const dir = await tempDir(t, "ff-links-keyframes-");
   const entry = join(dir, "index.html");

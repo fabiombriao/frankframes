@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Cortes sucessivos em mídias vinculadas preservam fades comprovados e a janela original de áudio.
+
 - A divisão conjunta de clipes de mídia vinculados preserva keyframes visuais e automação de volume, com histórico do Studio.
 
 - O helper CEF atualizado reconhece marcadores de quadros além do limite anterior de 16.384, com negociação de capacidade e compatibilidade com helpers anteriores.
