@@ -109,6 +109,8 @@ Selecione **Faster Whisper (local, CUDA)**. Configure no ambiente ou no `.env` d
 
 Aceite real opt-in: defina `FF_TEST_PYTHON`, `FF_TEST_MODEL`, `FF_TEST_CUDA_PATHS` e `FF_TEST_AUDIO` (por exemplo, `video-teste.mp4`) com os recursos locais, além de `FRANKFRAMES_HOME` para o vendor principal; execute `node --test --test-name-pattern="aceite real opt-in" packages/cli/test/studio-transcribe.test.ts`. O teste copia a mídia para um projeto temporário e verifica transcrição e aplicação de legendas.
 
+Em 29/11/2026, a detecção automática de Python e CUDA e a seleção do modelo `base` instalado também foram verificadas pela API do Studio sem overrides ou `.env`: um vídeo local de teste copiado gerou e aplicou 24 palavras. A execução usou a RTX 4060, o vendor do projeto e permaneceu offline. O roteiro local ignorado pelo Git é `output/aceite-studio-faster-auto.mjs`; não mede precisão perceptiva ou pico de memória.
+
 ### Aceite real EDT-130: CUDA e CEF
 
 O teste `scripts/acceptance/edt130-real.test.ts` é opt-in e mantém cópia da mídia, legendas, capturas e MP4 em diretório temporário privado informado na saída. Esses artefatos podem conter falas e imagens particulares; não os publique. O teste não imprime a transcrição. Instale previamente as dependências Node, Python/faster-whisper, bibliotecas CUDA, modelo CTranslate2, vendor e helper CEF oficial; não há download durante o aceite. No PowerShell, com caminhos locais ajustados:
