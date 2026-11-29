@@ -1677,3 +1677,5 @@ Vídeos irmãos diretos da camada são aceitos quando vazios, com `src` relativo
 Diagnóstico local: `node --test packages/cli/test/studio-duplicate-layer.test.ts` compara capturas com Puppeteer e verifica revisão e undo/redo; defina `FRANKFRAMES_TEST_VIDEO` para um vídeo local caso a amostra padrão não exista. Sem essa amostra a parte de histórico com vídeo é omitida e o teste informa o motivo.
 
 A busca permite substituir todas as ocorrências literais, respeitando maiúsculas e acentos, nos textos em rascunho. A substituição não grava nem cria histórico; cada legenda deve ser revisada e aplicada pelo controle existente. A exportação SRT continua bloqueada enquanto houver rascunhos.
+
+Durante a gravação pendente de texto de legendas, desfazer e refazer ficam desativados; o atalho global informa que é preciso aguardar. Após a resposta, o histórico volta a operar sobre a última edição concluída. O desfazer nativo em campos de texto continua disponível e rascunhos não enviados são preservados.

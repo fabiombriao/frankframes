@@ -1758,3 +1758,46 @@ test("substituição literal em rascunhos permite revisão e desfazer", { timeou
     } finally { await browser.close(); }
   });
 });
+
+
+test("histórico aguarda gravação de legenda e preserva rascunho", { timeout: 60_000 }, async (t) => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    assert.equal((await editCue(studio, "legendas", "cap-2", "edição anterior")).status, 200);
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+          const response = await original(...args);
+          if (String(args[0]).endsWith('/api/captions/legendas/cap-0') && args[1]?.method === 'POST') {
+            (window as any).captionResponseHeld = true;
+            await new Promise<void>(resolve => { (window as any).releaseCaptionResponse = resolve; });
+          }
+          return response;
+        };
+      });
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row + ' .caption-text');
+      await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
+      await page.$eval(row + ' .caption-text', el => { (el as HTMLTextAreaElement).value = 'salvo novo'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await page.click(row + ' .caption-apply');
+      await page.waitForFunction(() => (window as any).captionResponseHeld === true);
+      await page.$eval('#captionsList li[data-cue-id="cap-1"] .caption-text', el => { (el as HTMLTextAreaElement).value = 'rascunho preservado'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.equal(await page.$eval('#undoButton', el => (el as HTMLButtonElement).disabled), true);
+      await page.focus('body');
+      await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+      assert.match(await page.$eval('#toolDiagnostics', el => el.textContent ?? ''), /Aguarde/);
+      assert.equal((await get(`${studio.url}api/history`)).json.undo, 'editar legenda cap-0');
+      await page.evaluate(() => (window as any).releaseCaptionResponse());
+      await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled, { timeout: 15000 });
+      await page.click('#undoButton');
+      await page.waitForFunction(() => (document.querySelector('#redoButton') as HTMLButtonElement).disabled === false, { timeout: 15000 });
+      assert.deepEqual(await textsOf(studio.captions), ['essa é a legneda', 'agora vem outra', 'edição anterior']);
+      assert.equal(await page.$eval('#captionsList li[data-cue-id="cap-1"] .caption-text', el => (el as HTMLTextAreaElement).value), 'rascunho preservado');
+    } finally { await browser.close(); }
+  });
+});

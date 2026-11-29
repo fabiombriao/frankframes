@@ -244,6 +244,7 @@ import { createLayerEditor } from "/layers.js";
 
   let drag = null;
   let mutationQueue = Promise.resolve();
+  let pendingCaptionSaves = 0;
 
   /* Helpers */
 
@@ -1295,6 +1296,8 @@ import { createLayerEditor } from "/layers.js";
     const chain = panel.captionChain ?? { revision: panel.revision, compositionRevision: panel.compositionRevision, pending: 0 };
     panel.captionChain = chain;
     chain.pending += 1;
+    pendingCaptionSaves += 1;
+    updateToolbar();
     mutationQueue = mutationQueue
       .then(async () => {
         if (!chain.revision || !chain.compositionRevision) {
@@ -1325,6 +1328,8 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(diagnostics, [{ severity: "error", message: "Falha ao salvar a legenda: " + error.message }]);
       }).finally(() => {
         chain.pending -= 1;
+        pendingCaptionSaves -= 1;
+        updateToolbar();
         if (chain.pending === 0 && panel.captionChain === chain) panel.captionChain = null;
       });
     return mutationQueue;
@@ -1529,10 +1534,10 @@ import { createLayerEditor } from "/layers.js";
 
   function updateToolbar() {
     const history = state.history;
-    undoButton.disabled = state.busy || !history.canUndo;
-    redoButton.disabled = state.busy || !history.canRedo;
-    undoButton.title = history.undo ? "Desfazer: " + history.undo + " (Ctrl+Z)" : "Nada para desfazer (Ctrl+Z)";
-    redoButton.title = history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
+    undoButton.disabled = state.busy || pendingCaptionSaves > 0 || !history.canUndo;
+    redoButton.disabled = state.busy || pendingCaptionSaves > 0 || !history.canRedo;
+    undoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.undo ? "Desfazer: " + history.undo + " (Ctrl+Z)" : "Nada para desfazer (Ctrl+Z)";
+    redoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
     const selected = state.selectedId === null ? null : findClip(state.selectedId);
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
@@ -3694,6 +3699,10 @@ import { createLayerEditor } from "/layers.js";
     if (target?.isContentEditable ||
         target?.matches?.("textarea, input:not([type=range]):not([type=checkbox]):not([type=radio])")) return false;
     event.preventDefault();
+    if (pendingCaptionSaves > 0) {
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Aguarde a gravação das legendas para desfazer ou refazer." }]);
+      return true;
+    }
     travel(key === "y" || event.shiftKey ? "redo" : "undo");
     return true;
   }
