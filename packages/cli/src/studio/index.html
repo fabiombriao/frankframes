@@ -48,6 +48,8 @@
     <select id="libraryType" aria-label="Tipo de mídia"><option value="">Todos os tipos</option><option value="img">Imagem</option><option value="audio">Áudio</option><option value="video">Vídeo</option></select>
     <select id="librarySelect" aria-label="Fonte"></select>
     <button id="libraryInsert" type="button">Inserir no playhead</button>
+    <p id="libraryRelinkInfo"></p><button id="libraryRelink" type="button" disabled>Religar clip selecionado</button>
+    <p>Altera somente a fonte do clip; tempos e demais propriedades são preservados. A duração da nova mídia não é verificada.</p>
     <p id="libraryStatus" role="status"></p><div id="libraryPreview"></div>
   </section>
   <main class="workspace">

@@ -1079,6 +1079,7 @@ import { createLayerEditor } from "/layers.js";
       strip.classList.toggle("is-selected", state.selectedIds.has(strip.dataset.clipId));
     }
     updateToolbar();
+    updateLibraryRelink();
   }
 
   /* Ferramentas: importar, dividir, desfazer/refazer */
@@ -3159,10 +3160,22 @@ import { createLayerEditor } from "/layers.js";
   const libraryPreview = document.getElementById("libraryPreview");
   let libraryItems = [];
   let libraryAllItems = [];
+  function updateLibraryRelink() {
+    const button = document.getElementById("libraryRelink");
+    const info = document.getElementById("libraryRelinkInfo");
+    const clip = findClip(state.selectedId);
+    const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
+    const eligible = clip && clip.parentId === null && clip.editable && ["img", "audio", "video"].includes(clip.tag.toLowerCase());
+    button.disabled = !eligible || !item || !item.available || item.kind !== clip.tag.toLowerCase() || !state.markerRevision;
+    info.textContent = !eligible ? "Selecione na timeline um clip de mídia editável da composição raiz." :
+      "Clip: " + clip.id + " · fonte atual: " + (clip.mediaSrc || "não informada") +
+      (!item || !item.available ? " · selecione um arquivo disponível." : item.kind !== clip.tag.toLowerCase() ? " · selecione um arquivo do mesmo tipo." : " · nova fonte: " + item.src);
+  }
   function showLibrarySource() {
     libraryPreview.replaceChildren();
     const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     document.getElementById("libraryInsert").disabled = !item || !item.available;
+    updateLibraryRelink();
     libraryStatus.textContent = !item ? "Nenhuma mídia encontrada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
     if (!item || !item.available) return;
     const media = document.createElement(item.kind === "img" ? "img" : item.kind);
@@ -3193,6 +3206,20 @@ import { createLayerEditor } from "/layers.js";
   document.getElementById("librarySearch").addEventListener("input", filterLibrary);
   document.getElementById("libraryType").addEventListener("change", filterLibrary);
   librarySelect.addEventListener("change", showLibrarySource);
+  document.getElementById("libraryRelink").addEventListener("click", () => {
+    const clip = findClip(state.selectedId);
+    const item = libraryItems[Number(librarySelect.value)];
+    if (!clip || !item || document.getElementById("libraryRelink").disabled) return;
+    const revision = state.markerRevision;
+    runTool(async () => {
+      const result = await mutate("POST", "/api/library/relink", { clipId: clip.id, src: item.src, revision });
+      if (!result.ok) { libraryStatus.textContent = result.diagnostics.map(d => [d.message, d.hint].filter(Boolean).join(" ")).join(" "); return; }
+      applyHistory(result.payload.history);
+      await refreshComposition();
+      await refreshLibrary();
+      libraryStatus.textContent = "Fonte do clip " + clip.id + " alterada para " + item.src + ".";
+    });
+  });
   document.getElementById("libraryInsert").addEventListener("click", () => {
     const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
     if (!item) return;
