@@ -2,7 +2,7 @@
 // Inspetor de clip e de composição (EDT-85): reescreve só o atributo que o usuário mudou e nunca arredonda o que veio da fonte.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activeCueIndex, captionFrame, captionMatches, captionsSrt, displayNumber, numericChanges } from "../src/studio/inspector.js";
+import { activeCueIndex, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges } from "../src/studio/inspector.js";
 import { compositionFields, compositionPatch } from "../src/studio/composition.js";
 
 /** Um campo como o inspetor o preenche: `shown` é o texto exibido; `text` é o que o usuário deixou no campo. */
@@ -117,4 +117,12 @@ test("EDT-130: busca ignora maiúsculas sem alterar o texto", () => {
 
 test("SRT limita cues à duração do host", () => {
   assert.equal(captionsSrt([{start: 0, end: 2, text: "primeira"}, {start: 2, end: 4, text: "cortada"}, {start: 4, end: 5, text: "fora"}], 3, 3), "1\n00:00:03,000 --> 00:00:05,000\nprimeira\n\n2\n00:00:05,000 --> 00:00:06,000\ncortada\n");
+});
+
+test("SRT identifica sobreposições e ordem após arredondamento e corte", () => {
+  assert.equal(captionsSrtCanReimport([{ start: 0, end: 1 }, { start: 1, end: 2 }], 0, 3), true);
+  assert.equal(captionsSrtCanReimport([{ start: 0, end: 1.0004 }, { start: 1, end: 2 }], 0, 3), true);
+  assert.equal(captionsSrtCanReimport([{ start: 0, end: 1.001 }, { start: 1, end: 2 }], 0, 3), false);
+  assert.equal(captionsSrtCanReimport([{ start: 2, end: 3 }, { start: 1, end: 2 }], 0, 4), false);
+  assert.equal(captionsSrtCanReimport([{ start: 0, end: 4 }, { start: 3, end: 4 }], 0, 2), true);
 });

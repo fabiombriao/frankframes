@@ -7,4 +7,5 @@ export type NumericEntry = { key: string; shown: string; text: string; original:
 export function numericChanges(entries: NumericEntry[]): { attributes: Record<string, string | null>; errors: string[] };
 
 export function captionsSrt(cues: ReadonlyArray<{start: number; end: number; text: string}>, base: number, duration: number): string;
+export function captionsSrtCanReimport(cues: ReadonlyArray<{start: number; end: number}>, base: number, duration: number): boolean;
 export function captionMatches(text: string, query: string): boolean;

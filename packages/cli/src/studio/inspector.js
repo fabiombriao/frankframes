@@ -69,6 +69,19 @@ export function captionsSrt(cues, base, duration) {
   return entries.join("\n");
 }
 
+/** O importador do Studio exige cues em ordem sem sobreposição. */
+export function captionsSrtCanReimport(cues, base, duration) {
+  let previousEnd = -Infinity;
+  for (const cue of cues) {
+    if (cue.start >= duration) continue;
+    const start = Math.round((base + cue.start) * 1000);
+    const end = Math.round((base + Math.min(cue.end, duration)) * 1000);
+    if (start < previousEnd) return false;
+    previousEnd = end;
+  }
+  return true;
+}
+
 export function captionMatches(text, query) {
   const normalize = (value) => value.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   return normalize(text).includes(normalize(query.trim()));

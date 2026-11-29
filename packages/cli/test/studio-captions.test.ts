@@ -349,6 +349,8 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.click(`${timingRow} button.caption-timing-apply`);
       await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-1"] input[aria-label^="Fim"]') as HTMLInputElement)?.dataset.saved === "3.1", { timeout: 15000 });
       assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
+      await page.click("#captionsSrt");
+      assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
       await page.click("#undoButton");
       await waitTime("Início", "1.5");
       await waitTime("Fim", "3");

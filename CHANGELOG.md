@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: avisa quando um SRT exportado tem intervalos que o próprio Studio ainda não consegue reimportar.
+
 - Studio: itálico, sublinhado e tachado por camada com histórico.
 
 - Studio: prepara o áudio das mídias com o FFmpeg do projeto antes da transcrição local com Whisper.

@@ -1,7 +1,7 @@
 import { MAX_PX_PER_FRAME, chooseStep, clampZoom, lastFrameTime, isFrameLevel, nextTrack, peakSlice, pxSpan, roundToFrame, snap as snapTarget, snapMove, snapToFrame, tickLabel, trackGroup, trackRows, zoomAround } from "/timeline-math.js";
 import { keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection } from "/motion.js";
 import { compositionFields, compositionPatch, pastEndNotice } from "/composition.js";
-import { activeCueIndex, captionFrame, captionMatches, captionsSrt, displayNumber, numericChanges } from "/inspector.js";
+import { activeCueIndex, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 
@@ -1109,7 +1109,7 @@ import { createLayerEditor } from "/layers.js";
       link.download = "legendas.srt";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      renderDiagnostics(captionsDiagnostics, []);
+      renderDiagnostics(captionsDiagnostics, captionsSrtCanReimport(panel.cues, host.start, host.duration) ? [] : [{ severity: "warning", message: "SRT exportado. Algumas legendas estão sobrepostas ou fora de ordem: para reimportar no Studio, ajuste os tempos antes da exportação." }]);
     } catch (error) {
       renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: error.message }]);
     }
