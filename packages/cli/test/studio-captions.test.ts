@@ -3,9 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import puppeteer from "puppeteer-core";
-import { resolveChrome } from "@frankframes/engine";
+import { openSessionFor, resolveChrome, startServer } from "@frankframes/engine";
+import { prepare } from "../../producer/src/render.ts";
 import { buildCaptionComposition, readCaptionFile } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -1606,6 +1607,54 @@ test("Studio aplica deslocamento de legendas karaoke", { timeout: 60000 }, async
       assert.equal((await get(`${studio.url}api/captions/legendas`)).json.cues[0].words[0].start, 0.75);
       await page.reload();
       assert.equal((await get(`${studio.url}api/captions/legendas`)).json.cues[0].start, 0.75);
+    } finally { await browser.close(); }
+  });
+});
+
+
+test("deslocamento de karaokê preserva quadros equivalentes, undo e reabertura", { timeout: 120_000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const original = buildCaptionComposition([segment(0.5, "Olá mundo")], { width: 640, height: 360, fps: 10 });
+    await writeFile(studio.captions, original);
+    const frames = async (times: number[]) => {
+      const prepared = await prepare({ entry: studio.captions });
+      const server = await startServer(prepared.entryDir, { page: { path: basename(prepared.entry), html: prepared.compiledHtml } });
+      const session = await openSessionFor(server, { url: `${server.url}${basename(prepared.entry)}`, viewport: prepared.viewport, gpu: "software" });
+      try {
+        const result = [];
+        for (const ms of times) {
+          await session.seekFrame(ms, { num: 1000, den: 1 });
+          const colors = await session.evaluate<string[]>(`[...document.querySelectorAll("span.w")].map(el => getComputedStyle(el).color)`);
+          result.push({ colors, hash: (await session.capture()).sha256 });
+        }
+        assert.deepEqual(session.pageErrors(), []);
+        return result;
+      } finally { await session.close(); await server.close(); }
+    };
+    const times = [600, 1249, 1250, 1600, 1900];
+    const before = await frames(times);
+    assert.deepEqual(before[0]!.colors, ["rgb(255, 212, 0)", "rgb(255, 255, 255)"]);
+    assert.deepEqual(before[2]!.colors, ["rgb(255, 255, 255)", "rgb(255, 212, 0)"]);
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
+      await page.$eval('#captionsShift', el => { (el as HTMLInputElement).value = '0.25'; });
+      await page.click('#captionsShiftApply');
+      await page.waitForFunction(async url => (await (await fetch(url)).json()).cues[0].start === 0.75, {}, `${studio.url}api/captions/legendas`);
+      assert.deepEqual(await frames(times.map(ms => ms + 250)), before, "quadros após deslocamento");
+      assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+      assert.deepEqual(await frames(times), before, "quadros após undo");
+      assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+      const reopened = await startStudio({ entry: studio.entry });
+      try {
+        assert.equal((await get(`${reopened.url}api/captions/legendas`)).json.cues[0].start, 0.75);
+        assert.deepEqual(await frames(times.map(ms => ms + 250)), before, "quadros após reabrir");
+      } finally { await reopened.close(); }
     } finally { await browser.close(); }
   });
 });
