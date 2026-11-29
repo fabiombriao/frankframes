@@ -11,13 +11,36 @@ import type { PageFrame } from "./layered-capture.ts";
 import { writeCefRenderPlan } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
 
+export class CefTerminationError extends Error {
+  readonly code = "E_CEF_TERMINATION";
+}
+
+export function requireCefTermination(code: number | null, stderr: string, forced: boolean, cwd: string, interrupted = false): void {
+  if (forced || code === null || code === 125 || (!stderr.split(/\r?\n/).includes("FF_CEF_JOB_TERMINATED_V1") && (code !== 0 || interrupted))) {
+    throw new CefTerminationError(`encerramento CEF não confirmado; temporários preservados em ${cwd}; código ${code}; ${stderr.slice(-4000)}`);
+  }
+}
+
 export function runCef(executable: string, args: string[], cwd: string, timeout: number, signal?: AbortSignal): Promise<{ stdout: string; stderr: string }> {
   signal?.throwIfAborted();
   return new Promise((resolvePromise, reject) => {
     const supervisor = resolve(dirname(executable), "ff-cef-supervisor.exe");
     const child = spawn(supervisor, [executable, ...args], { cwd, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "", stderr = "", timedOut = false;
-    const cancel = () => { child.stdin.end(); };
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let forced = false;
+    let interrupted = false;
+    const cancel = () => {
+      interrupted = true;
+      child.stdin.end();
+      watchdog ??= setTimeout(() => {
+        forced = true;
+        child.kill(); child.unref();
+        child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+        signal?.removeEventListener("abort", cancel);
+        reject(new CefTerminationError(`prazo de encerramento CEF esgotado; temporários preservados em ${cwd}; ${stderr.slice(-4000)}`));
+      }, 12000);
+    };
     const timer = setTimeout(() => { timedOut = true; cancel(); }, timeout);
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
@@ -27,8 +50,9 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
     let spawnError: Error | undefined;
     child.on("error", (error) => { spawnError = error; });
     child.on("close", (code) => {
-      clearTimeout(timer); signal?.removeEventListener("abort", cancel);
+      clearTimeout(timer); clearTimeout(watchdog); signal?.removeEventListener("abort", cancel);
       if (spawnError) return reject(spawnError);
+      try { requireCefTermination(code, stderr, forced, cwd, interrupted || !!signal?.aborted || timedOut); } catch (error) { return reject(error); }
       if (signal?.aborted) return reject(signal.reason);
       if (timedOut || code !== 0 || stdout.length > 64 << 20 || stderr.length > 64 << 20) {
         return reject(Object.assign(new Error(timedOut ? "supervisor CEF excedeu o prazo" : `supervisor CEF terminou com código ${code}`), { code, stdout, stderr }));
@@ -155,6 +179,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       if (process.env.FRANKFRAMES_CEF_TRACE) await writeFile(resolve(options.directory, `cef-${mode.replace(/^--/, "")}.log`), stdout + "\n" + stderr);
       return stdout.replaceAll("\r\n", "\n");
     } catch (cause) {
+      if (cause instanceof CefTerminationError) throw cause;
       signal?.throwIfAborted();
       const error = cause as Error & { stderr?: string; stdout?: string; code?: number; signal?: string };
       const tail = [error.stdout?.trim().split(/\r?\n/).at(-1), error.stderr?.trim().split(/\r?\n/).slice(-10).join("\n")]

@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { runCef } from "../src/cef-render.ts";
+import { CefTerminationError, requireCefTermination, runCef } from "../src/cef-render.ts";
 
 test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
@@ -64,10 +64,39 @@ test("cancelamento real após textura CEF Vulkan libera o diretório", { timeout
     const closed = new Promise<void>((done) => child.once("close", () => done()));
     child.stdin.end();
     await closed;
+    assert.match(error, /(?:^|\r?\n)FF_CEF_JOB_TERMINATED_V1(?:\r?\n|$)/);
+    assert.doesNotMatch(output + error, /OnPaint|software callbacks=[1-9]/i);
     await rm(root, { recursive: true });
   } finally {
     child.stdin.end();
     await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("protocolo CEF recusa falha, prazo esgotado e supervisor antigo", () => {
+  const marker = "FF_CEF_JOB_TERMINATED_V1\n";
+  assert.throws(() => requireCefTermination(125, "falha ao encerrar job", false, "TEMP"), CefTerminationError);
+  assert.throws(() => requireCefTermination(124, marker, true, "TEMP"), CefTerminationError);
+  assert.doesNotThrow(() => requireCefTermination(0, "", false, "TEMP"));
+  assert.throws(() => requireCefTermination(0, "", false, "TEMP", true), /temporários preservados em TEMP/);
+  assert.throws(() => requireCefTermination(1, "", false, "TEMP"), CefTerminationError);
+  assert.doesNotThrow(() => requireCefTermination(0, marker, false, "TEMP"));
+  assert.doesNotThrow(() => requireCefTermination(124, marker, false, "TEMP"));
+});
+
+test("runCef aceita sucesso antigo e novo, mas exige marcador ao cancelar", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-protocol-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `if (process.argv[2] === "new") console.error("FF_CEF_JOB_TERMINATED_V1"); if (process.argv[2] === "wait") { console.log("ready"); process.stdin.resume(); process.stdin.on("end", () => process.exit(0)); }`);
+    await runCef(helper, ["old"], root, 5000);
+    await runCef(helper, ["new"], root, 5000);
+    const controller = new AbortController();
+    const execution = runCef(helper, ["wait"], root, 5000, controller.signal);
+    setTimeout(() => controller.abort(), 500);
+    await assert.rejects(execution, { code: "E_CEF_TERMINATION" });
+    assert.ok(await readFile(helper), "temporários ainda existem");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

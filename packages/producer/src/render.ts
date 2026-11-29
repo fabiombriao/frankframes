@@ -23,7 +23,7 @@ import { captureLayers, LayeredError } from "./layered-capture.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
-import { CEF_FRAME_LIMIT, CefInstallationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
+import { CEF_FRAME_LIMIT, CefInstallationError, CefTerminationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
 
 const run = promisify(execFile);
 
@@ -426,7 +426,7 @@ export async function renderComposition(options: RenderOptions): Promise<RenderR
   } catch (error) {
     // Cancelar mata o FFmpeg (AbortError) e derruba a captura com erros colaterais: o chamador pediu
     // cancelar, então qualquer falha depois do abort é cancelamento, no estágio em que estávamos.
-    if (options.signal?.aborted === true && !(error instanceof RenderError && error.code === "E_CANCELED")) {
+    if (!(error instanceof CefTerminationError) && options.signal?.aborted === true && !(error instanceof RenderError && error.code === "E_CANCELED")) {
       throw new RenderError("E_CANCELED", stage, "render cancelado", error instanceof RenderError ? error.diagnostics : []);
     }
     throw error;
@@ -478,6 +478,7 @@ async function renderPipeline(
   const totalFrames = range === undefined ? prepared.totalFrames : range.endFrame - range.startFrame;
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
   // Só o render precisa de disco de trabalho; é criado aqui, depois do prepare, e removido no `finally` (ou no exit).
+  let preserveCefWorkDir = false;
   const workDir = await mkdtemp(join(tmpdir(), "ff-render-"));
 
   // Composição com vídeo fora de banda usa uma camada <img>; o compositor de GPU
@@ -558,6 +559,7 @@ async function renderPipeline(
         cefRendered = true;
         videoRoute = "cef-vulkan";
       } catch (error) {
+        if (error instanceof CefTerminationError) { preserveCefWorkDir = true; throw new CefTerminationError(`${error.message}; diretório de trabalho: ${workDir}`); }
         if (error instanceof LayeredError) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", error.message);
         throw new RenderError("E_ENCODE", "capture", (error as Error).message);
       }
@@ -745,7 +747,7 @@ async function renderPipeline(
     // Chegou ao finally: o handler de exit (só para Ctrl+C) acabou. Com --keep ele também não pode ficar, senão apaga
     // a pasta guardada quando o processo sai.
     process.removeListener("exit", cleanup);
-    if (options.keepWorkDir !== true) {
+    if (options.keepWorkDir !== true && !preserveCefWorkDir) {
       // O render já terminou: falha ao remover o workDir não derruba o resultado. Com sucesso vira item em
       // `warnings` (o mesmo array devolvido); com o corpo falho vai ao stderr e o erro original sobe.
       const removal = await removeTree(workDir);

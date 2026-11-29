@@ -41,34 +41,39 @@ int wmain() {
   }
   if (!AssignProcessToJobObject(job, child.hProcess)) {
     std::fprintf(stderr, "supervisor: AssignProcessToJobObject falhou (%lu)\n", GetLastError());
-    TerminateProcess(child.hProcess, 125); WaitForSingleObject(child.hProcess, INFINITE);
+    TerminateProcess(child.hProcess, 125); WaitForSingleObject(child.hProcess, 5000);
     CloseHandle(child.hThread); CloseHandle(child.hProcess); CloseHandle(job); return 125;
   }
   HANDLE cancel = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   HANDLE watcher = cancel ? CreateThread(nullptr, 0, watch_stdin, cancel, 0, nullptr) : nullptr;
   if (!watcher || ResumeThread(child.hThread) == static_cast<DWORD>(-1)) {
     std::fprintf(stderr, "supervisor: falha ao iniciar monitor (%lu)\n", GetLastError());
-    TerminateJobObject(job, 125); WaitForSingleObject(child.hProcess, INFINITE);
+    TerminateJobObject(job, 125); WaitForSingleObject(child.hProcess, 5000);
     CloseHandle(child.hThread); CloseHandle(child.hProcess); CloseHandle(job); return 125;
   }
   HANDLE waits[] = {child.hProcess, cancel};
   DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-  DWORD exit_code = 125;
+  DWORD exit_code = wait == WAIT_OBJECT_0 + 1 ? 124 : 125;
   if (wait == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &exit_code);
   if (!TerminateJobObject(job, 125)) { std::fprintf(stderr, "supervisor: falha ao encerrar job (%lu)\n", GetLastError()); exit_code = 125; }
   // A contagem do job não substitui o sinal de término do processo e o fechamento de seus handles.
-  if (WaitForSingleObject(child.hProcess, INFINITE) != WAIT_OBJECT_0) {
+  if (WaitForSingleObject(child.hProcess, 5000) != WAIT_OBJECT_0) {
     std::fprintf(stderr, "supervisor: falha ao aguardar processo (%lu)\n", GetLastError()); exit_code = 125;
   }
   // TerminateJobObject é assíncrono: só devolvemos o controle após o último processo sair.
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+  const ULONGLONG deadline = GetTickCount64() + 5000;
+  bool confirmed = false;
   for (;;) {
     if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr)) {
       std::fprintf(stderr, "supervisor: falha ao consultar job (%lu)\n", GetLastError()); exit_code = 125; break;
     }
-    if (!info.ActiveProcesses) break;
+    if (!info.ActiveProcesses) { confirmed = true; break; }
+    if (GetTickCount64() >= deadline) { std::fprintf(stderr, "supervisor: prazo de encerramento do job esgotado\n"); exit_code = 125; break; }
     Sleep(10);
   }
+  if (confirmed && WaitForSingleObject(child.hProcess, 0) == WAIT_OBJECT_0 && exit_code != 125)
+    std::fprintf(stderr, "FF_CEF_JOB_TERMINATED_V1\n");
   CloseHandle(child.hThread); CloseHandle(child.hProcess); CloseHandle(job);
   // O monitor pode estar bloqueado no pipe; o processo terminará imediatamente.
   return static_cast<int>(exit_code);

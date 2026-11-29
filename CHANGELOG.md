@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: cor e opacidade do fundo de legendas geradas (EDT-130).
+- CEF: preserva temporários quando o encerramento do job não é confirmado e limita esperas de cancelamento.
 
 - Studio: importação SRT recusa intervalos inválidos, sobrepostos ou fora da duração da composição com diagnóstico.
 - Corrige a fonte de legendas assinadas em subcomposições no preview e no render.
