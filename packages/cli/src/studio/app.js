@@ -3212,6 +3212,10 @@ import { createLayerEditor } from "/layers.js";
     const category = document.getElementById("soundCategory");
     const volume = document.getElementById("soundVolume");
     const loop = document.getElementById("soundLoop");
+    const panel = list.closest("details");
+    panel.addEventListener("toggle", () => {
+      if (!panel.open) for (const audio of list.querySelectorAll("audio")) audio.pause();
+    });
     loop.addEventListener("change", () => {
       for (const audio of list.querySelectorAll("audio")) audio.loop = loop.checked;
     });

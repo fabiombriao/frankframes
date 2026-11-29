@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: pausa a pré-escuta de efeitos ao fechar o painel do catálogo (EDT-137).
+
 - Studio: corrige a altura dos botões de edição de legendas para uso em telas móveis.
 - Studio: preserva atalhos de desfazer e refazer na fila durante gravações pendentes de legendas.
 

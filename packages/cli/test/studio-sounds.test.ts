@@ -97,7 +97,7 @@ test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
     const server = await startStudio({ entry });
     let browser;
     try {
-      browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+      browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
       const page = await browser.newPage();
       const wav = Buffer.alloc(44 + 8000 * 2 * 5);
       wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
@@ -120,6 +120,12 @@ test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
         return { exclusive, stopped: second.paused };
       });
       assert.deepEqual(result, { exclusive: true, stopped: true });
+      await page.click('.blocks-panel > details > summary');
+      await page.evaluate(async () => { await document.querySelector<HTMLAudioElement>('#soundList audio')!.play(); });
+      await page.click('.blocks-panel > details > summary');
+      await page.waitForFunction(() => document.querySelector<HTMLAudioElement>('#soundList audio')!.paused);
+      assert.equal(await page.$eval('#soundList audio', el => el.paused), true);
+      assert.doesNotMatch(await readFile(entry, 'utf8'), /data-volume|<audio/);
     } finally { await browser?.close(); await server.close(); }
   });
 });
