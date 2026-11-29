@@ -579,12 +579,19 @@ async function renderPipeline(
       if (totalFrames > CEF_FRAME_LIMIT) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture",
         `a captura CEF suporta até ${CEF_FRAME_LIMIT} frames por composição`);
       progress("capture", 25, "CEF: inspeção de geometria e tempos");
+      let cefPercent = 25;
       try {
         await renderCefLayers({
           executable: cefExecutable, entry: prepared.entry, entryDir, html: page.html, sparse: !page.scripted,
           manifest: layerManifest, sources: layered, viewport, fps, total: totalFrames, startFrame, directory: layersDir,
           outPath: videoPath, preset, warnings, ...signalOption,
-          onEncode: () => progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"),
+          onEncode: () => { cefPercent = 50; progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"); },
+          onFrames: (phase, count) => {
+            const percent = (phase === "scan" ? 25 : 50) + Math.floor(count / totalFrames * 24);
+            if (percent <= cefPercent) return;
+            cefPercent = percent;
+            progress("capture", percent, `${count}/${totalFrames} quadros ${phase === "scan" ? "inspecionados" : "enviados ao encoder"}`);
+          },
           onSummary: (message) => progress("capture", 74, message),
         });
         cefRendered = true;

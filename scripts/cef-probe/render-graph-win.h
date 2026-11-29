@@ -380,6 +380,8 @@ class RenderGraph {
       av_frame_unref(frame_);
       ++encoded_;
       WritePackets();
+      std::printf("encode-frame=%lld\n", static_cast<long long>(encoded_));
+      std::fflush(stdout);
     }
   }
 

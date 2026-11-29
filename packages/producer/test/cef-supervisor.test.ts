@@ -6,7 +6,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { CefTerminationError, requireCefTermination, runCef } from "../src/cef-render.ts";
+import { CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
 
 test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
@@ -98,5 +98,72 @@ test("runCef aceita sucesso antigo e novo, mas exige marcador ao cancelar", asyn
     setTimeout(() => controller.abort(), 500);
     await assert.rejects(execution, { code: "E_CEF_TERMINATION" });
     assert.ok(await readFile(helper), "temporários ainda existem");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test("progresso incremental preserva linhas fragmentadas, ordem e stdout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-lines-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `process.stdout.write("meta 0 {}\\r\\nmeta "); setTimeout(() => { process.stdout.write("1 {}\\nmeta 1 {}\\nmeta 9 {}\\nmeta 2 {}\\n"); }, 30);`);
+    const counts: number[] = [];
+    const result = await runCef(helper, [], root, 5000, undefined, cefProgressLines("scan", 3, (_, count) => counts.push(count)));
+    assert.deepEqual(counts, [1, 2, 3]);
+    assert.match(result.stdout, /meta 9/);
+    const encoded: number[] = [];
+    const line = cefProgressLines("encode", 3, (_, count) => encoded.push(count));
+    for (const value of ["encode-frame=1", "encode-frame=1", "encode-frame=3", "encode-frame=2", "encode-frame=3", "encode-frame=4"]) line(value);
+    assert.deepEqual(encoded, [1, 2, 3]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("prazo e cancelamento interrompem leitura sem publicar linhas posteriores", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-timeout-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `console.log("ready"); process.stdin.resume(); process.stdin.on("end", () => { console.log("late"); console.error("FF_CEF_JOB_TERMINATED_V1"); });`);
+    for (const abort of [false, true]) {
+      const controller = new AbortController();
+      const lines: string[] = [];
+      const execution = runCef(helper, [], root, abort ? 5000 : 300, controller.signal, (line) => { lines.push(line); if (abort && line === "ready") controller.abort(); });
+      await assert.rejects(execution, abort ? { name: "AbortError" } : /prazo/);
+      assert.deepEqual(lines, ["ready"]);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("falha no callback encerra supervisor e preserva o erro", { timeout: 10000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-callback-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `process.stdout.write("meta 0 {}\\nmeta 1 {}\\n"); process.stdin.resume(); process.stdin.on("end", () => { console.error("diagnostico\\nFF_CEF_JOB_TERMINATED_V1"); });`);
+    const failure = new Error("callback falhou");
+    let calls = 0;
+    await assert.rejects(runCef(helper, [], root, 5000, undefined, () => { calls++; throw failure; }), (error: any) => error.cause === failure && /diagnostico/.test(error.stderr));
+    assert.equal(calls, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("limite de stdout interrompe supervisor e conserva diagnóstico", { timeout: 20000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-limit-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `const chunk = 'x'.repeat(1024*1024); let n=0; function send() { while(n++ < 70) if (!process.stdout.write(chunk)) return process.stdout.once('drain', send); } process.stdin.resume(); process.stdin.on('end', () => { console.error('diagnostico\\nFF_CEF_JOB_TERMINATED_V1'); process.exit(0); }); send();`);
+    await assert.rejects(runCef(helper, [], root, 15000), (error: any) => /limite|código/.test(error.message) && /diagnostico/.test(error.stderr));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("falha no callback não esconde encerramento CEF não confirmado", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-unconfirmed-"));
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, `console.log('ready'); process.stdin.resume(); process.stdin.on('end', () => { console.error('sem marcador'); process.exit(0); });`);
+    await assert.rejects(runCef(helper, [], root, 5000, undefined, () => { throw new Error('falha'); }), (error: any) => error instanceof CefTerminationError && /sem marcador/.test(error.message));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
