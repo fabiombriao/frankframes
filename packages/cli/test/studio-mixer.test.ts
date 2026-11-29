@@ -61,7 +61,8 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
         const gain = document.querySelector('#mixerTracks input[type=number]') as HTMLInputElement;
         gain.value = '0.5'; gain.dispatchEvent(new Event('change'));
       });
-      await page.click('#mixerTracks fieldset input[type=checkbox]');
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer?.[0]?.gain === 0.5);
+      await page.locator('#mixerTracks fieldset input[type=checkbox]').click();
       await page.waitForFunction(async () => {
         const mixer = (await (await fetch('/api/composition')).json()).audioMixer?.[0];
         return mixer?.gain === 0.5 && mixer?.mute === true;
