@@ -56,6 +56,10 @@ int wmain() {
   DWORD exit_code = 125;
   if (wait == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &exit_code);
   if (!TerminateJobObject(job, 125)) { std::fprintf(stderr, "supervisor: falha ao encerrar job (%lu)\n", GetLastError()); exit_code = 125; }
+  // A contagem do job não substitui o sinal de término do processo e o fechamento de seus handles.
+  if (WaitForSingleObject(child.hProcess, INFINITE) != WAIT_OBJECT_0) {
+    std::fprintf(stderr, "supervisor: falha ao aguardar processo (%lu)\n", GetLastError()); exit_code = 125;
+  }
   // TerminateJobObject é assíncrono: só devolvemos o controle após o último processo sair.
   JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
   for (;;) {

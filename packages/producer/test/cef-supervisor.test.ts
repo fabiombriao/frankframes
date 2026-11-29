@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { runCef } from "../src/cef-render.ts";
 
-test("cancelar aguarda descendente que segura diretório sem atingir processo externo", { timeout: 30000 }, async (t) => {
+test("cancelar aguarda descendente que segura arquivo sem atingir processo externo", { timeout: 30000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Job Object disponível apenas no Windows");
   const supervisor = process.env.FRANKFRAMES_CEF_SUPERVISOR ?? resolve("out/cef-ebusy-build/Release/ff-cef-supervisor.exe");
   try { await readFile(supervisor); } catch { return t.skip("compile o supervisor CEF para executar este aceite"); }
@@ -21,14 +21,14 @@ test("cancelar aguarda descendente que segura diretório sem atingir processo ex
   await copyFile(supervisor, join(root, "ff-cef-supervisor.exe"));
   const outside = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
   const controller = new AbortController();
-  const script = `const {spawn}=require('child_process'); const fs=require('fs'); spawn(process.execPath,['-e',"require('fs').writeFileSync('ready','ok');setInterval(()=>{},1000)"],{cwd:process.argv[1],stdio:'ignore'}); setInterval(()=>{},1000)`;
+  const script = `const {spawn}=require('child_process'); const fs=require('fs'); spawn(process.execPath,['-e',"const fs=require('fs');const fd=fs.openSync('video.mp4','w');fs.writeFileSync('ready','ok');setInterval(()=>fs.fstatSync(fd),1000)"],{cwd:process.argv[1],stdio:'ignore'}); setInterval(()=>{},1000)`;
   const execution = runCef(executable, ["-e", script, held], root, 20000, controller.signal);
   try {
     let ready = false;
     for (let i = 0; i < 100; i++) {
       try { await readFile(join(held, "ready")); ready = true; break; } catch { await new Promise((r) => setTimeout(r, 50)); }
     }
-    assert.ok(ready, "descendente iniciou e abriu o diretório");
+    assert.ok(ready, "descendente iniciou e abriu video.mp4");
     controller.abort();
     await assert.rejects(execution, { name: "AbortError" });
     await rm(held, { recursive: true });
