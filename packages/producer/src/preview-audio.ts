@@ -31,6 +31,7 @@ export class PreviewAudioError extends Error {
 /** Faixas de áudio da composição, as mesmas para o render e para o preview. */
 export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
   const clips: AudioClip[] = [];
+  const anySolo = prepared.composition.audioMixer?.some((item) => item.solo === true) === true;
   for (const { clip, start } of timedClips(prepared.composition)) {
     if (clip.mediaSrc === undefined || clip.hasAudio !== true) continue;
     const track = prepared.composition.audioMixer?.find((item) => item.track === clip.track && item.group === (clip.tag === "audio" ? "audio" : "visual"));
@@ -41,7 +42,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       duration: clip.authoredDuration ?? Math.max(0, prepared.seconds - start),
       offset: clip.offset,
       playbackRate: clip.playbackRate,
-      volume: (clip.volume ?? 1) * (track?.mute ? 0 : (track?.gain ?? 1)),
+      volume: (clip.volume ?? 1) * (track?.mute || (anySolo && !track?.solo) ? 0 : (track?.gain ?? 1)),
       ...(track !== undefined ? { mixerTrack: { gain: track.gain, mute: track.mute } } : {}),
       ...(clip.audioRole !== undefined ? { role: clip.audioRole } : {}),
       ...(clip.keyframes !== undefined ? { keyframes: clip.keyframes } : {}),

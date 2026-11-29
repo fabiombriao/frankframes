@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { loadComposition } from "@frankframes/contract";
-import { codecArgs, mixAudio } from "../src/audio.ts";
+import { buildAudioGraph, codecArgs, mixAudio } from "../src/audio.ts";
 import type { AudioClip } from "../src/audio.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import {
@@ -366,4 +366,31 @@ test("normalização na raiz aceita booleanos explícitos e rejeita valores inv�
   assert.equal(loadComposition(html('data-audio-normalization="false"')).audioNormalization, false);
   assert.equal(loadComposition(html('data-audio-normalization="true"')).audioNormalization, true);
   assert.equal(loadComposition(html('data-audio-normalization="0"')).ok, false);
+});
+
+test("solo de vídeo e música controla o mix e as janelas de voz", () => {
+  const html = `<main data-composition-id="c" data-duration="1" data-audio-mixer='[{"group":"audio","track":1,"gain":0.5,"mute":false,"solo":true},{"group":"visual","track":2,"gain":0.8,"mute":false}]'><audio data-clip-id="m" src="m.wav" data-duration="1" data-track="1" data-audio-role="music"></audio><video data-clip-id="v" src="v.mp4" data-duration="1" data-track="2" data-audio-role="voice"></video></main>`;
+  const get = (x: string) => audioClipsFor({ composition: loadComposition(x), entryDir: ".", seconds: 1 });
+  const music = get(html); assert.deepEqual(music.map(c => c.volume), [0.5, 0]);
+  assert.doesNotMatch(buildAudioGraph(music, 1).filter, /eval=frame/);
+  const voice = get(html.replace('"solo":true', '"solo":false').replace('"gain":0.8,"mute":false', '"gain":0.8,"mute":false,"solo":true'));
+  assert.deepEqual(voice.map(c => c.volume), [0, 0.8]);
+  const both = get(html.replace('"gain":0.8,"mute":false', '"gain":0.8,"mute":false,"solo":true'));
+  assert.match(buildAudioGraph(both, 1).filter, /eval=frame/);
+  assert.notEqual(previewAudioKey(music, 1, {}), previewAudioKey(voice, 1, {}));
+  assert.equal(loadComposition(html.replace('"solo":true', '"solo":"true"')).ok, false);
+});
+
+test("solo de duas faixas sintéticas altera as amostras", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-solo-"); await writeFile(join(dir, "tone.wav"), tone(1));
+  const html = `<main data-composition-id="c" data-duration="1" data-audio-mixer='[{"group":"audio","track":1,"gain":0.5,"mute":false,SOLO}]'><audio data-clip-id="a" src="tone.wav" data-duration="1" data-track="1"></audio><audio data-clip-id="b" src="tone.wav" data-duration="1" data-track="2"></audio></main>`;
+  async function level(solo: boolean) {
+    const clips = audioClipsFor({composition: loadComposition(html.replace('SOLO', `"solo":${solo}`)), entryDir: dir, seconds: 1});
+    const outPath = join(dir, `${solo}.wav`);
+    await mixAudio({ffmpeg: pair!.ffmpeg, clips, totalSeconds: 1, outPath, format: "wav", loudness: false});
+    const {stdout} = await run(pair!.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], {encoding: "buffer", maxBuffer: 1000000});
+    let sum = 0; for (let i = 0; i < stdout.length; i += 2) sum += Math.abs(stdout.readInt16LE(i)); return sum;
+  }
+  const full = await level(false), solo = await level(true); assert.ok(solo / full > 0.32 && solo / full < 0.35);
 });

@@ -2293,14 +2293,15 @@ import { createLayerEditor } from "/layers.js";
       const db = document.createElement("input"); db.type = "number"; db.step = "any"; db.dataset.mixerDb = "";
       db.value = current.gain === 0 ? "" : String(Number((20 * Math.log10(current.gain)).toFixed(3)));
       db.placeholder = current.gain === 0 ? "silêncio" : ""; dbLabel.append(db);
-      const muteLabel = document.createElement("label"); const mute = document.createElement("input"); mute.type = "checkbox"; mute.checked = current.mute; muteLabel.append(mute, " Silenciar");
+      const muteLabel = document.createElement("label"); const mute = document.createElement("input"); mute.type = "checkbox"; mute.dataset.mixerMute = ""; mute.checked = current.mute; muteLabel.append(mute, " Silenciar");
+      const soloLabel = document.createElement("label"); const solo = document.createElement("input"); solo.type = "checkbox"; solo.dataset.mixerSolo = ""; solo.checked = current.solo === true; soloLabel.append(solo, " Solo");
       const save = (value = gain.valueAsNumber) => {
         if (!Number.isFinite(value) || value < 0) { renderDiagnostics(document.getElementById("mixerDiagnostics"), [{ severity: "error", message: "Informe ganho finito não negativo." }]); return; }
         const muted = mute.checked;
         return runTool(async () => {
           const revision = state.markerRevision;
           const mixer = state.audioMixer.filter(item => item.group !== row.group || item.track !== row.track);
-          mixer.push({ group: row.group, track: row.track, gain: value, mute: muted });
+          mixer.push({ group: row.group, track: row.track, gain: value, mute: muted, ...(solo.checked ? { solo: true } : {}) });
           const result = await mutate("POST", "/api/composition", { audioMixer: mixer, revision });
           if (result.payload?.history) applyHistory(result.payload.history);
           renderDiagnostics(document.getElementById("mixerDiagnostics"), result.ok ? [] : result.diagnostics);
@@ -2308,7 +2309,7 @@ import { createLayerEditor } from "/layers.js";
           if (result.ok) reloadPreview();
         });
       };
-      gain.addEventListener("change", () => save()); mute.addEventListener("change", () => save());
+      gain.addEventListener("change", () => save()); mute.addEventListener("change", () => save()); solo.addEventListener("change", () => save());
       db.addEventListener("change", () => {
         const value = db.valueAsNumber;
         const linear = 10 ** (value / 20);
@@ -2318,7 +2319,7 @@ import { createLayerEditor } from "/layers.js";
         }
         save(linear);
       });
-      field.append(legend, label, dbLabel, muteLabel);
+      field.append(legend, label, dbLabel, muteLabel, soloLabel);
       if (row.group === "audio") {
         const inLabel = document.createElement("label"); inLabel.textContent = "Fade entrada (s) ";
         const fadeIn = document.createElement("input"); fadeIn.type = "number"; fadeIn.min = "0"; fadeIn.step = "any"; fadeIn.dataset.trackFadeIn = ""; inLabel.append(fadeIn);

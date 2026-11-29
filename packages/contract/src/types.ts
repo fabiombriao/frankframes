@@ -161,7 +161,7 @@ export interface MotionTarget {
   split?: { mode: "word" | "letter"; explicit: boolean };
 }
 
-export interface AudioMixerTrack { group: "visual" | "audio"; track: number; gain: number; mute: boolean }
+export interface AudioMixerTrack { group: "visual" | "audio"; track: number; gain: number; mute: boolean; solo?: boolean }
 
 export interface RawComposition {
   audioMixer?: AudioMixerTrack[];

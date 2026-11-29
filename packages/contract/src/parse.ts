@@ -465,9 +465,9 @@ export function parseComposition(html: string): RawComposition {
       const seenTracks = new Set<string>();
       for (const item of value) {
         if (item === null || typeof item !== "object" || Array.isArray(item) ||
-            Object.keys(item).some((key) => !["group", "track", "gain", "mute"].includes(key)) ||
+            Object.keys(item).some((key) => !["group", "track", "gain", "mute", "solo"].includes(key)) ||
             (item.group !== "audio" && item.group !== "visual") || !Number.isSafeInteger(item.track) || typeof item.gain !== "number" ||
-            !Number.isFinite(item.gain) || item.gain < 0 || typeof item.mute !== "boolean" || seenTracks.has(`${item.group}:${item.track}`)) {
+            !Number.isFinite(item.gain) || item.gain < 0 || typeof item.mute !== "boolean" || (item.solo !== undefined && typeof item.solo !== "boolean") || seenTracks.has(`${item.group}:${item.track}`)) {
           throw new Error("faixa inválida ou duplicada");
         }
         seenTracks.add(`${item.group}:${item.track}`);

@@ -608,6 +608,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   if (clip.tag !== "video" || clip.hasAudio !== true || !clip.mediaSrc || !attr(node, "src")) return fail("clip precisa ser vídeo com src e áudio habilitado");
   if (clip.isSubComposition || clip.children.length > 0 || (node.childNodes ?? []).some((child) => child.nodeName !== "#text" || (child.value ?? "").trim() !== "")) return fail("vídeo com filhos não é suportado");
   if (attr(node, "data-keyframes") !== undefined) return fail("vídeo com keyframes não é suportado");
+  if (composition.audioMixer?.some((item) => item.solo === true)) return fail("desative o solo no mixer antes de separar o áudio");
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");

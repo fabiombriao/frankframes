@@ -38,3 +38,8 @@ test("recusa entradas que não consegue preservar", () => {
   assert.throws(() => extractClipAudio(source, { clipId: "v", newId: "intro" }));
   assert.throws(() => extractClipAudio(source, { clipId: "v", newId: "bad id" }));
 });
+
+test("solo impede separação com mensagem clara", () => {
+  const input = source.replace('data-root="true"', `data-root="true" data-audio-mixer='[{"group":"audio","track":9,"gain":1,"mute":false,"solo":true}]'`);
+  assert.throws(() => extractClipAudio(input, { clipId: "v", newId: "new" }), /desative o solo/i);
+});
