@@ -177,3 +177,41 @@ test("navegação entre marcadores respeita quadros, limites e foco", { timeout:
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("reposiciona marcador no playhead sem alterar clips", { timeout: 45000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-marker-move-", async (dir) => {
+    const entry = join(dir, "index.html");
+    const html = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5" data-ff-markers="0,0.1"><div data-clip-id="a" data-start="0" data-duration="5">Teste</div></main>';
+    await writeFile(entry, html);
+    let studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(studio.url);
+      await page.waitForSelector('.timeline-marker');
+      await page.$eval('.timeline-marker', el => (el as HTMLButtonElement).click());
+      for (let i = 0; i < 3; i++) await page.click('#frameNext');
+      await page.waitForFunction(() => (document.querySelector('#timecode') as HTMLInputElement)?.value === '00:00:00:03');
+      await page.click('#moveMarker');
+      assert.equal(await readFile(entry, 'utf8'), html);
+      await page.click('#frameNext');
+      await page.waitForFunction(() => (document.querySelector('#timecode') as HTMLInputElement)?.value === '00:00:00:04');
+      await page.click('#moveMarker');
+      await page.waitForFunction(() => !!document.querySelector('.timeline-marker[data-marker-time="0.13333333333333333"]'));
+      const saved = await readFile(entry, 'utf8');
+      assert.match(saved, /data-clip-id="a" data-start="0" data-duration="5"/);
+      await page.click('#undoButton');
+      await page.waitForFunction(() => !!document.querySelector('.timeline-marker[data-marker-time="0"]'));
+      await page.click('#redoButton');
+      await page.waitForFunction(() => !!document.querySelector('.timeline-marker[data-marker-time="0.13333333333333333"]'));
+      await studio.close();
+      studio = await startStudio({ entry });
+      const reopened = await (await fetch(new URL('/api/composition', studio.url))).json() as { markers: number[] };
+      assert.deepEqual(reopened.markers, [0.1, 0.13333333333333333]);
+      assert.equal(await readFile(entry, 'utf8'), saved);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

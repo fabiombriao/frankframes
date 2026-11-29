@@ -2161,6 +2161,7 @@ import { createLayerEditor } from "/layers.js";
       ? document.activeElement.dataset.markerTime : null;
     ruler.replaceChildren();
     document.getElementById("removeMarker").disabled = state.selectedMarker === null;
+    document.getElementById("moveMarker").disabled = state.selectedMarker === null;
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
     const status = document.getElementById("rangeStatus");
@@ -3545,6 +3546,15 @@ import { createLayerEditor } from "/layers.js";
   document.getElementById("removeMarker").addEventListener("click", () => {
     const selected = state.selectedMarker;
     if (selected !== null) saveMarkers((markers) => markers.filter((time) => time !== selected));
+  });
+  document.getElementById("moveMarker").addEventListener("click", () => {
+    const selected = state.selectedMarker;
+    if (selected === null || state.total <= 0) return;
+    const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);
+    saveMarkers((markers) => {
+      if (!markers.includes(selected) || markers.some((item) => Math.round(item * state.fps) === Math.round(time * state.fps))) return null;
+      return [...markers.filter((item) => item !== selected), time].sort((a, b) => a - b);
+    });
   });
   function saveRange(update) {
     return runTool(async () => {
