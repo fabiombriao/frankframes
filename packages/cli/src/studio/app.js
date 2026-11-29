@@ -2669,14 +2669,19 @@ import { createLayerEditor } from "/layers.js";
     const status = document.getElementById("soundStatus");
     const list = document.getElementById("soundList");
     const search = document.getElementById("soundSearch");
+    const category = document.getElementById("soundCategory");
     try {
       const response = await fetch("/api/sounds");
       if (!response.ok) throw new Error("HTTP " + response.status);
       const sounds = await response.json();
+      for (const name of [...new Set(sounds.map(sound => sound.category))].sort((a, b) => a.localeCompare(b, "pt-BR"))) {
+        const option = document.createElement("option"); option.value = name; option.textContent = name; category.append(option);
+      }
       const render = () => {
         list.replaceChildren();
         const query = search.value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
         for (const sound of sounds) {
+          if (category.value && sound.category !== category.value) continue;
           if (!(sound.name + " " + sound.category).toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(query)) continue;
           const item = document.createElement("li");
           const label = document.createElement("span"); label.textContent = sound.name;
@@ -2694,7 +2699,7 @@ import { createLayerEditor } from "/layers.js";
         }
         status.textContent = list.children.length ? "" : "Nenhum efeito encontrado.";
       };
-      search.addEventListener("input", render); render();
+      search.addEventListener("input", render); category.addEventListener("change", render); render();
     } catch (error) { status.textContent = "Falha ao carregar efeitos: " + error.message; }
   }
 

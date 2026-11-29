@@ -1427,7 +1427,7 @@ O player oferece botões e setas esquerda/direita para buscar o quadro anterior 
 
 ### Efeitos sonoros do Studio
 
-O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
+O Studio apresenta o catálogo local de efeitos, com busca por nome ou categoria, filtro de categoria combinado com a busca, pré-escuta e inserção no playhead. A inserção usa a importação de mídia existente, copia o WAV para o projeto e participa do histórico. Os sons acompanham a distribuição e não exigem rede.
 
 **Studio — ganho e mix (EDT-136, parcial).** O inspetor mostra ganho linear e em dB (20 log10 do ganho); sem atributo, mostra 0 dB. O ganho zero é silêncio e não tem valor em dB. Editar dB grava `data-volume` linear sem arredondar a conversão; editar ambos os campos ao mesmo tempo é erro. Esvaziar dB não altera o ganho: para silêncio use zero linear. Os papéis existentes controlam o ducking fixo e o Studio informa os valores da normalização padrão; não altera as opções do render ou do preview.
 
