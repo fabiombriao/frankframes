@@ -116,3 +116,17 @@ node --test scripts/acceptance/cef-cursor-gpu.test.ts
 ```
 
 O teste exige hardware e falha se a rota não estiver disponível; não é uma suíte portátil. A verificação lê pixels do MP4 decodificado no host apenas para análise, com limites de cor tolerantes à codificação; não mede PSNR, fidelidade de bordas, alfa, cursor real do sistema operacional, outras animações ou fontes. A rota reportada e os contadores não medem diretamente transferências de quadros nem cópias internas do driver. Não se conclui ausência de transferências ao host. Nenhum gate, CI ou push foi executado nesta rodada.
+
+### Diagnóstico de custo do aceite curto CEF (EDT-111)
+
+Em 29/11/2026, no checkout `15950c6`, RTX 4060 e driver 610.88, o aceite de cursor acima foi executado três vezes em série, sem outros renders FFmpeg identificados antes da medição. O FFmpeg local tinha SHA-256 `B70E75DE18CE17C53D228BCE738C661E1B351145C49847401F5D8D3DD2D26087`. Memória livre no início: 5.427.652, 5.736.340 e 5.707.932 KiB.
+
+| Rodada | Ensaio completo | Resumo CEF | Quadros / texturas / software |
+|---|---:|---:|---|
+| 1 | 4,249 s | 1,128 s | 12 / 4 / 0 |
+| 2 | 4,301 s | 1,174 s | 12 / 4 / 0 |
+| 3 | 3,975 s | 1,189 s | 12 / 4 / 0 |
+
+Todas retornaram `cef-vulkan` e passaram nos testes de posição, evolução do vídeo e controles de congelamento descritos acima. O intervalo fora do resumo CEF foi de 2,786 a 3,127 s: inclui geração da fonte, preparação, inspeção, demais etapas do produtor, decodificação e análise dos pixels no teste. Não é uma medida isolada de inicialização nem identifica qual dessas etapas domina. A medição curta indica que comparar somente o resumo CEF ocultaria parcela significativa do custo deste ensaio; não demonstra economia em produção. O cenário não mede áudio, PSNR ou tráfego PCIe; os contadores não excluem cópias internas do driver. Não foi alterada a sincronização nem ativada otimização. Próximo passo: instrumentar tempos individuais de preparação e inspeção e comparar com composições longas, preservando os controles visuais e incluindo áudio.
+
+Reprodução: use os comandos de ambiente da seção anterior e execute o teste três vezes **sequencialmente**, conferindo ao menos 1,5 GiB livres antes de cada execução. Os tempos de ensaio são os valores do teste individual, não a duração total do processo Node. Não houve gate, CI ou push nesta rodada.
