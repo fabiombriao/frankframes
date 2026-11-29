@@ -427,12 +427,12 @@
         <label class="text-field">
           <span>Aceleração de vídeo</span>
           <select id="exportAcceleration" name="acceleration">
+            <option value="strict" selected>Exigir CEF e Vulkan na GPU</option>
             <option value="vram">Tentar GPU e VRAM</option>
-            <option value="strict">Exigir CEF e Vulkan</option>
-            <option value="standard">Padrão</option>
+            <option value="standard">Padrão (pode usar CPU)</option>
           </select>
         </label>
-        <p class="field-note">Ao exportar a seleção com GPU, CEF e Vulkan são obrigatórios; uma falha interrompe o export.</p>
+        <p class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
         </div>
         <label class="text-field">

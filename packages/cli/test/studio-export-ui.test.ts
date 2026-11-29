@@ -7,6 +7,39 @@ import { resolveChrome } from "@frankframes/engine";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
+test("exportação inicia com GPU estrita selecionada", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-strict-default-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      let body: Record<string, unknown> | undefined;
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export/preflight")) void request.respond({ status: 200, contentType: "application/json", body: '{"available":true}' });
+        else if (request.url().endsWith("/api/export") && request.method() === "POST") {
+          body = JSON.parse(request.postData()!);
+          void request.respond({ status: 400, contentType: "application/json", body: '{"code":"E_TEST","message":"teste"}' });
+        } else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton');
+      await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
+      assert.equal(await page.$eval('#exportAcceleration', el => (el as HTMLSelectElement).value), 'strict');
+      await page.$eval('#exportOutput', el => { (el as HTMLInputElement).value = 'teste.mp4'; });
+      const response = page.waitForResponse(r => r.url().endsWith('/api/export') && r.request().method() === 'POST');
+      await page.click('#exportStart'); await response;
+      assert.equal(body?.vram, true);
+      assert.equal(body?.strictVram, true);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("exportação exibe erro para destino escolhido com extensão incompatível", { timeout: 60000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");

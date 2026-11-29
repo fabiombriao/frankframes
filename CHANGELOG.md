@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O diálogo de exportação abre com CEF/Vulkan obrigatório para evitar fallback automático na escolha inicial.
+
 - Infraestrutura experimental de transações e histórico para operações em vários arquivos; a duplicação independente no Studio ainda não está conectada.
 
 - A inspeção CEF lê metadados incrementalmente, sem manter toda a saída bruta em memória.
