@@ -22,7 +22,7 @@ test("EDT-120 vínculos persistem, recusam edição temporal e respeitam revisã
     assert.equal(await readFile(entry, "utf8"), linked);
     const current = await info();
     assert.deepEqual(current.clips.map(c => c.linkGroup), ["g", "g"]);
-    for (const [path, body] of [["api/clips/a/trim", { start: 1.2 }], ["api/clips/a", { attributes: { "data-start": "2" } }], ["api/clips/move-batch", { ids: ["a"], delta: 1, revision: current.revision }]] as const) {
+    for (const [path, body] of [["api/clips/a/trim", { start: 1.2, revision: current.revision }], ["api/clips/a", { attributes: { "data-start": "2" } }], ["api/clips/move-batch", { ids: ["a"], delta: 1, revision: current.revision }]] as const) {
       const response = await post(path, body);
       assert.equal(response.status, 400);
       assert.equal((await response.json() as {code: string}).code, "E_LINKED_TIMING_UNSUPPORTED");
@@ -139,5 +139,32 @@ test("EDT-120 exclusão de vínculo completo mantém vizinhos, revisão e histó
     assert.equal(await readFile(entry, "utf8"), deleted);
     await studio.close(); studio = await startStudio({ entry });
     assert.deepEqual((await info()).clips.map(c => [c.id, c.start]), [["neighbor", 6]]);
+  } finally { await studio.close(); }
+});
+
+
+test("EDT-120 aparo vinculado preserva sincronismo, revisão e histórico", async t => {
+  const dir = await tempDir(t, "ff-linked-trim-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="1" data-duration="4" data-offset="2" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-playback-rate="2"></audio><div data-clip-id="n" data-start="8" data-duration="1"></div></main>';
+  await writeFile(entry, source);
+  let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(studio.url + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const info = async () => await (await fetch(studio.url + "api/composition")).json() as {revision: string; clips: {id: string; start: number; end: number; offset: number}[]};
+    const initial = await info();
+    assert.equal((await post("api/clips/v/trim", {start: 2, revision: "stale"})).status, 409);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/clips/v/trim", {start: 0, revision: initial.revision})).status, 400);
+    assert.equal(await readFile(entry, "utf8"), source);
+    const response = await post("api/clips/v/trim", {start: 2, revision: initial.revision});
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = await info();
+    assert.deepEqual(result.clips.map(c => [c.id, c.start, c.end, c.offset]), [["v", 2, 5, 4], ["a", 2, 5, 3], ["n", 8, 9, 0]]);
+    const trimmed = await readFile(entry, "utf8");
+    assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), trimmed);
+    await studio.close(); studio = await startStudio({ entry });
+    assert.deepEqual((await info()).clips.map(c => [c.id, c.start, c.end, c.offset]), [["v", 2, 5, 4], ["a", 2, 5, 3], ["n", 8, 9, 0]]);
   } finally { await studio.close(); }
 });

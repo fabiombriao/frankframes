@@ -1782,17 +1782,32 @@ data: ${JSON.stringify(job)}
     const body = objectBody(await bodyJson(req));
     const start = numeric(body, "start");
     const source = await readFile(entryPath, "utf8");
-    let next: string;
+    const group = clipLinkGroups(source).get(clipId);
+    if (group && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "a composição mudou; recarregue");
+    let next = source;
     try {
-      refuseLinkedTiming(source, [clipId]);
-      next = trimClipStart(source, { clipId, start });
+      if (group) {
+        const members = linkedClipMembers(source, group);
+        const before = loadComposition(source).clips;
+        const target = before.find(c => c.id === clipId);
+        if (!target || members.some(id => { const c = before.find(item => item.id === id); return !c || (c.tag !== "audio" && c.tag !== "video") || c.start !== target.start; })) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo exige mídias vinculadas com início alinhado.");
+        for (const id of members) next = trimClipStart(next, { clipId: id, start });
+        const after = validated(next, "aparar deixaria o contrato inválido").clips;
+        for (const c of before) {
+          const result = after.find(item => item.id === c.id);
+          const selected = members.includes(c.id);
+          const close = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) < 1e-7;
+          if (!result || !close(result.start, selected ? start : c.start) || !close(result.end, c.end) || !close(result.offset, selected ? c.offset + (start - c.start!) * c.playbackRate : c.offset) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
+        }
+      } else next = trimClipStart(source, { clipId, start });
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
-    preserveLinkedTiming(source, next);
+    if (!group) preserveLinkedTiming(source, next);
     const composition = validated(next, "aparar deixaria o contrato inválido");
-    if (next !== source) await commit(`aparar ${clipId}`, source, next);
+    if (await readFile(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+    if (next !== source) await commit(`aparar ${clipId}`, source, next, entryPath, !!group);
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
   };
 

@@ -3154,7 +3154,7 @@ import { createLayerEditor } from "/layers.js";
   function trimClip(id, start) {
     mutationQueue = mutationQueue
       .then(async () => {
-        const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/trim", { start });
+        const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/trim", { start, revision: state.markerRevision });
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         state.inspectorDirty = false;
         await refreshComposition();
