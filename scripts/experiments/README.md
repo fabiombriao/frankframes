@@ -67,7 +67,7 @@ Em 29/11/2026, com o FFmpeg fixado (SHA-256 `B70E75DE18CE17C53D228BCE738C661E1B3
 Reprodução no PowerShell (a fonte sintética é enviada à GPU; o encoder escolhido é `av1_vulkan`, mas não chega a executar):
 
 ```powershell
-$shaderPath = Join-Path $env:TEMP 'ff-edt140-param.hook'
+$shaderPath = Join-Path $env:TEMP ("ff-edt140-" + [guid]::NewGuid().ToString() + ".hook")
 @'
 //!PARAM opacity
 //!TYPE DYNAMIC float
