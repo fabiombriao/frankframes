@@ -997,6 +997,12 @@ textarea {
   cursor: pointer;
 }
 
+.timeline-marker[aria-pressed="true"] {
+  background: #fff;
+  outline: 2px solid #ffcc4d;
+  outline-offset: 2px;
+}
+
 .tick {
   position: absolute;
   top: 0;

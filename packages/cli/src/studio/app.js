@@ -174,6 +174,7 @@ import { createLayerEditor } from "/layers.js";
     },
     playhead: 0,
     markers: [],
+    selectedMarker: null,
     history: { canUndo: false, canRedo: false, undo: null, redo: null },
     busy: false,
     motionPresets: null,
@@ -381,6 +382,7 @@ import { createLayerEditor } from "/layers.js";
       fps: data.fps,
       contentEnd: asNumber(data.contentEnd),
     };
+    if (!state.markers.includes(state.selectedMarker) || state.selectedMarker >= state.total) state.selectedMarker = null;
     state.playhead = clamp(state.playhead, 0, maxPlayhead());
     state.selectedIds = new Set([...state.selectedIds].filter((id) => findClip(id)));
     keepKeyframeSelection();
@@ -1736,6 +1738,7 @@ import { createLayerEditor } from "/layers.js";
     const focusedMarker = document.activeElement?.classList.contains("timeline-marker")
       ? document.activeElement.dataset.markerTime : null;
     ruler.replaceChildren();
+    document.getElementById("removeMarker").disabled = state.selectedMarker === null;
     if (state.total <= 0) return;
     const pps = state.pxPerSecond;
     const { major, minor } = chooseStep(pps, state.fps);
@@ -1764,6 +1767,7 @@ import { createLayerEditor } from "/layers.js";
       marker.type = "button";
       marker.className = "timeline-marker";
       marker.dataset.markerTime = String(time);
+      marker.setAttribute("aria-pressed", String(state.selectedMarker === time));
       marker.style.left = time * pps + "px";
       marker.setAttribute("aria-label", "Ir ao marcador em " + time.toFixed(2) + " segundos; Alt+clique ou Delete para remover");
       marker.title = marker.getAttribute("aria-label");
@@ -1773,7 +1777,11 @@ import { createLayerEditor } from "/layers.js";
       marker.addEventListener("click", (event) => {
         event.stopPropagation();
         if (event.altKey) removeMarker();
-        else seekPreview(clamp(time, 0, maxPlayhead()), true);
+        else {
+          state.selectedMarker = time;
+          scheduleRuler();
+          seekPreview(clamp(time, 0, maxPlayhead()), true);
+        }
       });
       marker.addEventListener("keydown", (event) => {
         if (event.key !== "Delete" && event.key !== "Backspace") return;
@@ -2980,6 +2988,10 @@ import { createLayerEditor } from "/layers.js";
       await refreshComposition();
     });
   }
+  document.getElementById("removeMarker").addEventListener("click", () => {
+    const selected = state.selectedMarker;
+    if (selected !== null) saveMarkers((markers) => markers.filter((time) => time !== selected));
+  });
   document.getElementById("addMarker").addEventListener("click", () => {
     if (state.total <= 0) return;
     const time = roundToFrame(clamp((readPlayerTime() ?? state.playhead * 1000) / 1000, 0, maxPlayhead()), state.fps);

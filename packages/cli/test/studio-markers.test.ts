@@ -45,16 +45,28 @@ test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) 
       await frame.waitForSelector("[data-ff-scrub]");
       assert.equal(await page.$$(".timeline-marker").then((items) => items.length), 1);
       await page.click("#frameNext");
-      await page.click(".timeline-marker");
+      await page.$eval(".timeline-marker", (el) => (el as HTMLButtonElement).click());
       await frame.waitForFunction(() => (document.querySelector('[data-ff-scrub]') as HTMLInputElement)?.value === '1');
+      await page.waitForSelector('.timeline-marker[aria-pressed="true"]');
+      assert.equal(await page.$eval("#removeMarker", (el) => (el as HTMLButtonElement).disabled), false);
       assert.equal(await page.$$(".timeline-marker").then((items) => items.length), 1);
       await page.focus(".timeline-marker");
       await page.$eval('#timelineScroll', (el) => el.dispatchEvent(new Event('scroll')));
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('timeline-marker')), true);
-      await page.keyboard.press("Delete");
+      await page.click("#removeMarker");
       await page.waitForFunction(() => !(document.querySelector('.timeline-marker')));
       assert.equal(await readFile(entry, 'utf8'), html);
+      assert.equal(await page.$eval("#removeMarker", (el) => (el as HTMLButtonElement).disabled), true);
+      await page.click("#undoButton");
+      await page.waitForSelector(".timeline-marker");
+      await page.focus(".timeline-marker");
+      await page.keyboard.press("Delete");
+      await page.waitForFunction(() => !document.querySelector(".timeline-marker"));
+      await page.click("#undoButton");
+      await page.waitForSelector(".timeline-marker");
+      await page.click("#redoButton");
+      await page.waitForFunction(() => !document.querySelector(".timeline-marker"));
       await page.setRequestInterception(true);
       page.on("request", (request) => {
         if (request.method() === "POST" && request.url().endsWith("/api/composition")) void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "falha simulada" }) });
@@ -100,6 +112,29 @@ test("marcadores mantêm tempos ao alterar FPS e duração e reabrir", async () 
       assert.deepEqual(reopened.markers, [1, 4]);
       assert.deepEqual(reopened.fps, { num: 24, den: 1 });
       assert.equal(reopened.duration, 2);
+    } finally { await studio.close(); }
+  });
+});
+
+test("API preserva inclusão e remoção no histórico e após reabrir", async () => {
+  await withTempDir("ff-marker-history-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    let studio = await startStudio({ entry });
+    const get = async () => await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string; markers: number[] };
+    const post = async (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      let info = await get();
+      assert.equal((await post("/api/composition", { markers: [1, 2], revision: info.revision })).status, 200);
+      info = await get();
+      assert.equal((await post("/api/composition", { markers: [2], revision: info.revision })).status, 200);
+      assert.equal((await post("/api/undo", {})).status, 200);
+      assert.deepEqual((await get()).markers, [1, 2]);
+      assert.equal((await post("/api/redo", {})).status, 200);
+      assert.deepEqual((await get()).markers, [2]);
+      await studio.close();
+      studio = await startStudio({ entry });
+      assert.deepEqual((await get()).markers, [2]);
     } finally { await studio.close(); }
   });
 });

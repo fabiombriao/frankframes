@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: seleção visual de marcador e botão para removê-lo, com histórico existente.
+
 - Studio: troca de modelo de legendas existentes com revisões e histórico.
 
 - Studio: biblioteca descobre mídias locais em assets e oferece busca por nome e tipo (EDT-126).
