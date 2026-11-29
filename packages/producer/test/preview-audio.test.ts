@@ -26,7 +26,7 @@ test("divisão vinculada dentro de fades preserva PCM das faixas", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
   const dir = await tempDir(t, "ff-linked-fade-");
   await writeFile(join(dir, "tone.wav"), tone(2));
-  const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" data-ff-link-group="g" src="tone.wav" data-start="0" data-duration="2" data-fade-in="0.8" data-fade-out="0.8"></audio><audio data-clip-id="b" data-ff-link-group="g" src="tone.wav" data-start="0" data-duration="2" data-volume="0.3" data-fade-in="0.6" data-fade-out="0.6"></audio></main>`;
+  const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" data-ff-link-group="g" src="tone.wav" data-start="0" data-duration="2" data-fade-in="0.8" data-fade-out="0.8" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9}]'></audio><audio data-clip-id="b" data-ff-link-group="g" src="tone.wav" data-start="0" data-duration="2" data-volume="0.3" data-fade-in="0.6" data-fade-out="0.6"></audio></main>`;
   let edited = splitLinkedClips(source, { groupId: "g", at: 0.4, newGroupId: "g2", newIds: { a: "a2", b: "b2" } });
   edited = splitLinkedClips(edited, { groupId: "g2", at: 1.6, newGroupId: "g3", newIds: { a2: "a3", b2: "b3" } });
   const pcm = async (html: string, name: string) => {
