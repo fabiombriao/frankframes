@@ -85,7 +85,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.$eval('.clip-bar[data-clip-id="a"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await page.click('#transcribeButton');
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Escolha/);
-    await page.select('#transcribeProvider', 'local'); await page.click('#transcribeButton');
+    await page.select('#transcribeProvider', 'faster-whisper'); await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Transcrevendo'));
     assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /progresso e o tempo restante não estão disponíveis/);
     await page.click('#cancelTranscription');
@@ -108,7 +108,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.reload(); await page.waitForSelector('.clip-bar[data-clip-id="v"]');
     assert.match(await readFile(entry, 'utf8'), /data-composition-src/);
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await page.select('#transcribeProvider', 'local');
+    await page.select('#transcribeProvider', 'faster-whisper');
     assert.equal(await page.$$eval('input[name="captionPreset"]', items => items.length), 5);
     assert.equal(await page.$$eval('.caption-preview-karaoke .caption-preview-active', items => items.length), 1);
     const { CAPTION_STYLES } = await import("@frankframes/producer");
@@ -139,7 +139,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     await page.$eval('.clip-bar[data-clip-id="v"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     failUi = true; await page.click('#transcribeButton');
     await page.waitForFunction(() => document.querySelector('#transcribeResult')?.textContent?.includes('Falha na transcrição'));
-    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /Confira a configuração, as credenciais e o arquivo de mídia/);
+    assert.match(await page.$eval('#transcribeResult', e => e.textContent!), /FRANKFRAMES_FASTER_WHISPER_MODEL/);
     assert.doesNotMatch(await page.$eval('#transcribeResult', e => e.textContent!), /secret-token/);
     await page.$eval('.clip-bar[data-clip-id="silent"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     assert.equal(await page.$eval('#transcribeSection', e => (e as HTMLElement).hidden), true);
@@ -382,4 +382,46 @@ test("desconexão cancela o provedor e descarta resultado tardio", async (t) => 
     await ready; controller.abort(); await assert.rejects(request); await canceled; release();
     await new Promise(r => setTimeout(r, 50)); assert.equal(await readFile(entry, "utf8"), html);
   } finally { release(); await studio.close(); }
+});
+
+
+test("Faster Whisper no Studio recusa recursos ausentes sem expor caminhos", async t => {
+  const dir = await tempDir(t, "ff-studio-faster-missing-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
+  await writeFile(join(dir, "a.wav"), "a");
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "faster-whisper" }) });
+    assert.equal(response.status, 502);
+    assert.match(await response.text(), /FRANKFRAMES_FASTER_WHISPER_MODEL/);
+  } finally { await studio.close(); }
+});
+
+
+test("aceite real opt-in: Faster Whisper gera legendas no Studio", { timeout: 180000 }, async t => {
+  const { FF_TEST_PYTHON, FF_TEST_MODEL, FF_TEST_CUDA_PATHS, FF_TEST_AUDIO } = process.env;
+  if (!FF_TEST_PYTHON || !FF_TEST_MODEL || !FF_TEST_CUDA_PATHS || !FF_TEST_AUDIO) return t.skip("defina FF_TEST_PYTHON, FF_TEST_MODEL, FF_TEST_CUDA_PATHS e FF_TEST_AUDIO");
+  const dir = await tempDir(t, "ff-studio-faster-real-");
+  const { copyFile } = await import("node:fs/promises");
+  await copyFile(FF_TEST_AUDIO, join(dir, "video.mp4"));
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="8"><video data-clip-id="v" data-start="0" data-duration="8" src="video.mp4"></video></div>');
+  const keys = ["FRANKFRAMES_FASTER_WHISPER_PYTHON", "FRANKFRAMES_FASTER_WHISPER_MODEL", "FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS"] as const;
+  const before = keys.map(k => process.env[k]);
+  [process.env[keys[0]], process.env[keys[1]], process.env[keys[2]]] = [FF_TEST_PYTHON, FF_TEST_MODEL, FF_TEST_CUDA_PATHS];
+  const studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const response = await post("api/transcribe", { clipId: "v", provider: "faster-whisper", language: "pt" });
+    assert.equal(response.status, 200, await response.clone().text());
+    const result = await response.json() as any;
+    assert.ok(result.words.length);
+    const applied = await post("api/transcribe/apply", { ...result, style: "karaoke" });
+    assert.equal(applied.status, 200, await applied.clone().text());
+    assert.match(await readFile(entry, "utf8"), /data-composition-src/);
+  } finally {
+    await studio.close();
+    keys.forEach((key, i) => { if (before[i] === undefined) delete process.env[key]; else process.env[key] = before[i]; });
+  }
 });

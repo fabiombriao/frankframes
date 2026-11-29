@@ -16,3 +16,11 @@ test("configuração de transcrição lê somente o provedor selecionado e respe
   assert.deepEqual(await studioTranscribeConfig("openai-compatible", { OPENAI_API_KEY: "process-key", OPENAI_BASE_URL: "https://process.invalid" }, file), { apiKey: "process-key", baseUrl: "https://process.invalid" });
   assert.deepEqual(await studioTranscribeConfig("groq", {}, join(dir, "missing")), {});
 });
+
+
+test("Faster Whisper lê caminhos locais e prioriza o ambiente", async t => {
+  const dir = await tempDir(t, "ff-faster-config-");
+  const file = join(dir, ".env");
+  await writeFile(file, 'FRANKFRAMES_FASTER_WHISPER_PYTHON=python-local\nFRANKFRAMES_FASTER_WHISPER_MODEL=/modelo\nFRANKFRAMES_FASTER_WHISPER_CUDA_PATHS=/cuda\n');
+  assert.deepEqual(await studioTranscribeConfig("faster-whisper", { FRANKFRAMES_FASTER_WHISPER_PYTHON: "python-env" }, file), { fasterWhisper: { python: "python-env", modelPath: "/modelo", cudaPaths: ["/cuda"] } });
+});

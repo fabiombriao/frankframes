@@ -1,15 +1,22 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
 import { parseEnv } from "node:util";
 
 /** Lê apenas configuração de transcrição; nunca altera o ambiente do processo. */
 export async function studioTranscribeConfig(
-  provider: "local" | "groq" | "openai-compatible",
+  provider: "local" | "faster-whisper" | "groq" | "openai-compatible",
   env: NodeJS.ProcessEnv = process.env,
   file = resolve(process.cwd(), ".env"),
-): Promise<{ apiKey?: string; baseUrl?: string }> {
+): Promise<{ apiKey?: string; baseUrl?: string; fasterWhisper?: { python: string; modelPath: string; cudaPaths: string[] } }> {
   if (provider === "local") return {};
+  if (provider === "faster-whisper") {
+    let local: Record<string, string | undefined> = {};
+    try { local = parseEnv(await readFile(file, "utf8")); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const value = (key: string) => env[key] || local[key] || "";
+    return { fasterWhisper: { python: value("FRANKFRAMES_FASTER_WHISPER_PYTHON"), modelPath: value("FRANKFRAMES_FASTER_WHISPER_MODEL"), cudaPaths: value("FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS").split(delimiter).filter(Boolean) } };
+  }
   const key = provider === "groq" ? "GROQ_API_KEY" : "OPENAI_API_KEY";
   let local: Record<string, string | undefined> = {};
   if (!env[key] || (provider === "openai-compatible" && !env.OPENAI_BASE_URL)) {

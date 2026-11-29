@@ -102,3 +102,9 @@ modo remoto (Groq / OpenAI-compatible) está completo.
 
 O instalador **não** contém modelo nem binário de transcrição. `uninstall` do modelo é um comando
 (`frankframes models remove whisper-large-v3-turbo`) e devolve o espaço.
+
+## Faster Whisper no Studio
+
+Selecione **Faster Whisper (local, CUDA)**. Configure no ambiente ou no `.env` do diretório de inicialização `FRANKFRAMES_FASTER_WHISPER_PYTHON` (executável Python com faster-whisper instalado), `FRANKFRAMES_FASTER_WHISPER_MODEL` (caminho absoluto para snapshot CTranslate2 já instalado) e `FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS` (diretórios absolutos das bibliotecas CUDA, separados por `;` no Windows ou `:` no Linux). Não há download, upload ou fallback para CPU. Para usar o vendor principal, defina `FRANKFRAMES_HOME` como a raiz que contém `ffmpeg`.
+
+Aceite real opt-in: defina `FF_TEST_PYTHON`, `FF_TEST_MODEL`, `FF_TEST_CUDA_PATHS` e `FF_TEST_AUDIO` (por exemplo, `video-teste.mp4`) com os recursos locais, além de `FRANKFRAMES_HOME` para o vendor principal; execute `node --test --test-name-pattern="aceite real opt-in" packages/cli/test/studio-transcribe.test.ts`. O teste copia a mídia para um projeto temporário e verifica transcrição e aplicação de legendas.
