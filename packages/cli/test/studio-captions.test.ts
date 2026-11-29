@@ -472,6 +472,70 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
 });
 
 
+test("Studio: substituição literal em duas legendas preserva rascunhos e histórico", { timeout: 180_000 }, async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (studio) => {
+    const source = buildCaptionComposition(
+      [segment(0, "café café"), segment(1.5, "outro café"), segment(3, "CAFE café")],
+      { width: 1080, height: 1920, fps: 10 },
+    );
+    await writeFile(studio.captions, source, "utf8");
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      const remote: string[] = [];
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        const url = request.url();
+        if (/^https?:/.test(url) && !url.startsWith(studio.url)) { remote.push(url); void request.abort(); }
+        else void request.continue();
+      });
+      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = (id: number) => `#captionsList li[data-cue-id="cap-${id}"]`;
+      await page.waitForSelector(row(2));
+      const value = (id: number) => page.$eval(`${row(id)} .caption-text`, el => (el as HTMLTextAreaElement).value);
+      const waitSaved = (id: number, text: string) => page.waitForFunction((selector, expected) => (document.querySelector(selector) as HTMLElement | null)?.dataset.serverText === expected, { timeout: 15000 }, `${row(id)} .caption-text`, text);
+      const beforeHistory = (await get(`${studio.url}api/history`)).json;
+      // A segunda correspondência existe apenas no rascunho digitado.
+      await page.click(`${row(1)} .caption-text`, { count: 3 });
+      await page.keyboard.type("outro café café");
+      await page.type("#captionsSearch", "café café");
+      await page.type("#captionsReplace", "chá");
+      await page.click("#captionsReplaceAll");
+      assert.equal(await value(0), "chá");
+      assert.equal(await value(1), "outro chá");
+      assert.equal(await value(2), "CAFE café");
+      assert.equal(await readFile(studio.captions, "utf8"), source);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, beforeHistory);
+      await page.click(`${row(0)} .caption-apply`);
+      await waitSaved(0, "chá");
+      assert.equal(await value(1), "outro chá");
+      assert.deepEqual(await textsOf(studio.captions), ["chá", "outro café", "CAFE café"]);
+      await page.click(`${row(1)} .caption-apply`);
+      await waitSaved(1, "outro chá");
+      assert.deepEqual(await textsOf(studio.captions), ["chá", "outro chá", "CAFE café"]);
+      const start = `${row(1)} input[aria-label^="Início"]`;
+      await page.click(start, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(start, "1.4");
+      await page.click(`${row(1)} .caption-timing-apply`);
+      await page.waitForFunction(selector => (document.querySelector(selector) as HTMLElement | null)?.dataset.saved === "1.4", { timeout: 15000 }, start);
+      await page.waitForFunction(() => !(document.getElementById("exportButton") as HTMLButtonElement).disabled, { timeout: 15000 });
+      await page.click("#undoButton");
+      await page.waitForFunction(selector => (document.querySelector(selector) as HTMLInputElement | null)?.value === "1.5", { timeout: 15000 }, start);
+      assert.deepEqual(await textsOf(studio.captions), ["chá", "outro chá", "CAFE café"]);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForSelector(row(1));
+      assert.equal(await value(0), "chá"); assert.equal(await value(1), "outro chá");
+      assert.equal(await page.$eval(start, el => (el as HTMLInputElement).value), "1.5");
+      assert.deepEqual(remote, []);
+    } finally { await browser.close(); }
+  });
+});
+
 test("API SRT valida intervalos sem alterar o projeto", async () => {
   await withStudio(async (studio) => {
     const before = await readFile(studio.entry, "utf8");
