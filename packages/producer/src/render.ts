@@ -505,7 +505,7 @@ async function renderPipeline(
   // atrasa a textura de forma não determinística. Nesses casos, software.
   const requested = options.gpu ?? "auto";
   const gpu =
-    requested === "hardware" || prepared.manifest === undefined ? requested : "software";
+    requested === "hardware" || options.vram === true || prepared.manifest === undefined ? requested : "software";
   if (requested === "auto" && gpu === "software" && prepared.manifest !== undefined) {
     warnings.push("composição com vídeo: render forçado em software para manter o frame determinístico");
   }

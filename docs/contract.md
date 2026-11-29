@@ -828,7 +828,9 @@ um quadro na saída JPEG quando o início cai entre dois quadros.
   O resultado do produtor informa `videoRoute` como `cef-vulkan`, `vulkan-camadas`, `camadas`
   ou `integral`, conforme o caminho realmente usado. Na API de exportação do Studio, `vram` é um
   booleano opcional, falso quando omitido. O formulário oferece tentar VRAM e o job concluído mostra
-  a rota efetiva. A tentativa continua sujeita às sondas e avisos descritos acima.
+  a rota efetiva. Ao solicitar VRAM, o Studio encaminha `gpu: hardware`; na API do produtor,
+  `auto` com VRAM não é convertido para software pela presença de vídeo. A tentativa continua
+  sujeita às sondas e avisos descritos acima.
   A API `probeVram` verifica codec, modo de GPU, presença do CEF e, quando presentes, encoder
   Vulkan e decodificação de cada fonte. A verificação do AV1 gerado pela sonda decodifica e reencodifica os quadros em Vulkan; falhas são identificadas na etapa correspondente. `available: true` indica somente pré-requisitos aprovados:
   a transferência de textura CEF e a rota efetiva são comprovadas apenas no render. A sonda aceita

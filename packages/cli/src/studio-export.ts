@@ -277,6 +277,7 @@ export function createExporter(options: ExporterOptions): Exporter {
           codec: codec as VideoCodec,
           preset: preset as Preset,
           vram: request.vram === true,
+          ...(request.vram === true ? { gpu: "hardware" as const } : {}),
           strictVram: request.strictVram === true || (frameRange !== undefined && request.vram === true),
           ...(frameRange === undefined ? {} : { frameRange }),
           signal: abort.signal,

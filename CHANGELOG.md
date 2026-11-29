@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio encaminha GPU de hardware ao solicitar VRAM; o produtor preserva `auto` nesse pedido.
+
 - A transcrição remota recusa tempos ausentes ou inválidos em vez de convertê-los silenciosamente para zero.
 
 - A verificação do AV1 na sonda CEF/Vulkan usa decodificação e reencodificação na GPU.

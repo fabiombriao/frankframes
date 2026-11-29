@@ -78,6 +78,7 @@ test("export: pedido de VRAM chega ao produtor e parâmetros inválidos são rec
     await exporter.start({ preset: "draft", output: "a.mp4", vram: true });
     await exporter.idle();
     assert.equal(calls[0]?.vram, true);
+    assert.equal(calls[0]?.gpu, "hardware");
   });
 });
 
@@ -90,6 +91,7 @@ test("export: rota estrita valida e repassa os parâmetros", async () => {
     await exporter.idle();
     assert.equal(calls[0]?.strictVram, true);
     assert.equal(calls[0]?.vram, true);
+    assert.equal(calls[0]?.gpu, "hardware");
   });
 });
 
