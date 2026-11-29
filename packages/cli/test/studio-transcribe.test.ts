@@ -282,3 +282,42 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
     }
   } finally { await browser.close(); }
 });
+
+test("transcrições pendentes antigas expiram ao atingir o limite", async (t) => {
+  const dir = await tempDir(t, "ff-transcribe-limit-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="3" src="a.wav"></audio></div></body></html>`);
+  await writeFile(join(dir, "a.wav"), "simulado");
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: "oi", start: 0, end: 1 }] }) }) });
+  const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const results: unknown[] = [];
+    for (let i = 0; i < 33; i++) results.push(await (await post("api/transcribe", { clipId: "a", provider: "local" })).json());
+    const response = await post("api/transcribe/apply", results[0] as object);
+    assert.equal(response.status, 409);
+    assert.match(await response.text(), /expirou.*transcreva novamente/i);
+    const applied = await post("api/transcribe/apply", results[32] as object);
+    assert.equal(applied.status, 200, await applied.clone().text());
+  } finally { await studio.close(); }
+});
+
+test("transcrição expira com o tempo e recusa resultado grande", async (t) => {
+  const dir = await tempDir(t, "ff-transcribe-expiry-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, `<html><body><div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="3" src="a.wav"></audio></div></body></html>`);
+  await writeFile(join(dir, "a.wav"), "simulado");
+  let large = false;
+  const studio = await startStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "oi", segments: [], words: [{ word: large ? "x".repeat(5 * 1024 * 1024) : "oi", start: 0, end: 1 }] }) }) });
+  const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const now = Date.now;
+  try {
+    const token = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as object;
+    Date.now = () => now() + 31 * 60 * 1000;
+    const expired = await post("api/transcribe/apply", token);
+    assert.equal(expired.status, 409); assert.match(await expired.text(), /E_TRANSCRIBE_EXPIRED/);
+    Date.now = now;
+    large = true;
+    const oversized = await post("api/transcribe", { clipId: "a", provider: "local" });
+    assert.equal(oversized.status, 413); assert.match(await oversized.text(), /E_TRANSCRIBE_TOO_LARGE/);
+  } finally { Date.now = now; await studio.close(); }
+});

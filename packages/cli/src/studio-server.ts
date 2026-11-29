@@ -393,7 +393,28 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   });
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
 
-  const pendingTranscriptions = new Map<string, { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> }>();
+  type Pending = { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> };
+  // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.
+  const pendingTranscriptions = new Map<string, { json: string; expires: number; timer: NodeJS.Timeout }>();
+  let pendingBytes = 0;
+  const removePending = (token: string) => {
+    const item = pendingTranscriptions.get(token);
+    if (!item) return;
+    clearTimeout(item.timer);
+    pendingBytes -= item.json.length * 2;
+    pendingTranscriptions.delete(token);
+  };
+  const savePending = (token: string, pending: Pending) => {
+    const json = JSON.stringify(pending);
+    const bytes = json.length * 2;
+    if (bytes > 8 * 1024 * 1024) throw hintedError(413, "E_TRANSCRIBE_TOO_LARGE", "Transcrição grande demais para revisão.", "Transcreva um arquivo menor ou divida a mídia e tente novamente.");
+    while (pendingTranscriptions.size >= 32 || pendingBytes + bytes > 8 * 1024 * 1024) removePending(pendingTranscriptions.keys().next().value!);
+    const expires = Date.now() + 30 * 60 * 1000;
+    const timer = setTimeout(() => removePending(token), 30 * 60 * 1000);
+    timer.unref();
+    pendingTranscriptions.set(token, { json, expires, timer });
+    pendingBytes += bytes;
+  };
   const clients = new Set<ServerResponse>();
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
@@ -2202,7 +2223,7 @@ data: ${JSON.stringify(job)}
           const result = await transcriber.transcribe(realFile, { language: language as string | undefined });
           if (await realpath(file!) !== realFile || await hashMedia(realFile) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           const token = crypto.randomUUID();
-          pendingTranscriptions.set(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
+          savePending(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
           sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision: sourceRevision(transcriptionSource) });
         } catch (error) {
           if (error instanceof ReplyError) throw error;
@@ -2214,8 +2235,13 @@ data: ${JSON.stringify(job)}
         await serial(async () => {
           const { token, clipId, revision, style } = objectBody(await bodyJson(req));
           if (style !== undefined && (typeof style !== "string" || !["classic", "box", "karaoke", "outline", "glow"].includes(style))) throw new ReplyError(400, "E_CAPTION_STYLE", "Modelo de legenda inválido.");
-          const pending = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
-          if (!pending || clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
+          const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
+          if (!item || item.expires <= Date.now()) {
+            if (item && typeof token === "string") removePending(token);
+            throw hintedError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou ou não está mais disponível.", "Transcreva novamente para aplicar as legendas.");
+          }
+          const pending = JSON.parse(item.json) as Pending;
+          if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
           const source = await readFile(entryPath, "utf8");
           if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file || await hashMedia(pending.file) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
           const clip = loadComposition(source).clips.find(item => item.id === clipId);
@@ -2224,7 +2250,7 @@ data: ${JSON.stringify(job)}
             const segments = wordsToTimeline(pending.segments.map(segment => ({ word: segment.text, start: segment.start, end: segment.end })), { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
             if (!segments.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhum segmento está dentro do trecho selecionado.");
             await insertCaptions(segments.map(segment => ({ start: segment.start, end: segment.end, text: segment.word })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
-            pendingTranscriptions.delete(token as string);
+            removePending(token as string);
             return;
           }
           if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "A transcrição não contém palavras com tempo.");
@@ -2238,7 +2264,7 @@ data: ${JSON.stringify(job)}
             else group.push(word);
           }
           await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
-          pendingTranscriptions.delete(token as string);
+          removePending(token as string);
         });
         return;
       }
@@ -2470,6 +2496,7 @@ data: ${JSON.stringify(job)}
       clients.clear();
       await closed.promise;
       await Promise.all(requests);
+      for (const token of pendingTranscriptions.keys()) removePending(token);
       await Promise.all(streams);
     })(),
   };
