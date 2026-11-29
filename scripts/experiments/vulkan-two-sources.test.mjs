@@ -12,6 +12,7 @@ test('mistura Vulkan e controles negativos de alfa e atraso', () => {
     [['--negative-delay'], 1, /antes do início:/],
     [['--negative-sequence-alpha'], 1, /sequência quadro/],
     [['--negative-sequence-time'], 1, /sequência quadro/],
+    [['--negative-pts'], 1, /PTS da sequência|frames encoded/],
   ]) {
     const run = spawnSync(process.execPath, [experiment, '--producer-blend', ...args], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     assert.equal(run.status, expected, run.stderr || String(run.error));
