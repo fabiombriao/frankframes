@@ -74,6 +74,41 @@ test("divisão com transição e automação persiste no histórico e na reabert
     } finally { await reopened.close(); }
   }));
 
+test("divisão com fade e volume preserva histórico do Studio", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = `<main data-composition-id="main" data-duration="6"><audio data-clip-id="a" src="a.wav" data-start="2" data-duration="4" data-fade-in="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":1,"volume":0.4},{"time":4,"volume":1}]'></audio></main>`;
+    await writeFile(entry, source, "utf8");
+    const cut = await post(`${server.url}api/clips/a/split`, {at:3});
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-fade-duration="4"/);
+    assert.match(saved, /data-volume-elapsed="1"/);
+    for (const request of [
+      {op:"add", time:0.5, prop:"volume", value:0.5},
+      {op:"edit", time:1, prop:"volume", value:0.5},
+      {op:"move", time:1, to:0.5, track:"volume"},
+      {op:"remove", time:1, track:"volume"},
+    ]) {
+      const refused = await post(`${server.url}api/clips/a/keyframes`, request);
+      assert.notEqual(refused.status, 200);
+      assert.equal(await readFile(entry, "utf8"), saved);
+    }
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    const reopened = await startStudio({entry});
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as {clips: Array<{id:string; fadeElapsed?:number; volumeElapsed?:number; keyframes:Array<{time:number; volume?:number}>}>};
+      const first = data.clips.find(c => c.id === "a")!;
+      const second = data.clips.find(c => c.id === cut.json.id)!;
+      assert.equal(first.volumeElapsed, 0);
+      assert.equal(second.volumeElapsed, 1);
+      assert.deepEqual(second.keyframes.filter(p => p.volume !== undefined).map(p => [p.time, p.volume]), [[0, 0.4], [3, 1]]);
+      assert.equal(await readFile(entry, "utf8"), saved);
+    } finally { await reopened.close(); }
+  }));
+
 test("aparo de volume no Studio persiste, desfaz e reabre", () =>
   withStudio(async (server, _dir, entry) => {
     const source = ENTRY.replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></div>\n</body>`);
@@ -384,7 +419,16 @@ test("split dentro do fade persiste no Studio e recusas não alteram histórico"
     const music = source.replace('data-fade-in=', 'data-audio-role="music" data-fade-in=');
     await writeFile(entry, music);
     assert.equal((await post(`${server.url}api/clips/v/split`, {at:1})).status, 200);
-    for (const extra of ['data-playback-rate="2"', `data-keyframes='[{"time":0,"volume":1}]'`]) {
+    const automated = source.replace('data-fade-in=', `data-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]' data-fade-in=`);
+    await writeFile(entry, automated);
+    assert.equal((await post(`${server.url}api/clips/v/split`, {at:1})).status, 200);
+    const automatedSplit = await readFile(entry, 'utf8');
+    assert.match(automatedSplit, /data-volume-elapsed="1"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, 'utf8'), automated);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, 'utf8'), automatedSplit);
+    for (const extra of ['data-playback-rate="2"']) {
       const input = source.replace('data-fade-in=', `${extra} data-fade-in=`);
       await writeFile(entry, input);
       const history = await (await fetch(`${server.url}api/history`)).json();

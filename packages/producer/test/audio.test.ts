@@ -892,10 +892,12 @@ test("PCM de vídeo com áudio mantém fades após split dentro das rampas", {ti
   const dir = await tempDir(t, "ff-video-fade-");
   const file = join(dir, "source.mp4");
   await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=size=16x16:rate=10:duration=4", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", "-y", file]);
-  const original = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" data-start="0" data-duration="4" src="source.mp4" data-fade-in="2" data-fade-out="2"></video></main>`;
-  const split = splitClip(splitClip(original, {clipId:"a", at:1, newId:"b"}), {clipId:"b", at:3, newId:"c"});
+  const original = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" data-start="0" data-duration="4" src="source.mp4" data-fade-in="2" data-fade-out="2" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":4,"volume":0.9}]'></video></main>`;
+  let split = splitClip(splitClip(original, {clipId:"a", at:1, newId:"b"}), {clipId:"b", at:3, newId:"d"});
+  for (const clipId of ["a", "b", "d"]) split = applyStudioClipPatch(split, {clipId, attributes:{"data-volume":"0.5"}});
+  const reference = applyStudioClipPatch(original, {clipId:"a", attributes:{"data-volume":"0.5"}});
   const buffers: Buffer[] = [];
-  for (const [i, html] of [original, split].entries()) {
+  for (const [i, html] of [reference, split].entries()) {
     const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 4});
     assert.equal(clips.length, i ? 3 : 1);
     const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
@@ -955,6 +957,28 @@ test("PCM preserva ducking com duas vozes e música iniciada em 2s", {timeout:12
   await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.4|0.4:s=48000:d=8", "-y", file]);
   const original = `<main data-composition-id="c" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="4" src="source.wav" data-audio-role="music" data-fade-in="2" data-fade-out="2"></audio><audio data-clip-id="v" data-start="2.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio><audio data-clip-id="v2" data-start="4.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio></main>`;
   const split = splitClip(splitClip(original, {clipId:"a", at:3, newId:"b"}), {clipId:"b", at:5, newId:"c"});
+  const buffers: Buffer[] = [];
+  for (const [i, html] of [original, split].entries()) {
+    const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 8});
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips, totalSeconds:8, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  assert.equal(buffers[0]!.length, buffers[1]!.length);
+  for (let i = 0; i < buffers[0]!.length; i += 2) {
+    const delta = Math.abs(buffers[0]!.readInt16LE(i) - buffers[1]!.readInt16LE(i));
+    assert.ok(delta <= 2, `amostra ${i/2}: diferença ${delta}`);
+  }
+});
+
+test("PCM preserva automação, fades e ducking após múltiplos cortes em fps fracionário", {timeout:120_000}, async t => {
+  const {ffmpeg} = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-duck-fade-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.4|0.4:s=48000:d=8", "-y", file]);
+  const original = `<main data-composition-id="c" data-fps="30000/1001" data-duration="8"><audio data-clip-id="a" data-start="2" data-duration="4" src="source.wav" data-volume-window-start="1" data-volume-window-duration="2" data-volume-extension-keyframes='[ {"time":0,"volume":0.2}, {"time":4,"volume":0.7} ]' data-volume-keyframes='[ {"time":1,"volume":0.3}, {"time":2,"volume":0.9}, {"time":3,"volume":0.5} ]' data-audio-role="music" data-fade-in="2" data-fade-out="2"></audio><audio data-clip-id="v" data-start="2.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio><audio data-clip-id="v2" data-start="4.5" data-duration="1" src="source.wav" data-audio-role="voice"></audio></main>`;
+  const split = splitClip(splitClip(original, {clipId:"a", at:2 + 30*1001/30000, newId:"b"}), {clipId:"b", at:2 + 90*1001/30000, newId:"c"});
   const buffers: Buffer[] = [];
   for (const [i, html] of [original, split].entries()) {
     const clips = audioClipsFor({composition: loadComposition(html), entryDir: dir, seconds: 8});

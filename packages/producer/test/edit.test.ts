@@ -4,7 +4,29 @@ import assert from "node:assert/strict";
 import { applyStudioClipPatch, applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
+import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
 import { annotateCompiled } from "../src/compile.ts";
+
+test("metades com fade recusam toda edição de volume e mantêm trilha visual editável", () => {
+  const source = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" src="a.mp4" data-duration="4" data-fade-in="2" data-keyframes='[{"time":0,"x":0,"volume":0.2},{"time":1,"x":10,"volume":0.4},{"time":1.5,"volume":0.5},{"time":4,"x":40,"volume":1}]'></video></main>`;
+  const split = splitClip(source, {clipId:"a", at:1, newId:"b"});
+  for (const [clipId, time] of [["a", 1], ["b", 0]] as const) {
+    const requests: KeyframeRequest[] = [
+      {clipId, op:"add", time:0.5, prop:"volume", value:0.5},
+      {clipId, op:"edit", time, prop:"volume", value:0.8},
+      {clipId, op:"move", time, to:0.5, track:"volume"},
+      {clipId, op:"remove", time, prop:"volume"},
+      {clipId, op:"remove", time, track:"volume"},
+    ];
+    for (const request of requests) assert.throws(() => editKeyframes(split, request), {code:"E_KEYFRAME_PROP"});
+    assert.notEqual(editKeyframes(split, {clipId, op:"edit", time, prop:"x", value:12}), split);
+    assert.notEqual(editKeyframes(split, {clipId, op:"move", time, to:0.5, track:"visual"}), split);
+    assert.notEqual(editKeyframes(split, {clipId, op:"remove", time, prop:"x"}), split);
+    assert.notEqual(editKeyframes(split, {clipId, op:"add", time:0.5, prop:"opacity", value:0.5}), split);
+  }
+  assert.throws(() => editKeyframes(split, {clipId:"b", op:"move", time:0.5, to:1}), {code:"E_KEYFRAME_PROP"});
+  assert.throws(() => editKeyframes(split, {clipId:"b", op:"remove", time:0.5}), {code:"E_KEYFRAME_PROP"});
+});
 
 const SOURCE = `<!doctype html>
 <html><body>
@@ -942,4 +964,16 @@ test("corte fora do fade não cria âncora desnecessária", () => {
   const source = `<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="x.wav" data-duration="1"></audio></main>`;
   assert.throws(() => applyStudioClipPatch(source, {clipId:"a", attributes:{...anchors, "data-volume-keyframes":'[{"time":0,"volume":1}]'}}), /E_TRIM_UNSUPPORTED|âncora/);
   assert.doesNotThrow(() => applyStudioClipPatch(source, {clipId:"a", attributes:anchors}));
+});
+
+ test("patch seguro após divisão com fade e automação preserva a âncora", () => {
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="x.wav" data-duration="4" data-fade-in="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+  const divided = splitClip(source, {clipId:"a", at:1, newId:"b"});
+  for (const attributes of [{"data-volume":"0.5"}, {"data-start":"1.5"}, {"data-muted":"true"}] as Array<Record<string, string>>) {
+    const edited = applyStudioClipPatch(divided, {clipId:"b", attributes});
+    assert.equal(loadComposition(edited).ok, true);
+  }
+  for (const key of ["data-playback-rate", "data-volume-elapsed", "data-volume-window-start", "data-volume-window-duration", "data-volume-extension-keyframes"]) {
+    assert.throws(() => applyStudioClipPatch(divided, {clipId:"b", attributes:{[key]:"2"}}), /âncora/);
+  }
 });

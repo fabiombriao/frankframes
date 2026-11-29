@@ -223,6 +223,8 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
       track = hasAudio ? "volume" : "visual";
     }
     if (track === "volume") {
+      if (attributeOf(node, "data-fade-duration") !== undefined)
+        throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
       const parsed = JSON.parse(audioRaw) as RawPoint[];
       if (parsed.length !== audio.length || parsed.some((p, i) => i > 0 && Number(p.time) <= Number(parsed[i - 1]!.time) + SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
       if (request.op === "edit" && request.curve !== undefined || request.op === "add" && request.curve !== undefined) throw new EditError("E_KEYFRAME_PROP", "volume não aceita curva");
@@ -309,6 +311,14 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
   const raw = attributeOf(location.node, "data-keyframes");
   const points = readRaw(raw, clipId);
   const time = inClip(request.time, "time");
+
+  if (clip.fadeDuration !== undefined) {
+    const point = findAt(points, time);
+    const affectsVolume = ("prop" in request && request.prop === "volume") ||
+      ("track" in request && request.track === "volume") ||
+      ((request.op === "move" || (request.op === "remove" && request.prop === undefined)) && point?.volume !== undefined);
+    if (affectsVolume) throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
+  }
 
   const checkVolumeWindow = (destination: number): void => {
     if (clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined &&

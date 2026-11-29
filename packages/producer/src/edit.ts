@@ -475,14 +475,16 @@ export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
     const result = applyPatches(source, [next]);
     const clip = flatten(loadComposition(result).clips).find(item => item.id === patch.clipId);
     const node = findClips(parseSource(result), patch.clipId)[0];
+    const originalNode = findClips(parseSource(source), patch.clipId)[0];
+    const alreadyAnchored = originalNode && attr(originalNode, "data-fade-duration") !== undefined;
     if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined &&
-        (clip.playbackRate !== 1 || clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)) {
+        (clip.playbackRate !== 1 || (!alreadyAnchored && (clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)))) {
       throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": âncora de fade incompatível com automação de volume ou velocidade`);
     }
     return result;
   };
   const attrs = patch.attributes;
-  if (attrs && ["data-duration", "data-offset", "data-playback-rate", "data-fade-in", "data-fade-out", "data-fade-duration", "data-fade-elapsed", "data-keyframes", "data-volume-keyframes", "data-audio-role"].some(key => Object.hasOwn(attrs, key))) {
+  if (attrs && ["data-duration", "data-offset", "data-playback-rate", "data-fade-in", "data-fade-out", "data-fade-duration", "data-fade-elapsed", "data-keyframes", "data-volume-keyframes", "data-volume-elapsed", "data-volume-window-start", "data-volume-window-duration", "data-volume-extension-keyframes", "data-audio-role"].some(key => Object.hasOwn(attrs, key))) {
     const clip = flatten(loadComposition(source).clips).find(item => item.id === patch.clipId);
     if (clip?.fadeDuration !== undefined) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": edição incompatível com âncora de fade`);
   }
@@ -815,7 +817,7 @@ export function splitClip(source: string, request: SplitRequest): string {
     (clip.fadeOut !== undefined && at - clip.start < clip.fadeOut) ||
     (clip.fadeIn !== undefined && clip.end - at < clip.fadeIn);
   const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (clip.fadeIn !== undefined || clip.fadeOut !== undefined) &&
-    clip.playbackRate === 1 && clip.keyframes === undefined && clip.volumeExtensionKeyframes === undefined;
+    clip.playbackRate === 1;
   if ((insideFade || clip.fadeDuration !== undefined) && !anchored) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade com velocidade ou automação: comportamento não comprovado`);
   }

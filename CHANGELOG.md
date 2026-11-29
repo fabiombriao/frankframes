@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Divisão de áudio e vídeo preserva fades e automação de volume em velocidade 1, inclusive com ducking.
+
 - Studio identifica instâncias de subcomposições no preview e no render e permite editar sua cor de texto, com histórico e detecção de conflitos de fontes.
 
 - Studio recusa a criação de âncora de fade incompatível com automação de volume ou velocidade antes de gravar.

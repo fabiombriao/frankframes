@@ -286,8 +286,8 @@ export function buildAudioGraph(
   const inputs: string[] = [];
   const lines: string[] = [];
   const duck = options.duck === false ? undefined : (options.duck ?? DEFAULT_DUCK);
-  if (clips.some(clip => clip.fadeDuration !== undefined && (clip.keyframes?.length || clip.volumeExtensionKeyframes?.length || clip.playbackRate !== 1))) {
-    throw new Error("E_SPLIT_UNSUPPORTED: automação ou velocidade com janela de fade dividida não comprovada");
+  if (clips.some(clip => clip.fadeDuration !== undefined && (clip.playbackRate !== 1))) {
+    throw new Error("E_SPLIT_UNSUPPORTED: velocidade com janela de fade dividida não comprovada");
   }
   const voiceWindows = clips
     .filter((clip) => clip.role === "voice" && clip.volume > 0)
@@ -318,7 +318,7 @@ export function buildAudioGraph(
     chain.push(`volume=${fmt(clip.volume)}`);
 
     if (clip.keyframes !== undefined && clip.keyframes.length > 0) {
-      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0, clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined ? { start: clip.volumeWindowStart, duration: clip.volumeWindowDuration } : undefined, clip.volumeExtensionKeyframes);
+      const automation = keyframeExpression(clip.keyframes, clip.fadeDuration ?? duration, (clip.volumeElapsed ?? 0) - (clip.fadeElapsed ?? 0), clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined ? { start: clip.volumeWindowStart, duration: clip.volumeWindowDuration } : undefined, clip.volumeExtensionKeyframes);
       if (automation.expression !== null) chain.push(`volume='${automation.expression}':eval=frame`);
       if (automation.dropped > 0) {
         warnings.push(

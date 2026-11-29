@@ -43,7 +43,7 @@ test("divisão dentro de fades preserva PCM variável em cortes sucessivos", asy
     assert.deepEqual(await pcm(split, "split.wav"), await pcm(source, "whole.wav"));
   }
   const base = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="tone.wav" data-duration="2" data-fade-in="0.8"></audio></main>';
-  for (const extra of ['data-playback-rate="1.5"', `data-volume-keyframes='[{"time":0,"volume":1}]'`]) {
+  for (const extra of ['data-playback-rate="1.5"']) {
     assert.throws(() => splitClip(base.replace('data-fade-in=', `${extra} data-fade-in=`), { clipId: "a", at: 0.4, newId: "b" }), /não comprovado/);
   }
 });
