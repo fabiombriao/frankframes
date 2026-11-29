@@ -242,6 +242,15 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
   const points = readRaw(raw, clipId);
   const time = inClip(request.time, "time");
 
+  const checkVolumeWindow = (destination: number): void => {
+    if (clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined &&
+        (destination < clip.volumeWindowStart || destination > clip.volumeWindowStart + clip.volumeWindowDuration)) {
+      throw new EditError("E_KEYFRAME_OUT_OF_RANGE", `clip "${clipId}": keyframe de volume fora da janela original persistida (${clip.volumeWindowStart}s a ${clip.volumeWindowStart + clip.volumeWindowDuration}s)`);
+    }
+  };
+  if (request.op === "add" && request.prop === "volume") checkVolumeWindow(time);
+  if (request.op === "move" && findAt(points, time)?.["volume"] !== undefined) checkVolumeWindow(inClip(request.to, "to"));
+
   if (volumeAnchor === undefined && (clip.animationElapsed ?? 0) > 0) {
     const point = findAt(points, time);
     const changesVolume = ("prop" in request && request.prop === "volume") ||

@@ -291,6 +291,17 @@ function buildClip(
     diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `data-volume-elapsed inválido em "${id}"`, { clipId: id, hint: "use segundos finitos >= 0" }));
   }
   if (volumeElapsed !== undefined) clip.volumeElapsed = volumeElapsed;
+  const windowStartRaw = attr(node, "data-volume-window-start");
+  const windowDurationRaw = attr(node, "data-volume-window-duration");
+  const windowStart = num(windowStartRaw), windowDuration = num(windowDurationRaw);
+  if ((windowStartRaw !== undefined || windowDurationRaw !== undefined) &&
+      (windowStart === undefined || windowStart < 0 || windowDuration === undefined || windowDuration <= 0)) {
+    diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `janela de volume inválida em "${id}"`, { clipId: id, hint: "declare início finito >= 0 e duração finita > 0" }));
+  } else if (windowStart !== undefined && windowDuration !== undefined) {
+    clip.volumeWindowStart = windowStart;
+    clip.volumeWindowDuration = windowDuration;
+  }
+
   const transitionDurationRaw = attr(node, "data-transition-duration");
   const transitionElapsedRaw = attr(node, "data-transition-elapsed");
   if (transitionDurationRaw !== undefined || transitionElapsedRaw !== undefined) {

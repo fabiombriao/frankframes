@@ -447,3 +447,12 @@ test("relógio de volume passa do HTML ao mixer e à chave do preview", () => {
     assert.ok(parsed.diagnostics.some(d => d.code === "E_NUMBER_INVALID"), value);
   }
 });
+
+ test("janela de volume exige par numérico válido e chega ao preview", () => {
+  const html = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="4" data-volume-window-start="0.5" data-volume-window-duration="4"></audio></main>`;
+  const parsed = loadComposition(html);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.clips[0]!.volumeWindowStart, 0.5);
+  assert.equal(parsed.clips[0]!.volumeWindowDuration, 4);
+  for (const invalid of [html.replace(' data-volume-window-duration="4"', ''), html.replace('start="0.5"', 'start="-1"'), html.replace('duration="4"></audio>', 'duration="0"></audio>'), html.replace('start="0.5"', 'start="Infinity"')]) assert.equal(loadComposition(invalid).ok, false);
+});

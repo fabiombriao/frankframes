@@ -47,6 +47,8 @@ export interface AudioClip {
   mixerTrack?: { gain: number; mute: boolean };
   /** Tempo decorrido da automação de volume. */
   volumeElapsed?: number;
+  volumeWindowStart?: number;
+  volumeWindowDuration?: number;
   /** Automação de volume: pontos em segundos e ganho linear. */
   keyframes?: Array<{ time: number; volume: number }>;
   /** Papel no mix: música abaixa sob voz. */
@@ -134,7 +136,15 @@ export function keyframeExpression(
   points: Array<{ time: number; volume: number }>,
   duration: number,
   elapsed = 0,
+  window?: { start: number; duration: number },
 ): { expression: string | null; segments: number; dropped: number } {
+  if (window !== undefined) {
+    const original = keyframeExpression(points, window.duration, window.start);
+    if (original.expression === null) return original;
+    const position = `(t+${fmt(elapsed - window.start)})`;
+    const clamped = `max(0,min(${fmt(window.duration)},${position}))`;
+    return { ...original, expression: original.expression.replace(/\bt\b/g, clamped) };
+  }
   points = points.map(point => ({ ...point, time: point.time - elapsed }));
   const inner = points
     .filter((point) => point.time > 0 && point.time < duration)
@@ -270,7 +280,7 @@ export function buildAudioGraph(
     chain.push(`volume=${fmt(clip.volume)}`);
 
     if (clip.keyframes !== undefined && clip.keyframes.length > 0) {
-      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0);
+      const automation = keyframeExpression(clip.keyframes, duration, clip.volumeElapsed ?? 0, clip.volumeWindowStart !== undefined && clip.volumeWindowDuration !== undefined ? { start: clip.volumeWindowStart, duration: clip.volumeWindowDuration } : undefined);
       if (automation.expression !== null) chain.push(`volume='${automation.expression}':eval=frame`);
       if (automation.dropped > 0) {
         warnings.push(

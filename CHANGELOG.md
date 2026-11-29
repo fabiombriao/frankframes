@@ -4,7 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Divisão individual preserva keyframes visuais e de volume; curvas densas que podem mudar a mixagem são recusadas no corte e no aparo.
+- Divisão e aparo preservam a janela de mixagem de curvas de volume, inclusive curvas densas; edições de volume fora da janela original são recusadas.
 
 - CEF/Vulkan compõe translação 2D de duas fontes, com opacidade por quadro e exportação parcial; cenários não suportados são recusados.
 

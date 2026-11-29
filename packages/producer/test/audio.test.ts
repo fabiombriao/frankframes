@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
-import { trimClipStart } from "../src/edit.ts";
+import { trimClipStart, splitClip } from "../src/edit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
@@ -404,6 +404,30 @@ test("PCM do mesmo trecho após aparos reais e extensão", { timeout: 120_000 },
     samples.push(pcm.readInt16LE(Math.floor((1.5 - c.start!) * 48000) * 2));
   }
   for (const sample of samples) assert.ok(Math.abs(sample - samples[0]!) < 700, `${samples}`);
+});
+
+test("PCM: divisão densa mantém o trecho reamostrado", { timeout: 120_000 }, async (t) => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-dense-window-");
+  const file = join(dir, "source.wav");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", "-y", file]);
+  const points = Array.from({length: 40}, (_, i) => ({time: i / 10, volume: 0.5 + 0.3 * Math.sin(i / 5)}));
+  const html = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  const split = splitClip(html, {clipId:"a", at:2, newId:"b"});
+  const buffers: Buffer[] = [];
+  for (const [i, text] of [html, split].entries()) {
+    const c = loadComposition(text).clips.find(c => c.id === (i ? "b" : "a"))!;
+    const out = join(dir, `${i}.wav`), raw = join(dir, `${i}.pcm`);
+    await mixAudio({ffmpeg, clips:[clip({clipId:c.id, file, start:0, duration:c.end! - c.start!, offset:c.offset, keyframes:c.keyframes, volumeElapsed:c.volumeElapsed, volumeWindowStart:c.volumeWindowStart, volumeWindowDuration:c.volumeWindowDuration})], totalSeconds:c.end! - c.start!, outPath:out, format:"wav", loudness:false});
+    await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+    buffers.push(await readFile(raw));
+  }
+  for (let i = 1; i < 40; i++) {
+    const t = i * 0.05;
+    const a = buffers[0]!.readInt16LE(Math.floor((t + 2) * 48000) * 2);
+    const b = buffers[1]!.readInt16LE(Math.floor(t * 48000) * 2);
+    assert.ok(Math.abs(a - b) < 500, `t=${t}: ${a} / ${b}`);
+  }
 });
 
 test("integração: automação de volume aplicada, medida no arquivo", { timeout: 300_000 }, async (t) => {

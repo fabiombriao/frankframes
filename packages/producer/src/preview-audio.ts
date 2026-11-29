@@ -47,6 +47,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       ...(clip.audioRole !== undefined ? { role: clip.audioRole } : {}),
       ...(clip.keyframes !== undefined ? { keyframes: clip.keyframes } : {}),
       ...(clip.volumeElapsed !== undefined ? { volumeElapsed: clip.volumeElapsed } : {}),
+      ...(clip.volumeWindowStart !== undefined ? { volumeWindowStart: clip.volumeWindowStart, volumeWindowDuration: clip.volumeWindowDuration } : {}),
       ...(clip.fadeIn !== undefined ? { fadeIn: clip.fadeIn } : {}),
       ...(clip.fadeOut !== undefined ? { fadeOut: clip.fadeOut } : {}),
     });

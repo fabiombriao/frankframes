@@ -296,6 +296,15 @@ test("interface: aparo de volume, desfazer e reabrir", async (t) => {
       await page.click('#undoButton');
       await page.waitForFunction(async () => !(await (await fetch('/api/composition')).text()).includes('"volumeElapsed":1'), {timeout:15000});
       assert.equal(await readFile(entry, 'utf8'), source);
+      await page.waitForSelector('#redoButton:not([disabled])');
+      const redo = page.waitForResponse(r => r.url().endsWith('/api/redo'));
+      await page.click('#redoButton');
+      assert.equal((await redo).status(), 200);
+      const saved = await readFile(entry, 'utf8');
+      assert.match(saved, /data-volume-window-start="0"/);
+      assert.match(saved, /data-volume-window-duration="4"/);
+      await page.reload({waitUntil:"domcontentloaded"});
+      assert.equal(await readFile(entry, 'utf8'), saved);
       const again = await post(`${server.url}api/clips/a/trim`, {start:1});
       assert.equal(again.status, 200, JSON.stringify(again.json));
       await page.reload({waitUntil:"domcontentloaded"});

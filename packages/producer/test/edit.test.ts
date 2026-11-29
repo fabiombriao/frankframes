@@ -147,14 +147,37 @@ test("split preserva amostras lineares de volume no limite, aparo e extensão", 
   assert.ok(Math.abs(sample(extended, "b", 3) - expected(3)) < 1e-9);
 });
 
-test("curva longa recusa divisão, aparo e extensão sem alterar a fonte", () => {
+test("curva longa preserva a janela original após divisão e aparo", () => {
   const points = Array.from({ length: 40 }, (_, i) => ({ time: i / 10, volume: i % 2 ? 1 : 0 }));
-  const source = `<!doctype html><main data-composition-id="c" data-duration="8"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-volume-elapsed="0.5" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
-  const clip = loadComposition(source).clips[0]!;
-  assert.ok(keyframeExpression(clip.keyframes!, 4, 0.5).dropped > 0);
-  assert.throws(() => splitClip(source, { clipId: "a", at: 3, newId: "b" }), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED" && /reamostr/.test(e.message));
-  for (const start of [1.5, 0.5]) assert.throws(() => trimClipStart(source, { clipId: "a", start }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED" && /reamostr/.test(e.message));
-  assert.equal(loadComposition(source).clips[0]!.keyframes!.length, 40);
+  const source = `<main data-composition-id="c" data-duration="8"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-offset="1" data-volume-elapsed="0.5" data-volume-keyframes='${JSON.stringify(points)}'></audio></main>`;
+  const original = keyframeExpression(points, 4, 0.5);
+  assert.ok(original.dropped > 0);
+  // Reamostragem independente, aplicada diretamente aos pontos e às bordas da janela.
+  const ordered = [{time:0.5, volume:points[5]!.volume}, ...points.filter(p => p.time > 0.5 && p.time < 4.5), {time:4.5, volume:points[39]!.volume}];
+  const sampled = Array.from({length:32}, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 31)]!);
+  const expected = (time: number) => {
+    const x = Math.max(0.5, Math.min(4.5, time + 0.5));
+    const next = sampled.findIndex(p => p.time >= x);
+    if (next <= 0) return sampled[0]!.volume;
+    const left = sampled[next - 1]!, right = sampled[next]!;
+    return left.volume + (right.volume - left.volume) * (x - left.time) / (right.time - left.time);
+  };
+  const evaluate = (expression: string, time: number) => new Function("t", "lt", "iff", "min", "max", `return ${expression.replace(/\bif\(/g, "iff(")}`)(time, (a: number,b: number) => a < b, (c: boolean,a: number,b: number) => c ? a : b, Math.min, Math.max) as number;
+  const oldExpression = keyframeExpression(points, 2, 2.5).expression!;
+  assert.ok(Array.from({length: 201}, (_, i) => i / 100).some(t => Math.abs(evaluate(oldExpression, t) - expected(t + 2)) > 1e-5), "reamostragem anterior do trecho deve divergir da curva original");
+  const split = splitClip(source, { clipId: "a", at: 3, newId: "b" });
+  const trimmed = trimClipStart(split, { clipId: "b", start: 3.5 });
+  const extended = trimClipStart(trimmed, { clipId: "b", start: 3 });
+  for (const [html, id] of [[split, "a"], [split, "b"], [trimmed, "b"], [extended, "b"]] as const) {
+    const c = loadComposition(html).clips.find(c => c.id === id)!;
+    assert.equal(c.volumeWindowStart, 0.5);
+    assert.equal(c.volumeWindowDuration, 4);
+    const expression = keyframeExpression(c.keyframes!, c.end! - c.start!, c.volumeElapsed, {start:c.volumeWindowStart!, duration:c.volumeWindowDuration!}).expression!;
+    for (let i = 0; i <= 40; i++) {
+      const t = (c.end! - c.start!) * i / 40;
+      assert.ok(Math.abs(evaluate(expression, t) - expected(t + c.start! - 1)) < 1e-5);
+    }
+  }
 });
 
 test("split recusa cortes dentro de fades de áudio", () => {

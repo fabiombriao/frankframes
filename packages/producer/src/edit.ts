@@ -1,7 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
-import { MAX_VOLUME_SEGMENTS } from "./audio.ts";
 import { ATTRS, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 
@@ -753,9 +752,6 @@ export function splitClip(source: string, request: SplitRequest): string {
   if (clip.start === undefined || clip.end === undefined) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" não tem início e fim resolvidos`);
   }
-  if ((clip.keyframes?.length ?? 0) > MAX_VOLUME_SEGMENTS - 2) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": curva de volume pode ser reamostrada de forma diferente após divisão; reduza os pontos antes de dividir`);
-  }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
     throw new EditError(
       "E_SPLIT_OUT_OF_RANGE",
@@ -783,7 +779,11 @@ export function splitClip(source: string, request: SplitRequest): string {
     copyAttributes["data-animation-elapsed"] = seconds((clip.animationElapsed ?? 0) + first);
     copyAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
   }
-  if (clip.keyframes !== undefined) copyAttributes["data-volume-elapsed"] = seconds((clip.volumeElapsed ?? 0) + first);
+  if (clip.keyframes !== undefined) {
+    copyAttributes["data-volume-elapsed"] = seconds((clip.volumeElapsed ?? 0) + first);
+    copyAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    copyAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
+  }
   if (clip.tag === "video" || clip.tag === "audio") copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
   const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes }]);
 
@@ -796,6 +796,10 @@ export function splitClip(source: string, request: SplitRequest): string {
   if (composition.motion[clipId] !== undefined) {
     firstAttributes["data-animation-elapsed"] = seconds(clip.animationElapsed ?? 0);
     firstAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+  }
+  if (clip.keyframes !== undefined) {
+    firstAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    firstAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
   const patches: ClipPatch[] = [{ clipId, attributes: firstAttributes }];
   for (const referrer of referrers) {
@@ -999,9 +1003,6 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
-  if (delta !== 0 && (clip.keyframes?.length ?? 0) > MAX_VOLUME_SEGMENTS - 2) {
-    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": curva de volume pode ser reamostrada de forma diferente após aparo ou extensão; reduza os pontos antes de editar`);
-  }
   if (delta !== 0 && clip.keyframes !== undefined) {
     if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
     source = migrateVolumeKeyframes(source, clipId, "separate");
@@ -1017,7 +1018,11 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
   const attributes: Record<string, string | null> = { "data-duration": seconds(clip.end - start) };
-  if (delta !== 0 && clip.keyframes !== undefined) attributes["data-volume-elapsed"] = seconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
+  if (delta !== 0 && clip.keyframes !== undefined) {
+    attributes["data-volume-elapsed"] = seconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
+    attributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    attributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
+  }
   if (delta !== 0 && motion.length > 0) {
     attributes["data-animation-elapsed"] = seconds(Math.max(0, (clip.animationElapsed ?? 0) + delta));
     attributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));

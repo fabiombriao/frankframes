@@ -272,6 +272,8 @@ test("aparo sucessivo e extensão preservam pontos e editam tempo visível", () 
   assert.deepEqual(clip.keyframes, [{time:0,volume:0},{time:2,volume:1}]);
   const edited = editKeyframes(back, {clipId:"v", op:"edit", time:1.5, prop:"volume", value:0.7});
   assert.equal(loadComposition(edited).clips[0]!.keyframes![1]!.volume, 0.7);
+  assert.equal(loadComposition(edited).clips[0]!.volumeWindowStart, 0);
+  assert.equal(loadComposition(edited).clips[0]!.volumeWindowDuration, 4);
   assert.equal(codeOf(() => trimClipStart(back, {clipId:"v", start:-0.1})), "E_TRIM_OUT_OF_RANGE");
 });
 
@@ -286,4 +288,15 @@ test("trilhas separadas editam tempos independentes sem alterar a outra", () => 
   const moved = editKeyframes(audio, {clipId:"v", op:"move", time:0, to:0.5, track:"volume"});
   assert.equal(keyframesAttr(moved, "v"), keyframesAttr(audio, "v"));
   assert.deepEqual(loadComposition(moved).clips[0]!.keyframes, [{time:0.5,volume:0.4},{time:1,volume:0.8}]);
+});
+
+test("editar ponto de curva densa mantém a janela original", () => {
+  const points = Array.from({length:40}, (_, i) => ({time:i / 10, volume:0.5}));
+  const source = page(`<audio data-clip-id="v" data-start="0" data-duration="4" src="a.wav" data-volume-keyframes='${JSON.stringify(points)}'></audio>`);
+  const cut = trimClipStart(source, {clipId:"v", start:1});
+  const edited = editKeyframes(cut, {clipId:"v", op:"edit", time:1, prop:"volume", value:0.9});
+  const clip = loadComposition(edited).clips[0]!;
+  assert.equal(clip.volumeWindowStart, 0);
+  assert.equal(clip.volumeWindowDuration, 4);
+  assert.equal(clip.keyframes![20]!.volume, 0.9);
 });

@@ -50,6 +50,8 @@ export interface RawClip {
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;
+  volumeWindowStart?: number;
+  volumeWindowDuration?: number;
   /** Automação de volume: pontos em segundos e ganho linear. `data-keyframes`. */
   keyframes?: Array<{ time: number; volume: number }>;
   /** Papel no mix: voz, música ou efeito. `data-audio-role`. */
