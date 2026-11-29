@@ -1553,3 +1553,5 @@ O mixer permite aplicar os mesmos fades de entrada e saída a todos os clips de 
 ### Acessibilidade da seleção na timeline do Studio
 
 Cada clip é um botão que informa seu estado de seleção por `aria-pressed`. Com foco no clip, Enter ou Espaço seleciona o clip; Espaço nessa situação não inicia a reprodução. Escape limpa a seleção. Essas ações de navegação não alteram o arquivo do projeto nem o histórico.
+
+No painel de legendas, a busca filtra também rascunhos; Enter e Shift+Enter ou os botões percorrem resultados circularmente e posicionam o player no início aplicado da legenda na timeline. A busca não grava nem cria histórico.

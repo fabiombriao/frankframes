@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio: busca de legendas navega entre resultados pelo teclado ou botões, preservando rascunhos e histórico.
+
 - Studio: seleção de clips por Espaço e estado de seleção acessível na timeline.
 - Studio: aplicação atômica de fades aos clips de áudio de uma faixa pelo mixer.
 

@@ -842,11 +842,39 @@ import { createLayerEditor } from "/layers.js";
     });
   });
 
+  let captionSearchIndex = -1;
+  const captionSearchStatus = document.getElementById("captionsSearchStatus");
+  const captionPrevious = document.getElementById("captionsPrevious");
+  const captionNext = document.getElementById("captionsNext");
+  function captionSearchResults() {
+    const panel = state.captions;
+    if (!panel || !captionsSearch.value.trim()) return [];
+    return panel.cues.filter(cue => captionMatches(panel.rows.get(cue.id).input.value, captionsSearch.value));
+  }
   function filterCaptions() {
     if (state.captions === null) return;
     for (const row of state.captions.rows.values()) row.item.hidden = !captionMatches(row.input.value, captionsSearch.value);
+    captionSearchIndex = -1;
+    const count = captionSearchResults().length;
+    captionPrevious.disabled = captionNext.disabled = count === 0;
+    captionSearchStatus.textContent = captionsSearch.value.trim() ? count + " resultado(s)" : "";
+  }
+  function navigateCaption(direction) {
+    const results = captionSearchResults();
+    if (!results.length) return;
+    captionSearchIndex = captionSearchIndex < 0 ? (direction > 0 ? 0 : results.length - 1) : (captionSearchIndex + direction + results.length) % results.length;
+    const cue = results[captionSearchIndex];
+    const host = findClip(state.captions.hostId);
+    if (host && host.start !== null) seekPreview(host.start + cue.start);
+    state.captions.rows.get(cue.id).item.scrollIntoView({ block: "nearest" });
+    captionSearchStatus.textContent = (captionSearchIndex + 1) + " de " + results.length;
   }
   captionsSearch.addEventListener("input", filterCaptions);
+  captionsSearch.addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); navigateCaption(event.shiftKey ? -1 : 1); }
+  });
+  captionPrevious.addEventListener("click", () => navigateCaption(-1));
+  captionNext.addEventListener("click", () => navigateCaption(1));
   captionsSrtButton.addEventListener("click", () => {
     const panel = state.captions;
     const host = panel && findClip(panel.hostId);

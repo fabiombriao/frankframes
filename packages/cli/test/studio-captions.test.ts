@@ -308,6 +308,31 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
         "tempos da timeline: início do host mais o da legenda",
       );
 
+      // Busca e navegação não gravam nem descartam rascunhos, inclusive tempos locais.
+      const historyBefore = (await get(`${studio.url}api/history`)).json;
+      const fileBefore = await readFile(studio.captions, "utf8");
+      await page.focus(`${row("cap-0")} .caption-text`);
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyA"); await page.keyboard.up("Control");
+      await page.keyboard.type("vídeo rascunho");
+      await page.click(`${row("cap-0")} input[aria-label^="Início"]`, { count: 3 });
+      await page.keyboard.press("Backspace");
+      await page.keyboard.type("0.2");
+      await page.type("#captionsSearch", "vídeo");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelector('#captionsList li[data-cue-id="cap-0"]')?.classList.contains("is-current"));
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelector('#captionsList li[data-cue-id="cap-2"]')?.classList.contains("is-current"));
+      await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
+      await page.waitForFunction(() => document.querySelector('#captionsList li[data-cue-id="cap-0"]')?.classList.contains("is-current"));
+      assert.equal(await inputValue("cap-0"), "vídeo rascunho");
+      assert.equal(await page.$eval(`${row("cap-0")} input[aria-label^="Início"]`, el => (el as HTMLInputElement).value), "0.2");
+      assert.equal(await readFile(studio.captions, "utf8"), fileBefore);
+      assert.deepEqual((await get(`${studio.url}api/history`)).json, historyBefore);
+      await page.click("#captionsSearch", { count: 3 }); await page.keyboard.press("Backspace");
+      await retype("cap-0", "essa é a legneda");
+      await page.click(`${row("cap-0")} input[aria-label^="Início"]`, { count: 3 });
+      await page.keyboard.press("Backspace"); await page.keyboard.type("0");
+
       // Editar os dois limites e percorrer o histórico pelo Studio.
       const timingRow = row("cap-1");
       const setTime = async (label: string, value: string): Promise<void> => {
