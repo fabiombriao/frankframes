@@ -667,6 +667,8 @@ test("recusa tempos fora da parte e palavras incompletas não descartam segmento
   const post = () => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
   try {
     for (const [start, end] of [[-1, 1], [0, 601]]) { reply = { text: "x", segments: [{ start, end, text: "x" }] }; calls = 0; assert.equal((await post()).status, 502); assert.equal(calls, 1); }
+    reply = { text: "x", segments: [], words: [{ start: 1, end: 1, word: "x" }] }; calls = 0;
+    assert.equal((await post()).status, 502); assert.equal(calls, 1);
     reply = { text: "um dois", segments: [{ start: 1, end: 2, text: "um" }, { start: 3, end: 4, text: "dois" }], words: [{ start: 1, end: 2, word: "um" }] }; calls = 0;
     const response = await post(); assert.equal(response.status, 502); assert.match(await response.text(), /E_TRANSCRIBE/);
   } finally { await studio.close(); }

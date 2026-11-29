@@ -2517,6 +2517,7 @@ data: ${JSON.stringify(job)}
               for (const item of [...part.segments, ...(part.words ?? [])]) {
                 if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw new Error("Tempos de transcrição inválidos.");
               }
+              if (part.words?.some(word => word.end <= word.start)) throw new Error("Palavra sem duração na transcrição.");
               if (part.words?.length && part.segments.length) {
                 const tokens = (text: string) => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
                 if (tokens(part.words.map(w => w.word).join(" ")) !== tokens(part.segments.map(s => s.text).join(" ")))
