@@ -96,3 +96,48 @@ test("relatório acessível mostra tamanho medido apenas quando disponível", { 
     } finally { await browser.close(); await studio.close(); }
   });
 });
+
+test("cópia do caminho concluído informa sucesso e falhas sem manter estado antigo", { timeout: 60000 }, async (t) => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-copy-", async (dir) => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="2">teste</div></main>');
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      let started = false;
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export") && request.method() === "POST") {
+          started = true;
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "test" }) });
+        } else if (started && request.url().endsWith("/api/export") && request.method() === "GET") {
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ defaults: { presets: ["draft"], codecs: ["av1"], output: "x.mp4" }, job: { id: "test", status: "done", stage: "assemble", percent: 100, output: "C:\\vídeos\\final.mp4", warnings: [], result: {} } }) });
+        } else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton');
+      assert.equal(await page.$eval('#exportCopy', el => (el as HTMLElement).hidden), true);
+      await page.select('#exportAcceleration', 'standard');
+      await page.click('#exportStart');
+      await page.waitForFunction(() => !(document.querySelector('#exportCopy') as HTMLElement).hidden);
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { (window as any).copiedPath = value; } } }));
+      await page.click('#exportCopy');
+      await page.waitForFunction(() => document.querySelector('#exportCopyStatus')?.textContent?.includes('copiado'));
+      assert.equal(await page.evaluate(() => (window as any).copiedPath), 'C:\\vídeos\\final.mp4');
+      assert.equal(await page.$eval('#exportCopyStatus', el => el.getAttribute('role')), 'status');
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('negado'); } } }));
+      await page.click('#exportCopy');
+      await page.waitForFunction(() => document.querySelector('#exportCopyStatus')?.textContent?.includes('Não foi possível'));
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+      await page.click('#exportCopy');
+      await page.waitForFunction(() => document.querySelector('#exportCopyStatus')?.textContent?.includes('indisponível'));
+      await page.click('#exportAgain');
+      assert.equal(await page.$eval('#exportCopy', el => (el as HTMLElement).hidden), true);
+      assert.equal(await page.$eval('#exportCopyStatus', el => el.textContent), '');
+    } finally { await browser.close(); await studio.close(); }
+  });
+});

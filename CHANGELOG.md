@@ -10,6 +10,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: guias opcionais de ação e texto proporcionais ao quadro, com ativação por teclado.
 
 - Studio: relatório de exportação informa o tamanho medido do arquivo concluído.
+- Studio: botão copia o caminho do arquivo concluído e informa sucesso ou falha de forma acessível.
 - Studio: intervalo In/Out persiste na composição com revisão e desfazer/refazer; gestos rápidos preservam ambos os pontos.
 
 - Studio: botão acessível para limpar os filtros de nome, pasta e tipo da biblioteca.

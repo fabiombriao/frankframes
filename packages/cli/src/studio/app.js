@@ -150,6 +150,8 @@ import { createLayerEditor } from "/layers.js";
   const exportCloseButton = document.getElementById("exportClose");
   const exportCancelButton = document.getElementById("exportCancel");
   const exportRevealButton = document.getElementById("exportReveal");
+  const exportCopyButton = document.getElementById("exportCopy");
+  const exportCopyStatus = document.getElementById("exportCopyStatus");
   const exportAgainButton = document.getElementById("exportAgain");
   const exportStartButton = document.getElementById("exportStart");
   /* Estágios do pipeline, na ordem em que aparecem no progresso. */
@@ -1305,6 +1307,8 @@ import { createLayerEditor } from "/layers.js";
     exportCancelButton.hidden = !(showJob && job.status === "running");
     exportCancelButton.disabled = state.exportCanceling;
     exportRevealButton.hidden = !(showJob && job.status === "done");
+    exportCopyButton.hidden = !(showJob && job.status === "done");
+    if (exportCopyButton.hidden) exportCopyStatus.textContent = "";
     exportAgainButton.hidden = !(showJob && job.status !== "running");
     if (!showJob) return;
 
@@ -1417,6 +1421,24 @@ import { createLayerEditor } from "/layers.js";
   async function revealExport() {
     const result = await mutate("POST", "/api/export/reveal", {});
     if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
+  }
+
+  async function copyExportPath() {
+    const job = state.exportJob;
+    if (state.exportView !== "job" || !job || job.status !== "done") return;
+    exportCopyStatus.textContent = "";
+    let message;
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      message = "Área de transferência indisponível; copie o caminho exibido acima.";
+    } else {
+      try {
+        await navigator.clipboard.writeText(job.output);
+        message = "Caminho copiado para a área de transferência.";
+      } catch (error) {
+        message = "Não foi possível copiar o caminho; copie o texto exibido acima.";
+      }
+    }
+    if (exportDialog.open && state.exportView === "job" && state.exportJob === job) exportCopyStatus.textContent = message;
   }
 
   let historyVersion = 0;
@@ -3532,6 +3554,7 @@ import { createLayerEditor } from "/layers.js";
   exportCloseButton.addEventListener("click", () => exportDialog.close());
   exportCancelButton.addEventListener("click", () => cancelExport());
   exportRevealButton.addEventListener("click", () => revealExport());
+  exportCopyButton.addEventListener("click", () => copyExportPath());
   exportAgainButton.addEventListener("click", () => {
     state.exportView = "setup";
     state.exportShownId = null;
