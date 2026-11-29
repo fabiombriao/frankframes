@@ -1666,3 +1666,7 @@ O painel duplica ao lado do original somente `div`, `span` ou `p` com `position:
 
 
 Duplicação de camada do Studio é conservadora: exige posição absoluta inline com `left` e `top` explícitos em pixels ou porcentagem, documento composto apenas por elementos e atributos inertes suportados e CSS de regras simples com propriedades estáticas reconhecidas. Seletores relacionais, IDs na cópia, animações, funções, escapes CSS, mídia e conteúdo ativo são recusados com `E_LAYER_COPY_UNSUPPORTED`; a recusa não grava o arquivo. Isso não garante equivalência visual para toda composição HTML.
+
+Vídeos irmãos diretos da camada são aceitos quando vazios, com `src` relativo simples e atributos limitados a identificação, dados, estilo verificável, muted, playsinline e preload. Fontes aninhadas, manipuladores, URLs externas e outros atributos são recusados com `E_LAYER_COPY_UNSUPPORTED`; o arquivo de mídia não é alterado. Scripts e CSS ambíguo continuam recusados.
+
+Diagnóstico local: `node --test packages/cli/test/studio-duplicate-layer.test.ts` compara capturas com Puppeteer e verifica revisão e undo/redo; defina `FRANKFRAMES_TEST_VIDEO` para um vídeo local caso a amostra padrão não exista. Sem essa amostra a parte de histórico com vídeo é omitida e o teste informa o motivo.

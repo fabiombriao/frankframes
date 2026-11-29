@@ -263,7 +263,7 @@ export function editStudioLayer(source: string, ordinal: number, patch: Pick<Cli
 export function duplicateStudioLayer(source: string, ordinal: number): string {
   const doc = parseSource(source);
   const nodes = Array.from(walk(doc.childNodes));
-  const root = layerRoot(source);
+  const root = findRoot(doc as unknown as Parameters<typeof findRoot>[0]) as unknown as P5Node | undefined;
   const node = root && Array.from(layerNodes(root))[ordinal]?.node;
   const loc = node?.sourceCodeLocation;
   const fail = (): never => { throw new EditError("E_LAYER_COPY_UNSUPPORTED", "camada não duplicável com segurança: use conteúdo estático, posição absoluta inline e CSS com seletores simples"); };
@@ -286,8 +286,14 @@ export function duplicateStudioLayer(source: string, ordinal: number): string {
       !/(?:^|;)\s*left\s*:\s*-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)\s*(?:;|$)/i.test(inline) ||
       !/(?:^|;)\s*top\s*:\s*-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|%)\s*(?:;|$)/i.test(inline)) return fail();
   const safeTags = new Set(["#documentType", "#text", "#comment", "html", "head", "body", "title", "meta", "style", "main", "div", "span", "p", "b", "strong", "i", "em", "small"]);
-  if (nodes.some(n => !safeTags.has(n.nodeName) || n.attrs?.some(a =>
-    !/^(?:id|class|style|charset|data-[a-z0-9-]+)$/.test(a.name) || (a.name === "style" && !declarations(a.value))))) return fail();
+  const siblings = new Set(root?.childNodes ?? []);
+  const safeVideo = (n: typeof nodes[number]): boolean => n.nodeName === "video" && siblings.has(node) && siblings.has(n) &&
+    (n.childNodes ?? []).every(c => c.nodeName === "#text" && !(c.value ?? "").trim()) &&
+    !!attr(n, "src") && /^(?!\/|[a-z]+:)[a-z0-9_./% -]+$/i.test(attr(n, "src")!) &&
+    !n.attrs?.some(a => !/^(?:src|id|class|style|muted|playsinline|preload|data-[a-z0-9-]+)$/.test(a.name) ||
+      (a.name === "style" && !declarations(a.value)));
+  if (nodes.some(n => !safeVideo(n) && (!safeTags.has(n.nodeName) || n.attrs?.some(a =>
+    !/^(?:id|class|style|charset|data-[a-z0-9-]+)$/.test(a.name) || (a.name === "style" && !declarations(a.value)))))) return fail();
   for (const sheet of nodes.filter(n => n.nodeName === "style")) {
     const css = (sheet.childNodes ?? []).map(n => n.value ?? "").join("");
     const rule = /(?:\.[a-zA-Z_][\w-]*|[a-zA-Z][\w-]*)\s*\{([^{}]*)\}/g;

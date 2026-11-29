@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: exclusão atômica de grupos completos de clips vinculados, com revisão e undo (EDT-120).
+- Studio: permite duplicar camada estática ao lado de vídeo simples verificável, mantendo recusas e histórico.
 
 - Studio: recusa inversão de rostos quando os painéis têm velocidades de reprodução diferentes, preservando as trajetórias e o arquivo.
 
