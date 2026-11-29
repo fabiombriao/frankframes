@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - Studio: presets de tamanho do quadro no inspetor, com aviso sobre reenquadramento.
+- Studio: alinhamento horizontal da caixa de legendas geradas, com histórico e proteção de CSS (EDT-130).
 
 - Studio preserva o erro de encerramento CEF e informa o diretório temporário após cancelamento.
 

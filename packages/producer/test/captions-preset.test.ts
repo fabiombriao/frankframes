@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCaptionComposition, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
+import { buildCaptionComposition, changeCaptionAlignment, changeCaptionFont, changeCaptionPreset, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, editCaptionText, readCaptionFile, CAPTION_STYLES } from "../src/captions.ts";
 
 const segments = [{ start: 0, end: 2, text: 'a <b> & "c"', words: [{ word: 'a', start: 0, end: 0.5 }, { word: '<b>', start: 0.5, end: 1 }, { word: '&', start: 1, end: 1.5 }, { word: '"c"', start: 1.5, end: 2 }] }];
 const cues = (html: string) => html.match(/    <div class="caption"[^\n]*/g);
@@ -80,4 +80,21 @@ test("fundo validado preserva legendas e recusa CSS alterado", () => {
   assert.throws(() => changeCaptionBackground(original, "#123456", 101));
   assert.throws(() => changeCaptionBackground(original.replace("background: rgba", "background: rgba "), "#123456", 50));
   assert.equal(readCaptionFile(changeCaptionPreset(changed, "box")).options.backgroundOpacity, 82);
+});
+
+
+test("alinhamento preserva cues e opções e protege CSS", () => {
+  const original = buildCaptionComposition(segments, { style: "box" });
+  let html = original;
+  for (const [align, margin] of [["left", "0 auto"], ["center", "auto"], ["right", "auto 0"]] as const) {
+    html = changeCaptionAlignment(html, align);
+    assert.deepEqual(readCaptionFile(html).cues, readCaptionFile(original).cues);
+    assert.deepEqual(readCaptionFile(html).options, { ...readCaptionFile(original).options, align });
+    assert.ok(html.includes(`margin-inline: ${margin};`));
+    assert.match(html, /text-align: center/);
+    assert.equal(changeCaptionAlignment(html, align), html);
+    assert.equal(readCaptionFile(changeCaptionPreset(html, "glow")).options.align, align);
+  }
+  assert.throws(() => changeCaptionAlignment(original, "invalid"));
+  assert.throws(() => changeCaptionAlignment(original.replace("margin-inline: auto", "margin-inline: 1px"), "left"));
 });

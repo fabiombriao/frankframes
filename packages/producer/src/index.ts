@@ -18,7 +18,7 @@ export { editKeyframes, mergeKeyframePoints } from "./keyframes-edit.ts";
 export type { KeyframePoint, KeyframeProp, KeyframeRequest } from "./keyframes-edit.ts";
 export type { ClipLocation, ClipPatch, CompositionPatch, DeleteRequest, DuplicateRequest, DuplicateResult, SplitRequest, TrimStartRequest, TransitionRequest } from "./edit.ts";
 export type { AuthoredLayer } from "./edit.ts";
-export { CAPTION_STYLES, buildCaptionComposition, changeCaptionPreset, changeCaptionPosition, changeCaptionFontSize, changeCaptionFont, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, countKaraokeWords, editCaptionText, editCaptionTiming, splitCaption, mergeCaptions, hasCaptionMeta, readCaptionFile, renderCue } from "./captions.ts";
+export { CAPTION_STYLES, buildCaptionComposition, changeCaptionPreset, changeCaptionPosition, changeCaptionAlignment, changeCaptionFontSize, changeCaptionFont, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, countKaraokeWords, editCaptionText, editCaptionTiming, splitCaption, mergeCaptions, hasCaptionMeta, readCaptionFile, renderCue } from "./captions.ts";
 export type { CaptionCue, CaptionLayout } from "./captions.ts";
 export type { CaptionStyle, CaptionOptions, CaptionSegment } from "./captions.ts";
 export { mixAudio, buildAudioGraph, codecArgs, enforceTruePeak, truePeakCorrectionDb, AudioTruePeakError, AUDIO_ERROR_CODES, TRUE_PEAK_MARGIN_DB } from "./audio.ts";

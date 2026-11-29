@@ -1209,3 +1209,61 @@ test("Studio aplica fundo e reabre", { timeout: 180_000 }, async t => {
     } finally { await browser.close(); }
   });
 });
+
+
+test("alinhamento revisionado preserva SRT, desfaz e protege CSS", () => withStudio(async studio => {
+  const { captionsSrt } = await import("../src/studio/inspector.js");
+  const before = await get(`${studio.url}api/captions/legendas`);
+  const srt = captionsSrt(before.json.cues, 0.5, 4.5);
+  const body = { align: "left", revision: before.json.revision, compositionRevision: before.json.compositionRevision };
+  assert.equal((await send(`${studio.url}api/captions/legendas/align`, { ...body, align: "bad" })).status, 400);
+  assert.equal((await send(`${studio.url}api/captions/legendas/align`, body)).status, 200);
+  const saved = await readFile(studio.captions, "utf8");
+  const after = await get(`${studio.url}api/captions/legendas`);
+  assert.equal(captionsSrt(after.json.cues, 0.5, 4.5), srt);
+  assert.equal(after.json.options.align, "left");
+  assert.equal((await send(`${studio.url}api/captions/legendas/align`, body)).status, 409);
+  assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+  assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(studio.captions, "utf8"), saved);
+  await writeFile(studio.captions, saved.replace("margin-inline: 0 auto", "margin-inline: 2px"));
+  const custom = await get(`${studio.url}api/captions/legendas`);
+  assert.equal((await send(`${studio.url}api/captions/legendas/align`, { align: "right", revision: custom.json.revision, compositionRevision: custom.json.compositionRevision })).status, 400);
+}));
+
+test("Studio alinha a caixa e reabre a seleção", { timeout: 180000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
+      await page.waitForFunction(() => !(document.getElementById("captionsAlign") as HTMLSelectElement).disabled);
+      const positions: number[] = [];
+      for (const align of ["left", "center", "right"]) {
+        await page.select("#captionsAlign", align);
+        const response = page.waitForResponse(r => r.url().endsWith("/align") && r.request().method() === "POST");
+        await page.click("#captionsAlignApply");
+        const reply = await response;
+        assert.equal(reply.status(), 200);
+        await reply.text();
+        await page.waitForFunction(value => !(document.getElementById("captionsAlignApply") as HTMLButtonElement).disabled && (document.getElementById("captionsAlign") as HTMLSelectElement).value === value, {}, align);
+        const html = await readFile(studio.captions, "utf8");
+        const probe = await browser.newPage();
+        await probe.setContent(html);
+        positions.push(await probe.$eval(".caption", el => el.getBoundingClientRect().left));
+        await probe.close();
+        await page.waitForFunction(() => !(document.getElementById("captionsAlignApply") as HTMLButtonElement).disabled);
+      }
+      assert.ok(positions[0]! < positions[1]! && positions[1]! < positions[2]!, JSON.stringify(positions));
+      await page.reload();
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
+      await page.waitForFunction(() => !(document.getElementById("captionsAlign") as HTMLSelectElement).disabled);
+      assert.equal(await page.$eval("#captionsAlign", el => (el as HTMLSelectElement).value), "right");
+    } finally { await browser.close(); }
+  });
+});
