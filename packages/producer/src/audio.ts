@@ -286,9 +286,6 @@ export function buildAudioGraph(
   const inputs: string[] = [];
   const lines: string[] = [];
   const duck = options.duck === false ? undefined : (options.duck ?? DEFAULT_DUCK);
-  if (clips.some(clip => clip.fadeDuration !== undefined && (clip.playbackRate !== 1))) {
-    throw new Error("E_SPLIT_UNSUPPORTED: velocidade com janela de fade dividida não comprovada");
-  }
   const voiceWindows = clips
     .filter((clip) => clip.role === "voice" && clip.volume > 0)
     .map((clip): [number, number] => [Math.max(0, clip.start), Math.max(0, clip.start + clip.duration)]);
@@ -311,7 +308,7 @@ export function buildAudioGraph(
 
     // `atrim` é no tempo da fonte: acelerar consome `duration * rate` segundos.
     const chain = [
-      `atrim=start=${fmt(offset - (clip.fadeElapsed ?? 0))}:duration=${fmt(clip.fadeDuration ?? (duration * rate))}`,
+      `atrim=start=${fmt(Math.max(0, offset - (clip.fadeElapsed ?? 0) * rate))}:duration=${fmt((clip.fadeDuration ?? duration) * rate)}`,
       "asetpts=PTS-STARTPTS",
       // Preserva descontinuidades da fonte antes de reconstruir timestamps por amostra.
       `aresample=${sampleRate}:async=1:min_hard_comp=0.001`,
@@ -350,7 +347,9 @@ export function buildAudioGraph(
     }
 
     chain.push(`aresample=${sampleRate}`);
-    if (clip.fadeDuration !== undefined) chain.push(`atrim=start=${fmt(clip.fadeElapsed ?? 0)}:duration=${fmt(duration)}`, "asetpts=PTS-STARTPTS");
+    // Atempo pode entregar algumas amostras além da duração: não deixe o som
+    // atravessar o fim autoral do clip, com ou sem âncora de fade.
+    chain.push(`atrim=start=${fmt(clip.fadeElapsed ?? 0)}:duration=${fmt(duration)}`, "asetpts=PTS-STARTPTS");
     chain.push(`adelay=${delaySamples}S:all=1`, "asetpts=N/SR/TB", "apad");
     lines.push(`[${index}:a]${chain.join(",")}[a${index}]`);
   });

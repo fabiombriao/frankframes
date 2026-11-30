@@ -225,10 +225,12 @@ test("curva longa preserva a janela original após divisão e aparo", () => {
   }
 });
 
-test("split recusa cortes dentro de fades de áudio", () => {
+test("split preserva a janela do fade em mídia com velocidade alterada", () => {
   for (const at of [1.25, 4.75]) {
-    assert.throws(() => splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" }),
-      (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /fade/.test(error.message));
+    const out = splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" });
+    const first = clipOf(out, "v"), second = clipOf(out, "x");
+    assert.equal(first.fadeDuration, 4); assert.equal(second.fadeDuration, 4);
+    assert.equal(second.fadeElapsed, at - 1); assert.equal(second.offset, 2 + (at - 1) * 2);
   }
   for (const at of [1.5, 4.5]) assert.doesNotThrow(() => splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" }));
 });
@@ -1079,11 +1081,25 @@ test("split preserva ênfase e câmera durante a animação", () => {
   }
 });
 
-test("divisão de voz ou música com velocidade alterada é recusada sem modificar a origem", () => {
+test("divisão de voz ou música com velocidade alterada mantém a janela e o offset", () => {
   for (const role of ["voice", "music"]) {
     const source = `<main data-composition-id="main" data-duration="6"><audio data-clip-id="a" data-start="0" data-duration="4" data-playback-rate="1.5" data-audio-role="${role}" src="a.wav"></audio></main>`;
-    assert.throws(() => splitClip(source, { clipId: "a", at: 2, newId: "b" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /velocidade/.test(error.message));
+    const split = splitClip(source, { clipId: "a", at: 2, newId: "b" });
+    const first = clipOf(split, "a"), second = clipOf(split, "b");
+    assert.equal(first.fadeDuration, 4); assert.equal(second.fadeDuration, 4);
+    assert.equal(second.fadeElapsed, 2); assert.equal(second.offset, 3); assert.equal(second.playbackRate, 1.5);
+    const styled = applyStudioClipPatch(split, { clipId: "b", attributes: { style: "opacity:0.8" } });
+    assert.equal(clipOf(styled, "b").fadeElapsed, 2);
   }
+});
+
+test("corte fracionário com velocidade aceita arredondamento da fonte sem aceitar offset inválido", () => {
+  const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="2" data-playback-rate="1.25" data-audio-role="voice"></audio></main>';
+  const split = splitClip(source, { clipId: "a", at: 0.333333, newId: "b" });
+  assert.equal(loadComposition(split).ok, true, JSON.stringify(loadComposition(split).diagnostics));
+  const invalid = split.replace('data-offset="0.416666"', 'data-offset="0.41"');
+  assert.notEqual(invalid, split);
+  assert.equal(loadComposition(invalid).ok, false);
 });
 
 test("edição de volume na metade de música preserva a outra metade e sua janela", () => {

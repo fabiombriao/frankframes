@@ -484,8 +484,8 @@ export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
     const node = findClips(parseSource(result), patch.clipId)[0];
     const originalNode = findClips(parseSource(source), patch.clipId)[0];
     const alreadyAnchored = originalNode && attr(originalNode, "data-fade-duration") !== undefined;
-    if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined &&
-        (clip.playbackRate !== 1 || (!alreadyAnchored && (clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)))) {
+    if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined && !alreadyAnchored &&
+        (clip.playbackRate !== 1 || clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)) {
       throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": âncora de fade incompatível com automação de volume ou velocidade`);
     }
     return result;
@@ -821,12 +821,10 @@ export function splitClip(source: string, request: SplitRequest): string {
   const insideFade = (clip.fadeIn !== undefined && elapsed + at - clip.start < clip.fadeIn) ||
     (clip.fadeOut !== undefined && elapsed + at - clip.start > Math.max(0, originalDuration - clip.fadeOut));
   const roleWindow = clip.audioRole === "music" || clip.audioRole === "voice";
-  if (roleWindow && clip.playbackRate !== 1) throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": divisão de voz ou música com velocidade alterada ainda não preserva a mixagem`);
   const needsWindow = roleWindow || insideFade || clip.fadeDuration !== undefined ||
     (clip.fadeOut !== undefined && at - clip.start < clip.fadeOut) ||
     (clip.fadeIn !== undefined && clip.end - at < clip.fadeIn);
-  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (roleWindow || clip.fadeIn !== undefined || clip.fadeOut !== undefined) &&
-    clip.playbackRate === 1;
+  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (roleWindow || clip.fadeIn !== undefined || clip.fadeOut !== undefined);
   if ((insideFade || clip.fadeDuration !== undefined) && !anchored) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade com velocidade ou automação: comportamento não comprovado`);
   }

@@ -23,6 +23,45 @@ import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
 
+test("cortes com velocidade alterada preservam áudio, fade e ducking", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-speed-split-audio-");
+  const wav = tone(6);
+  for (let i = 0; i < 48000; i++) wav.writeInt16LE(Math.round(11000 * Math.sin(2 * Math.PI * (140 * i / 8000 + 55 * (i / 8000) ** 2))), 44 + i * 2);
+  await writeFile(join(dir, "tone.wav"), wav);
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 3 }), totalSeconds: 3, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  for (const rate of [0.5, 1.5, 2]) for (const role of ["music", "voice", "sfx"]) {
+    const source = `<main data-composition-id="c" data-duration="3"><audio data-clip-id="a" src="tone.wav" data-start="0.25" data-offset="0.3" data-duration="2" data-playback-rate="${rate}" data-audio-role="${role}" data-fade-in="0.8" data-fade-out="0.8" data-volume-keyframes='[{"time":0,"volume":0.4},{"time":2,"volume":0.9}]'></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="1.5" data-audio-role="voice" data-volume="0.25"></audio></main>`;
+    let split = splitClip(source, { clipId: "a", at: 0.75, newId: "b" });
+    split = splitClip(split, { clipId: "b", at: 1.75, newId: "c" });
+    const before = await pcm(source, `before-${rate}-${role}.wav`), after = await pcm(split, `after-${rate}-${role}.wav`);
+    assert.equal(after.length, before.length);
+    for (let i = 0; i < before.length; i += 2) assert.ok(Math.abs(before.readInt16LE(i) - after.readInt16LE(i)) <= 2, `rate=${rate} papel=${role} amostra=${i / 2}`);
+  }
+  const linked = `<main data-composition-id="c" data-duration="3"><audio data-clip-id="m" data-ff-link-group="g" src="tone.wav" data-start="0.25" data-offset="0.3" data-duration="2" data-playback-rate="1.5" data-audio-role="music" data-fade-in="0.8" data-fade-out="0.8"></audio><audio data-clip-id="v" data-ff-link-group="g" src="tone.wav" data-start="0.5" data-duration="1.5" data-playback-rate="0.5" data-audio-role="voice" data-volume="0.25"></audio></main>`;
+  let cut = splitLinkedClips(linked, { groupId: "g", at: 1, newGroupId: "g2", newIds: { m: "m2", v: "v2" } });
+  cut = splitLinkedClips(cut, { groupId: "g2", at: 1.75, newGroupId: "g3", newIds: { m2: "m3", v2: "v3" } });
+  const before = await pcm(linked, "linked-before.wav"), after = await pcm(cut, "linked-after.wav");
+  assert.equal(after.length, before.length);
+  for (let i = 0; i < before.length; i += 2) assert.ok(Math.abs(before.readInt16LE(i) - after.readInt16LE(i)) <= 2, `vinculados amostra=${i / 2}`);
+  const fractional = '<main data-composition-id="c" data-duration="3"><audio data-clip-id="a" src="tone.wav" data-start="0" data-duration="2" data-playback-rate="1.25" data-audio-role="voice" data-fade-in="0.8"></audio></main>';
+  let fractionalCut = splitClip(fractional, { clipId: "a", at: 0.333333, newId: "b" });
+  fractionalCut = splitClip(fractionalCut, { clipId: "b", at: 1.234567, newId: "c" });
+  const fractionalBefore = await pcm(fractional, "fractional-before.wav"), fractionalAfter = await pcm(fractionalCut, "fractional-after.wav");
+  assert.equal(fractionalAfter.length, fractionalBefore.length);
+  for (let i = 2 * 48000 * 2; i < fractionalBefore.length; i += 2) assert.equal(fractionalBefore.readInt16LE(i), 0, `áudio após fim, amostra=${i / 2}`);
+  for (let i = 0; i < fractionalBefore.length; i += 2) {
+    const sample = i / 2;
+    if ([0.333333, 1.234567].some(time => Math.abs(sample - time * 48000) <= 2)) continue;
+    assert.ok(Math.abs(fractionalBefore.readInt16LE(i) - fractionalAfter.readInt16LE(i)) <= 2, `fracionário amostra=${sample}`);
+  }
+});
+
 test("edição de volume em fade dividido preserva a outra metade", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
   const dir = await tempDir(t, "ff-split-fade-keyframe-"); await writeFile(join(dir, "tone.wav"), tone(4));
@@ -161,10 +200,6 @@ test("divisão dentro de fades preserva PCM variável em cortes sucessivos", asy
     let split = splitClip(source, { clipId: "a", at: 0.4, newId: "b" });
     split = splitClip(split, { clipId: "b", at: 1.6, newId: "c" });
     assert.deepEqual(await pcm(split, "split.wav"), await pcm(source, "whole.wav"));
-  }
-  const base = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="tone.wav" data-duration="2" data-fade-in="0.8"></audio></main>';
-  for (const extra of ['data-playback-rate="1.5"']) {
-    assert.throws(() => splitClip(base.replace('data-fade-in=', `${extra} data-fade-in=`), { clipId: "a", at: 0.4, newId: "b" }), /não comprovado/);
   }
 });
 

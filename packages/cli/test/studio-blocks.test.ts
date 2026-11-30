@@ -111,6 +111,24 @@ test("divisão com fade e volume preserva histórico do Studio", () =>
     } finally { await reopened.close(); }
   }));
 
+test("Studio divide áudio com velocidade alterada e mantém histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = '<main data-composition-id="main" data-duration="4"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="3" data-playback-rate="1.5" data-audio-role="voice" data-fade-in="1" data-fade-out="1"></audio></main>';
+    await writeFile(entry, source, 'utf8');
+    const cut = await post(`${server.url}api/clips/a/split`, { at: 0.5 });
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const saved = await readFile(entry, 'utf8');
+    assert.match(saved, /data-fade-duration="3"/); assert.match(saved, /data-offset="0.75"/); assert.match(saved, /data-fade-elapsed="0.5"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200); assert.equal(await readFile(entry, 'utf8'), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200); assert.equal(await readFile(entry, 'utf8'), saved);
+    const reopened = await startStudio({ entry });
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as { clips: Array<{ id:string; playbackRate:number }> };
+      const second = data.clips.find(clip => clip.id === cut.json.id);
+      assert.equal(second?.playbackRate, 1.5); assert.equal(await readFile(entry, 'utf8'), saved);
+    } finally { await reopened.close(); }
+  }));
+
 test("aparo de volume no Studio persiste, desfaz e reabre", () =>
   withStudio(async (server, _dir, entry) => {
     const source = ENTRY.replace('</div>\n</body>', `<audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav" data-keyframes='[{"time":0,"volume":0},{"time":2,"volume":1}]'></audio></div>\n</body>`);

@@ -215,8 +215,9 @@ function buildClip(
     const elapsed = num(fadeElapsedRaw), duration = num(fadeDurationRaw);
     const authored = num(attr(node, "data-duration"));
     const offset = num(attr(node, "data-offset")) ?? 0;
-    if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 || offset + 1e-9 < elapsed || (num(attr(node, "data-playback-rate")) ?? 1) !== 1) {
-      diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `âncora de fade inválida em "${id}"`, { clipId: id, hint: "informe janela original válida, offset suficiente e velocidade 1" }));
+    const offsetTolerance = (1 + Math.abs(rate)) * 0.00000051 + 1e-9;
+    if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 || offset + offsetTolerance < elapsed * rate) {
+      diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `âncora de fade inválida em "${id}"`, { clipId: id, hint: "informe janela original válida e offset suficiente para a velocidade" }));
     } else { fadeElapsed = elapsed; fadeDuration = duration; }
   }
 

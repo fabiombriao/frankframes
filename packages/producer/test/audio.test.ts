@@ -159,11 +159,11 @@ test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   assert.equal(lines.length, 3);
   assert.equal(
     lines[0],
-    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,aresample=48000,adelay=48000S:all=1,asetpts=N/SR/TB,apad[a0]",
+    "[0:a]atrim=start=1.5:duration=2,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,volume=0.8,afade=t=in:st=0:d=0.5,afade=t=out:st=1.75:d=0.25,aresample=48000,atrim=start=0:duration=2,asetpts=PTS-STARTPTS,adelay=48000S:all=1,asetpts=N/SR/TB,apad[a0]",
   );
   assert.equal(
     lines[1],
-    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,atempo=1.5,volume=1,aresample=48000,adelay=120000S:all=1,asetpts=N/SR/TB,apad[a1]",
+    "[1:a]atrim=start=0:duration=4.5,asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001,atempo=1.5,volume=1,aresample=48000,atrim=start=0:duration=3,asetpts=PTS-STARTPTS,adelay=120000S:all=1,asetpts=N/SR/TB,apad[a1]",
   );
   assert.equal(
     lines[2],
