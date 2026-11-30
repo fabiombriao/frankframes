@@ -1721,6 +1721,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     const split = document.createElement("button"); split.type = "button"; split.className = "caption-split"; split.textContent = "Dividir";
     const merge = document.createElement("button"); merge.type = "button"; merge.className = "caption-merge"; merge.textContent = "Unir à próxima";
     const structural = (operation) => {
+      if (pendingCaptionSaves > 0) {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Aguarde a gravação e a releitura das legendas antes de continuar." }]); return;
+      }
       if (captionsDirty() || !panel.revision || !panel.compositionRevision) {
         renderDiagnostics(diagnostics, [{ severity: "error", message: "Aplique os rascunhos e recarregue as legendas antes de continuar." }]); return;
       }
@@ -1735,13 +1738,21 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const body = { op: operation, id: cueId, revision: panel.revision, compositionRevision: panel.compositionRevision };
       if (operation === "split") { body.wordCount = Number(position.value); if (!cue.words) body.time = Number(splitTime.value); }
       else body.secondId = panel.cues[index + 1].id;
+      pendingCaptionSaves++; updateToolbar();
       mutationQueue = mutationQueue.then(async () => {
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/structure", body);
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
-        await refreshComposition(); reloadPreview();
+        await refreshComposition();
+        while (state.captions === panel && panel.loading) {
+          const loading = panel.loading;
+          await loading;
+          if (panel.loading === loading) break;
+        }
+        reloadPreview();
         renderDiagnostics(captionsDiagnostics, [{ severity: "info", message: operation === "split" ? "Legenda dividida." : "Legendas unidas." }]);
-      }).catch(error => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]));
+      }).catch(error => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]))
+        .finally(() => { pendingCaptionSaves--; updateToolbar(); });
     };
     split.addEventListener("click", () => structural("split"));
     merge.addEventListener("click", () => structural("merge"));

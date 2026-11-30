@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Divisão e união de legendas protegem histórico e exportação SRT durante gravação e releitura (EDT-130).
+
 - Desfazer e refazer aguardam a gravação e a releitura ao editar os tempos de uma legenda (EDT-130).
 
 - O Studio informa a rota CUDA/NVENC solicitada ao concluir uma cópia de revisão para iPhone (EDT-147).

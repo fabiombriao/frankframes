@@ -1168,6 +1168,45 @@ test("API estrutural: conflito, divisão, histórico e reabertura", () => withSt
   } finally { await reopened.close(); }
 }));
 
+test("divisão pendente bloqueia histórico e SRT até a releitura", { timeout: 60000 }, async t => {
+  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async studio => {
+    const info = (await get(`${studio.url}api/captions/legendas`)).json;
+    assert.equal((await send(`${studio.url}api/captions/legendas/cap-0`, { text: "essa é a legenda", revision: info.revision, compositionRevision: info.compositionRevision })).status, 200);
+    const before = await readFile(studio.captions, "utf8");
+    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const row = '#captionsList li[data-cue-id="cap-0"]';
+      await page.waitForSelector(row); await page.waitForSelector('#undoButton:not([disabled])');
+      await page.type(`${row} input[aria-label^="Dividir após"]`, "2");
+      await page.evaluate(() => {
+        const original = window.fetch.bind(window);
+        let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+        (window as any).releaseStructure = release;
+        window.fetch = async (input, init) => {
+          if (typeof input === "string" && input.endsWith("/structure") && init?.method === "POST") {
+            (window as any).structureStarted = true; await gate;
+          }
+          return original(input, init);
+        };
+      });
+      await page.click(`${row} .caption-split`);
+      await page.waitForFunction(() => (window as any).structureStarted === true);
+      assert.equal(await page.$eval('#undoButton', el => (el as HTMLButtonElement).disabled), true);
+      await page.click('#captionsSrt');
+      assert.match(await page.$eval('#captionsDiagnostics', el => el.textContent ?? ''), /aguarde/i);
+      (await page.evaluate(() => (window as any).releaseStructure()));
+      await page.waitForSelector('#captionsList li[data-cue-id="cap-0-2"]');
+      await page.waitForSelector('#undoButton:not([disabled])');
+      const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+      await page.click('#undoButton'); assert.equal((await undo).status(), 200);
+      assert.equal(await readFile(studio.captions, 'utf8'), before);
+    } finally { await browser.close(); }
+  });
+});
+
 test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async (t) => {
   try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
   await withStudio(async (studio) => {
