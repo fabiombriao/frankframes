@@ -109,6 +109,7 @@ em ordem crescente de entrada e com extremos em 0 e 1.
 `lut` recebe `src` relativo à raiz do projeto e `strength` de 0 a 1. São aceitas LUTs `.cube` 1D, 3D e 1D
 seguida de 3D. `strength: 0` dentro de `lut` preserva os ajustes anteriores à LUT. O `strength` geral
 mistura a correção inteira com a fonte. O shader trabalha em sRGB na prévia NVIDIA e no render CEF/Vulkan.
+Ao remover uma LUT no diálogo, a intensidade da próxima LUT volta a 100%; trocar o arquivo sem removê-lo mantém a intensidade escolhida.
 Em uma máquina onde a sondagem confirma ausência de GPU, a rota de software aproxima a mesma função
 com uma LUT de 33³ pontos.
 

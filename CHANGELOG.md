@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Ao remover uma LUT, a próxima começa com intensidade de 100%, mesmo que a anterior estivesse desativada (EDT-143).
+
 - A detecção Vulkan identifica prováveis flashes logo no início do trecho quando há quadro anterior disponível (EDT-151).
 
 - O aparo dentro de fades preserva a janela e o som original no trecho restante também com velocidade constante, automação e música sob ducking, com histórico no Studio (EDT-121, parcial).

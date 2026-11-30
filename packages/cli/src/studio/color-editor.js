@@ -143,7 +143,7 @@ export function setupColorEditor(save) {
   wheel.addEventListener("pointerdown", event => { wheel.setPointerCapture(event.pointerId); wheelMove(event); });
   wheel.addEventListener("pointermove", event => { if (wheel.hasPointerCapture(event.pointerId)) wheelMove(event); });
   file.addEventListener("change", lutLabel);
-  byId("clearColorGradeLut").addEventListener("click", () => { delete draft.lut; file.value = ""; lutLabel(); });
+  byId("clearColorGradeLut").addEventListener("click", () => { delete draft.lut; file.value = ""; lutStrength.value = "100"; lutLabel(); });
   addPoint.addEventListener("click", () => {
     const list = curve();
     let gap = 0;

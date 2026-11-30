@@ -104,7 +104,18 @@ test("EDT-143 desativar LUT restaura a cor básica em vídeo rotacionado na pré
       assert.deepEqual(mp4After, mp4Before);
       for (const [expected, actual] of [[active.colors, mp4With], [initial.colors, mp4Before]] as const)
         assert.ok(expected.every((color, i) => color.every((value, c) => Math.abs(value - actual[i]![c]!) < 22)), JSON.stringify({ expected, actual }));
+      const disabledHtml = await readFile(entry, "utf8");
+      await page.locator("#editColorGrade").click();
+      await page.$eval("#colorGradeFile", input => { input.closest("details")!.open = true; });
+      await page.locator("#clearColorGradeLut").click();
+      const replacement = await page.waitForSelector('input[type="file"]#colorGradeFile'); assert.ok(replacement);
+      await replacement.uploadFile(cube);
+      const saved = page.waitForResponse(response => response.url().endsWith("/api/clips/v/color-grade"));
+      await page.locator("#applyColorGrade").click(); assert.equal((await saved).status(), 200);
+      assert.equal(loadComposition(await readFile(entry,"utf8")).clips[0]!.videoGrade!.lut!.strength, 1);
       await page.close();
+      assert.equal((await fetch(studio.url + "api/undo", { method: "POST", body: "{}" })).status, 200);
+      assert.equal(await readFile(entry, "utf8"), disabledHtml);
       assert.equal((await fetch(studio.url + "api/undo", { method: "POST", body: "{}" })).status, 200);
       assert.equal(await readFile(entry, "utf8"), activeHtml);
       t.diagnostic(JSON.stringify({ preview: [initial.colors, active.colors], exports: [mp4Before, mp4With] }));
