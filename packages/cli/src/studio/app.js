@@ -163,6 +163,8 @@ import { createLayerEditor } from "/layers.js";
   const exportButton = document.getElementById("exportButton");
   const exportDialog = document.getElementById("exportDialog");
   const exportForm = document.getElementById("exportForm");
+  const exportKind = document.getElementById("exportKind");
+  const exportCoverFrame = document.getElementById("exportCoverFrame");
   const exportQueue = document.getElementById("exportQueue");
   const exportQueuePanel = document.getElementById("exportQueuePanel");
   const exportCaptionDelivery = document.getElementById("exportCaptionDelivery");
@@ -1774,8 +1776,8 @@ import { createLayerEditor } from "/layers.js";
 
   /* Trocar o codec troca a extensão do destino (vp9 = .webm; av1 e h264 = .mp4). */
   function syncExportExtension() {
-    const wanted = exportCodec.value === "vp9" ? ".webm" : ".mp4";
-    exportOutput.value = exportOutput.value.replace(/\.(mp4|webm)$/i, wanted);
+    const wanted = exportKind.value === "cover" ? ".avif" : exportKind.value === "render" && exportCodec.value === "vp9" ? ".webm" : ".mp4";
+    exportOutput.value = exportOutput.value.replace(/\.(mp4|webm|avif)$/i, wanted);
   }
 
   function exportJobDiagnostics(job) {
@@ -1816,10 +1818,10 @@ import { createLayerEditor } from "/layers.js";
     if (exportQueue.value !== selected) exportQueue.value = selected;
   }
 
-  function renderExportCaptions(review) {
+  function renderExportCaptions(review, cover) {
     const tracks = state.clips.filter(clip => clip.captions);
     exportCaptionDelivery.hidden = review || (!state.exportHasCaptions && tracks.length === 0);
-    exportCaptionSrtFields.hidden = tracks.length === 0;
+    exportCaptionSrtFields.hidden = cover || tracks.length === 0;
     if (exportCaptionDelivery.hidden || exportCaptionSrtFields.hidden) return;
     const options = Array.from(exportCaptionTrack.options);
     if (options.length !== tracks.length || tracks.some((clip, index) => options[index].value !== clip.id || options[index].text !== (clip.label || clip.id))) {
@@ -1831,11 +1833,11 @@ import { createLayerEditor } from "/layers.js";
   }
 
   function supportsVulkanDelivery() {
-    return exportCodec.value === "av1" && exportAcceleration.value === "strict";
+    return exportKind.value === "cover" || (exportCodec.value === "av1" && exportAcceleration.value === "strict");
   }
 
   function exportTargetRate() {
-    return supportsVulkanDelivery() && exportBitrate.value !== "" && exportBitrate.validity.valid
+    return exportKind.value !== "cover" && supportsVulkanDelivery() && exportBitrate.value !== "" && exportBitrate.validity.valid
       ? Math.round(exportBitrate.valueAsNumber * 1_000_000)
       : undefined;
   }
@@ -1858,9 +1860,15 @@ import { createLayerEditor } from "/layers.js";
   }
 
   function exportOutputFps() {
-    if (!supportsVulkanDelivery() || exportFps.value === "") return undefined;
+    if (exportKind.value === "cover" || !supportsVulkanDelivery() || exportFps.value === "") return undefined;
     const [num, den] = exportFps.value.split("/").map(Number);
     return { num, den };
+  }
+
+  function coverFromPlayhead() {
+    exportCoverFrame.max = String(Math.round(maxPlayhead() * state.fps));
+    const time = (readPlayerTime() ?? state.playhead * 1000) / 1000;
+    exportCoverFrame.value = String(Math.round(clamp(time, 0, maxPlayhead()) * state.fps));
   }
 
   function renderExport() {
@@ -1870,21 +1878,27 @@ import { createLayerEditor } from "/layers.js";
     const job = selectedExportJob();
     const showJob = state.exportView === "job" && job !== null;
     const running = exportRunning();
-    const review = document.getElementById("exportKind").value === "review";
+    const review = exportKind.value === "review";
+    const cover = exportKind.value === "cover";
     if (!showJob) {
-      renderExportCaptions(review);
-      renderExportBitrate(review);
+      renderExportCaptions(review, cover);
+      renderExportBitrate(review || cover);
+      document.getElementById("exportCoverField").hidden = !cover;
+      for (const id of ["exportCodecField", "exportRangeField", "exportAccelerationField", "exportAccelerationNote", "exportFpsField"]) {
+        document.getElementById(id).hidden = cover;
+      }
       exportResolution.hidden = review || !supportsVulkanDelivery();
       exportResolutionFields.hidden = !exportResize.checked;
     }
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
-    exportStartButton.textContent = running && !review ? "Adicionar à fila" : "Exportar";
+    exportStartButton.textContent = running && !review ? "Adicionar à fila" : cover ? "Exportar capa" : "Exportar";
     exportStartButton.disabled = state.exportSubmitting || (review ? running : exportProbePending && !running);
     exportCancelButton.hidden = !(showJob && (job.status === "running" || job.status === "queued"));
     exportCancelButton.disabled = state.exportCanceling;
     exportOpenButton.hidden = !(showJob && job.status === "done");
+    exportOpenButton.textContent = job?.kind === "cover" ? "Abrir imagem" : "Abrir vídeo";
     exportRevealButton.hidden = !(showJob && job.status === "done");
     exportCopyButton.hidden = !(showJob && job.status === "done");
     if (exportCopyButton.hidden) exportCopyStatus.textContent = "";
@@ -1922,7 +1936,9 @@ import { createLayerEditor } from "/layers.js";
       const resolution = result.outputSize ? " · " + result.outputSize.width + " × " + result.outputSize.height : "";
       const fps = result.outputFps ? " · " + (result.outputFps.num / result.outputFps.den).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " FPS" : "";
       const color = result.outputColorProfile === "rec709" ? " · Rec.709 SDR" : "";
-      exportMessage.textContent = "Exportado: " + job.output + resolution + fps + color + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
+      exportMessage.textContent = job.kind === "cover"
+        ? "Capa exportada: " + job.output + " · Quadro " + job.coverFrame + resolution + color + size + (route ? " · " + route : "")
+        : "Exportado: " + job.output + resolution + fps + color + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
@@ -1931,6 +1947,7 @@ import { createLayerEditor } from "/layers.js";
 
   async function updateExportCapability() {
     if (exportProbe) exportProbe.abort();
+    const cover = exportKind.value === "cover";
     if (exportRunning()) {
       exportProbe = null;
       exportProbePending = false;
@@ -1938,8 +1955,14 @@ import { createLayerEditor } from "/layers.js";
       renderExport();
       return;
     }
-    if (exportAcceleration.value === "standard") { exportProbePending = false; exportCapability.textContent = "Rota padrão selecionada."; renderExport(); return; }
-    const selectedRange = document.getElementById("exportRange").value === "selection";
+    if (exportKind.value === "review" || (!cover && exportAcceleration.value === "standard")) { exportProbePending = false; exportCapability.textContent = "Rota padrão selecionada."; renderExport(); return; }
+    if (cover && !exportCoverFrame.validity.valid) {
+      exportProbePending = false;
+      exportCapability.textContent = "Informe um quadro dentro da composição.";
+      renderExport();
+      return;
+    }
+    const selectedRange = !cover && document.getElementById("exportRange").value === "selection";
     if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
       exportProbe = null;
       exportProbePending = false;
@@ -1956,7 +1979,8 @@ import { createLayerEditor } from "/layers.js";
       const targetVideoBitrate = exportTargetRate();
       const outputSize = exportOutputSize();
       const outputFps = exportOutputFps();
-      const body = { codec: exportCodec.value, preset: exportPreset.value };
+      const body = { codec: cover ? "av1" : exportCodec.value, preset: exportPreset.value };
+      if (cover) body.frameRange = { startFrame: exportCoverFrame.valueAsNumber, endFrame: exportCoverFrame.valueAsNumber + 1 };
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
@@ -1977,6 +2001,7 @@ import { createLayerEditor } from "/layers.js";
     state.exportShownId = exportRunning() ? state.exportJob.id : null;
     renderDiagnostics(exportDiagnostics, []);
     fillExportForm();
+    if (exportKind.value === "cover") coverFromPlayhead();
     if (!exportRunning()) updateExportCapability();
     if (!exportDialog.open) exportDialog.showModal();
     renderExport();
@@ -2030,22 +2055,25 @@ import { createLayerEditor } from "/layers.js";
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Há alterações do inspetor sem aplicar; aplique antes de exportar." }]);
         return;
       }
-      if (document.getElementById("exportKind").value === "review") {
+      if (exportKind.value === "review") {
         const result = await mutate("POST", "/api/export/iphone-review", { input: document.getElementById("reviewInput").value, output: exportOutput.value, allowH264: document.getElementById("reviewConsent").checked });
         if (!result.ok) { renderDiagnostics(exportDiagnostics, result.diagnostics); return; }
         document.getElementById("reviewConsent").checked = false;
         state.exportShownId = result.payload.id; state.exportView = "job"; await loadExport(); return;
       }
+      const cover = exportKind.value === "cover";
+      if (cover && !exportCoverFrame.reportValidity()) return;
       if (supportsVulkanDelivery()) {
-        if (!exportBitrate.reportValidity()) return;
+        if (!cover && !exportBitrate.reportValidity()) return;
         if (exportResize.checked && (!exportWidth.reportValidity() || !exportHeight.reportValidity())) return;
       }
-      const selectedRange = document.getElementById("exportRange").value === "selection";
+      const selectedRange = !cover && document.getElementById("exportRange").value === "selection";
       if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de exportar a seleção." }]);
         return;
       }
-      const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
+      const body = { preset: exportPreset.value, codec: cover ? "av1" : exportCodec.value, output: exportOutput.value, vram: cover || exportAcceleration.value !== "standard", strictVram: cover || exportAcceleration.value === "strict" };
+      if (cover) body.coverFrame = exportCoverFrame.valueAsNumber;
       const targetVideoBitrate = exportTargetRate();
       if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
       const outputSize = exportOutputSize();
@@ -4640,7 +4668,7 @@ import { createLayerEditor } from "/layers.js";
   });
   undoButton.addEventListener("click", () => travel("undo"));
   redoButton.addEventListener("click", () => travel("redo"));
-  document.getElementById("exportKind").addEventListener("change", (event) => {
+  exportKind.addEventListener("change", (event) => {
     const review = event.target.value === "review";
     document.getElementById("reviewFields").hidden = !review;
     document.getElementById("renderFields").hidden = review;
@@ -4651,7 +4679,9 @@ import { createLayerEditor } from "/layers.js";
       const name = job.output.split(/[\\/]/).pop();
       if (!exportOutput.value.trim() || exportOutput.value === job.output || exportOutput.value === name) exportOutput.value = job.output.replace(/\.mp4$/i, "-iphone.mp4");
     }
-    renderExport();
+    if (event.target.value === "cover") coverFromPlayhead();
+    syncExportExtension();
+    updateExportCapability();
   });
   exportButton.addEventListener("click", () => openExportDialog());
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });

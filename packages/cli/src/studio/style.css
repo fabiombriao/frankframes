@@ -168,7 +168,8 @@ textarea {
   margin-top: 10px;
 }
 
-.export-dialog .text-field[hidden] {
+.export-dialog .text-field[hidden],
+.export-dialog .field-grid label[hidden] {
   display: none;
 }
 

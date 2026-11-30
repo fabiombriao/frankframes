@@ -58,6 +58,17 @@ test("perfil Rec.709 exige Vulkan estrito e perfis desconhecidos são recusados"
   await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", outputColorProfile: "rec709" }), isProfileError);
 });
 
+test("capa só admite um quadro da composição em AV1 Vulkan estrito", async () => {
+  const options = { entry: "inexistente.html", outPath: "cover.avif", cover: true, strictVram: true, vram: true };
+  const frameRange = { startFrame: 1, endFrame: 2 };
+  const isCoverError = (error: unknown) => error instanceof RenderError && error.code === "E_COVER_FRAME";
+  await assert.rejects(renderComposition(options), isCoverError);
+  await assert.rejects(renderComposition({ ...options, frameRange: { startFrame: 0, endFrame: 2 } }), isCoverError);
+  await assert.rejects(renderComposition({ ...options, frameRange, strictVram: false }), isCoverError);
+  await assert.rejects(renderComposition({ ...options, frameRange, outputFps: { num: 25, den: 1 } }), isCoverError);
+  await assert.rejects(renderComposition({ ...options, frameRange, outPath: "cover.mp4" }), isCoverError);
+});
+
 test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
   const { probeLayeredVram } = await import("../src/layered-encode.ts");
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");

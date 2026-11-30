@@ -417,7 +417,7 @@
 
   <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportTitle">
     <form id="exportForm" novalidate>
-      <h2 id="exportTitle">Exportar vídeo</h2>
+      <h2 id="exportTitle">Exportar</h2>
 
       <label id="exportQueuePanel" class="text-field" hidden>
         <span>Fila de exportação</span>
@@ -425,7 +425,7 @@
       </label>
 
       <div id="exportSetup" class="export-setup">
-        <label class="text-field"><span>Tipo de saída</span><select id="exportKind"><option value="render">Exportar composição</option><option value="review">Cópia de revisão para iPhone</option></select></label>
+        <label class="text-field"><span>Tipo de saída</span><select id="exportKind"><option value="render">Exportar composição</option><option value="cover">Capa AVIF</option><option value="review">Cópia de revisão para iPhone</option></select></label>
         <div id="reviewFields" hidden>
           <label class="text-field"><span>Master AV1 (caminho relativo à composição ou absoluto)</span><input id="reviewInput" type="text" autocomplete="off"></label>
           <p class="field-note">Usa NVIDIA NVDEC/CUDA/NVENC; mantém o master e não substitui arquivos. Reprodução em iPhone físico ainda não foi testada.</p>
@@ -437,16 +437,20 @@
             <span>Qualidade (preset)</span>
             <select id="exportPreset" name="preset"></select>
           </label>
-          <label>
+          <label id="exportCodecField">
             <span>Codec</span>
             <select id="exportCodec" name="codec"></select>
           </label>
         </div>
-        <label class="text-field">
+        <label id="exportCoverField" class="text-field" hidden>
+          <span>Quadro da capa</span>
+          <input id="exportCoverFrame" type="number" min="0" step="1" required>
+        </label>
+        <label id="exportRangeField" class="text-field">
           <span>Trecho</span>
           <select id="exportRange"><option value="full">Composição inteira</option><option value="selection">Seleção da timeline (I/O)</option></select>
         </label>
-        <label class="text-field">
+        <label id="exportAccelerationField" class="text-field">
           <span>Aceleração de vídeo</span>
           <select id="exportAcceleration" name="acceleration">
             <option value="strict" selected>Exigir CEF e Vulkan na GPU</option>
@@ -454,10 +458,10 @@
             <option value="standard">Padrão (pode usar CPU)</option>
           </select>
         </label>
-        <p class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
+        <p id="exportAccelerationNote" class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
         <div id="exportResolution" hidden>
-          <label class="text-field">
+          <label id="exportFpsField" class="text-field">
             <span>FPS do arquivo</span>
             <select id="exportFps">
               <option value="">Mesmo da composição</option>

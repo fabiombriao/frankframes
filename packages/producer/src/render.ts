@@ -348,6 +348,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 export interface RenderOptions {
   entry: string;
   outPath: string;
+  /** Monta um AVIF com exatamente um quadro da seleção estrita. */
+  cover?: boolean;
   /** Com false, publica a saída atômica apenas se o destino continuar livre. */
   overwrite?: boolean;
   /** Leitura dos arquivos de composição, compartilhada entre a sondagem e o render. */
@@ -553,6 +555,9 @@ async function renderPipeline(
   validateOutputFps(options.outputFps);
   validateOutputColorProfile(options.outputColorProfile);
   const strictAv1 = options.strictVram === true && options.vram === true && (options.codec ?? "av1") === "av1" && options.gpu !== "software";
+  if (options.cover === true && (!strictAv1 || range === undefined || range.endFrame !== range.startFrame + 1 || options.outputFps !== undefined || extname(options.outPath).toLowerCase() !== ".avif")) {
+    throw new RenderError("E_COVER_FRAME", "probe", "a capa AVIF exige um quadro da timeline, CEF/Vulkan estrito e destino .avif");
+  }
   if (options.targetVideoBitrate !== undefined && !strictAv1) {
     throw new RenderError("E_VIDEO_BITRATE", "probe", "taxa alvo exige AV1 com CEF/Vulkan estrito");
   }
@@ -591,7 +596,7 @@ async function renderPipeline(
   const ffmpeg = options.ffmpeg ?? pair.ffmpeg;
   const { viewport, seconds, entryDir, composition, warnings } = prepared;
   const { fps, totalFrames, startFrame, videoClock, startSeconds, durationSeconds } = renderTiming(prepared, options);
-  const audioInputs = audioClipsFor({ composition, entryDir, seconds });
+  const audioInputs = options.cover === true ? [] : audioClipsFor({ composition, entryDir, seconds });
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
   // Só o render precisa de disco de trabalho; é criado aqui, depois do prepare, e removido no `finally` (ou no exit).
   let preserveCefWorkDir = false;
@@ -838,17 +843,26 @@ async function renderPipeline(
     // O helper antigo sinaliza a cor legada no encoder. Atualiza o cabeçalho AV1 e colr no mux de pacotes,
     // pois os valores dos pixels já foram convertidos na GPU.
     const rec709 = options.outputColorProfile === "rec709";
+    const cover = options.cover === true;
+    // O mux AVIF conhece o layout cromático pela sonda do único pacote AV1. Se a sonda
+    // precisar abrir o decoder, ele é explicitamente NVDEC e mantém a saída em CUDA.
+    const probeInput = cover
+      ? ["-c:v", "av1_cuvid", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+      : rec709 ? ["-nofind_stream_info"] : [];
     const assembleArgs = [
-      "-hide_banner", "-loglevel", "error", ...(rec709 ? ["-nofind_stream_info"] : []), "-i", videoPath,
+      "-hide_banner", "-loglevel", "error", ...probeInput, "-i", videoPath,
       ...(audioPath === undefined ? ["-c", "copy"] : ["-i", audioPath, "-c:v", "copy", "-c:a", "copy"]),
       ...(rec709 ? [
         "-bsf:v", "av1_metadata=color_primaries=1:transfer_characteristics=1:matrix_coefficients=1:color_range=tv",
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
       ] : []),
-      ...mux, "-y", partialPath,
+      ...(cover ? ["-map", "0:v:0", "-frames:v", "1", "-f", "avif"] : mux), "-y", partialPath,
     ];
     try {
-      await run(ffmpeg, assembleArgs, { maxBuffer: 64 << 20, ...signalOption });
+      await run(ffmpeg, assembleArgs, { maxBuffer: 64 << 20, ...signalOption }).catch(error => {
+        if (cover) throw new RenderError("E_COVER_MUX", "assemble", "o FFmpeg não conseguiu empacotar a capa AVIF a partir do quadro AV1 Vulkan");
+        throw error;
+      });
       // Última chance de cancelar: depois da publicação, o arquivo final existe.
       throwIfCanceled(signal, "assemble");
       await publishOutput(partialPath, outPath, options.overwrite !== false);

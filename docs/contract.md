@@ -1506,6 +1506,14 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   em cópia de stream. A fila guarda a opção e o relatório exibe o perfil efetivo. O perfil ausente preserva
   a saída legada. A escolha de saída não muda o tratamento de cor das fontes na timeline.
 
+  **Capa AVIF (EDT-146).** O diálogo inicia no quadro do cursor e permite informar outro quadro pelo índice
+  da timeline. `POST /api/export` recebe `coverFrame` no lugar de `frameRange` e requer AV1 com CEF/Vulkan estrito,
+  preset e destino `.avif`. A capa aceita resolução, perfil de cor e ocultação das legendas da mesma forma que o
+  vídeo. O produtor captura e codifica um quadro, sem mixar áudio, e empacota o pacote AV1 em AVIF. A sonda
+  de formato do mux usa AV1 CUVID com saída CUDA quando precisa abrir o decodificador. O job `kind: "cover"`
+  usa a mesma fila, revisão, cancelamento e publicação atômica sem sobrescrita por padrão. O relatório mostra
+  o quadro escolhido e abre a imagem pelo aplicativo associado ao AVIF no sistema.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

@@ -47,10 +47,12 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       outputSize?: { width: number; height: number };
       outputFps?: { num: number; den: number };
       outputColorProfile?: "rec709";
+      coverFrame?: number;
     } = {}) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, ...(settings.frameRange ? { enqueue: true, targetVideoBitrate: 900_000 } : {}), ...settings }),
+        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, ...(settings.frameRange ? { enqueue: true, targetVideoBitrate: 900_000 } : {}),
+          ...(settings.coverFrame === undefined ? {} : { enqueue: true }), ...settings }),
       });
       const body = await response.json();
       assert.equal(response.status, 202, JSON.stringify(body));
@@ -60,7 +62,8 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       await start("trecho.mp4", { frameRange: { startFrame: 6, endFrame: 10 }, omitCaptions: true, outputSize: { width: 384, height: 256 }, outputFps: { num: 15, den: 1 } });
       await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
       await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 }, outputColorProfile: "rec709" });
-      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued"]);
+      await start("capa.avif", { coverFrame: 6, omitCaptions: true });
+      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued", "queued"]);
       release.resolve();
       const deadline = Date.now() + 120_000;
       let jobs = await state();
@@ -69,7 +72,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
         await setTimeout(250);
         jobs = await state();
       }
-      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done"], JSON.stringify(jobs));
+      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done", "done"], JSON.stringify(jobs));
       assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 5]]);
       assert.equal(jobs[1]?.omitCaptions, true);
       assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
@@ -80,6 +83,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(jobs[2]?.error?.code, "E_EXPORT_EXISTS");
       assert.equal(jobs[3]?.result?.videoRoute, "cef-vulkan");
       assert.equal(jobs[3]?.result?.outputColorProfile, "rec709");
+      assert.deepEqual([jobs[4]?.kind, jobs[4]?.coverFrame, jobs[4]?.result?.videoRoute, jobs[4]?.result?.frames, jobs[4]?.result?.hasAudio], ["cover", 6, "cef-vulkan", 1, false]);
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), withColor);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
@@ -128,6 +132,14 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(rec709Color.length, 16);
       assert.ok(defaultColor[0]! > 100 && rec709Color[0]! > 100);
       assert.ok(defaultColor.every((channel, i) => Math.abs(channel - rec709Color[i]!) < 22), `cor em sRGB ${[...defaultColor]} × ${[...rec709Color]}`);
+      const still = tracks("capa.avif");
+      assert.deepEqual(still.map(stream => [stream.codec_type, stream.width, stream.height]), [["video", 256, 256]]);
+      const packets = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_packets", "-show_entries",
+        "packet=size", "-of", "json", join(dir, "capa.avif")], { encoding: "utf8" })).packets;
+      assert.equal(packets.length, 1);
+      const cover = sample("capa.avif", "0", 118);
+      assert.equal(cover.length, 16);
+      assert.ok(cover[1]! > 60 && Math.max(cover[0]!, cover[2]!) * 4 < cover[1]!, `quadro da capa: ${[...cover]}`);
     } finally { release.resolve(); await server.close(); }
   });
 });

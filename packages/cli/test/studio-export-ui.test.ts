@@ -62,6 +62,47 @@ test("diálogo enfileira, cancela um item e abre o resultado selecionado", { tim
   });
 });
 
+test("diálogo da capa exporta um AVIF com o quadro escolhido", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-cover-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio = await startStudio({ entry, exportOptions: {
+      resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }),
+      guard: async () => {},
+      render: async options => {
+        assert.equal(options.cover, true);
+        assert.equal(options.strictVram, true);
+        assert.deepEqual(options.frameRange, { startFrame: 7, endFrame: 8 });
+        await writeFile(options.outPath, "imagem de teste");
+        return { outPath: options.outPath, frames: 1, durationSeconds: 1 / 30, codec: "av1", preset: "standard", hasAudio: false, warnings: [], hashes: new Map(), workDir: "", videoRoute: "cef-vulkan" };
+      },
+    } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export/preflight")) void request.respond({ status: 200, contentType: "application/json", body: '{"available":true}' });
+        else void request.continue();
+      });
+      await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
+      await page.click("#exportButton");
+      await page.select("#exportKind", "cover");
+      assert.equal(await page.$eval("#exportCoverFrame", el => (el as HTMLInputElement).valueAsNumber), 0);
+      assert.equal(await page.$eval("#exportCoverFrame", el => (el as HTMLInputElement).max), "149");
+      assert.match(await page.$eval("#exportOutput", el => (el as HTMLInputElement).value), /\.avif$/);
+      await page.$eval("#exportCoverFrame", el => { (el as HTMLInputElement).value = "7"; });
+      await page.waitForFunction(() => !(document.querySelector("#exportStart") as HTMLButtonElement).disabled);
+      await page.click("#exportStart");
+      await page.waitForFunction(() => /Capa exportada.*Quadro 7/.test(document.querySelector("#exportMessage")?.textContent ?? ""));
+      assert.equal(await page.$eval("#exportOpen", el => el.textContent), "Abrir imagem");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("exportação inicia com GPU estrita selecionada", { timeout: 60000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");

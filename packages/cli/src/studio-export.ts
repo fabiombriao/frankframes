@@ -18,7 +18,8 @@ export type ExportStatus = "queued" | "running" | "done" | "failed" | "canceled"
 /** Estado do export que vai para o navegador (`GET /api/export` e `event: export`). */
 export interface ExportJob {
   id: string;
-  kind?: "review";
+  kind?: "review" | "cover";
+  coverFrame?: number;
   omitCaptions?: boolean;
   targetVideoBitrate?: number;
   outputSize?: NonNullable<RenderOptions["outputSize"]>;
@@ -69,6 +70,7 @@ export interface ExportRequest {
   vram?: unknown;
   strictVram?: unknown;
   frameRange?: unknown;
+  coverFrame?: unknown;
   enqueue?: unknown;
   omitCaptions?: unknown;
   targetVideoBitrate?: unknown;
@@ -355,8 +357,14 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
     if (request.omitCaptions !== undefined && typeof request.omitCaptions !== "boolean") fail("E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
-    const frameRange = exportFrameRange(request.frameRange);
     const strictAv1 = codec === "av1" && request.strictVram === true && request.vram === true;
+    const coverFrame = request.coverFrame;
+    if (coverFrame !== undefined && (typeof coverFrame !== "number" || !Number.isSafeInteger(coverFrame) || coverFrame < 0 || coverFrame === Number.MAX_SAFE_INTEGER ||
+        request.frameRange !== undefined || request.outputFps !== undefined || !strictAv1)) {
+      fail("E_COVER_FRAME", "informe um quadro da timeline para a capa AVIF com CEF/Vulkan estrito");
+    }
+    const cover = coverFrame !== undefined;
+    const frameRange = cover ? { startFrame: coverFrame, endFrame: coverFrame + 1 } : exportFrameRange(request.frameRange);
     const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, strictAv1);
     const outputSize = exportOutputSize(request.outputSize, strictAv1);
     const outputFps = exportOutputFps(request.outputFps, strictAv1);
@@ -368,15 +376,15 @@ export function createExporter(options: ExporterOptions): Exporter {
       ...(outputColorProfile === undefined ? {} : { outputColorProfile }),
     };
     const omitCaptions = request.omitCaptions === true ? { omitCaptions: true } : {};
-    const container = containerFor(codec as VideoCodec);
+    const container = cover ? "avif" : containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
-      fail("E_EXPORT_OUTPUT_INVALID", 'informe o destino do arquivo em "output" (use .mp4 para av1/h264, .webm para vp9)');
+      fail("E_EXPORT_OUTPUT_INVALID", `informe o destino do arquivo com extensão .${container}`);
     }
     if (requested.includes("\0")) fail("E_EXPORT_OUTPUT_INVALID", "o destino contém caractere NUL; escolha outro nome ou caminho");
     const output = isAbsolute(requested.trim()) ? resolve(requested.trim()) : resolve(entryDir, requested.trim());
     if (extname(output).toLowerCase() !== `.${container}`) {
-      fail("E_EXPORT_OUTPUT_INVALID", `o destino de ${codec} precisa terminar em .${container} (use .mp4 para av1/h264, .webm para vp9)`);
+      fail("E_EXPORT_OUTPUT_INVALID", `o destino de ${cover ? "uma capa AVIF" : codec} precisa terminar em .${container}`);
     }
     if (pathKey(output) === pathKey(entry)) fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode ser o próprio arquivo da composição");
     if ([...jobs.values()].some(job => (job.status === "queued" || job.status === "running") && pathKey(job.output) === pathKey(output))) {
@@ -395,7 +403,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       );
     }
 
-    const revision = request.enqueue === true ? await captureRevision(entry, source) : undefined;
+    const revision = request.enqueue === true || cover ? await captureRevision(entry, source) : undefined;
     const pair = await ffmpegPair();
     // Avisos do FFmpeg e da licença que o CLI imprime no stderr aparecem aqui no job.
     const startWarnings: string[] = [...pair.warnings];
@@ -412,6 +420,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     const id = randomUUID();
     const queued: ExportJob = {
       id,
+      ...(cover ? { kind: "cover" as const, coverFrame } : {}),
       ...omitCaptions,
       ...delivery,
       status: "queued",
@@ -433,6 +442,7 @@ export function createExporter(options: ExporterOptions): Exporter {
         entry,
         ...omitCaptions,
         ...delivery,
+        ...(cover ? { cover: true } : {}),
         outPath: output,
         ffmpeg: pair.ffmpeg,
         ffprobe: pair.ffprobe,

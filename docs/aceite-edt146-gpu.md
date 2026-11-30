@@ -22,3 +22,5 @@ Na validação de FPS, a seleção `[6, 10)` na timeline de 12 FPS começa em 0,
 
 O trecho a 30000/1001 também exercitou Rec.709 SDR. O grafo de saída contém a conversão Vulkan, o ffprobe sem sondagem confirmou matriz, transferência, primárias e nível de vídeo, e `trace_headers` confirmou os três códigos Rec.709 no AV1 em cópia de stream. A comparação leu duas amostras 2 × 2 decodificadas em Vulkan e normalizadas ao mesmo sRGB. A diferença do gráfico ficou abaixo do limite de 22 níveis por canal. O master manteve a sinalização legada.
 
+A capa enfileirada do quadro 6 gerou AVIF com um pacote AV1 de 256 × 256 e sem trilha de áudio. O relatório registrou `cef-vulkan`; uma amostra de 2 × 2 pixels decodificada em Vulkan confirmou o gráfico verde que só aparece nesse ponto da composição. O mux usou cópia do pacote comprimido.
+
