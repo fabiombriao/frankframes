@@ -1117,8 +1117,11 @@ test("editComposition sem raiz falha com E_CLIP_NOT_FOUND", () => {
 
 test("aparo preserva fades de áudio ou recusa trechos sem equivalência", () => {
   const source = TRIM.replace('data-fade-in="0.5"', 'data-fade-in="0.5" data-fade-out="1"');
-  assert.throws(() => trimClipStart(source, { clipId: "v", start: 1.25 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
-  assert.throws(() => trimClipStart(source, { clipId: "v", start: 4.5 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
+  for (const start of [1.25, 4.5]) {
+    const anchored = clipsOf(trimClipStart(source, { clipId: "v", start })).get("v")!;
+    assert.equal(anchored.fadeDuration, 4); assert.equal(anchored.fadeElapsed, start - 1);
+    assert.equal(anchored.offset, 0.5 + 2 * (start - 1));
+  }
   assert.throws(() => trimClipStart(source, { clipId: "v", start: 0.9 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
   const clip = clipsOf(trimClipStart(source, { clipId: "v", start: 2 })).get("v")!;
   assert.equal(clip.fadeIn, undefined);
@@ -1135,7 +1138,7 @@ test("primeiro aparo dentro de fade cria janela recuperável e recusa casos não
     const restored = clipsOf(trimClipStart(cut, {clipId:"a", start:.5})).get("a")!;
     assert.equal(restored.fadeElapsed, 0); assert.equal(restored.offset, .5);
   }
-  for (const addition of ['data-playback-rate="2"', 'data-audio-role="music"', 'data-audio-role="voice"', 'data-volume-keyframes=\'[{"time":0,"volume":1}]\'']) {
+  for (const addition of ['data-playback-reverse="true"', 'data-audio-role="voice"', 'data-volume-extension-keyframes=\'[{"time":0,"volume":1}]\'']) {
     assert.throws(() => trimClipStart(source.replace('data-start="0.5"', `data-start="0.5" ${addition}`), {clipId:"a", start:.75}), {code:"E_TRIM_UNSUPPORTED"}, addition);
   }
 });
