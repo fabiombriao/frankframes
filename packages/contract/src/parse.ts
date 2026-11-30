@@ -3,6 +3,8 @@ import { parse } from "parse5";
 import type { Diagnostic, MotionSource, MotionSplit, RawClip, RawComposition } from "./types.ts";
 import { CODES, diag } from "./errors.ts";
 import { parseFps, parseTimeExpr } from "./timing.ts";
+import { clipSourceTimeAt, parseSpeedCurve } from "./speed.ts";
+import type { SpeedCurve } from "./speed.ts";
 import { MEDIA_TAGS, hasMotion, hasSplit, isHost, isTimed, motionAttrsOf, motionElements, nestedStartElements } from "./motion/targets.ts";
 import type { DomNode } from "./motion/targets.ts";
 import { parseKeyframes } from "./motion/keyframes.ts";
@@ -155,6 +157,20 @@ function buildClip(
     rate = Math.min(10, Math.max(0.1, rate));
   }
 
+  const curveRaw = attr(node, "data-speed-curve");
+  let speedCurve: SpeedCurve | undefined;
+  if (curveRaw !== undefined) {
+    try { speedCurve = parseSpeedCurve(JSON.parse(curveRaw)); } catch { /* diagnóstico abaixo */ }
+    const span = duration !== undefined ? clipSourceTimeAt(duration, rate, speedCurve) : 0;
+    if (speedCurve === undefined || !(span > 0 && Number.isFinite(span)) || (tag !== "video" && tag !== "audio") || !attr(node, "src")?.trim() ||
+        attr(node, "data-freeze-frame") !== undefined || attr(node, "data-frame-interpolation") !== undefined) {
+      diagnostics.push(diag(CODES.MEDIA_SPEED_CURVE_INVALID, "error", `curva de velocidade inválida em "${id}"`, {
+        clipId: id, hint: "use áudio ou vídeo com duração explícita, 2 a 32 pontos crescentes desde 0, velocidade de 0.1 a 10 e sem pausa ou interpolação",
+      }));
+      speedCurve = undefined;
+    }
+  }
+
   const volume = num(attr(node, ATTRS.volume));
   if (volume !== undefined && volume < 0) {
     diagnostics.push(
@@ -218,8 +234,9 @@ function buildClip(
     const authored = num(attr(node, "data-duration"));
     const offset = num(attr(node, "data-offset")) ?? 0;
     const offsetTolerance = (1 + Math.abs(rate)) * 0.00000051 + 1e-9;
+    const sourceBefore = elapsed === undefined ? 0 : -clipSourceTimeAt(-elapsed, rate, speedCurve);
     if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 ||
-        (!reversedWindow && fadePadding !== "true" && offset + offsetTolerance < elapsed * rate)) {
+        (!reversedWindow && fadePadding !== "true" && offset + offsetTolerance < sourceBefore)) {
       diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `âncora de fade inválida em "${id}"`, { clipId: id, hint: "informe janela original válida e offset suficiente para a velocidade" }));
     } else { fadeElapsed = elapsed; fadeDuration = duration; }
   }
@@ -281,6 +298,7 @@ function buildClip(
     startExpr,
     offset,
     playbackRate: rate,
+    ...(speedCurve === undefined ? {} : { speedCurve }),
     track,
     isMedia: MEDIA[tag] === true,
     isSubComposition,

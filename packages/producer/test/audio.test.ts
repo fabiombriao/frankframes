@@ -26,6 +26,7 @@ import {
 import type { AudioClip, MeasuredLoudness } from "../src/audio.ts";
 import { RENDER_ERROR_CODES } from "../src/errors.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
+import { physicalVideoGpuPolicy } from "../src/video-gpu-policy.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
 const run = promisify(execFile);
@@ -904,7 +905,12 @@ test("PCM de vídeo com áudio mantém fades após split dentro das rampas", {ti
   const {ffmpeg} = await resolveFfmpeg();
   const dir = await tempDir(t, "ff-video-fade-");
   const file = join(dir, "source.mp4");
-  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=size=16x16:rate=10:duration=4", "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", "-c:v", "mpeg4", "-c:a", "aac", "-shortest", "-y", file]);
+  const gpu = await physicalVideoGpuPolicy("FRAMES").catch(() => undefined);
+  if (gpu === undefined) return t.skip("GPU de vídeo sem rota suportada para a fixture");
+  const device = gpu === "nvidia" ? ["-init_hw_device", "vulkan=ffgpu:NVIDIA", "-filter_hw_device", "ffgpu"] : [];
+  const video = gpu === "nvidia" ? ["-vf", "format=nv12,hwupload", "-c:v", "av1_vulkan", "-bf", "0"] : ["-c:v", "mpeg4"];
+  await run(ffmpeg, ["-v", "error", ...device, "-f", "lavfi", "-i", "color=size=256x256:rate=10:duration=4",
+    "-f", "lavfi", "-i", "aevalsrc=0.5|0.5:s=48000:d=4", ...video, "-c:a", "aac", "-shortest", "-y", file]);
   const original = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" data-start="0" data-duration="4" src="source.mp4" data-fade-in="2" data-fade-out="2" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":4,"volume":0.9}]'></video></main>`;
   let split = splitClip(splitClip(original, {clipId:"a", at:1, newId:"b"}), {clipId:"b", at:3, newId:"d"});
   for (const clipId of ["a", "b", "d"]) split = applyStudioClipPatch(split, {clipId, attributes:{"data-volume":"0.5"}});

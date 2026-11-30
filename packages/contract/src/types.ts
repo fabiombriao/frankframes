@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 /** Tipos do contrato FrankFrames. Nada aqui depende de DOM ou I/O. */
+import type { SpeedCurve } from "./speed.ts";
 
 export type Severity = "error" | "warning";
 
@@ -47,6 +48,7 @@ export interface RawClip {
   /** `data-offset`: onde a mídia começa dentro da fonte. */
   offset: number;
   playbackRate: number;
+  speedCurve?: SpeedCurve;
   /** Quando false, o áudio muda de tom com a velocidade. Ausente preserva o tom. */
   preservePitch?: boolean;
   /** Vídeo mantém apenas o quadro de data-offset e fica mudo. */

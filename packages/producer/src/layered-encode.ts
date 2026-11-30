@@ -7,6 +7,7 @@ import { buildMuxArgs, buildVideoArgs } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps, RawClip } from "@frankframes/contract";
+import { clipSourceTimeAt } from "@frankframes/contract";
 import { planVideoFrames, reverseWindowFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
@@ -395,7 +396,7 @@ async function buildLayeredArgs(
   }) : [];
   // Um único decoder alimenta os dois recortes quando ambos mostram o mesmo trecho.
   const shared = topSource !== undefined && bottomSource !== undefined && topSource.input === bottomSource.input &&
-    !topSource.timing.reversePlayback && !bottomSource.timing.reversePlayback &&
+    !topSource.timing.reversePlayback && !bottomSource.timing.reversePlayback && !topSource.timing.speedCurve && !bottomSource.timing.speedCurve &&
     topSource.timing.start === bottomSource.timing.start && topSource.timing.duration === bottomSource.timing.duration &&
     topSource.timing.offset === bottomSource.timing.offset && topSource.timing.playbackRate === bottomSource.timing.playbackRate &&
     topSource.timing.freezeFrame === bottomSource.timing.freezeFrame;
@@ -424,7 +425,7 @@ async function buildLayeredArgs(
         const current = sequence[end]!;
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sourcesById.get(current.clipId);
-        if (!next || source.timing.reversePlayback || next.timing.reversePlayback || source.timing.freezeFrame || next.timing.freezeFrame || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
+        if (!next || source.timing.reversePlayback || next.timing.reversePlayback || source.timing.freezeFrame || next.timing.freezeFrame || source.timing.speedCurve || next.timing.speedCurve || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
             next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
@@ -532,7 +533,7 @@ async function buildLayeredArgs(
           return sampleFps === undefined ? raw : (source.timing.offset + raw * sampleFps.den / sampleFps.num) * perSecond;
         });
         const clipStart = Math.round(source.timing.offset * perSecond);
-        const clipEnd = clipStart + Math.max(1, Math.ceil(source.timing.duration * source.timing.playbackRate * perSecond - 1e-9));
+        const clipEnd = clipStart + Math.max(1, Math.ceil(clipSourceTimeAt(source.timing.duration, source.timing.playbackRate, source.timing.speedCurve) * perSecond - 1e-9));
         const start = Math.max(clipStart, Math.floor(Math.min(positions[0]!, positions.at(-1)!)) - radius);
         const stop = Math.max(start + 1, Math.min(clipEnd, Math.ceil(Math.max(positions[0]!, positions.at(-1)!)) + radius + 1));
         const key = JSON.stringify([source.input, inputFps.num, inputFps.den, start, stop]);

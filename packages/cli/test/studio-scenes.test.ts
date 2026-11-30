@@ -53,6 +53,13 @@ test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à r
       assert.equal(reversedScenes.times.length, 1);
       assert.ok(Math.abs(reversedScenes.times[0]! - 2) < 0.06, JSON.stringify(reversedScenes));
       assert.deepEqual(reversedScenes.flashTimes, []);
+      const points = [{ time: 0, rate: 0.5 }, { time: 1.5, rate: 3.5 }];
+      const ramp = await fetch(url('/api/clips/v/speed-curve'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ points, revision: reversedScenes.revision }) });
+      assert.equal(ramp.status, 200, await ramp.text());
+      const rampScenes = await (await fetch(url('/api/scenes/v'))).json() as typeof result;
+      assert.match(rampScenes.route, /NVIDIA Vulkan/);
+      assert.equal(rampScenes.times.length, 1);
+      assert.ok(Math.abs(rampScenes.times[0]! - (1 + (Math.sqrt(8.25) - 0.5) / 2)) < 0.06, JSON.stringify(rampScenes));
     } finally { await studio.close(); }
   });
 });

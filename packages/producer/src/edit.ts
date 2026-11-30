@@ -1,10 +1,11 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
-import { ATTRS, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue } from "@frankframes/contract";
+import { ATTRS, clipSourceTimeAt, clipTimelineTimeAt, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue, parseSpeedCurve } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 import { HTML_NAMESPACE, TEXT_FORMAT_ATTR, TextFormatError, patchTextRuns, readTextFormats, rebaseTextRuns, validateTextRunBounds } from "./text-format.ts";
 import type { TextFormatEdit, TextRun } from "./text-format.ts";
+import { curveFrameWindow } from "./video-timing.ts";
 
 interface P5Location {
   startOffset: number;
@@ -66,6 +67,7 @@ export const EDIT_ERROR_CODES = [
   "E_COPY_OUT_OF_RANGE",
   "E_EXTRACT_AUDIO_UNSUPPORTED",
   "E_MEDIA_REVERSE_INVALID",
+  "E_MEDIA_SPEED_CURVE_INVALID",
   "E_MULTICAM_RANGE",
   "E_TRANSITION_GAP",
   "E_KEYFRAME_NOT_FOUND",
@@ -817,7 +819,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
-  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-fade-source-padding", "data-audio-role", "data-track"];
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-speed-curve", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-fade-source-padding", "data-audio-role", "data-track"];
   const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
   const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
@@ -841,7 +843,7 @@ export interface MulticamEdit {
 export function editMulticam(source: string, request: MulticamEdit): string {
   const { clipId, audioId, alternate, startWithAlternate, cuts } = request;
   const fail = (message: string): never => { throw new EditError("E_MULTICAM_RANGE", message); };
-  const { start, end, offset, playbackRate, mediaSrc } = topLevelClip(loadComposition(source), clipId, "E_EXTRACT_AUDIO_UNSUPPORTED");
+  const { start, end, offset, playbackRate, mediaSrc, speedCurve, reversePlayback } = topLevelClip(loadComposition(source), clipId, "E_EXTRACT_AUDIO_UNSUPPORTED");
   if (start === undefined || end === undefined || !alternate.src || alternate.src === mediaSrc || !Number.isFinite(alternate.shift) ||
     !Number.isFinite(alternate.duration) || alternate.duration <= 0 || (!startWithAlternate && cuts.length === 0)) {
     return fail("selecione outra câmera e defina ao menos um trecho para ela");
@@ -855,8 +857,9 @@ export function editMulticam(source: string, request: MulticamEdit): string {
     const to = edges[i + 1]?.time ?? end;
     if (!Number.isFinite(to) || to - from.time <= MIN_SPLIT_PIECE) return fail("as trocas precisam estar em ordem e dentro do vídeo");
     if (useAlternate) {
-      const inPoint = offset + (from.time - start) * playbackRate + alternate.shift;
-      const outPoint = offset + (to - start) * playbackRate + alternate.shift;
+      const source = (local: number) => clipSourceTimeAt(local, playbackRate, speedCurve);
+      const inPoint = offset + (reversePlayback ? source(end - start) - source(to - start) : source(from.time - start)) + alternate.shift;
+      const outPoint = offset + (reversePlayback ? source(end - start) - source(from.time - start) : source(to - start)) + alternate.shift;
       if (inPoint < -0.000001 || outPoint > alternate.duration + 0.000001) return fail(`a segunda câmera não cobre o trecho de ${seconds(from.time)} s a ${seconds(to)} s`);
       edits.push({ clipId: from.id, attributes: { src: alternate.src, "data-offset": seconds(Math.max(0, inPoint)) } });
     }
@@ -1017,8 +1020,11 @@ export function splitClip(source: string, request: SplitRequest): string {
     copyAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
     copyAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
-  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame && !clip.reversePlayback) copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
-  const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes }]);
+  const sourceAt = (time: number) => clipSourceTimeAt(time, clip.playbackRate, clip.speedCurve);
+  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame && !clip.reversePlayback) copyAttributes["data-offset"] = seconds(clip.offset + sourceAt(first));
+  if (clip.speedCurve) copyAttributes["data-speed-curve"] = JSON.stringify({ ...clip.speedCurve, elapsed: clip.speedCurve.elapsed + first });
+  const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes,
+    ...(clip.speedCurve ? { singleQuoted: ["data-speed-curve"] } : {}) }]);
 
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
   const lead = source.slice(lineStart, location.start);
@@ -1026,7 +1032,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
   const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
-  if (clip.reversePlayback) firstAttributes["data-offset"] = seconds(clip.offset + (clip.end - at) * clip.playbackRate);
+  if (clip.reversePlayback) firstAttributes["data-offset"] = seconds(clip.offset + (clip.speedCurve ? sourceAt(clip.end - clip.start) - sourceAt(first) : (clip.end - at) * clip.playbackRate));
   if (splitIncoming && partner?.end !== undefined) {
     firstAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? (partner.end - clip.start));
     firstAttributes["data-transition-elapsed"] = seconds(clip.transitionElapsed ?? 0);
@@ -1304,17 +1310,18 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   if (media) {
     if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
-    const offset = clip.freezeFrame || clip.reversePlayback ? clip.offset : clip.offset + delta * clip.playbackRate;
+    const offset = clip.freezeFrame || clip.reversePlayback ? clip.offset : clip.offset + clipSourceTimeAt(delta, clip.playbackRate, clip.speedCurve);
     if (offset < -1e-9) {
-      const earliest = clip.start - clip.offset / clip.playbackRate;
+      const earliest = clip.start + clipTimelineTimeAt(-clip.offset, clip.playbackRate, clip.speedCurve);
       throw new EditError(
         "E_TRIM_OUT_OF_RANGE",
         `não há mídia antes do começo da fonte em "${clipId}": o início mais cedo é ${preciseSeconds(Math.max(0, earliest))}s`,
       );
     }
     attributes["data-offset"] = preciseSeconds(Math.max(0, offset));
+    if (clip.speedCurve && delta !== 0) attributes["data-speed-curve"] = JSON.stringify({ ...clip.speedCurve, elapsed: clip.speedCurve.elapsed + delta });
   }
-  const result = applyPatches(source, [{ clipId, attributes }]);
+  const result = applyPatches(source, [{ clipId, attributes, ...(attributes["data-speed-curve"] ? { singleQuoted: ["data-speed-curve"] } : {}) }]);
   if (!loadComposition(result).ok) {
     throw new EditError("E_TRIM_UNSUPPORTED", "corte resultaria em composição inválida");
   }
@@ -1564,10 +1571,43 @@ export function setPlaybackDirection(source: string, clipId: string, reverse: bo
   return applyPatches(source, members.filter(clip => Boolean(clip.reversePlayback) !== reverse).map(clip => ({
     clipId: clip.id, attributes: {
       "data-playback-reverse": reverse ? "true" : null,
-      ...(!reverse && clip.fadeElapsed !== undefined && clip.offset < clip.fadeElapsed * clip.playbackRate ?
+      ...(!reverse && clip.fadeElapsed !== undefined && clip.offset < -clipSourceTimeAt(-clip.fadeElapsed, clip.playbackRate, clip.speedCurve) ?
         { "data-fade-source-padding": "true" } : {}),
     },
   })));
+}
+
+/** Muda a rampa no mesmo patch em todas as mídias do vínculo. */
+export function setSpeedCurve(source: string, clipId: string, points: unknown): string {
+  const code = "E_MEDIA_SPEED_CURVE_INVALID";
+  const composition = loadComposition(source);
+  const selected = topLevelClip(composition, clipId, code);
+  const curve = points === null ? undefined : parseSpeedCurve({ points });
+  if (points !== null && (curve === undefined || selected.authoredDuration === undefined ||
+      Math.abs(curve.points.at(-1)!.time - selected.authoredDuration) > 1e-6)) {
+    throw new EditError(code, "Defina a primeira velocidade no início, a última no fim e os pontos internos em ordem.");
+  }
+  const links = clipLinkGroups(source);
+  const group = links.get(clipId);
+  const members = group ? composition.clips.filter(clip => links.get(clip.id) === group) : [selected];
+  const patches: ClipPatch[] = [];
+  for (const clip of members) {
+    if ((clip.tag !== "audio" && clip.tag !== "video") || clip.freezeFrame || clip.isSubComposition || !clip.mediaSrc ||
+        clip.authoredDuration === undefined || clip.start === undefined || clip.end === undefined ||
+        selected.start === undefined || selected.end === undefined ||
+        Math.abs(clip.start - selected.start) > 1e-6 || Math.abs(clip.end - selected.end) > 1e-6) {
+      throw new EditError(code, `"${clip.id}" precisa ser mídia com duração explícita, sem congelamento e sincronizada ao vínculo.`);
+    }
+    if (curve !== undefined && clip.frameInterpolation) throw new EditError(code, `Desative a interpolação de "${clip.id}" antes de aplicar a curva.`);
+    const attributes: Record<string, string | null> = { "data-speed-curve": curve ? JSON.stringify(curve) : null };
+    if (!clip.reversePlayback && clip.fadeElapsed !== undefined && clip.offset < -clipSourceTimeAt(-clip.fadeElapsed, clip.playbackRate, curve)) {
+      attributes["data-fade-source-padding"] = "true";
+    }
+    patches.push({ clipId: clip.id, attributes, singleQuoted: ["data-speed-curve"] });
+  }
+  const next = applyPatches(source, patches);
+  if (!loadComposition(next).ok) throw new EditError(code, "A curva deixaria a composição inválida.");
+  return next;
 }
 
 /** Insere uma pausa no relógio de uma fonte e conserva o offset do trecho que retoma. */
@@ -1665,14 +1705,16 @@ export function insertFreezeFrame(source: string, clipId: string, frame: number,
   next = applyPatches(next, patches);
   const freezeId = freshId();
   const resume = roots.get(resumeId)!;
-  const holdOffset = resume.reversePlayback ? seconds((Math.round(resume.offset / frameSeconds) +
-    Math.max(0, Math.ceil((resume.end! - resume.start!) * resume.playbackRate / frameSeconds - 1e-9) - 1)) * frameSeconds) : undefined;
+  const resumeDuration = resume.end! - resume.start!;
+  const freezeWindow = resume.speedCurve && curveFrameWindow(resumeDuration, resume.offset, resume.speedCurve, resume.reversePlayback === true, composition.fps);
+  const holdOffset = freezeWindow ? seconds((resume.reversePlayback ? freezeWindow.last : freezeWindow.first) * frameSeconds) : resume.reversePlayback ?
+    seconds((Math.round(resume.offset / frameSeconds) + Math.max(0, Math.ceil(resumeDuration * resume.playbackRate / frameSeconds - 1e-9) - 1)) * frameSeconds) : undefined;
   next = duplicateClip(next, { clipId: resumeId, at, newId: freezeId }).source;
   next = migrateVolumeKeyframes(next, freezeId, "separate");
   next = applyPatches(next, [{ clipId: freezeId, attributes: {
     "data-freeze-frame": "true", "data-duration": seconds(length), "data-has-audio": "false", "data-ff-link-group": null,
     ...(holdOffset === undefined ? {} : { "data-offset": holdOffset }),
-    "data-playback-reverse": null,
+    "data-playback-reverse": null, "data-speed-curve": null,
     "data-frame-interpolation": null, "data-video-stabilize": null, "data-audio-role": null,
     "data-fade-in": null, "data-fade-out": null, "data-fade-elapsed": null, "data-fade-duration": null,
     "data-fade-source-padding": null,

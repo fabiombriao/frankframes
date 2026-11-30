@@ -8,6 +8,8 @@ import { setupBrandPanel } from "/brand.js";
 import { setupProjectsPanel } from "/projects.js";
 import { textFormatControls } from "/text-format.js";
 import { setupTranscriptReview } from "/transcript-review.js";
+import { clipSourceTimeAt, clipTimelineTimeAt } from "/speed-math.js";
+import { setupSpeedEditor } from "/speed-editor.js";
 
 (() => {
   "use strict";
@@ -67,6 +69,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   const freezeDuration = document.getElementById("freezeDuration");
   const freezeButton = document.getElementById("freezeAtPlayhead");
   const reverseButton = document.getElementById("reversePlayback");
+  const speedButton = document.getElementById("editSpeedCurve");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -359,6 +362,8 @@ import { setupTranscriptReview } from "/transcript-review.js";
       volume: asNumber(raw.volume),
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
+      speedCurve: raw.speedCurve ?? null,
+      hasExplicitDuration: raw.hasExplicitDuration === true,
       freezeFrame: raw.freezeFrame === true,
       reversePlayback: raw.reversePlayback === true,
       preservePitch: raw.preservePitch !== false,
@@ -854,13 +859,16 @@ import { setupTranscriptReview } from "/transcript-review.js";
     document.getElementById("silenceClip").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
+    fieldRate.readOnly = clip.speedCurve !== null;
     document.getElementById("pitchField").hidden = !clip.hasAudio || !clip.editable;
     fieldPreservePitch.checked = clip.preservePitch;
     freezeControls.hidden = clip.tag !== "video" || !clip.editable || !clip.mediaSrc || clip.freezeFrame || clip.parentId !== null;
     reverseButton.hidden = !["video", "audio"].includes(clip.tag) || !clip.editable || !clip.mediaSrc || clip.freezeFrame || clip.parentId !== null;
     reverseButton.textContent = clip.reversePlayback ? "Reproduzir para frente" : "Inverter reprodução";
+    speedButton.hidden = reverseButton.hidden || !clip.hasExplicitDuration || !(clip.duration > 0) || Boolean(clip.frameInterpolation);
+    speedButton.textContent = clip.speedCurve ? "Editar curva de velocidade" : "Curva de velocidade";
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
-    document.getElementById("interpolationField").hidden = hideVideoEffects;
+    document.getElementById("interpolationField").hidden = hideVideoEffects || clip.speedCurve !== null;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
     document.getElementById("stabilizeField").hidden = hideVideoEffects;
     document.getElementById("matteField").hidden = hideVideoEffects;
@@ -2790,6 +2798,22 @@ import { setupTranscriptReview } from "/transcript-review.js";
     }
   }
 
+  const openSpeedEditor = setupSpeedEditor(async (id, points, revision) => {
+    const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/speed-curve", { points, revision });
+    if (!result.ok) return result.diagnostics.map(item => item.message).join(" ") || "Falha ao salvar a curva.";
+    applyHistory(result.payload.history);
+    await refreshComposition();
+  });
+  speedButton.addEventListener("click", () => {
+    const clip = findClip(state.selectedId);
+    if (!clip || speedButton.hidden) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Aplique ou descarte a edição em curso primeiro." }]);
+      return;
+    }
+    openSpeedEditor(clip, state.markerRevision);
+  });
+
   reverseButton.addEventListener("click", async () => {
     const clip = findClip(state.selectedId);
     if (!clip || reverseButton.hidden || reverseButton.disabled) return;
@@ -3211,10 +3235,12 @@ import { setupTranscriptReview } from "/transcript-review.js";
     context.clearRect(0, 0, width, height);
     const pps = state.pxPerSecond;
     const rate = clip.playbackRate > 0 ? clip.playbackRate : 1;
+    const sourceSpan = clipSourceTimeAt(clip.duration, rate, clip.speedCurve);
     const perSecond = waveform.peaksPerSecond;
     const at = column => {
       const local = clamp((left + column) / pps - clip.start, 0, clip.duration);
-      return clip.offset + (clip.reversePlayback ? clip.duration - local : local) * rate;
+      const source = clipSourceTimeAt(local, rate, clip.speedCurve);
+      return clip.offset + (clip.reversePlayback ? sourceSpan - source : source);
     };
     const from = Math.min(at(0), at(width));
     const to = Math.max(at(0), at(width));
@@ -3739,6 +3765,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       revision: state.markerRevision,
       mode: startHandle ? "trim-start" : handle ? "resize" : "move",
       originOffset: clip.offset,
+      originSpeedCurve: clip.speedCurve,
       originEnd: clip.end ?? clip.start + (clip.duration ?? 0),
       pointerId: event.pointerId,
       originX: event.clientX,
@@ -3846,7 +3873,8 @@ import { setupTranscriptReview } from "/transcript-review.js";
       // O fim fica parado; o início para na borda da fonte (mídia), em 0 e a MIN_DURATION do fim.
       const media = drag.clip.kind === "video" || drag.clip.kind === "audio";
       const rate = drag.clip.playbackRate > 0 ? drag.clip.playbackRate : 1;
-      const lowest = media ? Math.max(0, drag.originStart - drag.originOffset / rate) : 0;
+      const keepsOffset = drag.clip.freezeFrame || drag.clip.reversePlayback;
+      const lowest = media && !keepsOffset ? Math.max(0, drag.originStart + clipTimelineTimeAt(-drag.originOffset, rate, drag.originSpeedCurve)) : 0;
       const highest = Math.max(lowest, drag.originEnd - MIN_DURATION);
       const raw = drag.originStart + deltaSeconds;
       const hit = magnet ? snapTarget(raw, drag.candidates, threshold) : { t: raw, guide: null };
@@ -3856,7 +3884,8 @@ import { setupTranscriptReview } from "/transcript-review.js";
       drag.clip.start = start;
       drag.clip.duration = drag.originEnd - start;
       drag.clip.end = drag.originEnd;
-      if (media) drag.clip.offset = drag.originOffset + (start - drag.originStart) * rate;
+      if (media && !keepsOffset) drag.clip.offset = drag.originOffset + clipSourceTimeAt(start - drag.originStart, rate, drag.originSpeedCurve);
+      if (drag.originSpeedCurve) drag.clip.speedCurve = { ...drag.originSpeedCurve, elapsed: drag.originSpeedCurve.elapsed + start - drag.originStart };
     } else {
       const start = drag.clip.start ?? 0;
       const raw = drag.originStart + drag.originDuration + deltaSeconds;
@@ -3897,6 +3926,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       finished.clip.duration = finished.originDuration;
       finished.clip.end = finished.originEnd;
       finished.clip.offset = finished.originOffset;
+      finished.clip.speedCurve = finished.originSpeedCurve;
       updateBarGeometry(finished.clip, finished.bar);
       return;
     }
@@ -5216,7 +5246,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   function reframeSelection() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
     return state.markerRevision && state.clips.length === 1 && clip?.tag.toLowerCase() === "video" &&
-      clip.start !== null && clip.end !== null && clip.end > clip.start && !clip.reversePlayback && !clip.freezeFrame && (clip.playbackRate ?? 1) === 1 ? clip : null;
+      clip.start !== null && clip.end !== null && clip.end > clip.start && !clip.reversePlayback && !clip.freezeFrame && !clip.speedCurve && (clip.playbackRate ?? 1) === 1 ? clip : null;
   }
 
   const reframeDialog = document.getElementById("reframeDialog");

@@ -479,10 +479,11 @@
             </select>
           </label>
           <label>
-            <span>data-playback-rate</span>
+            <span>Velocidade fixa (×)</span>
             <input id="fieldRate" name="data-playback-rate" data-field="data-playback-rate" type="number" step="0.05" min="0.1" inputmode="decimal" placeholder="vazio">
           </label>
           <label id="pitchField" hidden><input id="fieldPreservePitch" type="checkbox" checked> Preservar tom ao mudar a velocidade</label>
+          <button id="editSpeedCurve" type="button" class="tool-button" aria-haspopup="dialog" hidden>Curva de velocidade</button>
           <button id="reversePlayback" type="button" class="tool-button" hidden>Inverter reprodução</button>
           <div id="freezeControls" hidden>
             <label>Duração da pausa (s) <input id="freezeDuration" type="number" value="1" min="0" step="any"></label>
@@ -590,6 +591,25 @@
     </div>
   </footer>
 
+  <dialog id="speedCurveDialog" class="export-dialog scene-review-dialog" aria-labelledby="speedCurveTitle">
+    <div class="brand-dialog-header"><h2 id="speedCurveTitle">Curva de velocidade</h2><button type="button" class="tool-button" id="closeSpeedCurve">Fechar</button></div>
+    <div class="speed-curve-presets" role="group" aria-label="Modelos de curva">
+      <button type="button" class="tool-button" data-speed-preset="up">Acelerar</button>
+      <button type="button" class="tool-button" data-speed-preset="down">Desacelerar</button>
+      <button type="button" class="tool-button" data-speed-preset="pulse">Acelerar e voltar</button>
+    </div>
+    <canvas id="speedCurveGraph" width="560" height="156" aria-hidden="true"></canvas>
+    <p id="speedCurveSource"></p>
+    <form id="speedCurveForm">
+      <div id="speedCurvePoints"></div>
+      <div class="speed-curve-presets">
+        <button type="button" class="tool-button" id="addSpeedPoint">Adicionar ponto</button>
+        <button type="button" class="tool-button" id="removeSpeedCurve">Voltar à velocidade fixa</button>
+        <button type="submit" class="primary" id="applySpeedCurve">Aplicar curva</button>
+      </div>
+    </form>
+    <div id="speedCurveStatus" role="status" aria-live="polite"></div>
+  </dialog>
   <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportTitle">
     <form id="exportForm" novalidate>
       <h2 id="exportTitle">Exportar</h2>

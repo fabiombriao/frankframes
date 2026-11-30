@@ -74,6 +74,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-preserve-pitch` | Áudio ou vídeo. `true` (padrão) conserva o tom ao mudar velocidade. `false` deixa a frequência acompanhar a taxa. |
 | `data-freeze-frame` | Vídeo com duração explícita e interpolação desligada. `true` mantém o quadro da fonte em `data-offset` e silencia o clip. |
 | `data-playback-reverse` | Áudio ou vídeo com duração explícita. `true` reproduz a janela do fim para o começo. `data-offset` continua sendo o menor tempo da janela na fonte. |
+| `data-speed-curve` | Áudio ou vídeo com `src` e duração explícita. JSON `{"points":[{"time":0,"rate":0.5},{"time":2,"rate":1.5}],"elapsed":0}`. Aceita de 2 a 32 pontos em segundos locais crescentes, com taxas de `0.1` a `10`. `elapsed` desloca a janela visível sobre a curva original. A curva define a velocidade da mídia enquanto estiver ativa. Congelamento e interpolação óptica exigem clips próprios. |
 | `data-frame-interpolation` | Em `<video>` com velocidade de `0.25` até menos de `1`, aceita `fast`, `medium` e `slow`. Ausente desliga a interpolação. |
 | `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
@@ -88,6 +89,12 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `class="clip"` | convenção de autoria. **Nunca** governa visibilidade — o runtime usa o atributo `data-start` |
 
 O inspetor do Studio permite editar ou remover os fades em segundos, preservando valores não alterados.
+
+Em **Curva de velocidade**, escolha um preset ou edite os pontos. A curva interpola a velocidade linearmente
+entre os pontos e mantém a velocidade da borda fora deles. A integral define o avanço da mídia. O tempo
+do clip na timeline fica fixo, e o painel mostra quanto da fonte a nova curva consome. Dividir e aparar
+conservam a fase da imagem e a janela original do áudio. Os modos de tom usam janelas de áudio que se
+sobrepõem. O vídeo na exportação CEF/Vulkan usa as amostras determinadas pela curva.
 
 ## 5. Sub-composições
 

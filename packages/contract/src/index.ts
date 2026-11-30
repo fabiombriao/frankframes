@@ -26,8 +26,8 @@ export * from "./motion/index.ts";
 export { CODES } from "./errors.ts";
 export { parseComposition, findRoot, ATTRS } from "./parse.ts";
 export { parseTimeExpr, parseFps } from "./timing.ts";
-export { sourceTimeAt, timelineTimeAt } from "./speed.ts";
-export type { SpeedPoint } from "./speed.ts";
+export { clipSourceTimeAt, clipTimelineTimeAt, parseSpeedCurve, sourceTimeAt, speedAt, timelineTimeAt } from "./speed.ts";
+export type { SpeedCurve, SpeedPoint } from "./speed.ts";
 export { resolveClips, resolveDuration, withMediaDurations, timeOfFrame, frameOfTime, MIN_DURATION_SECONDS } from "./resolve.ts";
 
 export interface LoadOptions {

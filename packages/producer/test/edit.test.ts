@@ -39,7 +39,7 @@ test("EDT-142 planeja janela física ascendente para amostras invertidas esparsa
 test("EDT-142 amostra a curva de velocidade em FPS fracionário na ordem da timeline", () => {
   const timing = {
     start: 0, offset: 0.5, duration: 1, playbackRate: 1,
-    speedPoints: [{ time: 0, rate: 0.5 }, { time: 1, rate: 2.5 }],
+    speedCurve: { elapsed: 0, points: [{ time: 0, rate: 0.5 }, { time: 1, rate: 2.5 }] },
   };
   const fps = { num: 30000, den: 1001 };
   const forward = planVideoFrames(timing, fps, 0, 11, 0);
@@ -52,6 +52,40 @@ test("EDT-142 amostra a curva de velocidade em FPS fracionário na ordem da time
   assert.deepEqual(reverse.reverseWindow, { first: 15, last: 59, low: 51, high: 60 });
   assert.deepEqual(planVideoFrames(timing, fps, 27, 30, 0).requested,
     [{ raw: 37, output: 0 }, { raw: 40, output: 1 }, { raw: 42, output: 2 }]);
+});
+
+test("EDT-142 divisão e aparo conservam a fase dos quadros da curva nos dois sentidos", () => {
+  const fps = { num: 24_000, den: 1001 };
+  const cut = 33 * fps.den / fps.num;
+  const initial = '<main data-composition-id="x" data-duration="4" data-fps="24000/1001"><video data-clip-id="v" data-duration="4" data-offset="0.35" data-speed-curve=\'{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}\' src="x.mp4"></video></main>';
+  for (const reverse of [false, true]) {
+    const source = reverse ? setPlaybackDirection(initial, "v", true) : initial;
+    const split = splitClip(source, { clipId: "v", at: cut, newId: "next" });
+    const trimmed = trimClipStart(source, { clipId: "v", start: cut });
+    const read = (html: string, id: string) => {
+      const comp = loadComposition(html);
+      assert.equal(comp.ok, true, JSON.stringify(comp.diagnostics));
+      const c = comp.clips.find(clip => clip.id === id)!;
+      return { ...c, start: c.start!, duration: c.end! - c.start! };
+    };
+    const original = read(source, "v"), head = read(split, "v"), tail = read(split, "next"), trim = read(trimmed, "v");
+    const sample = (timing: typeof original, frame: number) => {
+      const plan = planVideoFrames(timing, fps, frame, frame + 1, 0);
+      const raw = plan.requested[0]!.raw;
+      return plan.reverseWindow ? plan.reverseWindow.last - raw : plan.seekFrame + raw;
+    };
+    for (let frame = 0; frame < 94; frame++) {
+      assert.equal(sample(frame < 33 ? head : tail, frame), sample(original, frame), `divisão ${frame} ${reverse}`);
+      if (frame >= 33) assert.equal(sample(trim, frame), sample(original, frame), `aparo ${frame} ${reverse}`);
+    }
+    let nextId = 0;
+    const freeze = insertFreezeFrame(source, "v", 33, 12, () => `freeze-${++nextId}`);
+    const still = read(freeze.source, freeze.freezeId);
+    assert.equal(still.freezeFrame, true);
+    assert.equal(still.speedCurve, undefined);
+    assert.equal(sample(still, 33), sample(original, 33), `congelamento ${reverse}`);
+    assert.equal(sample(read(freeze.source, freeze.resumeId), 45), sample(original, 33), `retomada ${reverse}`);
+  }
 });
 
 test("EDT-142 congela em um quadro silencioso e retoma áudio e vídeo vinculados no offset anterior", () => {

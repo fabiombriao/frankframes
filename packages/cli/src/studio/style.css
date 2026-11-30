@@ -1627,3 +1627,9 @@ textarea {
 
 #timecode { width: 8.5em; text-align: center; font: inherit; }
 #timecode[aria-invalid="true"] { outline: 2px solid #e44; }
+.speed-curve-presets { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .6rem; }
+#speedCurveGraph { display: block; width: 100%; height: auto; background: #111822; border-radius: .4rem; }
+#speedCurveSource, #speedCurveStatus { margin: .5rem 0; color: #b9c8d9; }
+.speed-curve-point { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: .5rem; margin-block: .45rem; }
+.speed-curve-point label { display: grid; gap: .2rem; min-width: 0; }
+.speed-curve-point input { width: 100%; min-width: 0; }

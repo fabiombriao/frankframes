@@ -1,10 +1,24 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { sourceTimeAt, timeOfFrame } from "@frankframes/contract";
-import type { Fps, SpeedPoint } from "@frankframes/contract";
+import type { Fps, SpeedCurve } from "@frankframes/contract";
+
+/** Fase na grade original da curva, conservada quando um clip é dividido. */
+export function curveFrameWindow(duration: number, offset: number, curve: SpeedCurve, reverse: boolean, fps: Fps) {
+  const perSecond = fps.num / fps.den;
+  const source = (time: number) => sourceTimeAt(time, 1, curve.points) * perSecond;
+  const begin = source(curve.elapsed), end = source(curve.elapsed + duration), total = source(curve.points.at(-1)!.time);
+  const origin = Math.round(offset * perSecond - (reverse ? total - end : begin));
+  const advanceBefore = Math.floor(begin + 1e-9);
+  const advanceLast = Math.max(advanceBefore, Math.ceil(end - 1e-9) - 1);
+  const reversedEnd = origin + Math.ceil(total - 1e-9) - 1;
+  const first = reverse ? reversedEnd - advanceLast : origin + advanceBefore;
+  const last = reverse ? reversedEnd - advanceBefore : origin + advanceLast;
+  return { first: Math.max(0, first), last: Math.max(0, last), advanceBefore: advanceBefore + (reverse ? 0 : Math.max(0, -first)) };
+}
 
 /** Planeja a grade de uma fonte independentemente das demais fontes da cena. */
 export function planVideoFrames(
-  timing: { start: number; offset: number; duration: number; playbackRate: number; speedPoints?: readonly SpeedPoint[]; freezeFrame?: true; reversePlayback?: true },
+  timing: { start: number; offset: number; duration: number; playbackRate: number; speedCurve?: SpeedCurve; freezeFrame?: true; reversePlayback?: true },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
   sampleFps?: Fps,
@@ -25,16 +39,19 @@ export function planVideoFrames(
   }
   const frameSeconds = sourceFps.den / sourceFps.num;
   const framesPerSecond = sourceFps.num / sourceFps.den;
-  const seekFrame = Math.round(timing.offset / frameSeconds);
+  const window = timing.speedCurve && curveFrameWindow(timing.duration, timing.offset, timing.speedCurve, timing.reversePlayback === true, sourceFps);
+  const seekFrame = window?.first ?? Math.round(timing.offset / frameSeconds);
   if (timing.freezeFrame) return { seekFrame, sourceEnd: seekFrame + 1, requested: [{ raw: 0, output: 0 }] };
-  const sourceDuration = sourceTimeAt(timing.duration, timing.playbackRate, timing.speedPoints);
-  const maxFrame = Math.max(0, Math.ceil(sourceDuration / frameSeconds - 1e-9) - 1);
+  const maxFrame = window ? window.last - window.first : Math.max(0, Math.ceil(timing.duration * timing.playbackRate / frameSeconds - 1e-9) - 1);
   const phaseTolerance = sampleFps === undefined ? 0 : 1e-9;
   const requested: Array<{ raw: number; output: number }> = [];
   for (let frame = first; frame < end; frame += 1) {
     const seconds = sourceStartSeconds + timeOfFrame(frame + startFrame, fps);
-    const sourceTime = sourceTimeAt(seconds - timing.start, timing.playbackRate, timing.speedPoints);
-    const raw = Math.max(0, Math.min(maxFrame, Math.floor(sourceTime * framesPerSecond + phaseTolerance)));
+    const local = seconds - timing.start;
+    const sample = timing.speedCurve && window ?
+      Math.floor(sourceTimeAt(timing.speedCurve.elapsed + local, 1, timing.speedCurve.points) * framesPerSecond + 1e-9) - window.advanceBefore :
+      Math.floor(local * timing.playbackRate * framesPerSecond + phaseTolerance);
+    const raw = Math.max(0, Math.min(maxFrame, sample));
     if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
   }
   const lastRaw = requested.at(-1)!.raw;

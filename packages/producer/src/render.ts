@@ -18,6 +18,7 @@ import { AudioTruePeakError, mixAudio } from "./audio.ts";
 import { PipeEncodeError, encodeWhileCapturing } from "./pipe-encode.ts";
 import type { EncodeRun } from "./pipe-encode.ts";
 import { audioClipsFor } from "./preview-audio.ts";
+import { curveFrameWindow } from "./video-timing.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
 import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
@@ -286,7 +287,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   let mediaDir: string | undefined;
   let manifest: MediaManifest | undefined;
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
-  const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback);
+  const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback || clip.speedCurve);
   if (options.rejectGpuVideoEffects && needsGpuTiming && await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) !== "cpu") {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "congelamento e reversão de vídeo em GPU exigem exportação AV1 com CEF/Vulkan");
   }
@@ -313,6 +314,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   for (const { clip, start } of videos) {
     throwIfCanceled(signal, "extract");
     const clipDuration = clip.authoredDuration ?? Math.max(0, seconds - start);
+    const sourceDuration = clipDuration * clip.playbackRate;
     const info = videoProbes.get(clip.id);
     if (info === undefined) throw new Error(`vídeo ${clip.id} chegou à preparação sem probe`);
     const timing = {
@@ -323,6 +325,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       playbackRate: clip.playbackRate,
       ...(clip.freezeFrame ? { freezeFrame: true as const } : {}),
       ...(clip.reversePlayback ? { reversePlayback: true as const } : {}),
+      ...(clip.speedCurve ? { speedCurve: clip.speedCurve } : {}),
       orientation: { rotation: info.rotation, mirrored: info.mirrored, displayWidth: info.displayWidth, displayHeight: info.displayHeight },
     };
     const input = resolve(entryDir, clip.mediaSrc!);
@@ -334,6 +337,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
+    const window = clip.speedCurve && curveFrameWindow(clipDuration, clip.offset, clip.speedCurve, clip.reversePlayback === true, fps);
+    const frameSeconds = fps.den / fps.num;
+    const curveFrames = window ? window.last - window.first + 1 : undefined;
     let extracted: Awaited<ReturnType<typeof extractFramesCached>>;
     try {
       if (previewGpu && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
@@ -342,10 +348,10 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         input,
         outDir: join(mediaDir, dir),
         fps,
-        offset: clip.offset,
-        duration: clip.freezeFrame ? fps.den / fps.num : clipDuration * clip.playbackRate,
-        ...(clip.freezeFrame ? { frames: 1 } : clip.reversePlayback ?
-          { frames: Math.max(1, Math.ceil(clipDuration * clip.playbackRate * fps.num / fps.den - 1e-9)) } : {}),
+        offset: window ? window.first * frameSeconds : clip.offset,
+        duration: clip.freezeFrame ? frameSeconds : curveFrames === undefined ? sourceDuration : curveFrames * frameSeconds,
+        ...(clip.freezeFrame ? { frames: 1 } : curveFrames !== undefined ? { frames: curveFrames } : clip.reversePlayback ?
+          { frames: Math.max(1, Math.ceil(sourceDuration * fps.num / fps.den - 1e-9)) } : {}),
         ...(previewGpu ? { vulkanFilters: vulkanRotation(info.rotation, info.displayWidth, info.displayHeight) } : {}),
         expectDisplay: { width: info.displayWidth, height: info.displayHeight },
         ...(signal !== undefined ? { signal } : {}),
@@ -356,7 +362,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     }
     const { frameCount, dir: cacheDir } = extracted;
     const cacheName = cacheDir.slice(mediaDir.length + 1);
-    manifest.clips.push({ ...timing, dir: cacheName, frameCount });
+    manifest.clips.push({ ...timing, dir: cacheName, frameCount, ...(window ? { advanceBefore: window.advanceBefore } : {}) });
   }
 
   return {
@@ -701,8 +707,8 @@ async function renderPipeline(
     if (cefExecutable === undefined && layered?.some(source => source.videoMatte !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "remoção de fundo requer o helper CEF/Vulkan");
     }
-    if (cefExecutable === undefined && layered?.some(source => source.timing.freezeFrame || source.timing.reversePlayback)) {
-      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento e reversão de vídeo em GPU requerem o helper CEF/Vulkan");
+    if (cefExecutable === undefined && layered?.some(({ timing }) => timing.freezeFrame || timing.reversePlayback || timing.speedCurve)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento, reversão e curva de velocidade de vídeo em GPU requerem o helper CEF/Vulkan");
     }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");

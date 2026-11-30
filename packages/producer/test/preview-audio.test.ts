@@ -6,7 +6,7 @@ import { readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { loadComposition } from "@frankframes/contract";
+import { loadComposition, sourceTimeAt } from "@frankframes/contract";
 import { buildAudioGraph, codecArgs, mixAudio } from "../src/audio.ts";
 import type { AudioClip } from "../src/audio.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
@@ -22,6 +22,57 @@ import { fadeAudioTrack, setPlaybackDirection, trimClipStart, splitClip, splitLi
 import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
+
+test("EDT-142 o mixer retima a fonte pela curva nos dois modos de tom e preserva a divisão", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-speed-audio-");
+  const sampleRate = 48_000;
+  const file = join(dir, "tone.wav");
+  await run(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+    "aevalsrc='0.3*sin(2*PI*if(lt(t,1.25),440,if(lt(t,4.25),660,880))*t)':s=48000:d=7", file]);
+  const points = [{ time: 0, rate: 0.5 }, { time: 4, rate: 2.5 }];
+  const audio: AudioClip = { clipId: "a", file, start: 0, duration: 4, offset: 0.5, playbackRate: 1,
+    speedCurve: { points, elapsed: 0 }, volume: 1, fadeIn: 0.3, fadeOut: 0.3 };
+  const pcm = async (name: string, clips: AudioClip[]) => {
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 4, outPath, format: "wav", loudness: false });
+    const { stdout } = await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-ac", "1", "-f", "s16le", "pipe:1"], { encoding: "buffer", maxBuffer: 1_000_000 });
+    assert.equal(stdout.length, 4 * sampleRate * 2);
+    return stdout;
+  };
+  const frequency = (samples: Buffer, center: number) => {
+    const half = 0.025;
+    let crossings = 0;
+    for (let i = Math.round((center - half) * sampleRate); i < Math.round((center + half) * sampleRate); i++) {
+      if (samples.readInt16LE((i - 1) * 2) < 0 && samples.readInt16LE(i * 2) >= 0) crossings++;
+    }
+    return crossings / (2 * half);
+  };
+  const [fixed, shifted, reverse] = await Promise.all([
+    pcm("fixed.wav", [audio]), pcm("shifted.wav", [{ ...audio, preservePitch: false }]),
+    pcm("reverse.wav", [{ ...audio, reversePlayback: true }]),
+  ]);
+  for (const [time, expected] of [[0.93, 440], [1.07, 660], [2.93, 660], [3.07, 880]] as const)
+    assert.ok(Math.abs(frequency(fixed, time) - expected) <= 40, `tom preservado em ${time}s = ${frequency(fixed, time)}`);
+  for (const [time, original, changed] of [[1, 440, 660], [3, 660, 880]] as const) {
+    const halfFrame = 1 / 60;
+    assert.ok(Math.abs(frequency(fixed, time - halfFrame - 0.025) - original) <= 40);
+    assert.ok(Math.abs(frequency(fixed, time + halfFrame + 0.025) - changed) <= 40);
+  }
+  for (const [time, original] of [[0.55, 440], [2.45, 660], [3.65, 880]] as const) {
+    const expected = original * (0.5 + 0.5 * time);
+    assert.ok(Math.abs(frequency(shifted, time) - expected) <= 65, `tom variável em ${time}s = ${frequency(shifted, time)} (esperado ${expected})`);
+  }
+  for (const [time, expected] of [[0.6, 880], [2.6, 660], [3.84, 440]] as const)
+    assert.ok(Math.abs(frequency(reverse, time) - expected) <= 40, `tom em reversão em ${time}s = ${frequency(reverse, time)}`);
+  const cut = 1.75;
+  const split = await pcm("split.wav", [
+    { ...audio, duration: cut, fadeDuration: 4, fadeElapsed: 0 },
+    { ...audio, clipId: "b", start: cut, duration: 4 - cut, offset: audio.offset + sourceTimeAt(cut, 1, points),
+      speedCurve: { points, elapsed: cut }, fadeDuration: 4, fadeElapsed: cut },
+  ]);
+  assert.deepEqual(split, fixed);
+});
 
 test("EDT-142 divisão de áudio invertido preserva PCM com fades, automação e taxa alterada", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;

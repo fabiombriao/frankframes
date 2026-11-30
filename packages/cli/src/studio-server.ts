@@ -15,13 +15,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, resolveCurve, sampleTracks, springSettleSeconds } from "@frankframes/contract";
+import { clipSourceTimeAt, clipTimelineTimeAt, describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, resolveCurve, sampleTracks, sourceTimeAt, speedAt, springSettleSeconds, timelineTimeAt } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
-  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve,
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionShadow,
@@ -158,6 +158,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/projects.js": "projects.js",
   "/text-format.js": "text-format.js",
   "/transcript-review.js": "transcript-review.js",
+  "/speed-editor.js": "speed-editor.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -1216,7 +1217,7 @@ data: ${JSON.stringify(job)}
       const composition = validated(source, "Corrija a composição antes de reenquadrar.");
       const [clip] = composition.clips;
       if (composition.clips.length !== 1 || !clip || clip.id !== clipId || clip.tag !== "video" || clip.children.length > 0 ||
-          clip.start === undefined || clip.end === undefined || clip.playbackRate !== 1 || clip.freezeFrame || clip.reversePlayback || !clip.mediaSrc) {
+          clip.start === undefined || clip.end === undefined || clip.playbackRate !== 1 || clip.freezeFrame || clip.reversePlayback || clip.speedCurve || !clip.mediaSrc) {
         throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Use uma composição com apenas um vídeo de velocidade normal.");
       }
       if (end > clip.end - clip.start + 1e-9) throw new ReplyError(400, "E_REFRAME_INTERVAL", "O fim escolhido ultrapassa o clipe.");
@@ -1370,9 +1371,11 @@ data: ${JSON.stringify(job)}
         tag: clip.tag,
         start: clip.start ?? null,
         duration: clipDuration(clip),
+        hasExplicitDuration: clip.authoredDuration !== undefined,
         end: clip.end ?? null,
         offset: clip.offset,
         playbackRate: clip.playbackRate,
+        speedCurve: clip.speedCurve ?? null,
         freezeFrame: clip.freezeFrame === true,
         reversePlayback: clip.reversePlayback === true,
         preservePitch: clip.preservePitch !== false,
@@ -1529,6 +1532,7 @@ data: ${JSON.stringify(job)}
     const source = await readLocked(entryPath, "utf8");
     if (patch.attributes && Object.hasOwn(patch.attributes, TEXT_FORMAT_ATTR)) throw new ReplyError(400, "E_TEXT_FORMAT", "Use os controles de formatação por trecho.");
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-playback-reverse")) throw new ReplyError(400, "E_MEDIA_REVERSE_INVALID", "Use a edição vinculada de direção da reprodução.");
+    if (patch.attributes && Object.hasOwn(patch.attributes, "data-speed-curve")) throw new ReplyError(400, "E_MEDIA_SPEED_CURVE_INVALID", "Use a edição vinculada de curva de velocidade.");
     if (body.textFormat !== undefined) {
       if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "O texto mudou. Reabra o clipe antes de formatar.");
       patch.textFormat = await checkedTextFormat(body.textFormat);
@@ -1851,7 +1855,7 @@ data: ${JSON.stringify(job)}
       if (selected?.length && await hashMedia(pending.file, signal) !== pending.mediaHash) {
         throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Transcreva o clipe novamente.");
       }
-      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
+      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start, speedCurve: clip.speedCurve };
       try {
         const words = transcriptReviewWords(pending.words, window);
         const cuts = planTranscriptCuts(words, selected ?? [], window, composition.fps);
@@ -1958,7 +1962,7 @@ data: ${JSON.stringify(job)}
       const composition = loadComposition(source);
       const clip = composition.clips.find(item => item.id === clipId);
       if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");
-      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
+      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start, speedCurve: clip.speedCurve };
       let cues: Parameters<typeof buildCaptionComposition>[0];
       if (pending.words.length) {
         const words = wordsToTimeline(pending.words, window);
@@ -2216,7 +2220,7 @@ data: ${JSON.stringify(job)}
       await safeProjectFile(file);
       if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
-      const required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : duration * clip.playbackRate);
+      const required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : clipSourceTimeAt(duration, clip.playbackRate, clip.speedCurve));
       if (!Number.isFinite(required) || measured < required)
         throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `mídia ${src} tem ${measured} s; o clip precisa de ${required} s (offset ${clip.offset} s, duração ${duration} s, velocidade ${clip.playbackRate})`);
     }
@@ -2360,7 +2364,7 @@ data: ${JSON.stringify(job)}
     };
     if (!apply) {
       const { ffmpeg } = await ffmpegPair();
-      const result = await syncMulticamAudio(ffmpeg, primary.file, secondary.file, clip.offset, (clip.end - clip.start) * clip.playbackRate, signal)
+      const result = await syncMulticamAudio(ffmpeg, primary.file, secondary.file, clip.offset, clipSourceTimeAt(clip.end - clip.start, clip.playbackRate, clip.speedCurve), signal)
         .catch(error => {
           if (error instanceof WaveformError) throw new ReplyError(422, error.code, error.message);
           throw error;
@@ -2580,7 +2584,7 @@ data: ${JSON.stringify(job)}
           const result = allAfter.find(item => item.id === c.id);
           const selected = members.includes(c.id);
           const close = (a: number | undefined, b: number | undefined, rounding = 0) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= rounding + 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
-          const offset = selected && !c.freezeFrame && !c.reversePlayback ? c.offset + ((result?.start ?? start) - c.start!) * c.playbackRate : c.offset;
+          const offset = selected && !c.freezeFrame && !c.reversePlayback ? c.offset + clipSourceTimeAt((result?.start ?? start) - c.start!, c.playbackRate, c.speedCurve) : c.offset;
           if (!result || !close(result.start, selected ? start : c.start, 1e-12) || !close(result.end, c.end, 1e-12) || !close(result.offset, offset, selected ? 0.5e-12 : 0) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
         }
       } else next = trimClipStart(source, { clipId, start });
@@ -2898,9 +2902,11 @@ data: ${JSON.stringify(job)}
     if (!(await stat(file).then((info) => info.isFile(), () => false)))
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Arquivo de vídeo inacessível; confira o caminho da fonte dentro da pasta da composição.");
     const ffmpeg = options.sceneTestHooks ? "test" : (await ffmpegPair()).ffmpeg;
-    const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
-    const timelineAt = (fromOffset: number) => clip.reversePlayback
-      ? clip.end! - fromOffset / clip.playbackRate : clip.start! + fromOffset / clip.playbackRate;
+    const sourceSpan = clipSourceTimeAt(clip.end - clip.start, clip.playbackRate, clip.speedCurve);
+    const end = clip.offset + sourceSpan;
+    const timelineAt = (fromOffset: number) => clip.speedCurve
+      ? clip.start! + clipTimelineTimeAt(clip.reversePlayback ? sourceSpan - fromOffset : fromOffset, clip.playbackRate, clip.speedCurve)
+      : clip.reversePlayback ? clip.end! - fromOffset / clip.playbackRate : clip.start! + fromOffset / clip.playbackRate;
     let policy: "nvidia" | "cpu";
     try { policy = options.sceneTestHooks ? await options.sceneTestHooks.policy() : await sceneGpuPolicy(undefined, undefined, signal); }
     catch (error) {
@@ -3181,6 +3187,11 @@ data: ${JSON.stringify(job)}
         res.writeHead(204).end();
         return;
       }
+      if (pathname === "/speed-math.js") {
+        const functions = [sourceTimeAt, timelineTimeAt, clipSourceTimeAt, clipTimelineTimeAt, speedAt];
+        send(res, 200, functions.map(fn => `export const ${fn.name} = ${fn.toString()};`).join("\n"), "text/javascript; charset=utf-8");
+        return;
+      }
       if (Object.hasOwn(STUDIO_FILES, pathname)) {
         await serveStatic(res, pathname);
         return;
@@ -3231,7 +3242,7 @@ data: ${JSON.stringify(job)}
           const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: provider as "local" | "faster-whisper" | "groq" | "openai-compatible", ...(language ? { language: language as string } : {}), ...config, ...(provider === "local" ? { ffmpeg: (await ffmpegPair()).ffmpeg } : {}) });
           if (clip.start === undefined || clip.end === undefined || !Number.isFinite(clip.start) || !Number.isFinite(clip.end) || !Number.isFinite(clip.offset) || clip.offset < 0 || !Number.isFinite(clip.playbackRate) || clip.playbackRate <= 0 || !Number.isFinite(clip.end - clip.start) || clip.end <= clip.start || !Number.isFinite((clip.end - clip.start) * clip.playbackRate)) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O intervalo do clip não está resolvido ou é inválido.");
           const offset = clip.offset;
-          const duration = (clip.end - clip.start) * clip.playbackRate;
+          const duration = clipSourceTimeAt(clip.end - clip.start, clip.playbackRate, clip.speedCurve);
           controller.signal.throwIfAborted();
           const mediaDuration = options.transcribeMeasure
             ? await options.transcribeMeasure(realFile, controller.signal)
@@ -3461,6 +3472,46 @@ data: ${JSON.stringify(job)}
               const next = setPlaybackDirection(source, clipId, body.reverse);
               await validatedTree(next, "O sentido da reprodução deixaria a composição inválida.");
               if (next !== source) await commit(body.reverse ? `inverter ${clipId}` : `restaurar direção de ${clipId}`, source, next);
+              sendJson(res, 200, { ok: true, history: history.state() });
+            } catch (error) {
+              if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+              throw error;
+            }
+          });
+          return;
+        }
+        const speed = /^([^/]+)\/speed-curve$/.exec(rest);
+        if (speed !== null) {
+          await serial(async () => {
+            const clipId = speed[1]!;
+            const body = objectBody(await bodyJson(req));
+            if (!(body.points === null || Array.isArray(body.points)) || typeof body.revision !== "string") {
+              throw new ReplyError(400, "E_BODY_INVALID", "Informe os pontos da curva e a revisão.");
+            }
+            const source = await readLocked(entryPath, "utf8");
+            if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+            try {
+              const next = setSpeedCurve(source, clipId, body.points);
+              if (next !== source) {
+                const comp = loadComposition(next);
+                const groups = clipLinkGroups(next);
+                const linked = groups.get(clipId);
+                for (const clip of comp.clips.filter(clip => clip.id === clipId || (linked && groups.get(clip.id) === linked))) {
+                  const file = clip.mediaSrc && subCompositionPath(clip.mediaSrc);
+                  if (!file) throw new ReplyError(400, "E_MEDIA_PROBE", "A fonte deve estar dentro da pasta do projeto.");
+                  await safeProjectFile(file);
+                  const kind = clip.tag === "video" ? "video" : "audio";
+                  let duration: number;
+                  try {
+                    duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, kind) : (await measureMedia(await ffprobePath(), file, kind)).duration;
+                  } catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `Não foi possível medir a fonte de "${clip.id}": ${(error as Error).message}`); }
+                  const needed = clip.offset + clipSourceTimeAt(clip.authoredDuration!, clip.playbackRate, clip.speedCurve);
+                  if (!Number.isFinite(duration) || needed > duration + 0.001) throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `A curva alcança ${needed.toFixed(3)} s na fonte de "${clip.id}", que tem ${duration.toFixed(3)} s.`);
+                }
+                await validatedTree(next, "A curva deixaria a composição inválida.");
+                if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+                await commit(body.points === null ? `remover curva de ${clipId}` : `curva de velocidade de ${clipId}`, source, next);
+              }
               sendJson(res, 200, { ok: true, history: history.state() });
             } catch (error) {
               if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);

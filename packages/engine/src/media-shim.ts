@@ -1,4 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
+import { sourceTimeAt } from "@frankframes/contract";
 /**
  * Substitui `<video>` por `<img>` servido pelo host. O Chrome nunca decodifica
  * vídeo durante a captura — é a maior fonte de não-determinismo depois do relógio.
@@ -14,6 +15,7 @@
  * primeiro seek, exceto opacity, sincronizada a cada seek; a <img> é `position:fixed`, então motion num ANCESTRAL do vídeo não a move.
  */
 export const MEDIA_SHIM_SOURCE = `(() => {
+  const sourceTimeAt = ${sourceTimeAt.toString()};
   const manifest = window.__ffMedia;
   if (!manifest || !manifest.clips || manifest.clips.length === 0) {
     window.__ffMediaReady = Promise.resolve(false);
@@ -191,7 +193,11 @@ export const MEDIA_SHIM_SOURCE = `(() => {
     const pending = [];
     const requested = [];
     for (const entry of entries) {
-      const raw = entry.clip.freezeFrame ? 0 : Math.floor((seconds - entry.clip.start) * entry.clip.playbackRate * fps);
+      const local = seconds - entry.clip.start;
+      const curve = entry.clip.speedCurve;
+      const raw = entry.clip.freezeFrame ? 0 : curve ?
+        Math.floor(sourceTimeAt(curve.elapsed + local, 1, curve.points) * fps + 1e-9) - entry.clip.advanceBefore :
+        Math.floor(local * entry.clip.playbackRate * fps);
       const index = entry.clip.reversePlayback ? entry.clip.frameCount - 1 - raw : raw;
       const frame = Math.max(0, Math.min(entry.clip.frameCount - 1, index));
       if (frame === entry.lastFrame) continue;

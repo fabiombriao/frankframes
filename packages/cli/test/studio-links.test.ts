@@ -93,7 +93,7 @@ test("corte vinculado mantém referências externas no histórico e ao reabrir",
 test("corte vinculado rejeitado no segundo membro não altera projeto nem histórico", async t => {
   const dir = await tempDir(t, "ff-links-atomic-failure-");
   const entry = join(dir, "index.html");
-  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="0" data-duration="4"></audio><audio data-clip-id="b" data-ff-link-group="g" src="b.wav" data-start="0" data-duration="4" data-playback-rate="1.5" data-fade-in="3"></audio></main>`;
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="0" data-duration="4"></audio><audio data-clip-id="b" data-ff-link-group="g" src="b.wav" data-start="0" data-duration="0.75"></audio></main>`;
   await writeFile(entry, source);
   const studio = await startStudio({ entry });
   try {
@@ -101,6 +101,7 @@ test("corte vinculado rejeitado no segundo membro não altera projeto nem histó
     const initial = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
     const cut = await post("api/clips/a/split", { at: 1, revision: initial.revision });
     assert.equal(cut.status, 400, await cut.clone().text());
+    assert.match(await cut.text(), /E_SPLIT_OUT_OF_RANGE/);
     assert.equal(await readFile(entry, "utf8"), source);
     const after = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
     assert.equal(after.revision, initial.revision);

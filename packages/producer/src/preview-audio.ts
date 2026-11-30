@@ -42,6 +42,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       duration: clip.authoredDuration ?? Math.max(0, prepared.seconds - start),
       offset: clip.offset,
       playbackRate: clip.playbackRate,
+      ...(clip.speedCurve ? { speedCurve: clip.speedCurve } : {}),
       ...(clip.preservePitch === false ? { preservePitch: false } : {}),
       ...(clip.reversePlayback ? { reversePlayback: true } : {}),
       volume: (clip.volume ?? 1) * (track?.mute || (anySolo && !track?.solo) ? 0 : (track?.gain ?? 1)),

@@ -5,27 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { cleanupWarning, warnCleanup } from "@frankframes/engine";
+import { sourceTimeAt } from "@frankframes/contract";
+import type { SpeedCurve } from "@frankframes/contract";
+import { atempoChain, renderSpeedAudio } from "./audio-speed.ts";
 
 const run = promisify(execFile);
 
 const MIN_RATE = 0.1;
 const MAX_RATE = 10;
-
-/** `atempo` aceita 0.5–2 por instância: encadeia para cobrir a faixa do contrato. */
-function atempoChain(rate: number): string[] {
-  const chain: string[] = [];
-  let remaining = rate;
-  while (remaining > 2) {
-    chain.push("atempo=2");
-    remaining /= 2;
-  }
-  while (remaining < 0.5) {
-    chain.push("atempo=0.5");
-    remaining /= 0.5;
-  }
-  if (Math.abs(remaining - 1) > 1e-9) chain.push(`atempo=${fmt(remaining)}`);
-  return chain;
-}
 
 export interface AudioClip {
   clipId: string;
@@ -39,6 +26,7 @@ export interface AudioClip {
   offset: number;
   /** 0.1 a 10; fora disso, clampar e registrar warning. */
   playbackRate: number;
+  speedCurve?: SpeedCurve;
   preservePitch?: boolean;
   reversePlayback?: true;
   /** Ganho linear, 1 = 0 dB. */
@@ -295,6 +283,7 @@ export function buildAudioGraph(
 
 
   clips.forEach((clip, index) => {
+    if (clip.speedCurve) throw new Error("o mixer precisa preparar a curva de velocidade antes de construir o grafo");
     inputs.push(clip.file);
 
     let rate = Number.isFinite(clip.playbackRate) ? clip.playbackRate : 1;
@@ -562,6 +551,36 @@ function scriptOptionFor(ffmpeg: string): Promise<string> {
   return probe;
 }
 
+async function prepareSpeedClips(options: MixOptions, filterOption: string, workspace: string, sampleRate: number): Promise<AudioClip[]> {
+  const files = new Map<string, string>();
+  const clips: AudioClip[] = [];
+  for (const clip of options.clips) {
+    const curve = clip.speedCurve;
+    if (curve === undefined) {
+      clips.push(clip);
+      continue;
+    }
+    const curveEnd = curve.points.at(-1)!.time;
+    const fadeStart = curve.elapsed - (clip.fadeElapsed ?? 0);
+    const start = Math.min(0, fadeStart);
+    const end = Math.max(curveEnd, fadeStart + (clip.fadeDuration ?? clip.duration), curve.elapsed + clip.duration);
+    const source = (time: number) => sourceTimeAt(time, 1, curve.points);
+    const origin = clip.offset - (clip.reversePlayback ? source(curveEnd) - source(curve.elapsed + clip.duration) : source(curve.elapsed));
+    const round = (time: number) => Math.round(time * sampleRate) / sampleRate;
+    const spec = { input: clip.file, points: curve.points, start: round(start), end: round(end), origin: round(origin),
+      reverse: clip.reversePlayback === true, preservePitch: clip.preservePitch !== false };
+    const key = JSON.stringify(spec);
+    let file = files.get(key);
+    if (file === undefined) {
+      file = await renderSpeedAudio(spec, options.ffmpeg, filterOption, workspace, `speed-${files.size}`, sampleRate, options.signal);
+      files.set(key, file);
+    }
+    clips.push({ ...clip, file, offset: round(curve.elapsed) - spec.start, playbackRate: 1,
+      speedCurve: undefined, preservePitch: undefined, reversePlayback: undefined, fadeSourcePadding: undefined });
+  }
+  return clips;
+}
+
 /** Executa a mixagem. O filter graph vai por arquivo temporário, apagado sempre. */
 export async function mixAudio(options: MixOptions): Promise<{ outPath: string; warnings: string[] }> {
   const sampleRate = options.sampleRate ?? 48000;
@@ -595,19 +614,17 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
     }
   }
   const loudness = options.loudness === false ? undefined : (options.loudness ?? DELIVERY_LOUDNESS);
-  const initial = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
-    duck: options.duck,
-    sampleRate,
-    startSeconds: options.startSeconds,
-  });
-
   const signalOption = options.signal !== undefined ? { signal: options.signal } : {};
   const workspace = await mkdtemp(join(tmpdir(), "ff-audio-"));
   const removeWorkspace = options.removeWorkspace ?? ((path: string) => rm(path, { recursive: true }));
-  const scriptOption = await scriptOptionFor(options.ffmpeg);
   // Preenchido só quando o corpo termina bem; o `finally` acrescenta aos warnings dele se a remoção falhar.
   let result: { outPath: string; warnings: string[] } | undefined;
   try {
+    const scriptOption = await scriptOptionFor(options.ffmpeg);
+    const clips = await prepareSpeedClips(options, scriptOption, workspace, sampleRate);
+    const initial = buildAudioGraph(clips, options.totalSeconds, options.masterGain ?? 1, {
+      duck: options.duck, sampleRate, startSeconds: options.startSeconds,
+    });
     let measured: MeasuredLoudness | undefined;
     let normalize = true;
     if (loudness !== undefined) {
@@ -635,7 +652,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
       }
     }
 
-    const final = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
+    const final = buildAudioGraph(clips, options.totalSeconds, options.masterGain ?? 1, {
       duck: options.duck,
       sampleRate,
       startSeconds: options.startSeconds,
@@ -668,7 +685,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
         limitDbtp: loudness.truePeakDbtp,
         measure: () => measureEncoded(options.outPath, options.signal),
         reencode: async (gainDb) => {
-          const corrected = buildAudioGraph(options.clips, options.totalSeconds, options.masterGain ?? 1, {
+          const corrected = buildAudioGraph(clips, options.totalSeconds, options.masterGain ?? 1, {
             duck: options.duck,
             sampleRate,
             startSeconds: options.startSeconds,

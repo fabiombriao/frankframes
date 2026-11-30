@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import type { SpeedCurve } from "@frankframes/contract";
 
 const run = promisify(execFile);
 
@@ -30,6 +31,7 @@ export interface VideoTiming {
   /** `data-offset`: instante dentro da fonte. */
   offset: number;
   playbackRate: number;
+  speedCurve?: SpeedCurve;
   freezeFrame?: true;
   reversePlayback?: true;
   /** Orientação de exibição da fonte (EDT-86): a que o probe mediu e os frames extraídos já têm. */
@@ -40,6 +42,8 @@ export interface MediaManifestEntry extends VideoTiming {
   /** Subpasta servida em `/__ff_media/<dir>/`. */
   dir: string;
   frameCount: number;
+  /** Deslocamento na grade da curva original. */
+  advanceBefore?: number;
 }
 
 export interface MediaManifest {
