@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A API experimental de EQ CUDA para PCM valida origem e saída e publica cópia sem sobrescrita, com cancelamento e indicação de pico (EDT-138).
+
 - Faster Whisper CUDA preserva palavras com duração zero ao redistribuir um pequeno intervalo seguro; casos sem espaço continuam retornando erro (EDT-138).
 
 - O cache da waveform detecta substituição da mídia mesmo quando tamanho e data são preservados e recusa alterações durante a análise (EDT-138).

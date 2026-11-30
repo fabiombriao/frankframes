@@ -63,6 +63,12 @@ upload, 3,360 ms de kernel e 5,949 ms de download. Decodificação levou 70 ms e
 os buffers declarados não equivalem ao pico total de VRAM. A saída parcial pode permanecer se o
 protótipo falhar e ainda não há publicação transacional ou suporte a cancelamento.
 
+Uma API interna experimental posterior envolve o helper com cópia temporária, verificação de SHA-256,
+saída nova publicada sem sobrescrita e cancelamento com espera pelo encerramento. A API valida tamanho,
+valores finitos e pico; não limita o sinal. Os testes cobrem origem alterada, destino existente, saída
+inválida, limpeza, cancelamento e helper CUDA real. A execução direta do binário continua sujeita à
+limitação de saída parcial acima. A API ainda não participa do preview, render, CLI ou interface.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,
