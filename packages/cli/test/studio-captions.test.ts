@@ -2065,7 +2065,7 @@ test("edição de palavra pela transcrição persiste e é reversível (EDT-131)
     try {
       const page = await browser.newPage();
       await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row + ' .caption-word');
       await page.$$eval(row + ' .caption-word', fields => { (fields[3] as HTMLInputElement).value = 'legenda'; });
@@ -2076,6 +2076,19 @@ test("edição de palavra pela transcrição persiste e é reversível (EDT-131)
       const after = readCaptionFile(saved).cues;
       assert.equal(after[0]!.text, 'essa é a legenda');
       assert.deepEqual(after[0]!.words!.map(w => [w.start, w.end]), before[0]!.words!.map(w => [w.start, w.end]));
+      const prepared = await prepare({ entry: studio.captions });
+      const preview = await startServer(prepared.entryDir, { page: { path: basename(prepared.entry), html: prepared.compiledHtml } });
+      const session = await openSessionFor(preview, { url: `${preview.url}${basename(prepared.entry)}`, viewport: prepared.viewport, gpu: "auto" });
+      try {
+        for (const [time, expected] of [[1100, "a"], [1125, "legenda"], [1200, "legenda"]] as const) {
+          await session.seekFrame(time, { num: 1000, den: 1 });
+          const active = await session.evaluate<string[]>(`Array.from(document.querySelectorAll("span.w"))
+            .filter(el => getComputedStyle(el).visibility === "visible" && getComputedStyle(el).color === "rgb(255, 212, 0)")
+            .map(el => el.textContent.trim())`);
+          assert.deepEqual(active, [expected], `destaque em ${time} ms`);
+        }
+        assert.deepEqual(session.pageErrors(), []);
+      } finally { await session.close(); await preview.close(); }
       assert.equal((await send(`${studio.url}api/undo`, {})).status, 200);
       assert.equal(await readFile(studio.captions, "utf8"), original);
       assert.equal((await send(`${studio.url}api/redo`, {})).status, 200);
