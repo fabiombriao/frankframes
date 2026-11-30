@@ -174,6 +174,35 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
   return applyPatches(source, [{ clipId, attributes: { "data-keyframes": JSON.stringify([...points, ...volumes]), "data-volume-keyframes": null }, singleQuoted: ["data-keyframes"] }]);
 }
 
+/** Copia apenas as declarações visuais do clip, mantendo a automação de volume no destino. */
+export function copyClipMotion(source: string, fromId: string, toId: string): string {
+  const composition = loadComposition(source);
+  const from = topLevelClip(composition, fromId, "E_KEYFRAME_PROP");
+  const to = topLevelClip(composition, toId, "E_KEYFRAME_PROP");
+  if (fromId === toId || from.tag === "audio" || to.tag === "audio")
+    throw new EditError("E_KEYFRAME_PROP", "escolha dois clips visuais diferentes");
+  const node = locateClip(migrateVolumeKeyframes(source, from.id, "separate"), from.id).node;
+  const attributes = Object.fromEntries([
+    "data-enter", "data-exit", "data-emphasis", "data-camera", "data-split", "data-keyframes",
+    "data-animation-elapsed", "data-animation-duration",
+  ].map(name => [name, attributeOf(node, name) ?? null]));
+  if (!Object.values(attributes).some(value => value !== null)) {
+    throw new EditError("E_KEYFRAME_PROP", `"${fromId}" não tem movimento visual próprio para copiar`);
+  }
+  if (from.start === undefined || from.end === undefined || to.start === undefined || to.end === undefined) {
+    throw new EditError("E_KEYFRAME_OUT_OF_RANGE", "resolva os tempos dos dois clips antes de copiar o movimento");
+  }
+  const fromLength = from.end - from.start;
+  const toLength = to.end - to.start;
+  const visibleEnd = from.animationElapsed + toLength;
+  const points = readRaw(attributes["data-keyframes"] ?? undefined, fromId);
+  if (toLength < fromLength - SAME_TIME && points.some(point => (point.time as number) > visibleEnd + SAME_TIME)) {
+    throw new EditError("E_KEYFRAME_OUT_OF_RANGE", "o destino é curto demais para preservar os pontos do movimento");
+  }
+  const separated = migrateVolumeKeyframes(source, to.id, "separate");
+  return applyPatches(separated, [{ clipId: to.id, attributes, singleQuoted: ["data-keyframes"] }]);
+}
+
 /**
  * Edita `data-keyframes` do próprio clip (a escrita é canônica: pontos por tempo, chaves em ordem fixa, JSON sem
  * espaços entre aspas simples; sem pontos, o atributo some). `time` é local ao clip, em segundos, arredondado ao

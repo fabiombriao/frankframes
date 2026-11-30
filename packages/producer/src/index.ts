@@ -18,7 +18,7 @@ export { applyStudioClipPatch, applyPatches, applyTransition, authoredClipText, 
 export { annotateStudioLayers, duplicateStudioLayer, editStudioLayer, nameGeneratedLayers, separateStudioBackground, STUDIO_LAYER_ATTR } from "./edit.ts";
 export { editMulticam, extractClipAudio } from "./edit.ts";
 export { fadeAudioTrack } from "./edit.ts";
-export { editKeyframes, mergeKeyframePoints, migrateVolumeKeyframes } from "./keyframes-edit.ts";
+export { copyClipMotion, editKeyframes, mergeKeyframePoints, migrateVolumeKeyframes } from "./keyframes-edit.ts";
 export type { KeyframePoint, KeyframeProp, KeyframeRequest } from "./keyframes-edit.ts";
 export type { ClipLocation, ClipPatch, CompositionPatch, DeleteRequest, DuplicateRequest, DuplicateResult, SplitRequest, TrimStartRequest, TransitionRequest } from "./edit.ts";
 export type { AuthoredLayer } from "./edit.ts";

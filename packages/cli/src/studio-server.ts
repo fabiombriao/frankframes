@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describePresets, listPresets, loadComposition, parseComposition, parseMotionValue } from "@frankframes/contract";
+import { describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, resolveCurve, sampleTracks, springSettleSeconds } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
@@ -49,6 +49,7 @@ import {
   splitCaption,
   mergeCaptions,
   editKeyframes,
+  copyClipMotion,
   editStudioLayer,
   separateStudioBackground,
   EditError,
@@ -148,6 +149,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/app.js": "app.js",
   "/timeline-math.js": "timeline-math.js",
   "/motion.js": "motion.js",
+  "/curve-editor.js": "curve-editor.js",
   "/composition.js": "composition.js",
   "/inspector.js": "inspector.js",
   "/layers.js": "layers.js",
@@ -2762,6 +2764,27 @@ data: ${JSON.stringify(job)}
   const keyframes = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const op = body.op;
+    if (op === "curve-batch") {
+      const { times, curve, revision: expected } = body;
+      if (!Array.isArray(times) || times.length === 0 || times.some(time => typeof time !== "number" || !Number.isFinite(time)) ||
+          new Set(times.map(time => Math.round(time * 1000))).size !== times.length ||
+          (curve !== null && typeof curve !== "string") || typeof expected !== "string") {
+        throw new ReplyError(400, "E_BODY_INVALID", "Informe os tempos distintos dos pontos, a curva e a revisão.");
+      }
+      const source = await readLocked(entryPath, "utf8");
+      if (expected !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+      let next = source;
+      try {
+        for (const time of times) next = editKeyframes(next, { clipId, op: "edit", time, curve });
+      } catch (error) {
+        if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+        throw error;
+      }
+      const composition = validated(next, "A curva é incompatível com pelo menos um dos pontos.");
+      if (next !== source) await commit(`curvas de ${clipId}`, source, next);
+      sendJson(res, 200, { ok: true, diagnostics: composition.diagnostics, history: history.state() });
+      return;
+    }
     const time = numeric(body, "time");
     const value = body.value;
     if (value !== undefined && typeof value !== "number" && typeof value !== "string") {
@@ -3063,6 +3086,19 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, Object.fromEntries(MOTION_KINDS.map((kind) => [kind, describePresets(kind)])));
         return;
       }
+      if (pathname === "/api/motion/curve") {
+        const name = url.searchParams.get("curve") ?? "linear";
+        const duration = Number(url.searchParams.get("duration"));
+        if (!Number.isFinite(duration) || duration <= 0 || name.length > 256) throw new ReplyError(400, "E_BODY_INVALID", "Informe uma curva e duração válida.");
+        const { curve, reason } = resolveCurve(name.replace(/\s+/g, ""));
+        if (!curve) throw new ReplyError(400, "E_CURVE_INVALID", reason ?? "Curva inválida.");
+        const easing = emitEasing(curve, duration);
+        if (easing === null) throw new ReplyError(400, "E_CURVE_INVALID", `A mola precisa de pelo menos ${springSettleSeconds(curve.spring!)} s nesse trecho.`);
+        const target = { tracks: [{ prop: "opacity", start: 0, duration: 1, keys: [{ offset: 0, value: 0, easing }, { offset: 1, value: 1, easing: null }] }] };
+        const samples = Array.from({ length: 127 }, (_, index) => sampleTracks(target, index / 126).opacity);
+        sendJson(res, 200, { points: curve.spring ? null : curve.points ?? [1 / 3, 1 / 3, 2 / 3, 2 / 3], samples });
+        return;
+      }
       if (pathname.startsWith(MOTION_PREFIX)) {
         // Só `<preset>.gif` de um preset que existe: o nome vira caminho, então nada de `..` nem de barra.
         const file = pathname.slice(MOTION_PREFIX.length);
@@ -3298,6 +3334,26 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/reframe/swap") {
         await serial(() => swapFaces(req, res));
+        return;
+      }
+      if (pathname === "/api/motion/copy") {
+        await serial(async () => {
+          const { from, to, revision: expected } = objectBody(await bodyJson(req));
+          if (typeof from !== "string" || typeof to !== "string" || typeof expected !== "string") {
+            throw new ReplyError(400, "E_BODY_INVALID", "Informe os clips de origem e destino e a revisão.");
+          }
+          const source = await readLocked(entryPath, "utf8");
+          if (expected !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+          let next: string;
+          try { next = copyClipMotion(source, from, to); }
+          catch (error) {
+            if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+            throw error;
+          }
+          await validatedTree(next, "O movimento é incompatível com o clip de destino.");
+          if (next !== source) await commit(`copiar movimento para ${to}`, source, next);
+          sendJson(res, 200, { ok: true, history: history.state() });
+        });
         return;
       }
       if (pathname === "/api/reframe/analyze") {

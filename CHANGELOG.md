@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - A galeria de transições do Studio mostra previews e aceita arrastar um preset para o clipe que entra, com validação da composição e Desfazer (EDT-141).
+- O inspetor mostra a curva de interpolação entre keyframes, edita Bézier pelo gráfico e copia movimento visual entre clipes com um único Desfazer (EDT-141).
 
 - Studio oferece revisão de cortes por palavra na transcrição. É possível ouvir a fala original e os saltos sugeridos, e cancelar voltando ao ponto inicial do player (EDT-131).
 - Studio aplica cortes confirmados na transcrição em uma operação reversível, incluindo mídia vinculada, legendas geradas e seus destaques por palavra (EDT-131).

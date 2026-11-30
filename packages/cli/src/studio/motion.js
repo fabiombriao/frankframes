@@ -2,6 +2,7 @@
 // Inspetor de presets de motion (docs/contract.md §9d). ESM puro, servido ao navegador e importado pelo
 // Node nos testes: as funções de texto não tocam o DOM; as de DOM só usam `document` quando chamadas.
 // Sem estado global: tudo vem por argumento. Quem valida é o servidor (POST /api/clips/<id>).
+import { renderCurveEditor } from "./curve-editor.js";
 
 /** Chaves comuns, nesta ordem; as próprias do preset vêm depois, em ordem alfabética. */
 const LEADING_KEYS = ["dur", "at", "curve"];
@@ -602,6 +603,7 @@ export function renderKeyframeSection(container, clip, options) {
     }
   }
   const list = element("div", "kf-list");
+  const checks = new Map();
   for (const point of points) {
     const item = element("button", "kf-item");
     item.type = "button";
@@ -611,10 +613,42 @@ export function renderKeyframeSection(container, clip, options) {
     const names = Object.keys(point).filter((key) => !POINT_META.has(key) && point[key] !== undefined);
     item.textContent = `${formatTime(point.time)} · ${names.map(propLabel).join(", ")}`;
     item.addEventListener("click", () => options.onSelect(selected ? null : point.time));
-    list.append(item);
+    const row = element("div", "kf-list-row");
+    if (!locked && names.some(prop => prop !== "volume") && options.onMark) {
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = options.marked?.has(point.time) ?? false;
+      checkbox.setAttribute("aria-label", `Marcar keyframe de ${formatTime(point.time)}`);
+      checkbox.addEventListener("change", () => options.onMark(point.time, checkbox.checked));
+      checks.set(point.time, checkbox);
+      row.append(checkbox);
+    }
+    row.append(item);
+    list.append(row);
   }
   if (points.length === 0) list.append(element("p", "motion-note", "Nenhum keyframe. Posicione o playhead e use Adicionar."));
   container.append(list);
+  if (checks.size >= 2 && options.onBatchCurve) {
+    const form = element("form", "kf-batch");
+    const select = element("select");
+    select.setAttribute("aria-label", "Curva dos keyframes marcados");
+    for (const name of KEYFRAME_CURVES) select.append(new Option(name, name));
+    if (options.batchCurve) select.value = options.batchCurve;
+    select.addEventListener("input", () => options.onBatchCurveChoice?.(select.value));
+    const apply = element("button", "tool-button", "Aplicar aos marcados");
+    apply.type = "submit";
+    const selectedTimes = () => Array.from(checks).filter(([, checkbox]) => checkbox.checked).map(([time]) => time);
+    const update = () => { apply.disabled = selectedTimes().length === 0; };
+    for (const checkbox of checks.values()) checkbox.addEventListener("change", update);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const times = selectedTimes();
+      if (times.length > 0) options.onBatchCurve(times, select.value);
+    });
+    form.append(select, apply);
+    container.append(form);
+    update();
+  }
 
   const point = options.selected === null ? undefined : points.find((item) => Math.abs(item.time - options.selected) <= SAME_TIME);
   if (point !== undefined) {
@@ -647,6 +681,19 @@ export function renderKeyframeSection(container, clip, options) {
     remove.title = "Atalho: Delete";
     remove.addEventListener("click", () => options.onRemove(point.time));
     detail.append(fields, curves, remove);
+    const carries = (item, prop) => item[prop] !== undefined ||
+      (["scaleX", "scaleY"].includes(prop) && item.scale !== undefined);
+    const priority = chosen === "scale" ? "scaleX" : chosen;
+    const visuals = new Set([priority, ...props.map(item => item.prop === "scale" ? "scaleX" : item.prop)]);
+    for (const prop of visuals) {
+      if (prop === "volume" || !carries(point, prop)) continue;
+      const next = points.find(item => item.time > point.time + SAME_TIME && carries(item, prop));
+      if (!next) continue;
+      const duration = next.time - point.time;
+      detail.append(renderCurveEditor(point.curve ?? "linear", duration, `${propLabel(prop)} · ${formatTime(duration)}`, locked,
+        curve => options.onEdit({ time: point.time, curve })));
+      break;
+    }
     container.append(detail);
   }
 

@@ -1267,6 +1267,16 @@ Qualquer outra falha de medição continua falhando alto.
   ative o preset pelo teclado. Um clip adjacente recebe a duração padrão limitada à metade do menor parceiro.
   Se a transição já existe, a troca mantém a duração e os parâmetros compatíveis. A requisição da galeria
   inclui `revision` e recebe `409 E_SOURCE_STALE` se a composição mudou.
+- O gráfico de keyframes usa `GET /api/motion/curve?curve=<nome-ou-curva>&duration=<segundos>`.
+  Retorna `points` de Bézier (ou `null` para mola) e `samples` do mesmo easing emitido para o render.
+  Mostra o segmento da propriedade até seu próximo ponto. A edição por alças ou valores X1/Y1/X2/Y2 usa
+  a operação de edição do keyframe existente e respeita suas validações.
+  **Aplicar aos marcados** envia `{op:"curve-batch", times, curve, revision}` à rota do clip.
+  A curva só é gravada se todos os pontos visuais forem compatíveis. Um Desfazer restaura todo o lote.
+- **Copiar movimento** chama `POST /api/motion/copy` com `{from,to,revision}` entre clips visuais editáveis da raiz.
+  Substitui os presets de movimento, a divisão em unidades, as âncoras de animação e os keyframes visuais do destino.
+  Os tempos, a mídia, os vínculos, o volume e a transição do destino permanecem. Se o destino for curto demais para
+  os pontos, a edição retorna um diagnóstico antes de gravar. O histórico restaura a composição anterior em um passo.
 - **Presets** (`GET /api/motion/presets`). Devolve `{enter, exit, emphasis, camera, transition}`, cada lista
   com `{name, label, dur, curve, keys}`; `keys` descreve os parâmetros aceitos (`type`, `default`, `min`,
   `max`, `values`, `doc`). `transition` não tem `dur` nem `at` (a duração é a sobreposição). A miniatura de

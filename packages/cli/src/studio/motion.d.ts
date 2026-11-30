@@ -136,6 +136,11 @@ export function renderKeyframeSection(
     onAdd: (prop: string) => void;
     onSelect: (time: number | null) => void;
     onEdit: (change: KeyframeChange) => void;
+    marked?: Set<number>;
+    batchCurve?: string;
+    onBatchCurveChoice?: (curve: string) => void;
+    onMark?: (time: number, checked: boolean) => void;
+    onBatchCurve?: (times: number[], curve: string) => void;
     onRemove: (time: number) => void;
   },
 ): void;

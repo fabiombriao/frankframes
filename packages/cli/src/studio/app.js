@@ -263,6 +263,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
     /* Keyframe selecionado: { clipId, time } com o tempo local ao clip, em segundos. */
     selectedKeyframe: null,
     keyframeProp: "opacity",
+    keyframeBatchCurve: "linear",
     /* Escala da timeline (EDT-45): px por segundo. Em "ajustar" (zoomFit) o valor acompanha a largura visível. */
     pxPerSecond: 1,
     zoomFit: true,
@@ -667,6 +668,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
     inspector.hidden = true;
     fillComposition();
     motionSection.hidden = true;
+    motionCopy.hidden = true;
     transitionSection.hidden = true;
     keyframeSection.hidden = true;
     state.selectedKeyframe = null;
@@ -878,6 +880,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       renderMotionSection(motionSection, clip, state.motionPresets, ({ attribute, value }) => queuePatch(clip.id, { [attribute]: value }));
       renderTransitionSection(transitionSection, clip, state.clips, state.motionPresets, (change) => queueTransition(clip.id, change));
     }
+    syncMotionCopy(clip);
     renderKeyframes(clip);
     syncCaptions();
   }
@@ -1605,20 +1608,74 @@ import { setupTranscriptReview } from "/transcript-review.js";
 
   /* Keyframes (EDT-47) */
 
+  const motionCopy = document.getElementById("motionCopy");
+  const motionCopySource = document.getElementById("motionCopySource");
+  const motionCopyApply = document.getElementById("motionCopyApply");
+  const motionCopyStatus = document.getElementById("motionCopyStatus");
+  let motionCopyRunning = false;
+  function syncMotionCopy(clip) {
+    const origins = state.clips.filter(other => other.id !== clip.id && other.parentId === null && other.editable &&
+      other.tag !== "audio" && (["enter", "exit", "emphasis", "camera"].some(kind => other.motion[kind]) ||
+        other.keyframes.some(point => Object.keys(point).some(key => !["time", "curve", "volume"].includes(key)))));
+    motionCopy.hidden = !clip.editable || clip.parentId !== null || clip.tag === "audio" || origins.length === 0;
+    if (motionCopy.dataset.target !== clip.id) {
+      motionCopy.dataset.target = clip.id;
+      motionCopyStatus.textContent = "";
+    }
+    const picked = motionCopySource.value;
+    motionCopySource.replaceChildren(new Option("Escolha um clip", ""),
+      ...origins.map(other => new Option(other.label || other.id, other.id)));
+    if (origins.some(other => other.id === picked)) motionCopySource.value = picked;
+    motionCopyApply.disabled = !motionCopySource.value || motionCopyRunning;
+  }
+  motionCopySource.addEventListener("change", () => { motionCopyApply.disabled = !motionCopySource.value || motionCopyRunning; });
+  motionCopyApply.addEventListener("click", async () => {
+    const to = state.selectedId;
+    if (!to || motionCopyRunning || !motionCopySource.value) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      motionCopyStatus.textContent = "Aplique ou descarte a edição em curso primeiro.";
+      return;
+    }
+    motionCopyRunning = motionCopyApply.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/motion/copy", { from: motionCopySource.value, to, revision: state.markerRevision });
+      if (result.ok) {
+        applyHistory(result.payload.history);
+        await refreshComposition();
+      }
+      if (state.selectedId === to) motionCopyStatus.textContent = result.ok ? "Movimento visual copiado." : result.diagnostics.map(item => item.message).join(" ");
+    } finally {
+      motionCopyRunning = false;
+      motionCopyApply.disabled = !motionCopySource.value;
+    }
+  });
+
   function renderKeyframes(clip) {
+    const marked = markedKeyframes.clipId === clip.id ? markedKeyframes.times : new Set();
     renderKeyframeSection(keyframeSection, clip, {
       playhead: state.playhead,
       selected: state.selectedKeyframe === null ? null : state.selectedKeyframe.time,
       prop: state.keyframeProp,
       onProp: (prop) => {
         state.keyframeProp = prop;
+        renderKeyframes(clip);
+        keyframeSection.querySelector(".kf-prop")?.focus({ preventScroll: true });
       },
       onAdd: (prop) => addKeyframe(prop),
       onSelect: (time) => selectKeyframe(clip.id, time),
       onEdit: (change) => queueKeyframe(clip.id, { op: "edit", ...change }),
+      marked,
+      batchCurve: state.keyframeBatchCurve,
+      onBatchCurveChoice: (curve) => { state.keyframeBatchCurve = curve; },
+      onMark: (time, checked) => {
+        if (markedKeyframes.clipId !== clip.id) markedKeyframes = { clipId: clip.id, times: new Set() };
+        if (checked) markedKeyframes.times.add(time); else markedKeyframes.times.delete(time);
+      },
+      onBatchCurve: (times, curve) => queueKeyframe(clip.id, { op: "curve-batch", times, curve, revision: state.markerRevision }),
       onRemove: (time) => queueKeyframe(clip.id, { op: "remove", time, track: state.keyframeProp === "volume" ? "volume" : "visual" }),
     });
   }
+  let markedKeyframes = { clipId: null, times: new Set() };
 
   function sameKeyframeTime(a, b) {
     return Math.abs(a - b) <= 0.0005;

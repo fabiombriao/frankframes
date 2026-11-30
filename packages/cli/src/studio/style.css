@@ -1321,6 +1321,13 @@ textarea {
   outline-offset: -2px;
 }
 
+.kf-curve { margin: .6rem 0 0; }
+.kf-curve canvas { display: block; width: 100%; max-width: 320px; background: #101722; border-radius: .3rem; }
+.kf-curve canvas.is-editable { cursor: grab; touch-action: none; }
+.kf-bezier { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+.kf-bezier input { width: 100%; min-width: 0; }
+.kf-bezier button { grid-column: 1 / -1; justify-self: start; }
+
 .clip-bar.is-unresolved {
   border-style: dashed;
   opacity: 0.55;
@@ -1460,6 +1467,7 @@ textarea {
 }
 
 .kf-item {
+  flex: 1;
   padding: 3px 6px;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -1469,6 +1477,9 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
+
+.kf-list-row, .kf-batch { display: flex; gap: .35rem; align-items: center; }
+.kf-batch { margin-top: .45rem; flex-wrap: wrap; }
 
 .kf-item:hover {
   border-color: var(--muted);
