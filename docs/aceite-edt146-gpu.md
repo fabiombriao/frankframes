@@ -8,3 +8,7 @@ Comparando os vídeos decodificados com o filtro `psnr` do FFmpeg vendorizado, o
 
 Para repetir, configurar o diretório de assets e executar `node scripts/acceptance/edt146-gpu.ts`; o roteiro cria uma pasta temporária exclusiva, verifica o resultado da API e exige PSNR mínimo de 35 dB nos quadros extremos. A comparação de áudio descrita acima foi feita separadamente em PCM `f32le`. A prova não executou a suíte ampla, gate, CI ou push, conforme instrução do titular.
 
+## Fila pelo Studio
+
+O teste local `packages/cli/test/studio-export-queue-gpu.test.ts` usou o A001 existente como fonte e exportou um master de 24 quadros e a seleção `[6, 10)` de 4 quadros, ambos com `videoRoute: cef-vulkan`. O terceiro item chegou à publicação, encontrou um destino ocupado durante o render e retornou `E_EXPORT_EXISTS`. O arquivo externo permaneceu intacto e a pasta ficou sem arquivos parciais. O teste usou um contador para verificar que as chamadas reais ao produtor foram sequenciais. Execute com `FRANKFRAMES_GPU_ACCEPTANCE=1` e `FRANKFRAMES_GPU_TEST_VIDEO` apontando para uma fonte compatível com CEF/Vulkan.
+

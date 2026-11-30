@@ -168,8 +168,14 @@ textarea {
   margin-top: 10px;
 }
 
-.export-dialog .text-field input {
+.export-dialog .text-field[hidden] {
+  display: none;
+}
+
+.export-dialog .text-field input,
+.export-dialog .text-field select {
   width: 100%;
+  min-width: 0;
   padding: 6px 7px;
   border: 1px solid var(--border);
   border-radius: 3px;

@@ -1427,16 +1427,17 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   acompanha `data-offset` e `data-playback-rate`, então aparar o início a desloca junto com o clip. Falha vira
   uma faixa hachurada na barra com o código no `title`.
 
-- **Exportar** (EDT-46; `GET /api/export` → `{job, defaults}`, `POST /api/export {preset, codec, output,
-  overwrite}`; botão Exportar). Renderiza o arquivo **salvo** com o mesmo pipeline e as mesmas guardas de licença do
+- **Exportar** (EDT-46; `GET /api/export` → `{job, jobs, defaults}`, `POST /api/export {preset, codec, output,
+  overwrite, enqueue}`; botão Exportar). Renderiza o arquivo **salvo** com o mesmo pipeline e as mesmas guardas de licença do
   `frankframes render` (`render-guard.ts`: build LGPL, H.264 só com `FRANKFRAMES_ALLOW_H264=1`). `preset` é `draft`,
   `standard` ou `high`; `codec` é `av1` (padrão), `vp9` ou `h264`; `output` é relativo à pasta da entrada ou
   absoluto, não contém caractere NUL e termina em `.mp4` (av1/h264) ou `.webm` (vp9), senão `400 E_EXPORT_OUTPUT_INVALID`; o padrão
   (`defaults.output`) é `out/<nome>.mp4` do diretório atual. O destino é digitado no formulário, sem seletor nativo;
   permissões e outras restrições do sistema de arquivos podem causar falha durante o render. Contrato inválido bloqueia com `400 E_CONTRACT_INVALID`
   e os diagnósticos, sem criar job; erro da guarda de licença sai com o código dela (`400`). Destino existente sem
-  `overwrite: true` é `409 E_EXPORT_EXISTS`. Um export por vez: outro pedido é `409 E_EXPORT_BUSY`. A resposta é
-  `202 {id, output}`; o estado (`running|done|failed|canceled`, `stage`, `percent`, `message`, `output`, `warnings`,
+  `overwrite: true` é `409 E_EXPORT_EXISTS`. Um render por vez. Com um job ativo, outro pedido sem `enqueue: true`
+  retorna `409 E_EXPORT_BUSY`. A resposta é
+  `202 {id, output}`; o estado (`queued|running|done|failed|canceled`, `stage`, `percent`, `message`, `output`, `warnings`,
   `error` com o payload de `render --json`, `result`) chega por `/api/events` como `event: export` e em
   `GET /api/export`. **Cancelar** (`POST /api/export/cancel`) interrompe FFmpeg e captura, apaga temporários e a saída
   parcial e responde só depois da limpeza (`409 E_EXPORT_IDLE` se não há export rodando); o job termina `canceled`.
@@ -1446,6 +1447,22 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   de escrita (não tocam o arquivo da composição); fechar o Studio cancela o export em andamento. No cliente o botão
   fica desabilitado com edição pendente ou inspetor sujo ("aplique as alterações antes de exportar"); com export
   rodando mostra o percentual e reabre o progresso. Substituir um arquivo pede confirmação no diálogo.
+
+  **Fila da composição (EDT-146).** Durante um render, **Novo export** abre a configuração e **Adicionar à fila** guarda
+  o destino, preset, codec, modo de aceleração e intervalo. A fila segue a ordem de admissão depois que cada render
+  libera seus recursos. `jobs` lista os itens desta sessão, inclusive os terminados. `job` mantém o ativo ou o último
+  que começou. O seletor do diálogo abre cada relatório. As rotas POST de cancelamento, abertura e revelação aceitam
+  `{id}` de um job. O cancelamento de um item em espera é imediato. Fechar o Studio cancela a fila e aguarda a limpeza
+  do job ativo. Se o CEF anterior não confirmar encerramento, o Studio sinaliza a falha e pede reabertura antes de
+  aceitar outros renders. A cópia para iPhone é iniciada diretamente quando a fila termina.
+
+  A revisão de um pedido com `enqueue: true` inclui o HTML da entrada, as subcomposições e o CSS local incorporado no
+  momento da compilação. Se esses arquivos mudarem antes da execução, o item falha com `E_EXPORT_STALE`. A sondagem
+  estrita e o render usam os textos verificados. Mídias, fontes e outros recursos carregados externamente continuam
+  referenciados pelos seus caminhos. Um destino de outro item ativo ou em espera é recusado com
+  `E_EXPORT_DESTINATION_RESERVED`. Sem autorização de sobrescrita, a publicação enfileirada usa hard link no diretório
+  de destino e falha com `E_EXPORT_EXISTS` se outro processo ocupar o nome durante o render. Esse modo exige suporte
+  a hard links no sistema de arquivos do destino, como NTFS.
 
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 

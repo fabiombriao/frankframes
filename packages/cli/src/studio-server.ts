@@ -2535,7 +2535,7 @@ data: ${JSON.stringify(job)}
         return;
       }
       if (pathname === "/api/export") {
-        sendJson(res, 200, { job: exporter.job(), defaults: exporter.defaults() });
+        sendJson(res, 200, { job: exporter.job(), jobs: exporter.jobs(), defaults: exporter.defaults() });
         return;
       }
       if (pathname === "/preview") {
@@ -2991,19 +2991,15 @@ data: ${JSON.stringify(job)}
         sendJson(res, 202, { id, output });
         return;
       }
-      if (pathname === "/api/export/cancel") {
-        await exporter.cancel();
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-      if (pathname === "/api/export/open") {
-        await exporter.open();
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-
-      if (pathname === "/api/export/reveal") {
-        await exporter.reveal();
+      const exportAction = /^\/api\/export\/(cancel|open|reveal)$/.exec(pathname);
+      if (exportAction !== null) {
+        const { id } = objectBody(await bodyJson(req));
+        if (id !== undefined && (typeof id !== "string" || id.trim() === "")) {
+          throw new ReplyError(400, "E_BODY_INVALID", "informe um ID de export válido");
+        }
+        if (exportAction[1] === "cancel") await exporter.cancel(id);
+        else if (exportAction[1] === "open") await exporter.open(id);
+        else await exporter.reveal(id);
         sendJson(res, 200, { ok: true });
         return;
       }

@@ -163,6 +163,8 @@ import { createLayerEditor } from "/layers.js";
   const exportButton = document.getElementById("exportButton");
   const exportDialog = document.getElementById("exportDialog");
   const exportForm = document.getElementById("exportForm");
+  const exportQueue = document.getElementById("exportQueue");
+  const exportQueuePanel = document.getElementById("exportQueuePanel");
   const exportSetup = document.getElementById("exportSetup");
   const exportPreset = document.getElementById("exportPreset");
   const exportCodec = document.getElementById("exportCodec");
@@ -238,6 +240,7 @@ import { createLayerEditor } from "/layers.js";
     inflight: 0,
     /* Export (EDT-46): o job vem do servidor; exportView escolhe entre o formulário e o progresso. */
     exportJob: null,
+    exportJobs: new Map(),
     exportDefaults: null,
     exportView: "setup",
     exportShownId: null,
@@ -1715,18 +1718,24 @@ import { createLayerEditor } from "/layers.js";
   }
 
   function applyExportJob(job) {
-    state.exportJob = job;
-    if (job !== null && job.id === state.exportShownId) state.exportView = "job";
+    state.exportJobs.set(job.id, job);
+    if (job.status === "running" || state.exportJob?.id === job.id) state.exportJob = job;
     renderExport();
   }
 
   async function loadExport() {
+    const before = new Map(state.exportJobs);
     try {
       const response = await fetch("/api/export", { cache: "no-store", headers: { accept: "application/json" } });
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.message || "HTTP " + response.status);
       state.exportDefaults = payload.defaults;
-      state.exportJob = payload.job;
+      // Um evento pode chegar depois de o servidor montar o GET, mas antes de o cliente ler a resposta.
+      for (const job of payload.jobs ?? (payload.job ? [payload.job] : [])) {
+        if (state.exportJobs.get(job.id) === before.get(job.id)) state.exportJobs.set(job.id, job);
+      }
+      const jobs = [...state.exportJobs.values()];
+      state.exportJob = jobs.find(job => job.status === "running") ?? (payload.job ? state.exportJobs.get(payload.job.id) : null);
       fillExportForm();
       renderExport();
     } catch (error) {
@@ -1768,23 +1777,51 @@ import { createLayerEditor } from "/layers.js";
     return [];
   }
 
+  function selectedExportJob() {
+    return state.exportJobs.get(state.exportShownId) ?? null;
+  }
+
+  function renderExportQueue() {
+    const labels = { queued: "Na fila", running: "Exportando", done: "Concluído", canceled: "Cancelado", failed: "Falhou" };
+    exportQueuePanel.hidden = state.exportJobs.size === 0;
+    const keep = new Set([""]);
+    for (const job of state.exportJobs.values()) {
+      const label = labels[job.status] + " · " + job.output.split(/[\\/]/).pop();
+      let option = exportQueue.options.namedItem(job.id);
+      if (option === null) {
+        option = new Option(label, job.id);
+        option.id = job.id;
+        option.title = job.output;
+        exportQueue.add(option);
+      } else if (option.text !== label) option.text = label;
+      keep.add(job.id);
+    }
+    for (const option of [...exportQueue.options]) if (!keep.has(option.value)) option.remove();
+    const selected = state.exportView === "job" ? state.exportShownId ?? "" : "";
+    if (exportQueue.value !== selected) exportQueue.value = selected;
+  }
+
   function renderExport() {
     updateExportButton();
     if (!exportDialog.open) return;
-    const job = state.exportJob;
+    renderExportQueue();
+    const job = selectedExportJob();
     const showJob = state.exportView === "job" && job !== null;
+    const running = exportRunning();
+    const review = document.getElementById("exportKind").value === "review";
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
-    exportStartButton.disabled = state.exportSubmitting || (exportProbePending && document.getElementById("exportKind").value !== "review");
-    exportCancelButton.hidden = !(showJob && job.status === "running");
+    exportStartButton.textContent = running && !review ? "Adicionar à fila" : "Exportar";
+    exportStartButton.disabled = state.exportSubmitting || (review ? running : exportProbePending && !running);
+    exportCancelButton.hidden = !(showJob && (job.status === "running" || job.status === "queued"));
     exportCancelButton.disabled = state.exportCanceling;
     exportOpenButton.hidden = !(showJob && job.status === "done");
     exportRevealButton.hidden = !(showJob && job.status === "done");
     exportCopyButton.hidden = !(showJob && job.status === "done");
     if (exportCopyButton.hidden) exportCopyStatus.textContent = "";
-    exportAgainButton.hidden = !(showJob && job.status !== "running");
-    exportLastButton.hidden = showJob || job === null || job.status === "running";
+    exportAgainButton.hidden = !showJob;
+    exportLastButton.hidden = showJob || state.exportJob === null || running;
     if (!showJob) return;
 
     const current = job.stage === null ? -1 : EXPORT_STAGES.indexOf(job.stage);
@@ -1800,7 +1837,11 @@ import { createLayerEditor } from "/layers.js";
     exportStages.hidden = job.kind === "review";
     if (job.kind === "review" && job.status === "running") exportBar.removeAttribute("value");
     else exportBar.value = job.status === "done" ? 100 : job.percent;
-    if (job.status === "running") exportMessage.textContent = job.kind === "review" ? "Gerando cópia de revisão na GPU…" : job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
+    if (job.status === "queued") {
+      const position = [...state.exportJobs.values()].filter(item => item.status === "queued").findIndex(item => item.id === job.id) + 1;
+      exportMessage.textContent = "Na fila · posição " + position;
+    }
+    else if (job.status === "running") exportMessage.textContent = job.kind === "review" ? "Gerando cópia de revisão na GPU…" : job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
     else if (job.status === "done") {
       const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
       const route = job.result && routes[job.result.videoRoute];
@@ -1811,13 +1852,20 @@ import { createLayerEditor } from "/layers.js";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
       exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (route ? " · " + route : "");
     }
-    else if (job.status === "canceled") exportMessage.textContent = "Export cancelado.";
+    else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
     renderDiagnostics(exportDiagnostics, exportJobDiagnostics(job));
   }
 
   async function updateExportCapability() {
     if (exportProbe) exportProbe.abort();
+    if (exportRunning()) {
+      exportProbe = null;
+      exportProbePending = false;
+      exportCapability.textContent = "A rota será verificada quando o item começar.";
+      renderExport();
+      return;
+    }
     if (exportAcceleration.value === "standard") { exportProbePending = false; exportCapability.textContent = "Rota padrão selecionada."; renderExport(); return; }
     const selectedRange = document.getElementById("exportRange").value === "selection";
     if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
@@ -1874,6 +1922,7 @@ import { createLayerEditor } from "/layers.js";
         return;
       }
       const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
+      if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (overwrite === true) body.overwrite = true;
       const result = await mutate("POST", "/api/export", body);
@@ -1901,10 +1950,12 @@ import { createLayerEditor } from "/layers.js";
   }
 
   async function cancelExport() {
+    const job = selectedExportJob();
+    if (job === null) return;
     state.exportCanceling = true;
     renderExport();
     try {
-      const result = await mutate("POST", "/api/export/cancel", {});
+      const result = await mutate("POST", "/api/export/cancel", { id: job.id });
       if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
       await loadExport();
     } finally {
@@ -1914,17 +1965,21 @@ import { createLayerEditor } from "/layers.js";
   }
 
   async function openExport() {
-    const result = await mutate("POST", "/api/export/open", {});
+    const job = selectedExportJob();
+    if (job === null) return;
+    const result = await mutate("POST", "/api/export/open", { id: job.id });
     if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
   }
 
   async function revealExport() {
-    const result = await mutate("POST", "/api/export/reveal", {});
+    const job = selectedExportJob();
+    if (job === null) return;
+    const result = await mutate("POST", "/api/export/reveal", { id: job.id });
     if (!result.ok) renderDiagnostics(exportDiagnostics, result.diagnostics);
   }
 
   async function copyExportPath() {
-    const job = state.exportJob;
+    const job = selectedExportJob();
     if (state.exportView !== "job" || !job || job.status !== "done") return;
     exportCopyStatus.textContent = "";
     let message;
@@ -1938,7 +1993,7 @@ import { createLayerEditor } from "/layers.js";
         message = "Não foi possível copiar o caminho; copie o texto exibido acima.";
       }
     }
-    if (exportDialog.open && state.exportView === "job" && state.exportJob === job) exportCopyStatus.textContent = message;
+    if (exportDialog.open && state.exportView === "job" && state.exportShownId === job.id) exportCopyStatus.textContent = message;
   }
 
   let historyVersion = 0;
@@ -3708,7 +3763,12 @@ import { createLayerEditor } from "/layers.js";
       setConnection("sem eventos", true);
       return;
     }
-    source.onopen = () => setConnection("ao vivo", false);
+    let connected = false;
+    source.onopen = () => {
+      setConnection("ao vivo", false);
+      if (connected) void loadExport();
+      connected = true;
+    };
     source.onerror = () => setConnection("reconectando", true);
     const onChange = () => {
       reloadPreview();
@@ -4472,6 +4532,14 @@ import { createLayerEditor } from "/layers.js";
     submitExport(false);
   });
   exportCloseButton.addEventListener("click", () => exportDialog.close());
+  exportQueue.addEventListener("change", () => {
+    state.exportShownId = exportQueue.value || null;
+    state.exportView = state.exportShownId === null ? "setup" : "job";
+    exportCopyStatus.textContent = "";
+    renderDiagnostics(exportDiagnostics, []);
+    if (state.exportView === "setup") updateExportCapability();
+    else renderExport();
+  });
   exportLastButton.addEventListener("click", () => {
     if (!state.exportJob || state.exportJob.status === "running") return;
     state.exportShownId = state.exportJob.id;
@@ -4486,7 +4554,7 @@ import { createLayerEditor } from "/layers.js";
     state.exportView = "setup";
     state.exportShownId = null;
     renderDiagnostics(exportDiagnostics, []);
-    renderExport();
+    updateExportCapability();
   });
 
   /* Arrastar arquivo para qualquer ponto da janela importa no playhead. */

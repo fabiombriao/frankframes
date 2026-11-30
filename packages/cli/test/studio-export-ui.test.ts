@@ -4,8 +4,63 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
+import type { RenderResult } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
+
+test("diálogo enfileira, cancela um item e abre o resultado selecionado", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-queue-ui-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const release = Promise.withResolvers<void>();
+    const opened: string[] = [];
+    const studio = await startStudio({ entry, exportOptions: {
+      resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }),
+      guard: async () => {},
+      open: async file => { opened.push(file); },
+      render: async options => {
+        await release.promise;
+        await writeFile(options.outPath, "resultado");
+        const result: RenderResult = { outPath: options.outPath, frames: 150, durationSeconds: 5, codec: "av1", preset: "standard", hasAudio: false, warnings: [], hashes: new Map(), workDir: "", videoRoute: "cef-vulkan" };
+        return result;
+      },
+    } });
+    try {
+      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+      try {
+        const page = await browser.newPage(); await page.goto(studio.url);
+        await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
+        await page.click("#exportButton");
+        await page.select("#exportAcceleration", "standard");
+        const setOutput = (file: string) => page.$eval("#exportOutput", (input, value) => { (input as HTMLInputElement).value = value; }, file);
+        await setOutput("master.mp4");
+        await page.click("#exportStart");
+        await page.waitForFunction(() => !(document.querySelector("#exportAgain") as HTMLElement).hidden);
+        await page.click("#exportAgain");
+        assert.equal(await page.$eval("#exportStart", el => el.textContent), "Adicionar à fila");
+        await page.select("#exportAcceleration", "strict");
+        await setOutput("trecho.mp4");
+        await page.click("#exportStart");
+        await page.waitForFunction(() => document.querySelector("#exportMessage")?.textContent === "Na fila · posição 1");
+        await page.click("#exportCancel");
+        await page.waitForFunction(() => document.querySelector("#exportMessage")?.textContent === "Export cancelado.");
+        assert.match((await page.$eval("#exportButton", el => el.textContent)) ?? "", /Exportando/);
+        const master = await page.$eval("#exportQueue", el => Array.from((el as HTMLSelectElement).options).find(option => option.text.endsWith("master.mp4"))?.value);
+        assert.ok(master);
+        await page.select("#exportQueue", master);
+        release.resolve();
+        await page.waitForFunction(() => document.querySelector("#exportMessage")?.textContent?.includes("master.mp4"));
+        const response = page.waitForResponse(r => r.url().endsWith("/api/export/open"));
+        await page.click("#exportOpen");
+        assert.equal((await response).status(), 200);
+        assert.deepEqual(opened, [join(dir, "master.mp4")]);
+        assert.match((await page.$eval("#exportQueue", el => el.textContent)) ?? "", /Cancelado · trecho\.mp4/);
+      } finally { await browser.close(); }
+    } finally { release.resolve(); await studio.close(); }
+  });
+});
 
 test("exportação inicia com GPU estrita selecionada", { timeout: 60000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);

@@ -419,6 +419,11 @@
     <form id="exportForm" novalidate>
       <h2 id="exportTitle">Exportar vídeo</h2>
 
+      <label id="exportQueuePanel" class="text-field" hidden>
+        <span>Fila de exportação</span>
+        <select id="exportQueue"><option value="">Escolher um trabalho</option></select>
+      </label>
+
       <div id="exportSetup" class="export-setup">
         <label class="text-field"><span>Tipo de saída</span><select id="exportKind"><option value="render">Exportar composição</option><option value="review">Cópia de revisão para iPhone</option></select></label>
         <div id="reviewFields" hidden>

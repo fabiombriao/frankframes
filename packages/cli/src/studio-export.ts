@@ -1,19 +1,19 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview } from "@frankframes/producer";
+import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
 
 export const EXPORT_PRESETS: readonly Preset[] = ["draft", "standard", "high"];
 const ALL_CODECS: readonly VideoCodec[] = ["av1", "vp9", "h264"];
 
-export type ExportStatus = "running" | "done" | "failed" | "canceled";
+export type ExportStatus = "queued" | "running" | "done" | "failed" | "canceled";
 
 /** Estado do export que vai para o navegador (`GET /api/export` e `event: export`). */
 export interface ExportJob {
@@ -30,7 +30,7 @@ export interface ExportJob {
   codec: VideoCodec;
   warnings: string[];
   /** Só em `failed`: o mesmo payload de `render --json` (caminhos já sanitizados). */
-  error: ErrorPayload | null;
+  error: (Omit<ErrorPayload, "code"> & { code: string }) | null;
   /** Só em `done`. */
   result: { frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null; videoRoute?: RenderResult["videoRoute"] } | null;
 }
@@ -58,6 +58,7 @@ export interface ExportRequest {
   vram?: unknown;
   strictVram?: unknown;
   frameRange?: unknown;
+  enqueue?: unknown;
 }
 
 export interface ExportDefaults {
@@ -83,16 +84,17 @@ export interface ExporterOptions {
 
 export interface Exporter {
   job: () => ExportJob | null;
+  jobs: () => ExportJob[];
   defaults: () => ExportDefaults;
   startReview: (request: { input?: unknown; output?: unknown; allowH264?: unknown }) => Promise<{ id: string; output: string }>;
   start: (request: ExportRequest) => Promise<{ id: string; output: string }>;
-  /** Aborta o export em andamento e espera a limpeza (FFmpeg, Chrome, temporários). */
-  cancel: () => Promise<void>;
-  reveal: () => Promise<void>;
-  open: () => Promise<void>;
-  /** Resolve quando não há export rodando. */
+  /** Remove da fila ou aborta o job ativo e espera a limpeza. */
+  cancel: (id?: string) => Promise<void>;
+  reveal: (id?: string) => Promise<void>;
+  open: (id?: string) => Promise<void>;
+  /** Resolve quando todos os trabalhos admitidos terminam. */
   idle: () => Promise<void>;
-  /** Aborta o export em andamento (fechar o Studio). */
+  /** Cancela a fila e aguarda a limpeza do job ativo. */
   close: () => Promise<void>;
 }
 
@@ -137,6 +139,47 @@ function fail(code: string, message: string, diagnostics?: unknown): never {
   throw new ExportError(400, code, message, diagnostics);
 }
 
+async function outputAvailable(output: string, overwrite: boolean): Promise<void> {
+  const existing = await stat(output).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  if (existing !== undefined && !existing.isFile()) fail("E_EXPORT_OUTPUT_INVALID", `${basename(output)} existe e não é um arquivo`);
+  if (existing !== undefined && !overwrite) throw new ExportError(409, "E_EXPORT_EXISTS", `${basename(output)} já existe`);
+}
+
+const fingerprint = (source: string): string => createHash("sha256").update(source).digest("hex");
+const pathKey = (file: string): string => process.platform === "win32" ? file.toLowerCase() : file;
+
+async function captureRevision(entry: string, source: string): Promise<Map<string, string>> {
+  const sources = new Map([[entry, Promise.resolve(source)]]);
+  await mergeSubCompositions(source, dirname(entry), entry, undefined, undefined, file => {
+    const read = sources.get(file) ?? readFile(file, "utf8");
+    sources.set(file, read);
+    return read;
+  }, true);
+  return new Map(await Promise.all([...sources].map(async ([file, read]) => [file, fingerprint(await read)] as const)));
+}
+
+async function verifyRevision(revision: ReadonlyMap<string, string>, signal: AbortSignal): Promise<NonNullable<RenderOptions["readSource"]>> {
+  const sources = new Map<string, string>();
+  for (const [file, digest] of revision) {
+    const source = await readFile(file, { encoding: "utf8", signal }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (source === undefined || fingerprint(source) !== digest) {
+      throw new ExportError(409, "E_EXPORT_STALE", `A composição mudou (${basename(file)}). Confira a edição e adicione um novo export.`);
+    }
+    sources.set(file, source);
+  }
+  return async file => {
+    const source = sources.get(file);
+    if (source === undefined) throw new ExportError(409, "E_EXPORT_STALE", "A composição passou a referenciar um arquivo diferente. Adicione um novo export.");
+    return source;
+  };
+}
+
 export function createExporter(options: ExporterOptions): Exporter {
   const entry = resolve(options.entry);
   const entryDir = dirname(entry);
@@ -147,14 +190,71 @@ export function createExporter(options: ExporterOptions): Exporter {
   const ffmpegPair = options.resolveFfmpeg ?? resolveFfmpeg;
   const emit = options.onEvent ?? (() => {});
 
-  let current: ExportJob | null = null;
-  let controller: AbortController | undefined;
+  type Task = { id: string; run: (signal: AbortSignal) => Promise<void> };
+  const jobs = new Map<string, ExportJob>();
+  const pending: Task[] = [];
+  let active: { id: string; abort: AbortController } | undefined;
+  let currentId: string | undefined;
   let finished: Promise<void> = Promise.resolve();
+  let reserved = false;
+  let closed = false;
+  let cefUnconfirmed = false;
 
-  const publish = (patch: Partial<ExportJob>): void => {
-    if (current === null) return;
-    current = { ...current, ...patch };
-    emit(current);
+  const assertAvailable = (): void => {
+    if (closed) throw new ExportError(409, "E_EXPORT_CLOSED", "o Studio está encerrando");
+    if (cefUnconfirmed) throw new ExportError(409, "E_EXPORT_RENDER_BLOCKED", "O encerramento do CEF anterior não foi confirmado. Verifique o processo e reabra o Studio.");
+  };
+
+  const find = (id = currentId): ExportJob | null => id === undefined ? null : jobs.get(id) ?? null;
+  const publish = (id: string, patch: Partial<ExportJob>): void => {
+    const updated = { ...jobs.get(id)!, ...patch };
+    jobs.set(id, updated);
+    emit(updated);
+  };
+
+  function runNext(): void {
+    if (closed || active !== undefined || pending.length === 0) return;
+    const { id, run } = pending.shift()!;
+    const abort = new AbortController();
+    active = { id, abort };
+    currentId = id;
+    finished = Promise.resolve().then(() => {
+      abort.signal.throwIfAborted();
+      return run(abort.signal);
+    }).catch((error: unknown) => {
+      const failure = error as { code?: string; name?: string; published?: boolean } | null;
+      if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) {
+        publish(id, { status: "canceled", message: "Export cancelado." });
+      } else {
+        const payload = toErrorPayload(error);
+        publish(id, { status: "failed", error: error instanceof ExportError ? { ...payload, code: error.code } : payload,
+          ...(jobs.get(id)?.kind === "review" ? { published: failure?.published === true } : {}) });
+        if (payload.code === "E_CEF_TERMINATION") {
+          cefUnconfirmed = true;
+          for (const task of pending.splice(0)) {
+            publish(task.id, { status: "failed", error: { ok: false, code: "E_EXPORT_RENDER_BLOCKED", stage: null, diagnostics: [],
+              message: "O encerramento do CEF anterior não foi confirmado. Verifique o processo e reabra o Studio." } });
+          }
+        }
+      }
+    }).finally(() => {
+      active = undefined;
+      runNext();
+    });
+    publish(id, { status: "running", message: null });
+  }
+
+  const schedule = (job: ExportJob, run: Task["run"]): { id: string; output: string } => {
+    assertAvailable();
+    jobs.set(job.id, job);
+    pending.push({ id: job.id, run });
+    if (active !== undefined) emit(job);
+    runNext();
+    return { id: job.id, output: job.output };
+  };
+
+  const idle = async (): Promise<void> => {
+    while (active !== undefined) await finished;
   };
 
   const codecs = (): VideoCodec[] => ALL_CODECS.filter((codec) => codec !== "h264" || process.env.FRANKFRAMES_ALLOW_H264 === "1");
@@ -169,14 +269,12 @@ export function createExporter(options: ExporterOptions): Exporter {
     };
   };
 
-  /** `start` valida com várias esperas; a reserva impede que dois pedidos simultâneos passem juntos. */
-  let reserved = false;
-
-  const start = async (request: ExportRequest): Promise<{ id: string; output: string }> => {
-    if (reserved || current?.status === "running") throw new ExportError(409, "E_EXPORT_BUSY", "já existe um export em andamento");
+  const admit = async (queue: boolean, begin: () => Promise<{ id: string; output: string }>) => {
+    assertAvailable();
+    if (reserved || (!queue && active)) throw new ExportError(409, "E_EXPORT_BUSY", "já existe um export em andamento ou em validação");
     reserved = true;
     try {
-      return await begin(request);
+      return await begin();
     } finally {
       reserved = false;
     }
@@ -217,7 +315,10 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (extname(output).toLowerCase() !== `.${container}`) {
       fail("E_EXPORT_OUTPUT_INVALID", `o destino de ${codec} precisa terminar em .${container} (use .mp4 para av1/h264, .webm para vp9)`);
     }
-    if (output === entry) fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode ser o próprio arquivo da composição");
+    if (pathKey(output) === pathKey(entry)) fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode ser o próprio arquivo da composição");
+    if ([...jobs.values()].some(job => (job.status === "queued" || job.status === "running") && pathKey(job.output) === pathKey(output))) {
+      throw new ExportError(409, "E_EXPORT_DESTINATION_RESERVED", `${basename(output)} já é o destino de um item ativo ou na fila. Escolha outro nome.`);
+    }
 
     // O que está em disco agora: edição pendente no navegador não conta (o botão já bloqueia isso).
     const source = await readFile(entry, "utf8");
@@ -231,6 +332,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       );
     }
 
+    const revision = request.enqueue === true ? await captureRevision(entry, source) : undefined;
     const pair = await ffmpegPair();
     // Avisos do FFmpeg e da licença que o CLI imprime no stderr aparecem aqui no job.
     const startWarnings: string[] = [...pair.warnings];
@@ -241,24 +343,13 @@ export function createExporter(options: ExporterOptions): Exporter {
       throw error;
     }
 
-    const existing = await stat(output).then(
-      (info) => info,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      },
-    );
-    if (existing !== undefined && !existing.isFile()) fail("E_EXPORT_OUTPUT_INVALID", `${basename(output)} existe e não é um arquivo`);
-    if (existing !== undefined && request.overwrite !== true) {
-      throw new ExportError(409, "E_EXPORT_EXISTS", `${basename(output)} já existe`);
-    }
+    const overwrite = request.overwrite === true;
+    await outputAvailable(output, overwrite);
 
-    const abort = new AbortController();
-    controller = abort;
     const id = randomUUID();
-    current = {
+    const queued: ExportJob = {
       id,
-      status: "running",
+      status: "queued",
       stage: null,
       percent: 0,
       message: null,
@@ -269,100 +360,92 @@ export function createExporter(options: ExporterOptions): Exporter {
       error: null,
       result: null,
     };
-    emit(current);
-
-    finished = (async () => {
-      try {
-        const result = await render({
-          entry,
-          outPath: output,
-          ffmpeg: pair.ffmpeg,
-          ffprobe: pair.ffprobe,
-          codec: codec as VideoCodec,
-          preset: preset as Preset,
-          vram: request.vram === true,
-          ...(request.vram === true ? { gpu: "hardware" as const } : {}),
-          strictVram: request.strictVram === true || (frameRange !== undefined && request.vram === true),
-          ...(frameRange === undefined ? {} : { frameRange }),
-          signal: abort.signal,
-          onProgress: (stage, percent, message) => {
-            if (current?.id !== id) return;
-            publish({ stage, percent, message: message ?? null });
-          },
-        });
-        let sizeBytes: number | null = null;
-        const sizeWarnings: string[] = [];
-        try { sizeBytes = (await stat(output)).size; }
-        catch (error) { sizeWarnings.push(`Não foi possível medir o tamanho do arquivo: ${(error as Error).message}`); }
-        publish({
-          status: "done",
-          stage: "assemble",
-          percent: 100,
-          message: null,
-          warnings: [...startWarnings, ...result.warnings, ...sizeWarnings],
-          result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
-            ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
-        });
-      } catch (error) {
-        const failure = error as { code?: string; name?: string } | null;
-        if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) publish({ status: "canceled", message: "export cancelado" });
-        else publish({ status: "failed", error: toErrorPayload(error) });
-      }
-    })();
-    return { id, output };
+    return schedule(queued, async signal => {
+      const readSource = revision === undefined ? undefined : await verifyRevision(revision, signal);
+      if (revision !== undefined) await outputAvailable(output, overwrite);
+      signal.throwIfAborted();
+      const result = await render({
+        entry,
+        outPath: output,
+        ffmpeg: pair.ffmpeg,
+        ffprobe: pair.ffprobe,
+        codec: codec as VideoCodec,
+        preset: preset as Preset,
+        vram: request.vram === true,
+        ...(request.vram === true ? { gpu: "hardware" as const } : {}),
+        strictVram: request.strictVram === true || (frameRange !== undefined && request.vram === true),
+        ...(frameRange === undefined ? {} : { frameRange }),
+        ...(readSource === undefined ? {} : { readSource, overwrite }),
+        signal,
+        onProgress: (stage, percent, message) => {
+          if (active?.id !== id || find(id)?.status !== "running") return;
+          publish(id, { stage, percent, message: message ?? null });
+        },
+      });
+      let sizeBytes: number | null = null;
+      const sizeWarnings: string[] = [];
+      try { sizeBytes = (await stat(output)).size; }
+      catch (error) { sizeWarnings.push(`Não foi possível medir o tamanho do arquivo: ${(error as Error).message}`); }
+      publish(id, {
+        status: "done",
+        stage: "assemble",
+        percent: 100,
+        message: null,
+        warnings: [...startWarnings, ...result.warnings, ...sizeWarnings],
+        result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
+          ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
+      });
+    });
   };
 
-  const startReview: Exporter["startReview"] = async (request) => {
-    if (reserved || current?.status === "running") throw new ExportError(409, "E_EXPORT_BUSY", "já existe um job em andamento");
-    reserved = true;
-    try {
-      if (request.allowH264 !== true) fail("E_H264_NOT_OPTED_IN", "aceite explicitamente o uso de H.264 e o aviso de patentes");
-      if (typeof request.input !== "string" || !request.input.trim() || request.input.includes("\0") || typeof request.output !== "string" || !request.output.trim() || request.output.includes("\0")) fail("E_BODY_INVALID", "informe origem e destino válidos");
-      const input = resolve(entryDir, request.input.trim());
-      const output = resolve(entryDir, request.output.trim());
-      if (extname(output).toLowerCase() !== ".mp4" || input.toLowerCase() === output.toLowerCase() || output.toLowerCase() === entry.toLowerCase()) fail("E_REVIEW_DESTINATION", "escolha outro arquivo MP4 para a cópia");
-      const pair = await ffmpegPair();
-      const abort = new AbortController(); controller = abort;
-      const id = randomUUID();
-      current = { id, kind: "review", status: "running", stage: null, percent: 0, message: null, output, preset: "standard", codec: "h264", warnings: [...pair.warnings], error: null, result: null };
-      emit(current);
-      finished = (async () => {
-        try {
-          await (options.review ?? createIphoneReview)({ input, output, ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, allowH264: true, signal: abort.signal });
-          publish({ status: "done", percent: 100 });
-        } catch (error) {
-          const failure = error as { code?: string; name?: string } | null;
-          if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) publish({ status: "canceled" });
-          else publish({ status: "failed", error: toErrorPayload(error), published: (error as { published?: unknown } | null)?.published === true });
-        }
-      })();
-      return { id, output };
-    } finally { reserved = false; }
-  };
+  const startReview: Exporter["startReview"] = request => admit(false, async () => {
+    if (request.allowH264 !== true) fail("E_H264_NOT_OPTED_IN", "aceite explicitamente o uso de H.264 e o aviso de patentes");
+    if (typeof request.input !== "string" || !request.input.trim() || request.input.includes("\0") || typeof request.output !== "string" || !request.output.trim() || request.output.includes("\0")) fail("E_BODY_INVALID", "informe origem e destino válidos");
+    const input = resolve(entryDir, request.input.trim());
+    const output = resolve(entryDir, request.output.trim());
+    if (extname(output).toLowerCase() !== ".mp4" || input.toLowerCase() === output.toLowerCase() || output.toLowerCase() === entry.toLowerCase()) fail("E_REVIEW_DESTINATION", "escolha outro arquivo MP4 para a cópia");
+    const pair = await ffmpegPair();
+    const id = randomUUID();
+    const job: ExportJob = { id, kind: "review", status: "queued", stage: null, percent: 0, message: null, output, preset: "standard", codec: "h264", warnings: [...pair.warnings], error: null, result: null };
+    return schedule(job, async signal => {
+      await (options.review ?? createIphoneReview)({ input, output, ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, allowH264: true, signal });
+      publish(id, { status: "done", percent: 100 });
+    });
+  });
 
-  const cancel = async (): Promise<void> => {
-    if (current?.status !== "running" || controller === undefined) {
+  const cancel = async (id = currentId): Promise<void> => {
+    const index = pending.findIndex(task => task.id === id);
+    if (index !== -1) {
+      const [task] = pending.splice(index, 1);
+      publish(task!.id, { status: "canceled", message: "Export cancelado." });
+      return;
+    }
+    if (!active || active.id !== id || find(id)?.status !== "running") {
       throw new ExportError(409, "E_EXPORT_IDLE", "não há export em andamento");
     }
-    controller.abort();
+    active.abort.abort();
     await finished;
   };
 
-  const revealOutput = async (): Promise<void> => {
-    if (current?.status !== "done") throw new ExportError(409, "E_EXPORT_NOT_DONE", "o export ainda não terminou");
-    await reveal(current.output);
+  const completedOutput = (id?: string): string => {
+    const job = find(id);
+    if (job?.status !== "done") throw new ExportError(409, "E_EXPORT_NOT_DONE", "o export ainda não terminou");
+    return job.output;
   };
 
   return {
-    job: () => current,
+    job: () => find(),
+    jobs: () => [...jobs.values()],
     defaults,
     startReview,
-    start,
+    start: async request => {
+      if (request.enqueue !== undefined && typeof request.enqueue !== "boolean") fail("E_BODY_INVALID", '"enqueue" precisa ser booleano');
+      return admit(request.enqueue === true, () => begin(request));
+    },
     cancel,
-    reveal: revealOutput,
-    open: async () => {
-      if (current?.status !== "done") throw new ExportError(409, "E_EXPORT_NOT_DONE", "o export ainda não terminou");
-      const file = current.output;
+    reveal: async id => reveal(completedOutput(id)),
+    open: async id => {
+      const file = completedOutput(id);
       const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") throw new ExportError(404, "E_EXPORT_FILE_MISSING", "o arquivo exportado não foi encontrado; verifique o destino");
         throw error;
@@ -370,10 +453,12 @@ export function createExporter(options: ExporterOptions): Exporter {
       if (!info.isFile()) throw new ExportError(400, "E_EXPORT_OUTPUT_INVALID", "o destino não é um arquivo");
       await open(file);
     },
-    idle: () => finished,
+    idle,
     close: async () => {
-      if (current?.status === "running") controller?.abort();
-      await finished;
+      closed = true;
+      for (const task of pending.splice(0)) publish(task.id, { status: "canceled", message: "Studio encerrado." });
+      active?.abort.abort();
+      await idle();
     },
   };
 }

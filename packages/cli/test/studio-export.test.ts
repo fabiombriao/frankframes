@@ -114,6 +114,127 @@ test("export: segundo pedido com um em andamento é E_EXPORT_BUSY", async () => 
   });
 });
 
+test("fila preserva parâmetros e cancela só o item escolhido", async () => {
+  const release = Promise.withResolvers<void>();
+  const calls: RenderOptions[] = [];
+  const opened: string[] = [];
+  await withExporter({
+    open: async file => { opened.push(file); },
+    render: async options => {
+      calls.push(options);
+      if (calls.length === 1) await release.promise;
+      await writeFile(options.outPath, "resultado");
+      return RESULT;
+    },
+  }, async (exporter, dir, events) => {
+    try {
+      const first = await exporter.start({ preset: "draft", output: "a.mp4" });
+      const second = await exporter.start({ preset: "standard", output: "b.mp4", enqueue: true });
+      const third = await exporter.start({ preset: "high", output: "c.mp4", strictVram: true, vram: true, enqueue: true, frameRange: { startFrame: 4, endFrame: 10 } });
+      assert.equal((await rejection(exporter.start({ preset: "draft", output: "c.mp4", enqueue: true, overwrite: true }))).code, "E_EXPORT_DESTINATION_RESERVED");
+      assert.deepEqual(exporter.jobs().map(job => job.status), ["running", "queued", "queued"]);
+      await exporter.cancel(second.id);
+      assert.equal(calls[0]?.signal?.aborted, false);
+      release.resolve();
+      await exporter.idle();
+      assert.deepEqual(exporter.jobs().map(job => job.status), ["done", "canceled", "done"]);
+      assert.deepEqual(calls.map(call => call.outPath), [join(dir, "a.mp4"), join(dir, "c.mp4")]);
+      assert.equal(calls[1]?.preset, "high");
+      assert.equal(calls[1]?.gpu, "hardware");
+      assert.equal(calls[1]?.strictVram, true);
+      assert.equal(calls[1]?.overwrite, false);
+      assert.deepEqual(calls[1]?.frameRange, { startFrame: 4, endFrame: 10 });
+      assert.ok(events.findIndex(e => e.id === first.id && e.status === "done") < events.findIndex(e => e.id === third.id && e.status === "running"));
+      await exporter.open(first.id);
+      assert.deepEqual(opened, [join(dir, "a.mp4")]);
+    } finally { release.resolve(); }
+  });
+});
+
+test("fila verifica subcomposição e destino antes de iniciar e segue após falhas isoladas", async () => {
+  const release = Promise.withResolvers<void>();
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: async options => {
+    calls.push(options);
+    if (calls.length === 1) await release.promise;
+    return RESULT;
+  } }, async (exporter, dir) => {
+    try {
+      const composition = HTML.replace('class="clip">Primeiro', 'class="clip" data-composition-src="legenda.html">');
+      const caption = HTML.replace("Primeiro", "Legenda");
+      await writeFile(join(dir, "comp.html"), composition);
+      await writeFile(join(dir, "legenda.html"), caption);
+      await exporter.start({ preset: "draft", output: "ativo.mp4" });
+      const stale = await exporter.start({ preset: "draft", output: "antigo.mp4", enqueue: true });
+      await writeFile(join(dir, "legenda.html"), caption.replace("Legenda", "Nova legenda"));
+      await exporter.start({ preset: "draft", output: "ocupado.mp4", enqueue: true });
+      await writeFile(join(dir, "ocupado.mp4"), "arquivo externo");
+      await exporter.start({ preset: "draft", output: "novo.mp4", enqueue: true });
+      release.resolve();
+      await exporter.idle();
+      const [, changed, occupied, last] = exporter.jobs();
+      assert.equal(changed?.id, stale.id);
+      assert.equal(changed?.error?.code, "E_EXPORT_STALE");
+      assert.match(changed?.error?.message ?? "", /legenda\.html/);
+      assert.equal(occupied?.error?.code, "E_EXPORT_EXISTS");
+      assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "arquivo externo");
+      assert.equal(last?.status, "done");
+      assert.equal(calls.length, 2);
+      const readSource = calls[1]?.readSource;
+      assert.ok(readSource);
+      await writeFile(join(dir, "legenda.html"), caption);
+      assert.match(await readSource(join(dir, "legenda.html")), /Nova legenda/);
+    } finally { release.resolve(); }
+  });
+});
+
+test("fila avança após limpeza do item cancelado e cancela os restantes ao fechar", async () => {
+  const cleanup = Promise.withResolvers<void>(), secondEntered = Promise.withResolvers<void>();
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: options => {
+    calls.push(options);
+    return new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => {
+        (calls.length === 1 ? cleanup.promise : Promise.resolve()).then(() => reject(new DOMException("cancelado", "AbortError")));
+      }, { once: true });
+      if (calls.length === 2) secondEntered.resolve();
+    });
+  } }, async (exporter) => {
+    try {
+      const first = await exporter.start({ preset: "draft", output: "a.mp4" });
+      await exporter.start({ preset: "draft", output: "b.mp4", enqueue: true });
+      await exporter.start({ preset: "draft", output: "c.mp4", enqueue: true });
+      const canceled = exporter.cancel(first.id);
+      assert.equal(calls[0]?.signal?.aborted, true);
+      assert.equal(calls.length, 1);
+      cleanup.resolve();
+      await canceled;
+      await secondEntered.promise;
+      await exporter.close();
+      assert.deepEqual(exporter.jobs().map(job => job.status), ["canceled", "canceled", "canceled"]);
+      assert.equal(calls.length, 2);
+    } finally { cleanup.resolve(); }
+  });
+});
+
+test("fila evita novo render quando o encerramento CEF não pôde ser confirmado", async () => {
+  const calls: RenderOptions[] = [];
+  await withExporter({ render: options => {
+    calls.push(options);
+    return new Promise((_resolve, reject) => {
+      options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("CEF não confirmou o encerramento"), { code: "E_CEF_TERMINATION" })), { once: true });
+    });
+  } }, async exporter => {
+    const first = await exporter.start({ preset: "draft", output: "a.mp4" });
+    await exporter.start({ preset: "draft", output: "b.mp4", enqueue: true });
+    await exporter.cancel(first.id);
+    await exporter.idle();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(exporter.jobs().map(job => job.error?.code), ["E_CEF_TERMINATION", "E_EXPORT_RENDER_BLOCKED"]);
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "c.mp4" }))).code, "E_EXPORT_RENDER_BLOCKED");
+  });
+});
+
 test("export: cancelar aborta o render e o job termina canceled", async () => {
   const seen = { calls: 0 } as { signal?: AbortSignal; calls: number };
   await withExporter({ render: holdUntilAbort(seen) }, async (exporter, _dir, events) => {

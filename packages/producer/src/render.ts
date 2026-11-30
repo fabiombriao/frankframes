@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, writeFile, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { link, mkdir, mkdtemp, readFile, rename, writeFile, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -45,11 +45,16 @@ export function timedClips(composition: Composition): Array<{ clip: ResolvedClip
  * Dá o nome final à saída. No Windows o `rename` falha quando o destino está aberto num player
  * (EBUSY/EPERM/EACCES): vira erro claro, nunca um export "concluído" sem arquivo.
  */
-async function publishOutput(partialPath: string, outPath: string): Promise<void> {
+async function publishOutput(partialPath: string, outPath: string, overwrite: boolean): Promise<void> {
   try {
-    await rename(partialPath, outPath);
+    if (overwrite) await rename(partialPath, outPath);
+    else await link(partialPath, outPath);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+    if (!overwrite && code === "EEXIST") throw new RenderError("E_EXPORT_EXISTS", "assemble", `${basename(outPath)} já existe; escolha outro nome ou confirme a substituição`);
+    if (!overwrite && (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP")) {
+      throw new RenderError("E_INTERNAL", "assemble", "o destino não permite publicação sem sobrescrita; escolha uma pasta com suporte a hard links");
+    }
     if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
       throw new RenderError(
         "E_INTERNAL",
@@ -340,6 +345,10 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 export interface RenderOptions {
   entry: string;
   outPath: string;
+  /** Com false, publica a saída atômica apenas se o destino continuar livre. */
+  overwrite?: boolean;
+  /** Leitura dos arquivos de composição, compartilhada entre a sondagem e o render. */
+  readSource?: PrepareOptions["readSource"];
   /** Intervalo de quadros absoluto, início inclusivo e fim exclusivo. */
   frameRange?: { startFrame: number; endFrame: number };
   /** `auto` (padrão) usa GPU quando existe; `software` garante pixel entre máquinas. */
@@ -397,7 +406,7 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
   validateFrameRange(options.frameRange);
@@ -409,6 +418,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
       ...(options.ffmpeg === undefined ? {} : { ffmpeg: options.ffmpeg }),
       ...(options.ffprobe === undefined ? {} : { ffprobe: options.ffprobe }),
       ...(options.vars === undefined ? {} : { vars: options.vars }),
+      ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
       ...(signal === undefined ? {} : { signal }) });
     const totalFrames = effectiveFrameCount(options.frameRange, prepared.totalFrames);
     if ((options.codec ?? "av1") !== "av1" || options.gpu === "software")
@@ -501,6 +511,7 @@ async function renderPipeline(
     onProgress: progress,
     ...signalOption,
     ...(options.vars !== undefined ? { vars: options.vars } : {}),
+    ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
     ...(options.layered === true || options.vram === true ? { layered: true } : {}),
   });
   const pair = await resolveFfmpeg();
@@ -524,9 +535,8 @@ async function renderPipeline(
   }
 
   const outPath = resolve(options.outPath);
-  // Saída atômica: o FFmpeg grava em `<nome>.partial<ext>` e só o `rename` final dá o nome ao arquivo.
-  // O sufixo `.partial` vem antes da extensão para o FFmpeg continuar inferindo o contêiner pela ponta.
-  const partialPath = join(dirname(outPath), `${basename(outPath, extname(outPath))}.partial${extname(outPath)}`);
+  // A extensão permite inferir o contêiner. Um intermediário por execução evita concorrência no mesmo destino.
+  const partialPath = join(dirname(outPath), `.ff-${randomUUID()}.partial${extname(outPath)}`);
 
   // Ctrl+C não executa `finally`: o handler de exit remove o diretório de frames e a saída parcial.
   const cleanup = (): void => {
@@ -755,15 +765,19 @@ async function renderPipeline(
         : ["-hide_banner", "-loglevel", "error", "-i", videoPath, "-i", audioPath, "-c:v", "copy", "-c:a", "copy", ...mux, "-y", partialPath];
     try {
       await run(ffmpeg, assembleArgs, { maxBuffer: 64 << 20, ...signalOption });
-      // Última chance de cancelar: depois do rename o arquivo final existe e o export está feito.
+      // Última chance de cancelar: depois da publicação, o arquivo final existe.
       throwIfCanceled(signal, "assemble");
-      await publishOutput(partialPath, outPath);
+      await publishOutput(partialPath, outPath, options.overwrite !== false);
     } catch (error) {
       // Falha ou cancelamento nunca deixa `.partial` nem toca num arquivo antigo; o erro segue para o chamador.
       // force:true: o .partial pode nem ter sido criado. Falha de remoção vai ao stderr e não troca o erro original.
       const removal = await removeTree(partialPath, { recursive: false, missingOk: true });
       if (removal !== undefined) warnCleanup(partialPath, removal);
       throw error;
+    }
+    if (options.overwrite === false) {
+      const removal = await removeTree(partialPath, { recursive: false, missingOk: true });
+      if (removal !== undefined) warnings.push(cleanupWarning(partialPath, removal));
     }
     progress("assemble", 100, outPath);
 

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio ganhou fila de exportação com cancelamento por item e reabertura de resultados. A fila preserva as opções de GPU, os limites de quadro e a revisão dos arquivos de composição compilados.
+
 - O reenquadramento aceita trechos acima de 64 segundos quando a trajetória cabe no editor com a tolerância de foco definida. A leitura do vídeo comprimido agrupa pacotes próximos e mantém a decodificação na GPU.
 
 - O helper CEF escolhe um decoder Vulkan para fontes AV1 e demais codecs compatíveis. A abertura usa os metadados do contêiner e evita a sondagem que poderia iniciar um decoder por software.
