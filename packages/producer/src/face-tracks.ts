@@ -93,10 +93,13 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
   return { left: build("esquerda"), right: build("direita") };
 }
 
-export function faceComposition(media: string, start: number, duration: number, tracks: FaceTracks, swapped = false): string {
+export function faceComposition(media: string, start: number, duration: number, tracks: FaceTracks, swapped = false,
+  audio: { hasAudio?: boolean; volume?: number } = {}): string {
   const safe = media.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
   const top = swapped ? tracks.right : tracks.left;
   const bottom = swapped ? tracks.left : tracks.right;
+  const topAudio = (audio.hasAudio === false ? ' data-has-audio="false"' : "") +
+    (Number.isFinite(audio.volume) ? ` data-volume="${audio.volume}"` : "");
   return `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Podcast vertical</title>
 <style>
@@ -108,7 +111,7 @@ html,body{margin:0}
 </style></head><body>
 <main data-composition-id="podcast-vertical" data-portrait-stack${tracks.left.recovered || tracks.right.recovered ? ' data-tracking-review="reacquisition"' : ""} data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
   <video id="rosto-superior" data-clip-id="rosto-superior" src="${safe}" style="object-position:${top.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="0"
-    data-keyframes='${JSON.stringify(top.keys)}' playsinline></video>
+    data-keyframes='${JSON.stringify(top.keys)}'${topAudio} playsinline></video>
   <video id="rosto-inferior" data-clip-id="rosto-inferior" src="${safe}" style="object-position:${bottom.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="1"
     data-keyframes='${JSON.stringify(bottom.keys)}' data-has-audio="false" muted playsinline></video>
 </main></body></html>

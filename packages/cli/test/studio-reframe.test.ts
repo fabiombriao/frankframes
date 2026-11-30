@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile, writeFile, copyFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { promisify } from "node:util";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
+import { loadComposition } from "@frankframes/contract";
+import { renderComposition, resolveFfmpeg } from "@frankframes/producer";
 import { trackFaces, faceComposition } from "../../producer/src/face-tracks.ts";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -12,6 +16,199 @@ import { withTempDir } from "../../../scripts/test-support/temp.ts";
 const tracks = trackFaces([0, 1].map(time => ({time, faces: [{x: .1 + time * .02, y: .2, width: .15, height: .2, score: .9}, {x: .7, y: .3 + time * .02, width: .15, height: .2, score: .9}]})), 16/9);
 const original = faceComposition("synthetic.mp4", 0, 2, tracks);
 const swapped = faceComposition("synthetic.mp4", 0, 2, tracks, true);
+const singleVideo = '<main data-composition-id="base" data-width="1920" data-height="1080" data-fps="30" data-duration="24"><video data-clip-id="interview" src="interview.mp4" data-start="2" data-duration="20" data-offset="10" data-volume="0.75"></video></main>';
+
+function trackedInterval(duration: number) {
+  return {
+    adapter: "NVIDIA teste", videoDecoder: "D3D11VideoDecoder", aspect: 16 / 9, duration,
+    samples: Array.from({ length: Math.ceil(duration * 4) }, (_, index) => ({
+      time: index / 4,
+      faces: [
+        { x: .16, y: .2, width: .12, height: .2, score: .9 },
+        { x: .72, y: .3, width: .12, height: .2, score: .9 },
+      ],
+    })),
+  };
+}
+
+test("EDT-132: análise não grava e aplicação do intervalo escolhido é reversível", async () => {
+  await withTempDir("ff-reframe-apply-", async dir => {
+    const entry = join(dir, "index.html");
+    const originalMedia = Buffer.from("mídia de teste");
+    await writeFile(entry, singleVideo);
+    await writeFile(join(dir, "interview.mp4"), originalMedia);
+    const intervals: number[][] = [];
+    const studio = await startStudio({ entry, reframeAnalyze: async (_file, start, duration) => {
+      intervals.push([start, duration!]);
+      return trackedInterval(duration!);
+    } });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const revision = (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+      const analyze = (end: number) => post("/api/reframe/analyze", { clipId: "interview", start: 3, end, revision });
+      assert.equal((await analyze(21)).status, 400);
+      const response = await analyze(4.5);
+      assert.equal(response.status, 200);
+      assert.deepEqual(intervals, [[13, 1.5]]);
+      const { token, left, right } = await response.json() as { token: string; left: number; right: number };
+      assert.equal(left, 6);
+      assert.equal(right, 6);
+      assert.equal(await readFile(entry, "utf8"), singleVideo);
+      const applied = await post("/api/reframe/apply", { token, swap: true });
+      assert.equal(applied.status, 200, await applied.text());
+      const result = await readFile(entry, "utf8");
+      const project = loadComposition(result);
+      assert.equal(project.ok, true);
+      assert.equal(project.width, 1080);
+      assert.equal(project.height, 1920);
+      assert.deepEqual(project.clips.map(clip => [clip.start, clip.end, clip.offset, clip.hasAudio]), [[0, 1.5, 13, true], [0, 1.5, 13, false]]);
+      assert.equal(project.clips[0]!.volume, .75);
+      assert.match(result, /id="rosto-superior".*object-position:100% 50%/);
+      assert.deepEqual(await readFile(join(dir, "interview.mp4")), originalMedia);
+      assert.equal((await post("/api/reframe/apply", { token, swap: false })).status, 409);
+      assert.equal((await post("/api/undo", {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), singleVideo);
+      assert.equal((await post("/api/redo", {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), result);
+      assert.equal((await post("/api/undo", {})).status, 200);
+      const old = await (await analyze(4.5)).json() as { token: string };
+      const edited = singleVideo.replace('data-volume="0.75"', 'data-volume="0.5"');
+      await writeFile(entry, edited);
+      assert.equal((await post("/api/reframe/apply", { token: old.token, swap: false })).status, 409);
+      assert.equal(await readFile(entry, "utf8"), edited);
+      await writeFile(entry, singleVideo);
+      const pending = await (await analyze(4.5)).json() as { token: string };
+      await writeFile(join(dir, "interview.mp4"), "mídia alterada");
+      assert.equal((await post("/api/reframe/apply", { token: pending.token, swap: false })).status, 409);
+      assert.equal(await readFile(entry, "utf8"), singleVideo);
+    } finally {
+      await studio.close();
+    }
+  });
+});
+
+test("EDT-132: desconectar a análise libera a vaga sem gravar", async () => {
+  await withTempDir("ff-reframe-abort-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, singleVideo);
+    await writeFile(join(dir, "interview.mp4"), "mídia de teste");
+    const entered = Promise.withResolvers<void>();
+    const cancelled = Promise.withResolvers<void>();
+    const studio = await startStudio({ entry, reframeAnalyze: async (_file, _start, _duration, signal) => {
+      entered.resolve();
+      await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+      cancelled.resolve();
+      throw signal!.reason;
+    } });
+    try {
+      const revision = (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+      const controller = new AbortController();
+      const pending = fetch(new URL("/api/reframe/analyze", studio.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clipId: "interview", start: 0, end: 1, revision }), signal: controller.signal,
+      });
+      const rejected = assert.rejects(pending, { name: "AbortError" });
+      await entered.promise;
+      controller.abort();
+      await Promise.all([rejected, cancelled.promise]);
+      assert.equal(await readFile(entry, "utf8"), singleVideo);
+    } finally {
+      await studio.close();
+    }
+  });
+});
+
+test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-reframe-dialog-", async dir => {
+    const entry = join(dir, "index.html");
+    const input = singleVideo.replace("<main ", '<main data-ff-frame-range=\'{"in":150,"out":179}\' ');
+    await writeFile(entry, input);
+    await writeFile(join(dir, "interview.mp4"), "mídia de teste");
+    const studio = await startStudio({ entry, reframeAnalyze: async (_file, start, duration) => {
+      assert.equal(start, 13);
+      assert.equal(duration, 1);
+      return trackedInterval(duration);
+    } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: "shell", defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="interview"]');
+      await page.focus('.clip-bar[data-clip-id="interview"]');
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#reframeButton:not([disabled])");
+      await page.click("#reframeButton");
+      await page.waitForSelector("#reframeDialog[open]");
+      assert.equal(await page.$eval("#reframeStart", field => (field as HTMLInputElement).valueAsNumber), 3);
+      assert.equal(await page.$eval("#reframeEnd", field => (field as HTMLInputElement).valueAsNumber), 4);
+      await page.click("#reframeAnalyze");
+      await page.waitForSelector("#reframeApply:not([disabled])");
+      assert.equal(await readFile(entry, "utf8"), input);
+      await page.click("#reframeApply");
+      await page.waitForSelector('.clip-bar[data-clip-id="rosto-superior"]');
+      await page.waitForSelector('.clip-bar[data-clip-id="rosto-inferior"]');
+      await page.waitForSelector("#reframeDialog[open]", { hidden: true });
+      await page.waitForSelector("#undoButton:not([disabled])");
+      await page.click("#undoButton");
+      await page.waitForSelector('.clip-bar[data-clip-id="interview"]');
+      assert.equal(await readFile(entry, "utf8"), input);
+    } finally {
+      await browser.close();
+      await studio.close();
+    }
+  });
+});
+
+test("EDT-132: Studio rastreia e exporta dois painéis na GPU", { timeout: 120_000 }, async t => {
+  const portrait = process.env.FRANKFRAMES_FACE_TEST_PORTRAIT;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !portrait) {
+    return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_FACE_TEST_PORTRAIT");
+  }
+  await withTempDir("ff-reframe-hardware-", async dir => {
+    const entry = join(dir, "index.html");
+    const media = join(dir, "two-panels.mp4");
+    const output = join(dir, "vertical.mp4");
+    const { ffmpeg, ffprobe } = await resolveFfmpeg();
+    const run = promisify(execFile);
+    // Cria uma cena horizontal com dois rostos a partir de uma única fonte de teste.
+    const graph = "[0:v]split[left][right];[left][right]libplacebo=inputs=2:w=720:h=640:pos_x='idx*360':pos_y=0:pos_w=360:pos_h=640:format=nv12,format=vulkan[out]";
+    await run(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-init_hw_device", "vulkan=vk:NVIDIA", "-filter_hw_device", "vk",
+      "-hwaccel", "vulkan", "-hwaccel_device", "vk", "-hwaccel_output_format", "vulkan", "-ss", "3", "-i", portrait,
+      "-t", "2", "-filter_complex", graph, "-map", "[out]", "-map", "0:a:0", "-c:a", "copy",
+      "-c:v", "h264_vulkan", "-b:v", "3M", media], { windowsHide: true });
+    const source = '<main data-composition-id="base" data-width="720" data-height="640" data-fps="30" data-duration="2"><video data-clip-id="interview" src="two-panels.mp4" data-start="0" data-duration="2"></video></main>';
+    await writeFile(entry, source);
+    const studio = await startStudio({ entry });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const { revision } = await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string };
+      const analysis = await post("/api/reframe/analyze", { clipId: "interview", start: .25, end: 1.25, revision });
+      const result = await analysis.json() as { token: string; decoder: string; adapter: string; left: number; right: number };
+      assert.equal(analysis.status, 200, JSON.stringify(result));
+      assert.equal(result.decoder, "D3D11VideoDecoder");
+      assert.match(result.adapter, /NVIDIA/);
+      assert.ok(result.left >= 2 && result.right >= 2);
+      assert.equal(await readFile(entry, "utf8"), source);
+      const applied = await post("/api/reframe/apply", { token: result.token, swap: false });
+      assert.equal(applied.status, 200, await applied.text());
+      const render = await renderComposition({
+        entry, outPath: output, gpu: "hardware", vram: true, strictVram: true,
+        codec: "av1", preset: "draft", loudness: false, workers: 1,
+        frameRange: { startFrame: 0, endFrame: 15 },
+      });
+      assert.equal(render.videoRoute, "cef-vulkan");
+      assert.equal(render.frames, 15);
+      const { stdout } = await run(ffprobe, ["-v", "error", "-nofind_stream_info",
+        "-show_entries", "stream=codec_type,width,height", "-of", "json", output], { windowsHide: true });
+      const { streams } = JSON.parse(stdout) as { streams: unknown[] };
+      assert.deepEqual(streams, [{ codec_type: "video", width: 1080, height: 1920 }, { codec_type: "audio" }]);
+    } finally {
+      await studio.close();
+    }
+  });
+});
 
 test("EDT-132: API preserva trajetórias e áudio, desfaz, refaz e reabre", async () => {
   await withTempDir("ff-faces-", async dir => {

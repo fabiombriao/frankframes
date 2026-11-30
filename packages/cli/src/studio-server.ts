@@ -15,11 +15,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describePresets, listPresets, loadComposition, parseComposition, parseMotionValue } from "@frankframes/contract";
+import { describePresets, listPresets, loadComposition, MAX_KEYFRAMES, parseComposition, parseMotionValue } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
+  analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
   clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips,
   buildCaptionComposition,
   changeCaptionPreset,
@@ -113,6 +114,7 @@ export interface StudioOptions {
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
   transcribeProvider?: typeof resolveProvider;
+  reframeAnalyze?: typeof analyzeFaces;
   transcribeMeasure?: (source: string, signal: AbortSignal) => Promise<number>;
   transcribeExtract?: (source: string, offset: number, duration: number, signal: AbortSignal, run: (file: string) => Promise<void>) => Promise<void>;
   /** Cache isolado para testes. */
@@ -426,6 +428,12 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   type Pending = { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> };
   // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.
   const pendingTranscriptions = new Map<string, { json: string; expires: number; timer: NodeJS.Timeout }>();
+  const pendingReframes = new Map<string, {
+    revision: string; file: string; media: string; identity: string; expires: number;
+    offset: number; duration: number; tracks: ReturnType<typeof trackFaces>;
+    audio: { hasAudio?: boolean; volume?: number };
+  }>();
+  let reframeRunning = false;
   let pendingBytes = 0;
   const removePending = (token: string) => {
     const item = pendingTranscriptions.get(token);
@@ -929,7 +937,7 @@ data: ${JSON.stringify(job)}
     if (!roots[0]!.childNodes?.includes(top) || !roots[0]!.childNodes?.includes(bottom) ||
         ["data-start", "data-duration", "data-offset"].some(name => attr(top, name) !== attr(bottom, name)) ||
         (attr(top, "data-playback-rate") ?? "1") !== (attr(bottom, "data-playback-rate") ?? "1") ||
-        attr(top, "data-has-audio") === "false" || attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
+        attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
         ![top, bottom].every(n => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(n, "style") ?? ""))) {
       throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis foram modificados e não podem ser invertidos automaticamente.");
     }
@@ -957,6 +965,94 @@ data: ${JSON.stringify(job)}
     if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a inversão.");
     await commit("inverter painéis", source, next);
     sendJson(res, 200, { ok: true, history: history.state(), revision: sourceRevision(next) });
+  };
+
+  const analyzeReframe = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const disconnect = () => { if (!res.writableFinished) controller.abort(); };
+    res.on("close", disconnect);
+    if (res.destroyed) disconnect();
+    let ownsAnalysis = false;
+    try {
+      const { clipId, revision, start, end } = objectBody(await bodyJson(req));
+      signal.throwIfAborted();
+      if (typeof clipId !== "string" || typeof revision !== "string" ||
+          typeof start !== "number" || !Number.isFinite(start) || start < 0 ||
+          typeof end !== "number" || !Number.isFinite(end) || end <= start || end - start > MAX_KEYFRAMES / 4) {
+        throw new ReplyError(400, "E_REFRAME_INTERVAL", `Escolha um intervalo de até ${MAX_KEYFRAMES / 4} segundos dentro do vídeo.`);
+      }
+      const source = await readLocked(entryPath, "utf8");
+      if (sourceRevision(source) !== revision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Abra o reenquadramento novamente.");
+      const composition = validated(source, "Corrija a composição antes de reenquadrar.");
+      const [clip] = composition.clips;
+      if (composition.clips.length !== 1 || !clip || clip.id !== clipId || clip.tag !== "video" || clip.children.length > 0 ||
+          clip.start === undefined || clip.end === undefined || clip.playbackRate !== 1 || !clip.mediaSrc) {
+        throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Use uma composição com apenas um vídeo de velocidade normal.");
+      }
+      if (end > clip.end - clip.start + 1e-9) throw new ReplyError(400, "E_REFRAME_INTERVAL", "O fim escolhido ultrapassa o clipe.");
+      const media = clip.mediaSrc;
+      const file = !isAbsolute(media) && !/^[a-z][a-z0-9+.-]*:/i.test(media) &&
+        !media.split(/[\\/]/).some(part => part.startsWith(".")) ? inside(entryDir, media) : undefined;
+      if (!file) throw new ReplyError(400, "E_REFRAME_SOURCE", "Use um vídeo local dentro da pasta da composição.");
+      await safeProjectFile(file);
+      if (!await stat(file).then(info => info.isFile(), () => false)) throw new ReplyError(400, "E_REFRAME_SOURCE", "O vídeo está inacessível.");
+      signal.throwIfAborted();
+      if (reframeRunning) throw new ReplyError(409, "E_REFRAME_BUSY", "Já há uma análise de rostos neste Studio.");
+      reframeRunning = ownsAnalysis = true;
+      const identity = await identifyFaceSource(file);
+      const offset = clip.offset + start;
+      let analysis: Awaited<ReturnType<typeof analyzeFaces>>;
+      let tracks: ReturnType<typeof trackFaces>;
+      try {
+        analysis = await (options.reframeAnalyze ?? analyzeFaces)(file, offset, end - start, signal);
+        signal.throwIfAborted();
+        tracks = trackFaces(analysis.samples, analysis.aspect);
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new ReplyError(422, "E_REFRAME_ANALYSIS", (error as Error).message);
+      }
+      await safeProjectFile(file);
+      if (await identifyFaceSource(file) !== identity || sourceRevision(await readLocked(entryPath, "utf8")) !== revision) {
+        throw new ReplyError(409, "E_SOURCE_STALE", "A composição ou a mídia mudou. Analise o trecho novamente.");
+      }
+      signal.throwIfAborted();
+      for (const [token, item] of pendingReframes) if (item.expires <= Date.now()) pendingReframes.delete(token);
+      while (pendingReframes.size >= 8) pendingReframes.delete(pendingReframes.keys().next().value!);
+      const token = crypto.randomUUID();
+      const audio = { ...(clip.hasAudio === undefined ? {} : { hasAudio: clip.hasAudio }), ...(clip.volume === undefined ? {} : { volume: clip.volume }) };
+      pendingReframes.set(token, { revision, file, media, identity, offset, duration: analysis.duration, tracks, audio, expires: Date.now() + 600_000 });
+      sendJson(res, 200, {
+        token, duration: analysis.duration, adapter: analysis.adapter, decoder: analysis.videoDecoder,
+        samples: analysis.samples.length, left: tracks.left.found, right: tracks.right.found,
+        review: tracks.left.recovered || tracks.right.recovered,
+      });
+    } finally {
+      res.off("close", disconnect);
+      if (ownsAnalysis) reframeRunning = false;
+    }
+  };
+
+  const applyReframe = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const { token, swap } = objectBody(await bodyJson(req));
+    if (typeof token !== "string" || typeof swap !== "boolean") throw new ReplyError(400, "E_BODY_INVALID", "Resultado ou ordem dos painéis inválidos.");
+    const item = pendingReframes.get(token);
+    if (!item || item.expires <= Date.now()) {
+      pendingReframes.delete(token);
+      throw new ReplyError(409, "E_REFRAME_EXPIRED", "Analise o trecho novamente.");
+    }
+    const source = await readLocked(entryPath, "utf8");
+    if (item.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Analise o trecho novamente.");
+    const next = faceComposition(item.media, item.offset, item.duration, item.tracks, swap, item.audio);
+    await validatedTree(next, "O reenquadramento deixaria a composição inválida.");
+    await safeProjectFile(item.file);
+    if (await identifyFaceSource(item.file).catch(() => null) !== item.identity) {
+      throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Analise o trecho novamente.");
+    }
+    if (res.destroyed) return;
+    await commit("reenquadrar podcast", source, next, entryPath, false, true);
+    pendingReframes.delete(token);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
   const compositionPayload = async (nextRootRevision?: string): Promise<unknown> => {
@@ -2678,6 +2774,14 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/reframe/swap") {
         await serial(() => swapFaces(req, res));
+        return;
+      }
+      if (pathname === "/api/reframe/analyze") {
+        await analyzeReframe(req, res);
+        return;
+      }
+      if (pathname === "/api/reframe/apply") {
+        await serial(() => applyReframe(req, res));
         return;
       }
       if (pathname === "/api/instances/color" || pathname === "/api/instances/property") {

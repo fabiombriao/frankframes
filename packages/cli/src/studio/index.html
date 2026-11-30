@@ -31,6 +31,7 @@
       <button id="moveToPlayhead" type="button" class="tool-button" title="Mover início do clip e seus vínculos ao playhead" disabled>Alinhar ao playhead</button>
       <button id="closeGapButton" type="button" class="tool-button" title="Fechar a lacuna vazia antes do clip selecionado" disabled>Fechar lacuna</button>
       <button id="deleteButton" type="button" class="tool-button" title="Excluir o clip selecionado, sem mover o resto (Delete)" disabled>Excluir</button>
+      <button id="reframeButton" type="button" class="tool-button" aria-haspopup="dialog" disabled>Reenquadrar podcast</button>
       <button id="swapFaces" type="button" class="tool-button">Inverter rostos</button>
       <button id="undoButton" type="button" class="tool-button" title="Desfazer (Ctrl+Z)" disabled>Desfazer</button>
       <button id="redoButton" type="button" class="tool-button" title="Refazer (Ctrl+Shift+Z ou Ctrl+Y)" disabled>Refazer</button>
@@ -50,6 +51,22 @@
     <p id="trackingReview" hidden>O rastreio recuperou um rosto distante. A associação por posição pode ter seguido outra pessoa; revise e corrija os keyframes de foco.</p>
     <p id="connection" class="connection" role="status" aria-live="polite">conectando</p>
   </header>
+
+  <dialog id="reframeDialog" class="export-dialog" aria-labelledby="reframeTitle">
+    <h2 id="reframeTitle">Reenquadrar podcast</h2>
+    <p>Escolha até 64 segundos com os dois rostos visíveis. Aplicar transforma esta composição em dois painéis verticais. Você pode desfazer a edição.</p>
+    <form id="reframeForm">
+      <label>Início no clipe (s) <input id="reframeStart" type="number" min="0" step="any" required></label>
+      <label>Fim no clipe (s) <input id="reframeEnd" type="number" min="0" step="any" required></label>
+      <button id="reframeAnalyze" type="submit" class="tool-button">Analisar rostos</button>
+    </form>
+    <p id="reframeStatus" role="status"></p>
+    <label><input id="reframeSwap" type="checkbox"> Colocar a pessoa da direita em cima</label>
+    <div class="export-actions">
+      <button id="reframeClose" type="button" class="tool-button">Fechar</button>
+      <button id="reframeApply" type="button" class="tool-button" disabled>Aplicar dois painéis</button>
+    </div>
+  </dialog>
 
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>

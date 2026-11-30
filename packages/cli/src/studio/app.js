@@ -1679,6 +1679,7 @@ import { createLayerEditor } from "/layers.js";
     redoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
     const selected = state.selectedId === null ? null : findClip(state.selectedId);
     document.getElementById("detectScenes").disabled = state.busy || state.selectedIds.size !== 1 || !selected || selected.tag.toLowerCase() !== "video" || selected.start === null || selected.end === null || !state.markerRevision;
+    document.getElementById("reframeButton").disabled = state.busy || !reframeSelection();
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
@@ -4260,6 +4261,128 @@ import { createLayerEditor } from "/layers.js";
   }));
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
+  function reframeSelection() {
+    const clip = state.selectedId === null ? null : findClip(state.selectedId);
+    return state.markerRevision && state.clips.length === 1 && clip?.tag.toLowerCase() === "video" &&
+      clip.start !== null && clip.end !== null && clip.end > clip.start && (clip.playbackRate ?? 1) === 1 ? clip : null;
+  }
+
+  const reframeDialog = document.getElementById("reframeDialog");
+  const reframeStart = document.getElementById("reframeStart");
+  const reframeEnd = document.getElementById("reframeEnd");
+  const reframeAnalyze = document.getElementById("reframeAnalyze");
+  const reframeApply = document.getElementById("reframeApply");
+  const reframeStatus = document.getElementById("reframeStatus");
+  const reframeClose = document.getElementById("reframeClose");
+  const reframeSwap = document.getElementById("reframeSwap");
+  let reframeInput = null;
+  let reframeController = null;
+  let reframeToken = null;
+  let reframeApplying = false;
+
+  document.getElementById("reframeButton").addEventListener("click", () => {
+    const clip = reframeSelection();
+    if (!clip) return;
+    const length = clip.end - clip.start;
+    reframeInput = { clipId: clip.id, revision: state.markerRevision };
+    const hasRange = state.rangeIn !== null && state.rangeOut !== null;
+    const markedStart = hasRange ? Math.max(0, state.rangeIn / state.fps - clip.start) : 0;
+    const markedEnd = hasRange ? Math.min(length, (state.rangeOut + 1) / state.fps - clip.start) : length;
+    const start = markedEnd > markedStart ? markedStart : 0;
+    const end = markedEnd > markedStart ? markedEnd : length;
+    reframeStart.max = reframeEnd.max = String(length);
+    reframeStart.value = String(start);
+    reframeEnd.value = String(Math.min(end, start + 64));
+    reframeSwap.checked = false;
+    reframeStatus.textContent = "";
+    reframeToken = null;
+    reframeApply.disabled = true;
+    reframeDialog.showModal();
+  });
+
+  for (const field of [reframeStart, reframeEnd]) field.addEventListener("input", () => {
+    reframeToken = null;
+    reframeApply.disabled = true;
+    reframeStatus.textContent = "";
+    reframeEnd.setCustomValidity("");
+  });
+
+  document.getElementById("reframeForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (reframeController || reframeApplying || !reframeInput) return;
+    const start = reframeStart.valueAsNumber;
+    const end = reframeEnd.valueAsNumber;
+    if (!(end > start && end - start <= 64)) {
+      reframeEnd.setCustomValidity("Escolha um fim posterior ao início e um intervalo de até 64 segundos.");
+      reframeEnd.reportValidity();
+      return;
+    }
+    reframeToken = null;
+    reframeApply.disabled = true;
+    reframeAnalyze.disabled = reframeStart.disabled = reframeEnd.disabled = true;
+    reframeClose.textContent = "Cancelar análise";
+    reframeStatus.textContent = "Analisando rostos na GPU…";
+    const controller = new AbortController();
+    reframeController = controller;
+    try {
+      const response = await fetch("/api/reframe/analyze", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...reframeInput, start, end }), signal: controller.signal,
+      });
+      const result = await response.json();
+      if (reframeController !== controller) return;
+      if (!response.ok) {
+        reframeStatus.textContent = result.message || "A análise falhou.";
+        return;
+      }
+      reframeToken = result.token;
+      reframeApply.disabled = false;
+      reframeStatus.textContent = `Rostos encontrados em ${result.left} amostras à esquerda e ${result.right} à direita, de ${result.samples}. Revise o foco após aplicar.`;
+    } catch (error) {
+      if (!controller.signal.aborted) reframeStatus.textContent = "Não foi possível concluir a análise.";
+    } finally {
+      if (reframeController === controller) {
+        reframeController = null;
+        reframeAnalyze.disabled = reframeStart.disabled = reframeEnd.disabled = false;
+        reframeClose.textContent = "Fechar";
+      }
+    }
+  });
+
+  reframeApply.addEventListener("click", () => {
+    if (!reframeToken || reframeApplying) return;
+    const request = { token: reframeToken, swap: reframeSwap.checked };
+    reframeApplying = true;
+    reframeApply.disabled = reframeAnalyze.disabled = reframeClose.disabled = reframeStart.disabled = reframeEnd.disabled = true;
+    reframeStatus.textContent = "Aplicando painéis…";
+    runTool(async () => {
+      try {
+        const result = await mutate("POST", "/api/reframe/apply", request);
+        if (!result.ok) {
+          reframeStatus.textContent = result.diagnostics.map(item => item.message).join(" ");
+          return;
+        }
+        applyHistory(result.payload.history);
+        await refreshComposition();
+        reloadPreview();
+        reframeDialog.close();
+      } finally {
+        reframeApplying = false;
+        reframeToken = null;
+        reframeAnalyze.disabled = reframeClose.disabled = reframeStart.disabled = reframeEnd.disabled = false;
+      }
+    });
+  });
+  reframeClose.addEventListener("click", () => reframeDialog.close());
+  reframeDialog.addEventListener("cancel", event => { if (reframeApplying) event.preventDefault(); });
+  reframeDialog.addEventListener("close", () => {
+    if (!reframeController) return;
+    reframeController.abort();
+    reframeController = null;
+    reframeAnalyze.disabled = reframeStart.disabled = reframeEnd.disabled = false;
+    reframeClose.textContent = "Fechar";
+  });
+
   document.getElementById("swapFaces").addEventListener("click", () => runTool(async () => {
     const result = await mutate("POST", "/api/reframe/swap", { revision: state.markerRevision });
     if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }

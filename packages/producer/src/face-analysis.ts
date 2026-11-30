@@ -125,7 +125,7 @@ function validAnalysis(value: unknown): value is FaceAnalysis {
 }
 
 // Amostras limitam o I/O; metadados conferidos nas duas pontas detectam corridas observáveis.
-async function sourceIdentity(input: string): Promise<string> {
+export async function identifyFaceSource(input: string): Promise<string> {
   const path = await realpath(input);
   const handle = await open(path, "r");
   try {
@@ -169,7 +169,7 @@ export function createFaceAnalyzer(deps: {
     if (!Number.isFinite(start) || (requestedDuration !== undefined && !Number.isFinite(requestedDuration))) {
       throw new Error("início e duração precisam ser finitos");
     }
-    const identity = await sourceIdentity(input);
+    const identity = await identifyFaceSource(input);
     signal?.throwIfAborted();
     const key = hash(Buffer.from(JSON.stringify(["face-v3", identity, extname(input).toLowerCase(), start, requestedDuration ?? null, deps.modelId])));
     const file = join(cacheDir, key + ".json");
@@ -187,7 +187,7 @@ export function createFaceAnalyzer(deps: {
     if (cached !== undefined) {
       const adapter = await deps.checkGpu(signal);
       signal?.throwIfAborted();
-      if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+      if (await identifyFaceSource(input) !== identity) throw new Error("fonte mudou durante análise facial");
       signal?.throwIfAborted();
       return { ...cached, adapter };
     }
@@ -197,7 +197,7 @@ export function createFaceAnalyzer(deps: {
       const promise = (async () => {
         const result = await deps.analyze(input, start, requestedDuration, controller.signal);
         controller.signal.throwIfAborted();
-        if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+        if (await identifyFaceSource(input) !== identity) throw new Error("fonte mudou durante análise facial");
         controller.signal.throwIfAborted();
         await mkdir(cacheDir, { recursive: true });
         const temporary = join(cacheDir, key + "." + randomUUID() + ".tmp");
@@ -233,7 +233,7 @@ export function createFaceAnalyzer(deps: {
       }
     }
     signal?.throwIfAborted();
-    if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+    if (await identifyFaceSource(input) !== identity) throw new Error("fonte mudou durante análise facial");
     signal?.throwIfAborted();
     return structuredClone(result);
   };

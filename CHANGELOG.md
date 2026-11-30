@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio reenquadra um trecho de podcast em dois painéis verticais. O diálogo usa marcas da timeline, permite cancelar a análise na GPU e aplica o resultado em um passo de histórico.
+
 - Studio duplica em arquivo próprio subcomposições simples e blocos previamente marcados para isolamento, incorporando folhas CSS locais e importações locais compatíveis à cópia, com desfazer/refazer; scripts e subcomposições aninhadas ainda são recusados.
 
 - É possível criar o primeiro keyframe de volume em metade de voz ou música dividida, inclusive com fade.
