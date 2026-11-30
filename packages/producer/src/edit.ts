@@ -793,10 +793,16 @@ export function splitClip(source: string, request: SplitRequest): string {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
   const originalNode = locateClip(source, clipId).node;
-  const motionNames = ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-split", "data-unit"];
-  if (Array.from(walk([originalNode])).some(node => motionNames.some(name => attr(node, name) !== undefined && (node !== originalNode || !["data-enter", "data-exit", "data-emphasis", "data-camera"].includes(name))) ||
-      (node !== originalNode && (attr(node, "data-keyframes") !== undefined || attr(node, "data-transition") !== undefined)))) {
-    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem motion ou keyframes em descendentes; divisão não comprovada`);
+  const nodes = Array.from(walk([originalNode]));
+  if (nodes.some(node => node !== originalNode && attr(node, "data-transition") !== undefined)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem transição em descendente; mova a transição para o clip`);
+  }
+  const innerMotion = nodes.some(node => node !== originalNode && ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-keyframes", "data-split", "data-unit"].some(name => attr(node, name) !== undefined)) || attr(originalNode, "data-split") !== undefined;
+  if (innerMotion && nodes.some(node => attr(node, "id") !== undefined)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém identificador HTML; dividir duplicaria o id`);
+  }
+  if (innerMotion && nodes.some(node => node.nodeName === "script" || (node !== originalNode && attr(node, "data-clip-id") !== undefined))) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém script ou identificador interno; divisão não comprovada`);
   }
   const incoming = attr(originalNode, "data-transition") !== undefined;
   const outgoing = composition.clips.filter(other => other.startExpr.kind === "reference" && other.startExpr.refId === clipId &&

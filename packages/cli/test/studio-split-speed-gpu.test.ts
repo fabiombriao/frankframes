@@ -111,3 +111,35 @@ test("divisão durante transição preserva imagem CEF/Vulkan", { timeout: 180_0
     }
   });
 });
+
+test("divisão preserva camadas internas animadas na GPU", { timeout: 180_000 }, async t => {
+  const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (!media || !process.env.FRANKFRAMES_GPU_ACCEPTANCE) return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
+  await withTempDir("ff-split-child-gpu-", async dir => {
+    await copyFile(media, join(dir, "video.mov"));
+    const entry = join(dir, "index.html");
+    const source = `<main data-composition-id="test" data-width="256" data-height="256" data-fps="30" data-duration="2"><video data-clip-id="v" src="video.mov" data-start="0" data-duration="2" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div data-clip-id="card" data-start="0" data-duration="2" style="position:absolute;left:32px;top:40px;width:192px;height:90px;background:#202940"><span data-enter="surgir dur=1.5 curve=linear" style="display:block;width:192px;height:90px;background:#efa35e"></span><p data-split="word" data-enter="surgir dur=1.5 curve=linear" style="position:absolute;top:10px;left:8px;margin:0;color:#fff;font:24px sans-serif">mais rápido agora</p></div></main>`;
+    const render = async (html: string, name: string) => {
+      await writeFile(entry, html);
+      const outPath = join(dir, `${name}.mp4`);
+      const result = await renderComposition({ entry, outPath, frameRange: { startFrame: 29, endFrame: 32 }, gpu: "hardware", vram: true, strictVram: true, codec: "av1", workers: 1, preset: "high", loudness: false });
+      assert.equal(result.videoRoute, "cef-vulkan"); assert.equal(result.frames, 3);
+      return outPath;
+    };
+    const beforePath = await render(source, "before");
+    const afterPath = await render(splitClip(source, { clipId: "card", at: 1, newId: "card2" }), "after");
+    const { ffmpeg } = await resolveFfmpeg();
+    const sample = (file: string, x: number, y: number) => execFileSync(ffmpeg, ["-hide_banner", "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-i", file, "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=${y}:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`, "-frames:v", "3", "-f", "rawvideo", "pipe:1"], { maxBuffer: 1024 });
+    for (const [x, y] of [[120, 80], [50, 60], [200, 120], [50, 150]]) {
+      const before = sample(beforePath, x!, y!), after = sample(afterPath, x!, y!);
+      assert.equal(before.length, 48); assert.equal(after.length, 48);
+      for (let frame = 0; frame < 3; frame++) {
+        let delta = 0;
+        for (let pixel = 0; pixel < 4; pixel++) for (let channel = 0; channel < 3; channel++) {
+          const index = frame * 16 + pixel * 4 + channel; delta += Math.abs(before[index]! - after[index]!);
+        }
+        assert.ok(delta / 12 < 6, `quadro ${frame + 29}, ponto ${x},${y}: diferença média ${delta / 12}`);
+      }
+    }
+  });
+});

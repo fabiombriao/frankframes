@@ -204,6 +204,36 @@ test("split preserva keyframes visuais e volume nas janelas e após aparo e exte
   check(extended, "v2", [3.1, 4.5]);
 });
 
+test("split preserva motion e palavras animadas em descendentes", () => {
+  const source = `<main data-composition-id="main" data-duration="6"><div data-clip-id="card" data-start="1" data-duration="4"><span data-enter="subir dur=1" data-exit="apagar dur=0.5" data-keyframes='[{"time":0,"x":0},{"time":4,"x":80}]'>Título</span><p data-split="word" data-enter="surgir dur=0.5">Trabalho mais rápido</p></div></main>`;
+  const before = loadComposition(source);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  const once = splitClip(source, { clipId: "card", at: 2, newId: "card2" });
+  const after = loadComposition(splitClip(once, { clipId: "card2", at: 3.5, newId: "card3" }));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const time of [1.1, 1.9, 2, 2.2, 3.4, 3.5, 4.2, 4.9]) {
+    const part = after.clips.find(clip => ["card", "card2", "card3"].includes(clip.id) && clip.start! <= time && time < clip.end!)!;
+    const targets = after.motion[part.id]!;
+    assert.equal(targets.length, before.motion.card!.length);
+    for (let i = 0; i < targets.length; i++) {
+      const actual = targets[i]!, original = before.motion.card![i]!;
+      const t = time - part.start! + (part.animationElapsed ?? 0);
+      assert.deepEqual(sampleTracks(actual, t), sampleTracks(original, time - 1));
+      assert.equal(actual.units?.length, original.units?.length);
+      for (let j = 0; j < (actual.units?.length ?? 0); j++) {
+        assert.deepEqual(sampleTracks({ ...actual, tracks: actual.units![j]! }, t), sampleTracks({ ...original, tracks: original.units![j]! }, time - 1));
+      }
+    }
+  }
+});
+
+test("split de motion interno recusa ids e scripts que seriam duplicados", () => {
+  for (const child of ['<span id="title" data-enter="surgir">Título</span>', '<span data-clip-id="inner" data-enter="surgir">Título</span>', '<span data-enter="surgir">Título</span><script>window.value=1</script>']) {
+    const source = `<main data-composition-id="main" data-duration="4"><div data-clip-id="card" data-start="0" data-duration="4">${child}</div></main>`;
+    assert.throws(() => splitClip(source, { clipId: "card", at: 1, newId: "card2" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED");
+  }
+});
+
 test("split preserva amostras lineares de volume no limite, aparo e extensão", () => {
   const source = `<!doctype html><main data-composition-id="c" data-duration="8"><audio data-clip-id="a" src="a.wav" data-start="1" data-duration="4" data-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
   // Oráculo independente: interpolação linear dos pontos autorais em tempo absoluto.
