@@ -21,8 +21,11 @@ test("CSS isolado renomeia keyframes e recusa dependências globais ambíguas", 
 test("fontes incorporadas recebem nomes exclusivos, inclusive em estilos inline", { timeout: 30_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const first = isolateBlockCssBundle(['@font-face{font-family:"My Font";src:local("Arial")} .card{font-family:"My Font",sans-serif}'], [], 'font-a');
-  const second = isolateBlockCssBundle(['@font-face{font-family:"My Font";src:local("Arial")}'], ['font-family:"My Font",sans-serif'], 'font-b');
-  assert.throws(() => isolateBlockCssBundle(['@font-face{font-family:Demo;src:local(Arial)} .card{font:12px Demo}'], [], 'font-a'), /abreviação/);
+  const second = isolateBlockCssBundle(['@font-face{font-family:"My Font";src:local("Arial")}'], ['font:italic 700 12px/1.5 "My Font",sans-serif'], 'font-b');
+  const shorthand = isolateBlockCssBundle(['@font-face{font-family:Demo Font;src:local(Arial)} .card{font:italic 700 12px/1.5 Demo Font,serif}'], ['font:12px Demo Font'], 'font-c');
+  assert.match(shorthand.sheets[0]!, /font:italic 700 12px\/1\.5 ff-font-c-font-[a-f0-9]+,serif/);
+  assert.match(shorthand.inlineStyles[0]!, /font:12px ff-font-c-font-/);
+  assert.throws(() => isolateBlockCssBundle(['@font-face{font-family:Demo;src:local(Arial)} .card{font:var(--font)}'], [], 'font-a'), /dinâmica/);
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage();
@@ -31,6 +34,8 @@ test("fontes incorporadas recebem nomes exclusivos, inclusive em estilos inline"
     assert.match(families[0]!, /ff-font-a-font-/);
     assert.match(families[1]!, /ff-font-b-font-/);
     assert.notEqual(families[0], families[1]);
+    const inline = await page.$eval('[data-ff-css-scope="font-b"] .card', node => ({ size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight, style: getComputedStyle(node).fontStyle, lineHeight: getComputedStyle(node).lineHeight }));
+    assert.deepEqual(inline, { size: '12px', weight: '700', style: 'italic', lineHeight: '18px' });
     const registered = await page.evaluate(() => { const names: string[] = []; document.fonts.forEach(font => names.push(font.family)); return names; });
     assert.ok(registered.some(name => name.startsWith('ff-font-a-font-')));
     assert.ok(registered.some(name => name.startsWith('ff-font-b-font-')));

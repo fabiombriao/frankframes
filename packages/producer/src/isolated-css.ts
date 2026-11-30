@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { generate, parse, walk } from "css-tree";
+import { generate, lexer, parse, walk } from "css-tree";
 import type { CssNode } from "css-tree";
 import { createHash } from "node:crypto";
 
@@ -25,9 +25,9 @@ export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], 
       if (node.prelude || !node.block) throw new Error("fonte inválida");
       const families = node.block.children.toArray().filter(child => child.type === "Declaration" && child.property.toLowerCase() === "font-family");
       const declaration = families[0];
-      if (families.length !== 1 || declaration?.type !== "Declaration" || declaration.value.type !== "Value" || declaration.value.children.size !== 1) throw new Error("nome de fonte não suportado");
-      const family = declaration.value.children.first;
-      const value = family?.type === "Identifier" ? family.name : family?.type === "String" ? family.value : "";
+      if (families.length !== 1 || declaration?.type !== "Declaration" || declaration.value.type !== "Value") throw new Error("nome de fonte não suportado");
+      const parts = declaration.value.children.toArray();
+      const value = parts.length === 1 && parts[0]?.type === "String" ? parts[0].value : parts.every(part => part.type === "Identifier") ? parts.map(part => part.type === "Identifier" ? part.name : "").join(" ") : "";
       const key = value.toLowerCase();
       if (!key || ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "initial", "inherit", "unset", "revert"].includes(key)) throw new Error("nome de fonte ambíguo");
       fonts.set(key, `ff-${scopeId}-font-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`);
@@ -58,20 +58,32 @@ export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], 
         const value = group.map(item => item.type === "Identifier" ? item.name : item.type === "String" ? item.value : "").join(" ");
         const replacement = fonts.get(value.toLowerCase());
         if (!replacement) continue;
-        if (group.length !== 1) throw new Error("nome de fonte com múltiplos identificadores não suportado");
         const member = group[0]!;
         if (member.type === "Identifier") member.name = replacement;
         else if (member.type === "String") member.value = replacement;
+        const rest = new Set(group.slice(1));
+        node.value.children.forEach((child, item, list) => { if (rest.has(child)) list.remove(item); });
       }
     }
     if (node.type === "Declaration" && node.property.toLowerCase() === "font" && fonts.size) {
-      let unsafe = false;
-      walk(node.value, child => {
-        if (child.type === "Function" && ["var", "env"].includes(child.name.toLowerCase())) unsafe = true;
-        if (child.type === "Identifier" && fonts.has(child.name.toLowerCase())) unsafe = true;
-        if (child.type === "String" && fonts.has(child.value.toLowerCase())) unsafe = true;
-      });
-      if (unsafe) throw new Error("abreviação font com fonte isolada não suportada");
+      if (node.value.type !== "Value") throw new Error("abreviação font não suportada");
+      const matched = lexer.matchProperty("font", node.value) as ReturnType<typeof lexer.matchProperty> & { getTrace(node: CssNode): Array<{ type: string; name: string }> | null };
+      if (matched.error) throw new Error("abreviação font dinâmica ou inválida não suportada");
+      const groups: CssNode[][] = [[]];
+      for (const child of node.value.children.toArray()) {
+        if (child.type === "Operator" && child.value === ",") { groups.push([]); continue; }
+        if ((child.type === "Identifier" || child.type === "String") && matched.getTrace(child)?.some(part => part.type === "Type" && part.name === "family-name")) groups[groups.length - 1]!.push(child);
+      }
+      for (const group of groups) {
+        const family = group.map(item => item.type === "Identifier" ? item.name : item.type === "String" ? item.value : "").join(" ");
+        const replacement = fonts.get(family.toLowerCase());
+        if (!replacement) continue;
+        const member = group[0]!;
+        if (member.type === "Identifier") member.name = replacement;
+        else if (member.type === "String") member.value = replacement;
+        const rest = new Set(group.slice(1));
+        node.value.children.forEach((child, item, list) => { if (rest.has(child)) list.remove(item); });
+      }
     }
     if (node.type === "TypeSelector" && /^(?:html|body)$/i.test(node.name)) throw new Error("seletor global html/body não suportado");
     if (node.type === "PseudoClassSelector" && node.name.toLowerCase() === "root") throw new Error("seletor global :root não suportado");
