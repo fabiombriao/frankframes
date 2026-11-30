@@ -435,6 +435,19 @@ test("Studio apara fade com curva de velocidade e desfaz", () =>
     assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
   }));
 
+test("Studio recusa aparo invertido fracionário sem gravar ou criar histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><video data-clip-id="v" src="source.mp4" data-start="0" data-duration="4" data-offset="0.5" data-playback-rate="1.5" data-playback-reverse="true"></video></main>';
+    await writeFile(entry,source,"utf8");
+    const history=await (await fetch(`${server.url}api/history`)).text();
+    const rejected=await post(`${server.url}api/clips/v/trim`,{start:.25});
+    assert.equal(rejected.status,400); assert.equal(rejected.json.code,"E_TRIM_UNSUPPORTED");
+    assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal(await (await fetch(`${server.url}api/history`)).text(),history);
+    const allowed=await post(`${server.url}api/clips/v/trim`,{start:1}); assert.equal(allowed.status,200,JSON.stringify(allowed.json));
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+  }));
+
 test("Studio apara fade invertido e preserva histórico", () =>
   withStudio(async (server, _dir, entry) => {
     const source=`<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><video data-clip-id="v" src="source.mp4" data-start="0.5" data-duration="4" data-offset="0.5" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-playback-reverse="true" data-fade-in="1" data-fade-out="1"></video></main>`;

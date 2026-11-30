@@ -1408,6 +1408,12 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   const delta = start - clip.start;
   if (delta === 0) return source;
+  if (clip.tag === "video" && clip.reversePlayback && !clip.speedCurve) {
+    const advance = delta * clip.playbackRate * composition.fps.num / composition.fps.den;
+    if (clip.frameInterpolation || Math.abs(advance - Math.round(advance)) > 1e-8) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": o aparo de vídeo invertido cairia entre quadros da fonte; escolha outro ponto ou use uma curva de velocidade`);
+    }
+  }
   if (delta !== 0 && clip.keyframes !== undefined) {
     if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
     source = migrateVolumeKeyframes(source, clipId, "separate");

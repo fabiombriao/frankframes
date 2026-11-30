@@ -1162,6 +1162,18 @@ test("aparo invertido em fade preserva quadros, offset e retorno da borda", () =
   assert.throws(()=>trimClipStart(constant,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
 });
 
+test("aparo invertido sem fade recusa fase fracionária e mantém fase alinhada", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="4" data-offset="0.5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
+  assert.throws(()=>trimClipStart(source,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
+  const cut=trimClipStart(source,{clipId:"v",start:1});
+  const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const a=read(source),b=read(cut),fps={num:30,den:1};
+  for(let frame=30;frame<120;frame++){
+    const sample=(timing:typeof a)=>{const plan=planVideoFrames(timing,fps,frame,frame+1,0);return plan.reverseWindow!.last-plan.requested[0]!.raw;};
+    assert.equal(sample(b),sample(a),`quadro ${frame}`);
+  }
+});
+
 test("aparo em curva dentro do fade mantém curva, offset e restauração", () => {
   const source = `<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="a.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1"></audio></main>`;
   const cut=trimClipStart(source,{clipId:"a",start:.75});

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio recusa aparos de vídeo invertido com fase fracionária que poderiam deslocar quadros, preservando o arquivo e o histórico (EDT-121, proteção parcial).
+
 - O aparo dentro de fade aceita áudio invertido e vídeo invertido com curva de velocidade, preservando a janela original (EDT-121, parcial).
 
 - Ao remover uma LUT, a próxima começa com intensidade de 100%, mesmo que a anterior estivesse desativada (EDT-143).

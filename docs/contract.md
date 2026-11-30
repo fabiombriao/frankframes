@@ -2026,6 +2026,8 @@ O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e 
 
 **Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. O primeiro corte dentro de um fade cria uma janela que conserva a duração e a fase originais com velocidade constante ou curva de velocidade, inclusive com automação de volume e música sob ducking. Aceita áudio invertido e vídeo invertido com curva; vídeo invertido com taxa constante, congelamento, extensões de automação e papel de voz continuam recusados nesse caso. O trecho restante preserva o áudio e a janela pode ser estendida até seu início original. Demais cortes dentro do fade sem âncora compatível e extensões sem referência são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico.
 
+Ao aparar vídeo invertido com velocidade constante e sem curva, o deslocamento multiplicado pela velocidade deve corresponder a um número inteiro de quadros na grade da composição. Fase fracionária ou interpolação é recusada com `E_TRIM_UNSUPPORTED`, pois o cálculo atual não preserva os quadros nessa situação. A recusa não corrige automaticamente projetos já aparados anteriormente; uma solução de fase autoral continua pendente.
+
 ### Equalização CUDA experimental
 
 **Experimento de EQ CUDA (EDT-138).** `experimentalCudaAudioEq` é uma API interna opt-in para PCM
