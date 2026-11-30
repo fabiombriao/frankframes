@@ -35,6 +35,57 @@ test("reutiliza somente fonte e intervalo iguais e exige GPU no reuso", async ()
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("cancelar um consumidor preserva a análise compartilhada", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "face-abort-"));
+  try {
+    const file = join(dir, "video.mp4"); await writeFile(file, "fonte");
+    let start!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { start = resolve; });
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let calls = 0, workerSignal: AbortSignal | undefined;
+    const analyzer = createFaceAnalyzer({ modelId: "a", cacheDir: join(dir, "cache"), checkGpu: async () => "GPU",
+      analyze: async (_file, _start, _duration, signal) => { calls++; workerSignal = signal; start(); await barrier; signal?.throwIfAborted(); return { aspect: 2, duration: 1, adapter: "GPU", samples: Array.from({ length: 4 }, (_, i) => ({ time: i * 0.25, faces: [] })) }; } });
+    const controller = new AbortController();
+    const cancelled = analyzer(file, 0, 1, controller.signal);
+    const retained = analyzer(file, 0, 1);
+    await entered;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    controller.abort();
+    await assert.rejects(cancelled, error => error instanceof Error && error.name === "AbortError");
+    assert.equal(workerSignal?.aborted, false);
+    release();
+    assert.equal((await retained).duration, 1);
+    assert.equal(calls, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("cancelar último consumidor interrompe o trabalho sem publicar cache", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "face-abort-"));
+  try {
+    const file = join(dir, "video.mp4"), cacheDir = join(dir, "cache"); await writeFile(file, "fonte");
+    let start!: () => void, stopped!: () => void, releaseCleanup!: () => void;
+    const entered = new Promise<void>(resolve => { start = resolve; });
+    const stoppedPromise = new Promise<void>(resolve => { stopped = resolve; });
+    const cleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
+    const analyzer = createFaceAnalyzer({ modelId: "a", cacheDir, checkGpu: async () => "GPU",
+      analyze: async (_file, _start, _duration, signal) => {
+        start();
+        await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+        stopped(); await cleanup; throw signal!.reason;
+      } });
+    const controller = new AbortController();
+    const pending = analyzer(file, 0, 1, controller.signal);
+    let finished = false;
+    void pending.then(() => { finished = true; }, () => { finished = true; });
+    await entered; controller.abort();
+    await stoppedPromise;
+    await Promise.resolve(); assert.equal(finished, false);
+    releaseCleanup();
+    await assert.rejects(pending, error => error instanceof Error && error.name === "AbortError");
+    assert.deepEqual(await readdir(cacheDir).catch(error => error.code === "ENOENT" ? [] : Promise.reject(error)), []);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 
 test("persiste entre instâncias, isola modelo e reúne concorrência", async () => {
   const dir = await mkdtemp(join(tmpdir(), "face-test-"));

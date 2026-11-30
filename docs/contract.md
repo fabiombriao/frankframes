@@ -795,6 +795,7 @@ perdas. Após a primeira detecção, candidatos a mais de 0,2 de distância eucl
 O vídeo é copiado uma vez e referenciado pelos dois painéis. Apenas o painel superior contribui
 com áudio. `--start` e `--duration` selecionam o trecho em segundos e `--swap` inverte
 a ordem dos dois participantes. Os keyframes de zoom e foco ficam disponíveis no Studio.
+`analyzeFaces` aceita um `AbortSignal` opcional. Chamadas iguais compartilham o trabalho: cancelar uma delas não interrompe as demais; quando a última cancela, o navegador e o servidor de análise são fechados antes de a chamada terminar, e uma análise cancelada não publica resultado parcial no cache. O delegate e o adaptador de inferência são verificados, mas essa verificação não comprova que o navegador decodificou o vídeo na GPU. A geração pelo Studio ainda precisa de confirmação da rota de decodificação e de integração da aplicação reversível ao projeto.
 No caminho integral, a extração preserva a sequência produzida pelo filtro `fps` sem duplicar
 um quadro na saída JPEG quando o início cai entre dois quadros.
 

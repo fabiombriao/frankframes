@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { dirname, extname, join } from "node:path";
 import { assetPath, resolveChrome } from "@frankframes/engine";
-import puppeteer from "puppeteer-core";
+import puppeteer, { type Browser } from "puppeteer-core";
 import type { FaceSample } from "./face-tracks.ts";
 
 const MODEL = "blaze_face_full_range.tflite";
@@ -22,7 +22,8 @@ import { FaceDetector, FilesetResolver } from "/vision.mjs";
 globalThis.__ffFaceApi = { FaceDetector, FilesetResolver };
 </script>`;
 
-async function loadModel(): Promise<Buffer> {
+async function loadModel(signal?: AbortSignal): Promise<Buffer> {
+  signal?.throwIfAborted();
   const file = assetPath("models", "face", MODEL);
   try {
     const data = await readFile(file);
@@ -30,7 +31,8 @@ async function loadModel(): Promise<Buffer> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const response = await fetch(MODEL_URL, { signal: AbortSignal.timeout(60_000) });
+  const timeout = AbortSignal.timeout(60_000);
+  const response = await fetch(MODEL_URL, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!response.ok) throw new Error("modelo BlazeFace: HTTP " + response.status);
   const data = Buffer.from(await response.arrayBuffer());
   if (hash(data) !== MODEL_SHA256) throw new Error("SHA-256 do modelo BlazeFace não confere");
@@ -152,17 +154,19 @@ async function sourceIdentity(input: string): Promise<string> {
 
 export function createFaceAnalyzer(deps: {
   modelId: string;
-  analyze: (input: string, start: number, duration?: number) => Promise<FaceAnalysis>;
-  checkGpu: () => Promise<string>;
+  analyze: (input: string, start: number, duration?: number, signal?: AbortSignal) => Promise<FaceAnalysis>;
+  checkGpu: (signal?: AbortSignal) => Promise<string>;
   cacheDir?: string;
 }) {
-  const pending = new Map<string, Promise<FaceAnalysis>>();
+  const pending = new Map<string, { promise: Promise<FaceAnalysis>; controller: AbortController; users: number; settled: boolean }>();
   const cacheDir = deps.cacheDir ?? assetPath("cache", "face-analysis");
-  return async (input: string, start: number, requestedDuration?: number): Promise<FaceAnalysis> => {
+  return async (input: string, start: number, requestedDuration?: number, signal?: AbortSignal): Promise<FaceAnalysis> => {
+    signal?.throwIfAborted();
     if (!Number.isFinite(start) || (requestedDuration !== undefined && !Number.isFinite(requestedDuration))) {
       throw new Error("início e duração precisam ser finitos");
     }
     const identity = await sourceIdentity(input);
+    signal?.throwIfAborted();
     const key = hash(Buffer.from(JSON.stringify(["face-v3", identity, extname(input).toLowerCase(), start, requestedDuration ?? null, deps.modelId])));
     const file = join(cacheDir, key + ".json");
     let cached: FaceAnalysis | undefined;
@@ -175,43 +179,87 @@ export function createFaceAnalyzer(deps: {
     } catch (error) {
       if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    signal?.throwIfAborted();
     if (cached !== undefined) {
-      const adapter = await deps.checkGpu();
+      const adapter = await deps.checkGpu(signal);
+      signal?.throwIfAborted();
       if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+      signal?.throwIfAborted();
       return { ...cached, adapter };
     }
     let work = pending.get(key);
     if (work === undefined) {
-      work = (async () => {
-        const result = await deps.analyze(input, start, requestedDuration);
+      const controller = new AbortController();
+      const promise = (async () => {
+        const result = await deps.analyze(input, start, requestedDuration, controller.signal);
+        controller.signal.throwIfAborted();
         if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+        controller.signal.throwIfAborted();
         await mkdir(cacheDir, { recursive: true });
         const temporary = join(cacheDir, key + "." + randomUUID() + ".tmp");
         try {
           await writeFile(temporary, JSON.stringify(result), { flag: "wx" });
+          controller.signal.throwIfAborted();
           await rename(temporary, file);
         } finally { await rm(temporary, { force: true }); }
         return result;
       })();
+      work = { promise, controller, users: 0, settled: false };
       pending.set(key, work);
-      void work.then(() => pending.delete(key), () => pending.delete(key));
+      const finished = work;
+      void promise.then(() => { finished.settled = true; if (pending.get(key) === finished) pending.delete(key); }, () => { finished.settled = true; if (pending.get(key) === finished) pending.delete(key); });
     }
-    const result = await work;
+    const selected = work;
+    selected.users++;
+    let result: FaceAnalysis;
+    try {
+      result = signal === undefined ? await selected.promise : await new Promise<FaceAnalysis>((resolve, reject) => {
+        const abort = () => { signal.removeEventListener("abort", abort); reject(signal.reason); };
+        if (signal.aborted) { abort(); return; }
+        signal.addEventListener("abort", abort, { once: true });
+        void selected.promise.then(value => { signal.removeEventListener("abort", abort); resolve(value); }, error => { signal.removeEventListener("abort", abort); reject(error); });
+      });
+    } finally {
+      selected.users--;
+      if (selected.users === 0 && !selected.settled) {
+        if (pending.get(key) === selected) pending.delete(key);
+        selected.controller.abort();
+        // O último solicitante só retorna depois que o trabalho liberar browser e servidor.
+        try { await selected.promise; } catch { /* o erro original ou o cancelamento já será entregue ao solicitante */ }
+      }
+    }
+    signal?.throwIfAborted();
     if (await sourceIdentity(input) !== identity) throw new Error("fonte mudou durante análise facial");
+    signal?.throwIfAborted();
     return structuredClone(result);
   };
 }
 
 export const analyzeFaces = createFaceAnalyzer({ modelId: MODEL_SHA256, analyze: analyzeSnapshot, checkGpu: checkHardwareGpu });
 
-async function checkHardwareGpu(): Promise<string> {
+function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Promise<void> {
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= browser.close();
+  const abort = () => { void close().catch(() => undefined); };
+  signal?.addEventListener("abort", abort, { once: true });
+  return async () => {
+    signal?.removeEventListener("abort", abort);
+    if (closing !== undefined) await closing;
+    else if (browser.connected) await close();
+  };
+}
+
+async function checkHardwareGpu(signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const chrome = await resolveChrome();
   const browser = await puppeteer.launch({
     executablePath: chrome.path, headless: "shell",
     args: ["--disable-software-rasterizer", "--disable-background-networking",
       ...(process.platform === "win32" ? ["--use-angle=d3d11"] : ["--enable-gpu"])],
   });
+  const close = closeBrowserOnAbort(browser, signal);
   try {
+    signal?.throwIfAborted();
     const page = await browser.newPage();
     return await page.evaluate(() => {
       const gl = document.createElement("canvas").getContext("webgl2");
@@ -224,20 +272,26 @@ async function checkHardwareGpu(): Promise<string> {
       return adapter;
     });
   } finally {
-    await browser.close();
+    await close();
   }
 }
 
-async function analyzeSnapshot(input: string, start: number, requestedDuration?: number): Promise<FaceAnalysis> {
+async function analyzeSnapshot(input: string, start: number, requestedDuration?: number, signal?: AbortSignal): Promise<FaceAnalysis> {
+  signal?.throwIfAborted();
   const chrome = await resolveChrome();
-  const server = await serveAnalysis(input, await loadModel());
+  const model = await loadModel(signal);
+  signal?.throwIfAborted();
+  const server = await serveAnalysis(input, model);
   try {
+    signal?.throwIfAborted();
     const browser = await puppeteer.launch({
       executablePath: chrome.path, headless: "shell",
       args: ["--disable-software-rasterizer", "--disable-background-networking",
         ...(process.platform === "win32" ? ["--use-angle=d3d11"] : ["--enable-gpu"])],
     });
+    const close = closeBrowserOnAbort(browser, signal);
     try {
+      signal?.throwIfAborted();
       const page = await browser.newPage();
       await page.goto(server.url);
       return await page.evaluate(async (start, requestedDuration) => {
@@ -306,7 +360,7 @@ async function analyzeSnapshot(input: string, start: number, requestedDuration?:
         }
       }, start, requestedDuration);
     } finally {
-      await browser.close();
+      await close();
     }
   } finally {
     await server.close();
