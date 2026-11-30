@@ -10,7 +10,7 @@ import { assetPath, resolveChrome } from "@frankframes/engine";
 import puppeteer, { type Browser } from "puppeteer-core";
 import type { FaceSample } from "./face-tracks.ts";
 import { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
-import { indexFaceVideo, type FaceVideoPackets } from "./face-video-packets.ts";
+import { batchFaceVideoPackets, indexFaceVideo, type FaceVideoPackets } from "./face-video-packets.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
 
 const MODEL = "blaze_face_full_range.tflite";
@@ -324,7 +324,9 @@ async function analyzeHardwareSnapshot(input: string, start: number, duration?: 
         evidence.observe(event);
       });
       await session.send("Media.enable");
-      const result = await page.evaluate(detectHardwareFrames, { ...source, config }, bytes);
+      const { packets, ...metadata } = source;
+      const batches = batchFaceVideoPackets(packets);
+      const result = await page.evaluate(detectHardwareFrames, { ...metadata, config, batches }, bytes);
       signal?.throwIfAborted();
       const decoders = [...players.values()].map(player => player.result()).filter(evidence => evidence.state !== "unknown" || evidence.decoder);
       if (decoders.length !== 1 || decoders[0]!.state !== "hardware" || !decoders[0]!.decoder) {
@@ -340,7 +342,9 @@ async function analyzeHardwareSnapshot(input: string, start: number, duration?: 
 }
 
 /** Esta função roda isoladamente no Chromium e deve manter todas as dependências no seu próprio escopo. */
-async function detectHardwareFrames(source: FaceVideoPackets, description?: number[]): Promise<FaceAnalysis> {
+async function detectHardwareFrames(source: Omit<FaceVideoPackets, "packets"> & {
+  batches: ReturnType<typeof batchFaceVideoPackets>;
+}, description?: number[]): Promise<FaceAnalysis> {
   const gl = document.createElement("canvas").getContext("webgl2");
   const debug = gl?.getExtension("WEBGL_debug_renderer_info");
   const adapter = debug ? String(gl?.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : "";
@@ -402,19 +406,24 @@ async function detectHardwareFrames(source: FaceVideoPackets, description?: numb
   decoder.addEventListener("dequeue", dequeued);
   try {
     decoder.configure(config);
-    for (const packet of source.packets) {
+    for (const batch of source.batches) {
       if (failure !== undefined) throw failure;
       if (samples.length === expected) break;
-      while (decoder.decodeQueueSize >= 12 && failure === undefined) {
-        await new Promise<void>(resolve => { resume = resolve; });
-        resume = undefined;
-      }
-      if (failure !== undefined) throw failure;
-      const response = await fetch("/video", { headers: { Range: `bytes=${packet.offset}-${packet.offset + packet.size - 1}` } });
+      const response = await fetch("/video", { headers: { Range: `bytes=${batch.offset}-${batch.end - 1}` } });
       const data = await response.arrayBuffer();
-      if (response.status !== 206 || data.byteLength !== packet.size) throw new Error("leitura incompleta do pacote de vídeo");
-      if (failure !== undefined) throw failure;
-      decoder.decode(new EncodedVideoChunk({ type: packet.type, timestamp: packet.timestamp, data }));
+      if (response.status !== 206 || data.byteLength !== batch.end - batch.offset) {
+        throw new Error("leitura incompleta dos pacotes de vídeo");
+      }
+      for (const packet of batch.packets) {
+        while (decoder.decodeQueueSize >= 12 && failure === undefined) {
+          await new Promise<void>(resolve => { resume = resolve; });
+          resume = undefined;
+        }
+        if (failure !== undefined) throw failure;
+        if (samples.length === expected) break;
+        const bytes = new Uint8Array(data, packet.offset - batch.offset, packet.size);
+        decoder.decode(new EncodedVideoChunk({ type: packet.type, timestamp: packet.timestamp, data: bytes }));
+      }
     }
     await decoder.flush();
     if (failure !== undefined) throw failure;

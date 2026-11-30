@@ -118,6 +118,33 @@ test("EDT-132: desconectar a análise libera a vaga sem gravar", async () => {
   });
 });
 
+test("EDT-133: Studio gera trecho de 80 segundos e permite inserir um ponto de foco", async () => {
+  await withTempDir("ff-reframe-long-", async dir => {
+    const entry = join(dir, "index.html");
+    const input = singleVideo.replace('data-duration="24"', 'data-duration="185"').replace('data-duration="20"', 'data-duration="180"');
+    await writeFile(entry, input);
+    await writeFile(join(dir, "interview.mp4"), "mídia de teste");
+    const studio = await startStudio({ entry, reframeAnalyze: async (_file, _start, duration) => trackedInterval(duration!) });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      const { revision } = await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string };
+      const analyzed = await post("/api/reframe/analyze", { clipId: "interview", start: 3, end: 83, revision });
+      const analysis = await analyzed.json() as { token: string; samples: number };
+      assert.equal(analyzed.status, 200, JSON.stringify(analysis));
+      assert.equal(analysis.samples, 320);
+      const applied = await post("/api/reframe/apply", { token: analysis.token, swap: false });
+      assert.equal(applied.status, 200, await applied.text());
+      const result = await readFile(entry, "utf8");
+      assert.deepEqual(loadComposition(result).clips.map(clip => [clip.offset, clip.end]), [[13, 80], [13, 80]]);
+      const edited = await post("/api/clips/rosto-superior/keyframes", { op: "add", time: 70, prop: "focusX", value: .44 });
+      assert.equal(edited.status, 200, await edited.text());
+      assert.match(await readFile(entry, "utf8"), /"time":70,"focusX":0\.44/);
+    } finally {
+      await studio.close();
+    }
+  });
+});
+
 test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");

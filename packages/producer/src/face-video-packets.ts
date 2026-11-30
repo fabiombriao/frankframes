@@ -20,6 +20,29 @@ export interface FaceVideoPackets {
   packets: FaceVideoPacket[];
 }
 
+interface FaceVideoBatch {
+  offset: number;
+  end: number;
+  packets: FaceVideoPacket[];
+}
+
+/** Agrupa somente bytes vizinhos e conserva a ordem de decodificação. */
+export function batchFaceVideoPackets(packets: readonly FaceVideoPacket[]): FaceVideoBatch[] {
+  const batches: FaceVideoBatch[] = [];
+  for (const packet of packets) {
+    const end = packet.offset + packet.size;
+    const batch = batches.at(-1);
+    if (batch && packet.offset >= batch.end && packet.offset - batch.end <= 64 * 1024 &&
+        end - batch.offset <= 2 * 1024 * 1024 && batch.packets.length < 32) {
+      batch.end = end;
+      batch.packets.push(packet);
+    } else {
+      batches.push({ offset: packet.offset, end, packets: [packet] });
+    }
+  }
+  return batches;
+}
+
 function parseExtraData(value: unknown): Uint8Array {
   if (typeof value !== "string") throw new Error("vídeo sem configuração do codec");
   const rows = value.trim().split("\n").map(line => /^\s*[\da-f]+: ([\da-f ]+?)(?: {2,}|$)/i.exec(line)?.[1]?.replaceAll(" ", ""));

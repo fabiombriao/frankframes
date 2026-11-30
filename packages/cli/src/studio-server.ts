@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describePresets, listPresets, loadComposition, MAX_KEYFRAMES, parseComposition, parseMotionValue } from "@frankframes/contract";
+import { describePresets, listPresets, loadComposition, parseComposition, parseMotionValue } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
@@ -979,8 +979,8 @@ data: ${JSON.stringify(job)}
       signal.throwIfAborted();
       if (typeof clipId !== "string" || typeof revision !== "string" ||
           typeof start !== "number" || !Number.isFinite(start) || start < 0 ||
-          typeof end !== "number" || !Number.isFinite(end) || end <= start || end - start > MAX_KEYFRAMES / 4) {
-        throw new ReplyError(400, "E_REFRAME_INTERVAL", `Escolha um intervalo de até ${MAX_KEYFRAMES / 4} segundos dentro do vídeo.`);
+          typeof end !== "number" || !Number.isFinite(end) || end <= start) {
+        throw new ReplyError(400, "E_REFRAME_INTERVAL", "Escolha um intervalo dentro do vídeo com o fim posterior ao início.");
       }
       const source = await readLocked(entryPath, "utf8");
       if (sourceRevision(source) !== revision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Abra o reenquadramento novamente.");

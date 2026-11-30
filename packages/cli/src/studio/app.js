@@ -4292,7 +4292,7 @@ import { createLayerEditor } from "/layers.js";
     const end = markedEnd > markedStart ? markedEnd : length;
     reframeStart.max = reframeEnd.max = String(length);
     reframeStart.value = String(start);
-    reframeEnd.value = String(Math.min(end, start + 64));
+    reframeEnd.value = String(end);
     reframeSwap.checked = false;
     reframeStatus.textContent = "";
     reframeToken = null;
@@ -4312,8 +4312,8 @@ import { createLayerEditor } from "/layers.js";
     if (reframeController || reframeApplying || !reframeInput) return;
     const start = reframeStart.valueAsNumber;
     const end = reframeEnd.valueAsNumber;
-    if (!(end > start && end - start <= 64)) {
-      reframeEnd.setCustomValidity("Escolha um fim posterior ao início e um intervalo de até 64 segundos.");
+    if (!(end > start)) {
+      reframeEnd.setCustomValidity("Escolha um fim posterior ao início.");
       reframeEnd.reportValidity();
       return;
     }

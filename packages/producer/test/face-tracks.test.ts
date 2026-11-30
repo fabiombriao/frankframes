@@ -2,9 +2,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
-import { faceComposition, trackFaces } from "../src/face-tracks.ts";
+import { faceComposition, simplifyFaceKeys, trackFaces } from "../src/face-tracks.ts";
 
 const face = (x: number, y = 0.2) => ({ x, y, width: 0.12, height: 0.25, score: 0.9 });
+
+test("trajetória longa preserva oclusão e fica dentro da tolerância de foco", () => {
+  const dense = Array.from({ length: 400 }, (_, index) => {
+    const motion = index >= 80 && index <= 120 ? 80 : index;
+    return {
+      time: index / 4, zoom: 1.5, curve: "linear" as const,
+      focusX: .5 + .1 * Math.sin(motion * .038), focusY: .5 + .1 * Math.cos(motion * .032),
+    };
+  });
+  const keys = simplifyFaceKeys(dense);
+  assert.ok(keys.length < 240);
+  assert.equal(keys[0], dense[0]);
+  assert.equal(keys.at(-1), dense.at(-1));
+  assert.ok(keys.includes(dense[80]!) && keys.includes(dense[120]!));
+  let right = 1;
+  for (const sample of dense) {
+    while (keys[right]!.time < sample.time) right++;
+    const a = keys[right - 1]!;
+    const b = keys[right]!;
+    const fraction = (sample.time - a.time) / (b.time - a.time);
+    for (const axis of ["focusX", "focusY"] as const) {
+      const interpolated = a[axis] + fraction * (b[axis] - a[axis]);
+      assert.ok(Math.abs(interpolated - sample[axis]) <= .004 + 1e-12);
+    }
+  }
+});
+
+test("trajetória longa que excede a margem é recusada em vez de perder o movimento", () => {
+  const dense = Array.from({ length: 400 }, (_, index) => ({
+    time: index / 4, focusX: index % 2 === 0 ? .2 : .3, focusY: .5, zoom: 1.5, curve: "linear" as const,
+  }));
+  assert.throws(() => simplifyFaceKeys(dense), /analise um trecho menor/);
+});
 
 test("rastreio conserva os lados e mantém o recorte durante uma detecção perdida", () => {
   const tracks = trackFaces([

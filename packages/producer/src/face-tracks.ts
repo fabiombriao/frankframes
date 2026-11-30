@@ -1,4 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
+import { MAX_KEYFRAMES } from "@frankframes/contract";
+
 export interface FaceBox {
   x: number;
   y: number;
@@ -15,9 +17,57 @@ export interface FaceSample {
 type Point = { x: number; y: number };
 type CameraKey = { time: number; zoom: number; focusX: number; focusY: number; curve: "linear" };
 export type FaceTracks = ReturnType<typeof trackFaces>;
+const TRACK_POINT_LIMIT = MAX_KEYFRAMES - 16;
+const MAX_FOCUS_ERROR = 0.004;
 
 const digits = (value: number): number => Number(value.toFixed(6));
 const clamp = (value: number): number => Math.max(0, Math.min(1, value));
+
+/** Mantém o erro por eixo dentro da tolerância e preserva patamares de foco. */
+export function simplifyFaceKeys(keys: CameraKey[]): CameraKey[] {
+  if (keys.length <= TRACK_POINT_LIMIT) return keys;
+  const last = keys.length - 1;
+  const anchors = new Set([0, last]);
+  for (let first = 0; first < last;) {
+    const origin = keys[first]!;
+    let end = first;
+    while (end < last && keys[end + 1]!.focusX === origin.focusX && keys[end + 1]!.focusY === origin.focusY) end++;
+    if (keys[end]!.time - origin.time >= 0.5) {
+      anchors.add(first);
+      anchors.add(end);
+    }
+    first = end + 1;
+  }
+  const kept = new Set(anchors);
+  const rangeEnds = [...anchors].sort((a, b) => a - b);
+  const ranges = rangeEnds.slice(1).map((right, index) => ({ left: rangeEnds[index]!, right }));
+  const fail = () => new Error("o movimento exige mais pontos de foco do que o editor permite; analise um trecho menor");
+  if (kept.size > TRACK_POINT_LIMIT) throw fail();
+  while (ranges.length > 0) {
+    const { left, right } = ranges.pop()!;
+    const first = keys[left]!;
+    const lastKey = keys[right]!;
+    let greatestError = MAX_FOCUS_ERROR;
+    let split = -1;
+    for (let index = left + 1; index < right; index++) {
+      const key = keys[index]!;
+      const fraction = (key.time - first.time) / (lastKey.time - first.time);
+      const x = first.focusX + (lastKey.focusX - first.focusX) * fraction;
+      const y = first.focusY + (lastKey.focusY - first.focusY) * fraction;
+      const error = Math.max(Math.abs(key.focusX - x), Math.abs(key.focusY - y));
+      if (error > greatestError) {
+        greatestError = error;
+        split = index;
+      }
+    }
+    if (split >= 0) {
+      kept.add(split);
+      if (kept.size > TRACK_POINT_LIMIT) throw fail();
+      ranges.push({ left, right: split }, { left: split, right });
+    }
+  }
+  return keys.filter((_, index) => kept.has(index));
+}
 
 /** A câmera é fixa. A posição horizontal define o painel e impede trocas durante uma oclusão. */
 export function trackFaces(samples: FaceSample[], aspect: number) {
@@ -87,7 +137,7 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
       found,
       recovered,
       position,
-      keys: keys.map((key, index) => key ?? { ...first, time: samples[index]!.time }),
+      keys: simplifyFaceKeys(keys.map((key, index) => key ?? { ...first, time: samples[index]!.time })),
     };
   };
   return { left: build("esquerda"), right: build("direita") };

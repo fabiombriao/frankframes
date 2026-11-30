@@ -499,3 +499,7 @@ Teste sem GPU: `node --test packages/producer/test/bench-a001.test.ts` usa depen
 ### Áudio de intervalo normalizado — Windows, 2026-11-29
 
 Medição local com FFmpeg vendorizado, seno de 30 s, 48 kHz, AAC: mix integral 4,95 s e 726.914 bytes; exportação dos segundos 10–15, incluindo mix integral, corte, recodificação e medições de pico, 6,72 s e 122.019 bytes. O arquivo AAC integral temporário ocupa 726.914 bytes; a análise PCM estéreo de 30 s ocupa aproximadamente 5,76 MB. Resultados dependem da máquina e das fontes; não são benchmark de vídeo nem medição da rota GPU.
+
+### Leitura de pacotes do rastreio facial (EDT-133)
+
+Medição local em 2026-11-30, Windows e RTX 4060. O A001 foi remuxado com cópia de pacotes AVC e rotação de contêiner zerada. Em duas execuções com cache de análise frio, `analyzeFaces(mov, 1, 60)` levou 6,579 s com uma requisição por pacote e 6,402 s com requisições agrupadas. O índice do trecho listou 1.467 pacotes e o agrupamento os acomodou em 68 intervalos planejados. O analisador pode encerrar a leitura antes de consumir todo o índice. As duas execuções confirmaram `D3D11VideoDecoder` e produziram 240 amostras e 223 detecções com SHA-256 idêntico das amostras serializadas (`e5fa39fab0968e0d227d56e1cc8ecb369819bfa73e9bbb891093cd3c85e4e1cf`). Essa comparação mede o tempo de parede da rota sequencial antes e depois do agrupamento. Ela não isola os tempos de decodificação e inferência nem compara a antiga rota de buscas no player.

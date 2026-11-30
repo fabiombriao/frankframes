@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O reenquadramento aceita trechos acima de 64 segundos quando a trajetória cabe no editor com a tolerância de foco definida. A leitura do vídeo comprimido agrupa pacotes próximos e mantém a decodificação na GPU.
+
 - O helper CEF escolhe um decoder Vulkan para fontes AV1 e demais codecs compatíveis. A abertura usa os metadados do contêiner e evita a sondagem que poderia iniciar um decoder por software.
 
 - Studio reenquadra um trecho de podcast em dois painéis verticais. O diálogo usa marcas da timeline, permite cancelar a análise na GPU e aplica o resultado em um passo de histórico.
