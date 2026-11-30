@@ -146,7 +146,7 @@ export const MEDIA_SHIM_SOURCE = `(() => {
         img.setAttribute("data-ff-studio-selected", "");
       }
       // A <img> substituta precisa participar da mesma janela de visibilidade.
-      for (const attribute of ["data-ff-start", "data-ff-end", "data-ff-comp-start", "data-ff-motion"]) {
+      for (const attribute of ["data-ff-start", "data-ff-end", "data-ff-comp-start", "data-ff-motion", "data-video-overlay"]) {
         const value = video.getAttribute(attribute);
         if (value !== null) img.setAttribute(attribute, value);
       }
@@ -154,6 +154,12 @@ export const MEDIA_SHIM_SOURCE = `(() => {
         "position:fixed;left:" + box.left + "px;top:" + box.top + "px;width:" + box.width + "px;height:" +
         box.height + "px;box-sizing:border-box;margin:0;display:" + displayValue + ";animation:none;transition:none;";
       for (const item of computed) img.style.setProperty(item[0], item[1]);
+      const overlay = video.getAttribute("data-video-overlay");
+      if (overlay && !manifest.layered) {
+        // Os dados já passaram pelo contrato. O blur no preview acontece antes da máscara CSS.
+        const blur = JSON.parse(overlay).blur;
+        if (Number.isFinite(blur) && blur > 0) img.style.setProperty("filter", (style.filter === "none" ? "" : style.filter + " ") + "blur(" + blur + "px)");
+      }
       if (positioned && zIndexValue !== "" && zIndexValue !== "auto") img.style.setProperty("z-index", zIndexValue);
       if (!video.hasAttribute("data-ff-start") && visibilityValue !== "" && visibilityValue !== "visible") {
         img.style.setProperty("visibility", visibilityValue);

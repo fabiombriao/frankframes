@@ -30,6 +30,8 @@ export { clipSourceTimeAt, clipTimelineTimeAt, parseSpeedCurve, sourceTimeAt, sp
 export type { SpeedCurve, SpeedPoint } from "./speed.ts";
 export { GRADE_HUES, GRADE_TONES, GRADE_CHANNELS, parseVideoGrade, videoGradeActive } from "./video-grade.ts";
 export type { GradeColor, GradeCurve, VideoGrade } from "./video-grade.ts";
+export { VIDEO_BLEND_MODES, parseVideoOverlay, videoOverlayStyle } from "./video-overlay.ts";
+export type { OverlayRect, VideoBlendMode, VideoOverlay } from "./video-overlay.ts";
 export { resolveClips, resolveDuration, withMediaDurations, timeOfFrame, frameOfTime, MIN_DURATION_SECONDS } from "./resolve.ts";
 
 export interface LoadOptions {

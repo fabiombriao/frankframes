@@ -9,6 +9,8 @@ import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps, RawClip } from "@frankframes/contract";
 import { clipSourceTimeAt } from "@frankframes/contract";
 import type { GradeShader } from "./video-grade.ts";
+import { compositeVideoFilters, videoCompositeShader } from "./video-composite.ts";
+import type { CompositeFrame } from "./video-composite.ts";
 import { planVideoFrames, reverseWindowFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
@@ -167,6 +169,7 @@ export interface LayeredSource {
   videoStabilize?: number;
   videoMatte?: number;
   videoGrade?: GradeShader;
+  videoBlur?: number;
 }
 
 function denoiseFilter(strength: number): string {
@@ -247,6 +250,8 @@ export async function probeLayeredVram(
       failure: "fluxo óptico Vulkan indisponível; confira o suporte do driver ao VK_NV_optical_flow" },
     { enabled: sources.some(source => source.videoDenoise !== undefined), filter: denoiseFilter(2), frames: "2",
       failure: "redução de ruído Vulkan indisponível no FFmpeg ou no driver selecionado" },
+    { enabled: sources.some(source => (source.videoBlur ?? 0) > 0), filter: `libplacebo=${rgbVulkan},gblur_vulkan=sigma=2:size=13`, frames: "1",
+      failure: "desfoque Vulkan indisponível no FFmpeg ou no driver selecionado" },
   ];
   for (const check of checks.filter(item => item.enabled)) {
     try {
@@ -372,9 +377,10 @@ async function buildLayeredArgs(
   cefSources?: CefSource[],
 ): Promise<string[]> {
   const { frames } = options.capture;
+  const composite = frames.some(({ videoLayers }) => videoLayers?.some(layer => layer.video.overlay !== undefined));
   const translated = frames.some(({ video, bottomVideo, videoLayers }) =>
     [video, bottomVideo, ...(videoLayers?.map((layer) => layer.video) ?? [])].some((item) => item?.translation !== undefined));
-  if (translated && (cefSources === undefined || !frames.some(({ videoLayers }) => videoLayers?.length === 2) || frames.some(({ bottomVideo }) => bottomVideo !== undefined)))
+  if (translated && !composite && (cefSources === undefined || !frames.some(({ videoLayers }) => videoLayers?.length === 2) || frames.some(({ bottomVideo }) => bottomVideo !== undefined)))
     throw new LayeredError("translação exige CEF e duas fontes compatíveis");
   const { sources, viewport, fps, directory } = options;
   const vram = options.vram === true;
@@ -383,18 +389,23 @@ async function buildLayeredArgs(
   const inputs: string[] = [];
   const stacked = frames.some(({ bottomVideo }) => bottomVideo !== undefined);
   const blended = frames.some(({ videoLayers }) => videoLayers !== undefined);
-  if (blended && (!vram || stacked || frames.some(({ videoLayers }) => videoLayers !== undefined && (videoLayers.length !== 2 || videoLayers[0]!.opacity !== 1 || !Number.isFinite(videoLayers[1]!.opacity) || videoLayers[1]!.opacity < 0 || videoLayers[1]!.opacity > 1))))
+  if (blended && (!vram || stacked || (composite && cefSources === undefined) || frames.some(({ videoLayers }) => videoLayers !== undefined &&
+      ((!composite && videoLayers.length !== 2) || videoLayers.length < 2 || videoLayers[0]!.opacity !== 1 ||
+        videoLayers.some(({ opacity }) => !Number.isFinite(opacity) || opacity < 0 || opacity > 1)))))
     throw new LayeredError("sobreposição exige vídeos válidos e Vulkan");
   if (stacked && (viewport.height % 2 !== 0 || frames.some(({ bottomVideo }) => bottomVideo === undefined))) {
     throw new LayeredError("o retrato empilhado exige dois painéis e altura par em toda a composição");
   }
   const panelViewport = { width: viewport.width, height: stacked ? viewport.height / 2 : viewport.height };
-  const sequences = [frames.map(({ video }) => video)];
+  const sequences: Array<Array<VideoFrame | undefined>> = [frames.map(({ video }) => video)];
   if (stacked) sequences.push(frames.map(({ bottomVideo }) => bottomVideo!));
-  if (blended) sequences.push(frames.map(({ video, videoLayers }) => videoLayers?.[1]?.video ?? video));
+  if (composite) {
+    const count = frames.reduce((max, frame) => Math.max(max, frame.videoLayers?.length ?? 1), 1);
+    for (let layer = 1; layer < count; layer++) sequences.push(frames.map(frame => frame.videoLayers?.[layer]?.video));
+  } else if (blended) sequences.push(frames.map(({ video, videoLayers }) => videoLayers?.[1]?.video ?? video));
   const [topSource, bottomSource] = stacked ? sequences.map((sequence) => {
     const id = sequence[0]?.clipId;
-    return sequence.every(({ clipId }) => clipId === id) ? sources.find(({ timing }) => timing.clipId === id) : undefined;
+    return sequence.every(item => item?.clipId === id) ? sources.find(({ timing }) => timing.clipId === id) : undefined;
   }) : [];
   // Um único decoder alimenta os dois recortes quando ambos mostram o mesmo trecho.
   const shared = topSource !== undefined && bottomSource !== undefined && topSource.input === bottomSource.input &&
@@ -411,10 +422,11 @@ async function buildLayeredArgs(
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
     const paddingFrames: number[] = [];
-    const multiSegment = sequence.some((frame, index) => index > 0 && frame.clipId !== sequence[index - 1]!.clipId) ||
-      sequence.some(frame => sourcesById.get(frame.clipId)?.timing.reversePlayback);
+    const multiSegment = sequence.some((frame, index) => index > 0 && frame?.clipId !== sequence[index - 1]?.clipId) ||
+      sequence.some(frame => frame && sourcesById.get(frame.clipId)?.timing.reversePlayback);
     const needsConcatPadding = blended || multiSegment;
-    for (let first = 0; first < sequence.length;) {
+    const firstVisible = sequence.findIndex(item => item !== undefined);
+    for (let first = firstVisible; first >= 0 && first < sequence.length;) {
       options.signal?.throwIfAborted();
       const initial = sequence[first]!;
       const found = sourcesById.get(initial.clipId);
@@ -425,7 +437,8 @@ async function buildLayeredArgs(
       const orientation = source.timing.orientation;
       const limit = source.timing.reversePlayback ? first + reverseWindowFrames(orientation.displayWidth, orientation.displayHeight) : sequence.length;
       while (end < sequence.length && end < limit) {
-        const current = sequence[end]!;
+        const current = sequence[end];
+        if (!current) break;
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sourcesById.get(current.clipId);
         if (!next || source.timing.reversePlayback || next.timing.reversePlayback || source.timing.freezeFrame || next.timing.freezeFrame || source.timing.speedCurve || next.timing.speedCurve || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
@@ -435,7 +448,7 @@ async function buildLayeredArgs(
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
             Math.abs(next.timing.offset - (tail.timing.offset + tail.timing.duration * tail.timing.playbackRate)) > 1e-6) break;
         let nextEnd = end + 1;
-        while (nextEnd < sequence.length && sequence[nextEnd]!.clipId === current.clipId && sequence[nextEnd]!.filter === initial.filter) nextEnd++;
+        while (nextEnd < sequence.length && sequence[nextEnd]?.clipId === current.clipId && sequence[nextEnd]!.filter === initial.filter) nextEnd++;
         const combined: LayeredSource = { ...source, timing: { ...source.timing, duration: next.timing.start + next.timing.duration - source.timing.start } };
         const absoluteFrame = (item: LayeredSource, frame: number) => {
           const plan = planVideoFrames(item.timing, fps, frame, frame + 1, options.startFrame ?? 0, options.videoClock);
@@ -448,13 +461,21 @@ async function buildLayeredArgs(
         if (!sameFrames) break;
         source = combined; tail = next; end = nextEnd;
       }
+      let nextFirst = end;
+      while (nextFirst < sequence.length && sequence[nextFirst] === undefined) nextFirst++;
+      const lead = first === firstVisible ? firstVisible : 0;
+      const tailPad = nextFirst - end;
+      // Os vazios ficam transparentes no compositor. Repete a textura vizinha sem abrir outra fonte.
+      const padding = lead || tailPad ? `,tpad=start=${lead}:start_mode=clone:stop=${tailPad}:stop_mode=clone` : "";
       const index = segment++;
       const { displayWidth, displayHeight } = source.timing.orientation;
       const crops: string[][] = [];
       for (let frame = first; frame < end; frame += 1) {
         const current = sequence[frame]!;
         if (current.filter !== initial.filter) throw new LayeredError(`filtro variável no vídeo ${initial.clipId}`);
-        crops.push(cropForVideo(current, { width: displayWidth, height: displayHeight }, panelViewport).map((value) => value.toFixed(8)));
+        const rect = current.overlay?.rect;
+        const target = rect ? { width: rect[2] * viewport.width, height: rect[3] * viewport.height } : panelViewport;
+        crops.push(cropForVideo(current, { width: displayWidth, height: displayHeight }, target).map((value) => value.toFixed(8)));
       }
       const crop = ["crop_w", "crop_h", "crop_x", "crop_y"].map((field, column) => {
         const changes = crops.flatMap((frame, index) => frame[column] === crops[index - 1]?.[column]
@@ -507,7 +528,7 @@ async function buildLayeredArgs(
       } else {
         filters.push(`fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`);
       }
-      const segmentFrames = count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0);
+      const segmentFrames = count + (needsConcatPadding && (first > firstVisible || nextFirst < sequence.length) ? 1 : 0);
       filters.push(`trim=start_frame=${reverseWindow?.low ?? seekFrame + begin}:end_frame=${sourceEnd}`);
       if (reverseWindow) {
         if (!vram) throw new LayeredError("reversão de vídeo exige Vulkan");
@@ -522,7 +543,13 @@ async function buildLayeredArgs(
         ...timing,
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${segmentFrames}`, "setsar=1",
       );
-      const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
+      const blur = initial.overlay?.blur ?? 0;
+      const overlaySize = blur && initial.overlay ? {
+        width: Math.max(2, Math.round(initial.overlay.rect[2] * viewport.width)),
+        height: Math.max(2, Math.round(initial.overlay.rect[3] * viewport.height)),
+      } : panelViewport;
+      const imageSize = { width: Math.min(overlaySize.width, panelViewport.width), height: Math.min(overlaySize.height, panelViewport.height) };
+      const cropFilter = `libplacebo=w=${imageSize.width}:h=${imageSize.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
       if (source.videoStabilize !== undefined) {
         if (cefSources === undefined || options.ffmpeg === undefined) throw new LayeredError("estabilização exige CEF/Vulkan");
         const inputFps = options.videoClock?.fps ?? fps;
@@ -585,6 +612,13 @@ async function buildLayeredArgs(
           await writeFile(join(directory, file), colorShader(changes));
           filters.push(`libplacebo=${rgbVulkan}:custom_shader_path=${file}`, "format=vulkan");
         }
+        if (blur > 0) {
+          const [sigmaX, sigmaY] = [blur * imageSize.width / overlaySize.width, blur * imageSize.height / overlaySize.height]
+            .map(sigma => Math.max(0.01, sigma));
+          const kernel = (sigma: number) => Math.min(127, Math.ceil(sigma * 3) * 2 + 1);
+          filters.push(`gblur_vulkan=sigma=${sigmaX}:sigmaV=${sigmaY}:size=${kernel(sigmaX!)}:sizeV=${kernel(sigmaY!)}`,
+            `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:${rgbVulkan}`, "format=vulkan");
+        }
       } else {
         filters.push("format=gbrp", `${cropFilter}:format=gbrp:disable_linear=1:dithering=none`, ...videoColorFilters(initial.filter));
       }
@@ -619,7 +653,7 @@ async function buildLayeredArgs(
         const maskLabel = "cefm" + index;
         cefSources.push({ label: maskLabel, path: mask });
         const shader = "matte-compose-" + index + ".hook";
-        await writeFile(join(directory, shader), matteCompositeShader(source.videoMatte, blended && panel === 1));
+        await writeFile(join(directory, shader), matteCompositeShader(source.videoMatte, blended && panel > 0));
         const { width, height } = panelViewport;
         graph.push(
           "[" + current + "]" + filters.join(",") + "[subject" + index + "]",
@@ -627,14 +661,14 @@ async function buildLayeredArgs(
           "[subject" + index + "][matte" + index + "]libplacebo=inputs=2:w=" + (2 * width) + ":h=" + height +
             ":pos_x='idx*" + width + "':pos_y=0:pos_w=" + width + ":pos_h=" + height + ":" + rgbVulkan + "[mattepair" + index + "]",
           "[mattepair" + index + "]libplacebo=w=" + width + ":h=" + height + ":fit_mode=fill:" + rgbVulkan +
-            ":custom_shader_path=" + shader + ",format=vulkan,trim=end_frame=" + segmentFrames + "[" + label + "]",
+            ":custom_shader_path=" + shader + ",format=vulkan,trim=end_frame=" + segmentFrames + padding + "[" + label + "]",
         );
       } else {
-        graph.push("[" + current + "]" + filters.join(",") + "[" + label + "]");
+        graph.push("[" + current + "]" + filters.join(",") + padding + "[" + label + "]");
       }
       segments.push(`[${label}]`);
-      paddingFrames.push(end + segments.length - 1);
-      first = end;
+      paddingFrames.push(nextFirst + segments.length - 1);
+      first = nextFirst;
     }
     if (segments.length === 1) videoLabels.push(segments[0]!);
     else {
@@ -652,7 +686,27 @@ async function buildLayeredArgs(
     videoLabels[index] = `[video-timed${index}]`;
   }
   let base = videoLabels[0]!;
-  if (blended && translated) {
+  if (composite) {
+    if (frames.some(frame => frame.video.translation)) {
+      const file = "composite-base-translation.hook";
+      await writeFile(join(directory, file), experimentalVideoTranslationSequenceShader(frames.map(({ video }) =>
+        ({ x: video.translation?.[0] ?? 0, y: video.translation?.[1] ?? 0, opacity: 1 }))));
+      graph.push(`${base}libplacebo=${rgbVulkan}:custom_shader_path=${file},format=vulkan[composite-base]`);
+      base = "[composite-base]";
+    }
+    for (let index = 1; index < videoLabels.length; index++) {
+      const file = `composite-video-${index}.hook`, output = `composite-video-${index}`;
+      const states = frames.map((frame): CompositeFrame => {
+        const layer = frame.videoLayers?.[index];
+        if (layer?.video.overlay) return { ...layer.video.overlay, opacity: layer.opacity };
+        const x = (layer?.video.translation?.[0] ?? 0) / viewport.width, y = (layer?.video.translation?.[1] ?? 0) / viewport.height;
+        return { rect: [x, y, 1, 1], opacity: layer?.opacity ?? 0 };
+      });
+      await writeFile(join(directory, file), videoCompositeShader(states));
+      graph.push(...compositeVideoFilters(base.slice(1, -1), videoLabels[index]!.slice(1, -1), output, file, viewport));
+      base = `[${output}]`;
+    }
+  } else if (blended && translated) {
     await writeFile(join(directory, "video-black.hook"), "//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { return vec4(0.0, 0.0, 0.0, 1.0); }\n");
     graph.push(`${videoLabels[0]}split=2[video-original][video-black-source]`,
       `[video-black-source]libplacebo=${rgbVulkan}:custom_shader_path=video-black.hook,format=vulkan[video-black]`);

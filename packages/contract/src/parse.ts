@@ -6,6 +6,7 @@ import { parseFps, parseTimeExpr } from "./timing.ts";
 import { clipSourceTimeAt, parseSpeedCurve } from "./speed.ts";
 import type { SpeedCurve } from "./speed.ts";
 import { parseVideoGrade } from "./video-grade.ts";
+import { parseVideoOverlay } from "./video-overlay.ts";
 import { MEDIA_TAGS, hasMotion, hasSplit, isHost, isTimed, motionAttrsOf, motionElements, nestedStartElements } from "./motion/targets.ts";
 import type { DomNode } from "./motion/targets.ts";
 import { parseKeyframes } from "./motion/keyframes.ts";
@@ -347,6 +348,14 @@ function buildClip(
     catch { /* diagnóstico abaixo */ }
     if (clip.videoGrade === undefined) diagnostics.push(diag(CODES.VIDEO_GRADE_INVALID, "error", `ajuste de cor inválido em "${id}"`, {
       clipId: id, hint: "declare um objeto de ajustes em vídeo com src e use uma LUT .cube dentro do projeto",
+    }));
+  }
+  const overlay = attr(node, "data-video-overlay");
+  if (overlay !== undefined) {
+    try { if (tag === "video" && attr(node, "src")?.trim()) clip.videoOverlay = parseVideoOverlay(JSON.parse(overlay)); }
+    catch { /* diagnóstico abaixo */ }
+    if (clip.videoOverlay === undefined) diagnostics.push(diag(CODES.VIDEO_OVERLAY_INVALID, "error", `sobreposição de vídeo inválida em "${id}"`, {
+      clipId: id, hint: "declare posição, tamanho, opacidade e máscara normalizados em vídeo com src",
     }));
   }
   const authored = duration ?? nestedDuration;

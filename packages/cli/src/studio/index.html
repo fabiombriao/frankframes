@@ -486,6 +486,7 @@
           <button id="editSpeedCurve" type="button" class="tool-button" aria-haspopup="dialog" hidden>Curva de velocidade</button>
           <button id="reversePlayback" type="button" class="tool-button" hidden>Inverter reprodução</button>
           <button id="editColorGrade" type="button" class="tool-button" aria-haspopup="dialog" hidden>Correção de cor</button>
+          <button id="editVideoOverlay" type="button" class="tool-button" aria-haspopup="dialog" hidden>Sobreposição</button>
           <div id="freezeControls" hidden>
             <label>Duração da pausa (s) <input id="freezeDuration" type="number" value="1" min="0" step="any"></label>
             <button id="freezeAtPlayhead" type="button" class="tool-button">Congelar no playhead</button>
@@ -592,6 +593,43 @@
     </div>
   </footer>
 
+  <dialog id="videoOverlayDialog" class="export-dialog scene-review-dialog" aria-labelledby="videoOverlayTitle">
+    <div class="brand-dialog-header"><h2 id="videoOverlayTitle">Sobreposição de vídeo</h2><button type="button" class="tool-button" id="closeVideoOverlay">Fechar</button></div>
+    <form id="videoOverlayForm">
+      <p>Posicione o clipe acima do vídeo de fundo na timeline.</p>
+      <div class="color-grade-actions" role="group" aria-label="Modelos de sobreposição">
+        <button type="button" class="tool-button" data-overlay-preset="corner">Janela no canto</button>
+        <button type="button" class="tool-button" data-overlay-preset="oval">Recorte oval</button>
+        <button type="button" class="tool-button" data-overlay-preset="blend">Mesclagem suave</button>
+      </div>
+      <div class="overlay-diagram" aria-hidden="true"><div id="overlayDiagramClip"><i></i><b></b></div></div>
+      <div class="color-grade-values" id="overlayGeometry"></div>
+      <div class="color-grade-values">
+        <label>Opacidade (%) <input id="overlayOpacity" type="number" min="0" max="100" step="any" value="100" required></label>
+        <label>Desfoque (px) <input id="overlayBlur" type="number" min="0" max="32" step="any" value="0" required></label>
+        <label>Mesclagem <select id="overlayBlend">
+          <option value="normal">Normal</option><option value="multiply">Multiplicar</option><option value="screen">Tela</option><option value="overlay">Sobrepor</option><option value="darken">Escurecer</option>
+          <option value="lighten">Clarear</option><option value="difference">Diferença</option><option value="exclusion">Exclusão</option><option value="hard-light">Luz forte</option><option value="soft-light">Luz suave</option>
+        </select></label>
+      </div>
+      <label>Máscara <select id="overlayMaskShape"><option value="">Sem máscara</option><option value="rectangle">Retângulo</option><option value="ellipse">Elipse</option></select></label>
+      <fieldset id="overlayMaskSettings" hidden disabled>
+        <div class="color-grade-values" id="overlayMaskGeometry"></div>
+        <label>Borda suave (%) <input id="overlayFeather" type="number" min="0" max="100" step="any" value="25" required></label>
+        <label class="overlay-check"><input id="overlayInvert" type="checkbox"> Inverter região visível</label>
+      </fieldset>
+      <details id="overlayPresetSettings"><summary>Modelos do projeto</summary>
+        <label>Modelo salvo <select id="savedOverlayPresets"><option value="">Escolher modelo</option></select></label>
+        <label>Nome do modelo <input id="overlayPresetName" type="text" maxlength="80"></label>
+        <div class="color-grade-actions"><button type="button" class="tool-button" id="saveOverlayPreset">Salvar modelo</button><button type="button" class="tool-button" id="deleteOverlayPreset" disabled>Excluir modelo selecionado</button></div>
+      </details>
+      <div class="color-grade-actions">
+        <button id="removeVideoOverlay" type="button" class="tool-button">Remover sobreposição</button>
+        <button type="submit" class="primary" id="applyVideoOverlay">Aplicar sobreposição</button>
+      </div>
+      <div id="videoOverlayStatus" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
   <dialog id="colorGradeDialog" class="export-dialog scene-review-dialog" aria-labelledby="colorGradeTitle">
     <div class="brand-dialog-header"><h2 id="colorGradeTitle">Correção de cor</h2><button type="button" class="tool-button" id="closeColorGrade">Fechar</button></div>
     <form id="colorGradeForm">

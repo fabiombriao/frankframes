@@ -2,7 +2,7 @@ import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
 import { detectVulkanScenes } from "@frankframes/producer";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
-import { createReadStream, unlinkSync, watch } from "node:fs";
+import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -15,8 +15,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clipSourceTimeAt, clipTimelineTimeAt, describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, parseVideoGrade, resolveCurve, sampleTracks, sourceTimeAt, speedAt, springSettleSeconds, timelineTimeAt, videoGradeActive } from "@frankframes/contract";
-import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
+import { clipSourceTimeAt, clipTimelineTimeAt, describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, parseVideoGrade, parseVideoOverlay, resolveCurve, sampleTracks, sourceTimeAt, speedAt, springSettleSeconds, timelineTimeAt, videoGradeActive } from "@frankframes/contract";
+import type { MotionKind, MotionSource, ResolvedClip, VideoOverlay } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
@@ -161,6 +161,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/transcript-review.js": "transcript-review.js",
   "/speed-editor.js": "speed-editor.js",
   "/color-editor.js": "color-editor.js",
+  "/overlay-editor.js": "overlay-editor.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -576,6 +577,51 @@ data: ${JSON.stringify(job)}
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+  };
+
+  const overlayPresetsPath = join(entryDir, ".frankframes-overlay-presets.json");
+  const presetName = (value: unknown): value is string => typeof value === "string" && value === value.trim() && value.length >= 1 && value.length <= 80 && !/[\x00-\x1f]/.test(value);
+  const overlayPresets = (): Array<{ name: string; overlay: VideoOverlay }> => {
+    let value: unknown;
+    try { value = JSON.parse(readFileSync(overlayPresetsPath, "utf8")); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "O arquivo de modelos de sobreposição está ilegível.");
+    }
+    if (!Array.isArray(value) || value.length > 64 || value.some(item => !item || !presetName(item.name) || !parseVideoOverlay(item.overlay))) {
+      throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "O arquivo contém modelos de sobreposição inválidos.");
+    }
+    return value;
+  };
+
+  const updateOverlayPreset = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const { name, overlay } = objectBody(await bodyJson(req));
+    const settings = overlay === null ? null : parseVideoOverlay(overlay);
+    if (!presetName(name) || settings === undefined) throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "Informe um nome e valores válidos para o modelo.");
+    await safeProjectFile(overlayPresetsPath);
+    const presets = withJournalLock(transactionDir, () => {
+      const items = overlayPresets();
+      const position = items.findIndex(item => item.name.toLocaleLowerCase("pt-BR") === name.toLocaleLowerCase("pt-BR"));
+      if (settings === null) {
+        if (position < 0) return items;
+        items.splice(position, 1);
+      } else {
+        if (position >= 0) throw new ReplyError(409, "E_VIDEO_OVERLAY_INVALID", "Já existe um modelo com esse nome.");
+        if (items.length >= 64) throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "Exclua um modelo para salvar outro neste projeto.");
+        items.push({ name, overlay: settings });
+      }
+      items.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+      const temporary = `${overlayPresetsPath}.${crypto.randomUUID()}.tmp`;
+      try {
+        writeFileSync(temporary, JSON.stringify(items, null, 2) + "\n", { flag: "wx" });
+        renameSync(temporary, overlayPresetsPath);
+      } finally {
+        try { unlinkSync(temporary); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnCleanup(temporary, error); }
+      }
+      return items;
+    });
+    sendJson(res, 200, { presets });
   };
 
   /** O watcher só olha o arquivo de entrada: escrita em sub-composição recarrega o preview por aqui. */
@@ -1379,6 +1425,7 @@ data: ${JSON.stringify(job)}
         playbackRate: clip.playbackRate,
         speedCurve: clip.speedCurve ?? null,
         videoGrade: clip.videoGrade ?? null,
+        videoOverlay: clip.videoOverlay ?? null,
         freezeFrame: clip.freezeFrame === true,
         reversePlayback: clip.reversePlayback === true,
         preservePitch: clip.preservePitch !== false,
@@ -3008,6 +3055,14 @@ data: ${JSON.stringify(job)}
       else await brandCatalog(method, pathname, req, res);
       return;
     }
+    if (pathname === "/api/video-overlay-presets" && (method === "GET" || method === "POST")) {
+      if (method === "POST") await serial(() => updateOverlayPreset(req, res));
+      else {
+        await safeProjectFile(overlayPresetsPath);
+        sendJson(res, 200, { presets: overlayPresets() });
+      }
+      return;
+    }
 
     if (method === "GET" && pathname === "/api/sounds") {
       send(res, 200, await readLocked(join(STUDIO_DIR, "sounds", "catalog.json")), "application/json; charset=utf-8");
@@ -3478,6 +3533,24 @@ data: ${JSON.stringify(job)}
       if (snapshotMatch) { await serial(() => snapshotCopy(snapshotMatch[1]!, req, res)); return; }
       if (pathname.startsWith("/api/clips/")) {
         const rest = pathname.slice("/api/clips/".length);
+        const overlayRoute = /^([^/]+)\/video-overlay$/.exec(rest);
+        if (overlayRoute) {
+          await serial(async () => {
+            const clipId = overlayRoute[1]!;
+            const { overlay, revision } = objectBody(await bodyJson(req));
+            const parsed = overlay === null ? null : parseVideoOverlay(overlay);
+            if (parsed === undefined || typeof revision !== "string") throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "Confira posição, tamanho, opacidade e limites da máscara.");
+            const source = await readLocked(entryPath, "utf8");
+            if (sourceRevision(source) !== revision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+            const clip = loadComposition(source).clips.find(item => item.id === clipId);
+            if (clip?.tag !== "video" || !clip.mediaSrc || !explicitClipIds(source).has(clipId)) throw new ReplyError(400, "E_VIDEO_OVERLAY_INVALID", "Selecione um vídeo da composição com ID explícito.");
+            const next = applyPatches(source, [{ clipId, attributes: { "data-video-overlay": parsed === null ? null : JSON.stringify(parsed) }, singleQuoted: ["data-video-overlay"] }]);
+            await validatedTree(next, "A sobreposição deixaria a composição inválida.");
+            if (next !== source) await commit(`sobreposição de ${clipId}`, source, next);
+            sendJson(res, 200, { ok: true, history: history.state() });
+          });
+          return;
+        }
         const correction = /^([^/]+)\/color-grade$/.exec(rest);
         if (correction) {
           await serial(async () => {

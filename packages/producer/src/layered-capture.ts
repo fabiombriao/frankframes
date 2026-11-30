@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captureFramesInParallel, openSession, startServer } from "@frankframes/engine";
 import type { GpuMode, Session, StaticServer, Viewport } from "@frankframes/engine";
-import type { Fps } from "@frankframes/contract";
+import type { Fps, VideoOverlay } from "@frankframes/contract";
 
 export interface VideoFrame {
   clipId: string;
@@ -14,6 +14,7 @@ export interface VideoFrame {
   fy: number;
   filter: string;
   translation?: [number, number];
+  overlay?: VideoOverlay;
 }
 
 export interface GlassRegion {
@@ -66,11 +67,23 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
   const panelHeight = innerHeight / (stacked ? 2 : 1);
   const visible = (style: CSSStyleDeclaration): boolean => style.display !== "none" && style.visibility === "visible";
   const noOutline = (style: CSSStyleDeclaration): boolean => style.outlineStyle === "none" || style.outlineWidth === "0px";
-  for (const media of Array.from(document.querySelectorAll<HTMLImageElement>("[data-ff-media]"))) {
-    const style = getComputedStyle(media);
+  const elements = Array.from(document.querySelectorAll<HTMLImageElement>("[data-ff-media]")).map(media => ({ media, style: getComputedStyle(media) }));
+  if (!stacked && elements.some(({ media }) => media.hasAttribute("data-video-overlay"))) {
+    elements.sort((a, b) => (Number(a.style.zIndex) || 0) - (Number(b.style.zIndex) || 0));
+  }
+  for (const { media, style } of elements) {
     if (!visible(style) || media.getClientRects().length === 0) continue;
     const clipId = media.getAttribute("data-ff-media")!;
     const box = media.getBoundingClientRect();
+    const rawOverlay = media.getAttribute("data-video-overlay");
+    let overlay: VideoOverlay | undefined;
+    if (rawOverlay !== null) {
+      if (stacked || !allowTranslation) return fail(`sobreposição de ${clipId} exige a rota CEF/Vulkan em quadro único`);
+      try { overlay = JSON.parse(rawOverlay) as VideoOverlay; }
+      catch { return fail(`dados da sobreposição de ${clipId} ilegíveis`); }
+      if (!overlay || layers.length === 0) return fail(`a sobreposição de ${clipId} precisa estar acima de um vídeo de fundo`);
+      if (box.width <= 0 || box.height <= 0) return fail(`a sobreposição de ${clipId} precisa ter tamanho positivo`);
+    }
     let x = 0, y = 0;
     if (allowTranslation) {
       if (!/^(none|0(?:deg)?)$/.test(style.rotate) || !/^(none|1(?: 1)?)$/.test(style.scale)) return fail(`transformação incompatível no vídeo ${clipId}`);
@@ -94,19 +107,19 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
       if (stacked && (x !== 0 || y !== 0)) return fail(`translação incompatível no retrato empilhado ${clipId}`);
     }
     const bottom = stacked && Math.abs(box.top - panelHeight) < 0.01;
-    if (Math.abs(box.left - x) + Math.abs(box.top - y - (bottom ? panelHeight : 0)) +
-        Math.abs(box.width - innerWidth) + Math.abs(box.height - panelHeight) > 0.01) {
+    if (!overlay && (Math.abs(box.left - x) + Math.abs(box.top - y - (bottom ? panelHeight : 0)) +
+        Math.abs(box.width - innerWidth) + Math.abs(box.height - panelHeight) > 0.01)) {
       return fail(`o vídeo ${clipId} precisa preencher o quadro`);
     }
     const previous = bottom ? bottomVideo : video;
-    if (previous !== undefined && (stacked || layers.length >= 2)) return fail(`vídeos simultâneos: ${previous.clipId} e ${clipId}`);
+    if (previous !== undefined && (stacked || (!overlay && layers.length >= 2))) return fail(`vídeos simultâneos: ${previous.clipId} e ${clipId}`);
     const objectFit = style.objectFit;
     const position = /^(\d+(?:\.\d+)?)% (\d+(?:\.\d+)?)%$/.exec(style.objectPosition);
     if ((objectFit !== "cover" && objectFit !== "fill") || position === null) {
       return fail(`enquadramento de ${clipId}: use object-fit cover ou fill e object-position em porcentagem`);
     }
-    if ((previous === undefined && style.opacity !== "1") || style.clipPath !== "none" || style.maskImage !== "none" ||
-        style.mixBlendMode !== "normal" || style.backdropFilter !== "none" ||
+    if ((previous === undefined && style.opacity !== "1") || style.clipPath !== "none" ||
+        (overlay?.mask === undefined && !overlay?.blur && style.maskImage !== "none") || style.mixBlendMode !== (overlay?.blend ?? "normal") || style.backdropFilter !== "none" ||
         (!allowTranslation && (style.transform !== "none" || style.rotate !== "none" ||
         style.scale !== "none" || style.translate !== "none")) ||
         [style.borderTopWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRightWidth,
@@ -116,13 +129,14 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
       return fail(`o vídeo ${clipId} tem transformação, borda ou efeito visual incompatível com o modo por camadas`);
     }
     if (media.parentElement !== root ||
-        (style.zIndex !== "auto" && Number(style.zIndex) !== 0 && !(bottom && Number(style.zIndex) === 1))) {
+        (!overlay && style.zIndex !== "auto" && Number(style.zIndex) !== 0 && !(bottom && Number(style.zIndex) === 1))) {
       return fail(`o vídeo ${clipId} precisa estar no fundo, diretamente na raiz e sem z-index próprio`);
     }
     const number = (prop: string, initial: number): number => Number(style.getPropertyValue(prop) || initial);
     const definition: VideoFrame = {
       clipId, fit: objectFit, position: [Number(position[1]) / 100, Number(position[2]) / 100],
-      ...(allowTranslation && (x !== 0 || y !== 0) ? { translation: [x, y] as [number, number] } : {}),
+      ...(allowTranslation && !overlay && (x !== 0 || y !== 0) ? { translation: [x, y] as [number, number] } : {}),
+      ...(overlay ? { overlay: { ...overlay, rect: [box.left / innerWidth, box.top / innerHeight, box.width / innerWidth, box.height / innerHeight] } } : {}),
       zoom: number("--ff-zoom", 1), fx: number("--ff-fx", 0.5), fy: number("--ff-fy", 0.5), filter: style.filter,
     };
     if (bottom) bottomVideo = definition;
@@ -134,7 +148,7 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
   if (video === undefined) return fail("o modo por camadas precisa de um vídeo de fundo em cada frame");
   if (stacked && bottomVideo === undefined) return fail("o retrato empilhado precisa de dois painéis por quadro");
   if (stacked && innerHeight % 2 !== 0) return fail("o retrato empilhado exige altura par");
-  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }), ...(layers.length === 2 ? { videoLayers: layers } : {}) };
+  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }), ...(layers.length > 1 ? { videoLayers: layers } : {}) };
 
   const state = globalThis as typeof globalThis & {
     __ff: { settle: () => Promise<void> };

@@ -503,3 +503,21 @@ Medição local com FFmpeg vendorizado, seno de 30 s, 48 kHz, AAC: mix integral 
 ### Leitura de pacotes do rastreio facial (EDT-133)
 
 Medição local em 2026-11-30, Windows e RTX 4060. O A001 foi remuxado com cópia de pacotes AVC e rotação de contêiner zerada. Em duas execuções com cache de análise frio, `analyzeFaces(mov, 1, 60)` levou 6,579 s com uma requisição por pacote e 6,402 s com requisições agrupadas. O índice do trecho listou 1.467 pacotes e o agrupamento os acomodou em 68 intervalos planejados. O analisador pode encerrar a leitura antes de consumir todo o índice. As duas execuções confirmaram `D3D11VideoDecoder` e produziram 240 amostras e 223 detecções com SHA-256 idêntico das amostras serializadas (`e5fa39fab0968e0d227d56e1cc8ecb369819bfa73e9bbb891093cd3c85e4e1cf`). Essa comparação mede o tempo de parede da rota sequencial antes e depois do agrupamento. Ela não isola os tempos de decodificação e inferência nem compara a antiga rota de buscas no player.
+
+### Sobreposição em VRAM (EDT-144)
+
+Medição local no Windows com a RTX 4060. Três renders via CEF/Vulkan estrito, AV1 `draft`, 720×1280 a
+24 FPS, com 36 quadros em cada saída e áudio desativado. A fonte sintética AV1 foi gerada com
+`testsrc2` e `av1_vulkan`. Nas sobreposições, a mesma fonte começa em offsets de 0,25 s e 0,50 s.
+A primeira usa máscara elíptica de borda suave e a segunda, Multiplicar a 75%.
+
+| Vídeos simultâneos | Tempo total | Tempo informado pelo CEF | Callbacks em software |
+|---|---:|---:|---:|
+| 1 | 5,475 s | 2,036 s | 0 |
+| 2 | 5,550 s | 2,176 s | 0 |
+| 3 | 5,624 s | 2,195 s | 0 |
+
+Cada caso é uma execução. O plano da composição não emite `hwupload` ou `hwdownload` para acrescentar
+as sobreposições. A medida de callbacks cobre a captura do CEF. As cópias internas do driver ficam fora
+dessa medida. O teste `packages/cli/test/studio-video-overlay.test.ts`, com `FRANKFRAMES_GPU_ACCEPTANCE=1`,
+compara as amostras da prévia e do MP4, incluindo a borda suave, áreas transparentes, mesclagem e desfoque.

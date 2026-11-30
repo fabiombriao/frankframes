@@ -1646,3 +1646,12 @@ textarea {
 }
 #colorGradeWheel i { position: absolute; display: block; width: .7rem; height: .7rem; border: 2px solid #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px #0c1015; pointer-events: none; }
 #colorGradeStatus, #colorGradeLutName { overflow-wrap: anywhere; color: var(--muted); }
+#videoOverlayForm label:not(.overlay-check) { display: grid; gap: .2rem; margin-block: .3rem; min-width: 0; }
+#videoOverlayForm input:not([type=checkbox]), #videoOverlayForm select { width: 100%; min-width: 0; }
+#videoOverlayForm fieldset { border: 1px solid var(--border); border-radius: .4rem; margin: .5rem 0; padding: .55rem; }
+#videoOverlayStatus { color: var(--muted); }
+.overlay-diagram { height: 8rem; position: relative; border: 1px solid var(--border); border-radius: .4rem; overflow: hidden; background: #111822; }
+#overlayDiagramClip { position: absolute; border: 1px solid var(--accent); background: rgb(255 107 135 / .18); cursor: move; touch-action: none; }
+#overlayDiagramClip i { position: absolute; border: 1px dashed #fff; pointer-events: none; }
+#overlayDiagramClip .ellipse { border-radius: 50%; }
+#overlayDiagramClip b { position: absolute; right: 0; bottom: 0; width: .75rem; height: .75rem; background: var(--accent); cursor: nwse-resize; }

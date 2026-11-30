@@ -11,6 +11,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
 import { clipSourceTimeAt, clipTimelineTimeAt } from "/speed-math.js";
 import { setupSpeedEditor } from "/speed-editor.js";
 import { setupColorEditor } from "/color-editor.js";
+import { setupOverlayEditor } from "/overlay-editor.js";
 
 (() => {
   "use strict";
@@ -72,6 +73,7 @@ import { setupColorEditor } from "/color-editor.js";
   const reverseButton = document.getElementById("reversePlayback");
   const speedButton = document.getElementById("editSpeedCurve");
   const colorButton = document.getElementById("editColorGrade");
+  const overlayButton = document.getElementById("editVideoOverlay");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -366,6 +368,7 @@ import { setupColorEditor } from "/color-editor.js";
       playbackRate: asNumber(raw.playbackRate) ?? 1,
       speedCurve: raw.speedCurve ?? null,
       videoGrade: raw.videoGrade ?? null,
+      videoOverlay: raw.videoOverlay ?? null,
       hasExplicitDuration: raw.hasExplicitDuration === true,
       freezeFrame: raw.freezeFrame === true,
       reversePlayback: raw.reversePlayback === true,
@@ -872,6 +875,7 @@ import { setupColorEditor } from "/color-editor.js";
     speedButton.textContent = clip.speedCurve ? "Editar curva de velocidade" : "Curva de velocidade";
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
     colorButton.hidden = hideVideoEffects || clip.parentId !== null;
+    overlayButton.hidden = colorButton.hidden;
     document.getElementById("interpolationField").hidden = hideVideoEffects || clip.speedCurve !== null;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
     document.getElementById("stabilizeField").hidden = hideVideoEffects;
@@ -2801,6 +2805,22 @@ import { setupColorEditor } from "/color-editor.js";
         return null;
     }
   }
+
+  const openOverlayEditor = setupOverlayEditor(async (id, overlay, revision) => {
+    const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/video-overlay", { overlay, revision });
+    if (!result.ok) return result.diagnostics.map(item => item.message).join(" ") || "Falha ao salvar a sobreposição.";
+    applyHistory(result.payload.history);
+    await refreshComposition();
+  });
+  overlayButton.addEventListener("click", () => {
+    const clip = findClip(state.selectedId);
+    if (!clip || overlayButton.hidden) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Aplique ou descarte a edição em curso primeiro." }]);
+      return;
+    }
+    openOverlayEditor(clip, state.markerRevision);
+  });
 
   const openColorEditor = setupColorEditor(async (id, grade, revision) => {
     const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/color-grade", { grade, revision });

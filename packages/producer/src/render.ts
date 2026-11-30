@@ -292,7 +292,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
   const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback || clip.speedCurve);
   const needsGpuGrade = videos.some(({ clip }) => clip.videoGrade && videoGradeActive(clip.videoGrade));
-  const physical = (options.layered !== true || options.rejectGpuVideoEffects) && (needsGpuTiming || needsGpuGrade) ?
+  const needsOverlay = videos.some(({ clip }) => clip.videoOverlay !== undefined);
+  const physical = (options.layered !== true || options.rejectGpuVideoEffects) && (needsGpuTiming || needsGpuGrade || needsOverlay) ?
     await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) : undefined;
   if (options.rejectGpuVideoEffects && needsGpuTiming && physical !== "cpu") {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "congelamento e reversão de vídeo em GPU exigem exportação AV1 com CEF/Vulkan");
@@ -312,8 +313,11 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   if (options.rejectGpuVideoEffects && needsGpuGrade && physical !== "cpu") {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "correção de cor exige exportação AV1 com CEF/Vulkan");
   }
+  if (options.rejectGpuVideoEffects && needsOverlay && physical !== "cpu") {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "sobreposição de vídeo exige exportação AV1 com CEF/Vulkan");
+  }
   const layeredSources: LayeredSource[] = [];
-  const layered = options.layered === true && !(needsGpuGrade && physical === "cpu" && options.rejectGpuVideoEffects);
+  const layered = options.layered === true && !((needsGpuGrade || needsOverlay) && physical === "cpu" && options.rejectGpuVideoEffects);
   if (videos.length > 0 && !layered) {
     progress("extract", 20);
     mediaDir = assetPath("cache", "frames");
@@ -358,7 +362,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
         ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }),
         ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }),
-        ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }), ...(grade === undefined ? {} : { videoGrade: grade }) });
+        ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }), ...(grade === undefined ? {} : { videoGrade: grade }),
+        ...(clip.videoOverlay?.blur === undefined ? {} : { videoBlur: clip.videoOverlay.blur }) });
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;

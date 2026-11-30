@@ -80,6 +80,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-matte` | Intensidade de remoção do fundo de pessoas de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-grade` | Objeto JSON de correção de cor de `<video src>`. A LUT usa um arquivo `.cube` dentro da pasta do projeto. |
+| `data-video-overlay` | Objeto JSON de sobreposição de `<video src>`. Configura posição, tamanho, opacidade, máscara, desfoque e mesclagem. |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
@@ -109,6 +110,17 @@ seguida de 3D. `strength: 0` dentro de `lut` preserva os ajustes anteriores à L
 mistura a correção inteira com a fonte. O shader trabalha em sRGB na prévia NVIDIA e no render CEF/Vulkan.
 Em uma máquina onde a sondagem confirma ausência de GPU, a rota de software aproxima a mesma função
 com uma LUT de 33³ pontos.
+
+Em **Sobreposição**, use um vídeo em uma faixa acima do vídeo de fundo. `rect` recebe `[x,y,largura,altura]`
+em fração da composição, e `opacity` vai de 0 a 1. Com `mask`, o `rect` interno usa fração da área do B-roll.
+`shape` aceita `rectangle` e `ellipse`, `feather` vai de 0 a 1 e `invert` troca a área visível pela área
+complementar. `blur` desfoca a imagem do B-roll antes da máscara, em pixels da composição. Para desfocar
+um trecho do próprio vídeo, sobreponha uma cópia com o mesmo tempo de fonte e aplique a máscara na cópia.
+
+`blend` aceita `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `difference`, `exclusion`,
+`hard-light` e `soft-light`. O CEF/Vulkan compõe os vídeos pela ordem das faixas e aplica a camada HTML em
+seguida. Use as sobreposições diretamente na composição com um vídeo de fundo cobrindo os trechos. Os
+modelos salvos são reutilizáveis nos clips do projeto e ficam em `.frankframes-overlay-presets.json`.
 
 ## 5. Sub-composições
 

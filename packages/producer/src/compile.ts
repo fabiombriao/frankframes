@@ -3,8 +3,8 @@ import { readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { parse, serialize } from "parse5";
-import { loadComposition, parseTimeExpr } from "@frankframes/contract";
-import type { Composition, ResolvedClip } from "@frankframes/contract";
+import { loadComposition, parseTimeExpr, videoOverlayStyle } from "@frankframes/contract";
+import type { Composition, ResolvedClip, VideoOverlay } from "@frankframes/contract";
 import { annotateMotion } from "./motion.ts";
 import { applyTextFormats, collectTextFormats, TEXT_FORMAT_ATTR } from "./text-format.ts";
 import { STUDIO_LAYER_ATTR } from "./edit.ts";
@@ -428,6 +428,7 @@ interface Timing {
   start: number;
   end?: number;
   compStart: number;
+  videoOverlay?: VideoOverlay;
 }
 
 function collectTiming(clips: ResolvedClip[], compStart: number, into: Map<string, Timing>): void {
@@ -437,6 +438,7 @@ function collectTiming(clips: ResolvedClip[], compStart: number, into: Map<strin
       start: absoluteStart,
       end: clip.end === undefined ? undefined : compStart + clip.end,
       compStart,
+      videoOverlay: clip.videoOverlay,
     });
     collectTiming(clip.children, absoluteStart, into);
   }
@@ -476,6 +478,10 @@ function annotateDocument(document: P5Node, composition: Composition): number {
     const timing = timings.get(id);
     if (!timing) continue;
     if (clipId !== undefined) applyTrackLayer(node);
+    if (timing.videoOverlay) {
+      const base = (attr(node, "style") ?? "").trim().replace(/;+\s*$/, "");
+      setAttr(node, "style", (base ? base + ";" : "") + videoOverlayStyle(timing.videoOverlay));
+    }
     setAttr(node, "data-ff-start", String(Math.floor(timing.start * 1000)));
     if (timing.end !== undefined) setAttr(node, "data-ff-end", String(Math.ceil(timing.end * 1000)));
     setAttr(node, "data-ff-comp-start", String(Math.floor(timing.compStart * 1000)));
