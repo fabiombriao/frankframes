@@ -10,6 +10,7 @@ import { textFormatControls } from "/text-format.js";
 import { setupTranscriptReview } from "/transcript-review.js";
 import { clipSourceTimeAt, clipTimelineTimeAt } from "/speed-math.js";
 import { setupSpeedEditor } from "/speed-editor.js";
+import { setupColorEditor } from "/color-editor.js";
 
 (() => {
   "use strict";
@@ -70,6 +71,7 @@ import { setupSpeedEditor } from "/speed-editor.js";
   const freezeButton = document.getElementById("freezeAtPlayhead");
   const reverseButton = document.getElementById("reversePlayback");
   const speedButton = document.getElementById("editSpeedCurve");
+  const colorButton = document.getElementById("editColorGrade");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -363,6 +365,7 @@ import { setupSpeedEditor } from "/speed-editor.js";
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
       speedCurve: raw.speedCurve ?? null,
+      videoGrade: raw.videoGrade ?? null,
       hasExplicitDuration: raw.hasExplicitDuration === true,
       freezeFrame: raw.freezeFrame === true,
       reversePlayback: raw.reversePlayback === true,
@@ -868,6 +871,7 @@ import { setupSpeedEditor } from "/speed-editor.js";
     speedButton.hidden = reverseButton.hidden || !clip.hasExplicitDuration || !(clip.duration > 0) || Boolean(clip.frameInterpolation);
     speedButton.textContent = clip.speedCurve ? "Editar curva de velocidade" : "Curva de velocidade";
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
+    colorButton.hidden = hideVideoEffects || clip.parentId !== null;
     document.getElementById("interpolationField").hidden = hideVideoEffects || clip.speedCurve !== null;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
     document.getElementById("stabilizeField").hidden = hideVideoEffects;
@@ -2797,6 +2801,22 @@ import { setupSpeedEditor } from "/speed-editor.js";
         return null;
     }
   }
+
+  const openColorEditor = setupColorEditor(async (id, grade, revision) => {
+    const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/color-grade", { grade, revision });
+    if (!result.ok) return result.diagnostics.map(item => item.message).join(" ") || "Falha ao salvar a correção de cor.";
+    applyHistory(result.payload.history);
+    await refreshComposition();
+  });
+  colorButton.addEventListener("click", () => {
+    const clip = findClip(state.selectedId);
+    if (!clip || colorButton.hidden) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Aplique ou descarte a edição em curso primeiro." }]);
+      return;
+    }
+    openColorEditor(clip, state.markerRevision);
+  });
 
   const openSpeedEditor = setupSpeedEditor(async (id, points, revision) => {
     const result = await mutate("POST", "/api/clips/" + encodeURIComponent(id) + "/speed-curve", { points, revision });

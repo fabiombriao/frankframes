@@ -79,6 +79,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-matte` | Intensidade de remoção do fundo de pessoas de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
+| `data-video-grade` | Objeto JSON de correção de cor de `<video src>`. A LUT usa um arquivo `.cube` dentro da pasta do projeto. |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
@@ -95,6 +96,19 @@ entre os pontos e mantém a velocidade da borda fora deles. A integral define o 
 do clip na timeline fica fixo, e o painel mostra quanto da fonte a nova curva consome. Dividir e aparar
 conservam a fase da imagem e a janela original do áudio. Os modos de tom usam janelas de áudio que se
 sobrepõem. O vídeo na exportação CEF/Vulkan usa as amostras determinadas pela curva.
+
+Em **Correção de cor**, selecione um preset ou ajuste exposição (`exposure`, −3 a 3 EV), contraste,
+saturação, temperatura e matiz (`contrast`, `saturation`, `temperature`, `tint`, −1 a 1). Use `hsl` para
+ajustar famílias de cor (`red`, `yellow`, `green`, `cyan`, `blue`, `magenta`) com `hue` em graus de −180 a 180 e
+`saturation` e `lightness` de −1 a 1. Em `wheels`, use vetores RGB de −1 a 1 para `shadows`, `midtones` e
+`highlights`. Em `curves`, `rgb`, `red`, `green` e `blue` recebem de 2 a 16 pares `[entrada, saída]` de 0 a 1,
+em ordem crescente de entrada e com extremos em 0 e 1.
+
+`lut` recebe `src` relativo à raiz do projeto e `strength` de 0 a 1. São aceitas LUTs `.cube` 1D, 3D e 1D
+seguida de 3D. `strength: 0` dentro de `lut` preserva os ajustes anteriores à LUT. O `strength` geral
+mistura a correção inteira com a fonte. O shader trabalha em sRGB na prévia NVIDIA e no render CEF/Vulkan.
+Em uma máquina onde a sondagem confirma ausência de GPU, a rota de software aproxima a mesma função
+com uma LUT de 33³ pontos.
 
 ## 5. Sub-composições
 

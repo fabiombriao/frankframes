@@ -5,6 +5,7 @@ import { CODES, diag } from "./errors.ts";
 import { parseFps, parseTimeExpr } from "./timing.ts";
 import { clipSourceTimeAt, parseSpeedCurve } from "./speed.ts";
 import type { SpeedCurve } from "./speed.ts";
+import { parseVideoGrade } from "./video-grade.ts";
 import { MEDIA_TAGS, hasMotion, hasSplit, isHost, isTimed, motionAttrsOf, motionElements, nestedStartElements } from "./motion/targets.ts";
 import type { DomNode } from "./motion/targets.ts";
 import { parseKeyframes } from "./motion/keyframes.ts";
@@ -339,6 +340,14 @@ function buildClip(
     } else {
       diagnostics.push(diag(CODES.VIDEO_MATTE_INVALID, "error", "remoção de fundo exige vídeo com src e intensidade de 0 a 100", { clipId: id }));
     }
+  }
+  const grade = attr(node, "data-video-grade");
+  if (grade !== undefined) {
+    try { if (tag === "video" && attr(node, "src")?.trim()) clip.videoGrade = parseVideoGrade(JSON.parse(grade)); }
+    catch { /* diagnóstico abaixo */ }
+    if (clip.videoGrade === undefined) diagnostics.push(diag(CODES.VIDEO_GRADE_INVALID, "error", `ajuste de cor inválido em "${id}"`, {
+      clipId: id, hint: "declare um objeto de ajustes em vídeo com src e use uma LUT .cube dentro do projeto",
+    }));
   }
   const authored = duration ?? nestedDuration;
   if (authored !== undefined) clip.authoredDuration = authored;

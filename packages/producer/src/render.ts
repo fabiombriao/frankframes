@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { loadComposition } from "@frankframes/contract";
+import { loadComposition, videoGradeActive } from "@frankframes/contract";
 import type { Composition, Diagnostic, Fps, RawClip, ResolvedClip } from "@frankframes/contract";
 import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
@@ -21,7 +21,10 @@ import { audioClipsFor } from "./preview-audio.ts";
 import { curveFrameWindow } from "./video-timing.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
-import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
+import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, rgbVulkan, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
+import { makeGradeShader, readProjectCube } from "./video-grade.ts";
+import type { CubeLut } from "./video-grade.ts";
+import { makeSoftwareGrade } from "./video-grade-software.ts";
 import { physicalVideoGpuPolicy } from "./video-gpu-policy.ts";
 import type { OutputColorProfile } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
@@ -288,7 +291,10 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   let manifest: MediaManifest | undefined;
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
   const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback || clip.speedCurve);
-  if (options.rejectGpuVideoEffects && needsGpuTiming && await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) !== "cpu") {
+  const needsGpuGrade = videos.some(({ clip }) => clip.videoGrade && videoGradeActive(clip.videoGrade));
+  const physical = (options.layered !== true || options.rejectGpuVideoEffects) && (needsGpuTiming || needsGpuGrade) ?
+    await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) : undefined;
+  if (options.rejectGpuVideoEffects && needsGpuTiming && physical !== "cpu") {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "congelamento e reversão de vídeo em GPU exigem exportação AV1 com CEF/Vulkan");
   }
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.frameInterpolation !== undefined)) {
@@ -303,14 +309,19 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.videoMatte !== undefined)) {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a remoção de fundo exige exportação AV1 com CEF/Vulkan");
   }
+  if (options.rejectGpuVideoEffects && needsGpuGrade && physical !== "cpu") {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "correção de cor exige exportação AV1 com CEF/Vulkan");
+  }
   const layeredSources: LayeredSource[] = [];
-  if (videos.length > 0 && options.layered !== true) {
+  const layered = options.layered === true && !(needsGpuGrade && physical === "cpu" && options.rejectGpuVideoEffects);
+  if (videos.length > 0 && !layered) {
     progress("extract", 20);
     mediaDir = assetPath("cache", "frames");
     manifest = { fps, clips: [] };
   }
-  const previewGpu = manifest !== undefined && needsGpuTiming &&
-    await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) === "nvidia";
+  const previewGpu = manifest !== undefined && physical === "nvidia";
+  const cpuGrade = manifest !== undefined && physical === "cpu";
+  const luts = new Map<string, Promise<CubeLut>>();
   for (const { clip, start } of videos) {
     throwIfCanceled(signal, "extract");
     const clipDuration = clip.authoredDuration ?? Math.max(0, seconds - start);
@@ -329,11 +340,25 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       orientation: { rotation: info.rotation, mirrored: info.mirrored, displayWidth: info.displayWidth, displayHeight: info.displayHeight },
     };
     const input = resolve(entryDir, clip.mediaSrc!);
+    let grade: ReturnType<typeof makeGradeShader>;
+    if (clip.videoGrade && videoGradeActive(clip.videoGrade)) {
+      try {
+        const lut = clip.videoGrade.lut;
+        let cube: Promise<CubeLut> | undefined;
+        if (lut && (lut.strength ?? 1) > 0) {
+          cube = luts.get(lut.src) ?? readProjectCube(entryDir, lut.src);
+          luts.set(lut.src, cube);
+        }
+        grade = cpuGrade ? makeSoftwareGrade(clip.videoGrade, await cube) : makeGradeShader(clip.videoGrade, await cube);
+      } catch (error) {
+        throw new RenderError("E_VIDEO_GRADE_SOURCE", "probe", `correção de cor em "${clip.id}": ${(error as Error).message}`);
+      }
+    }
     if (manifest === undefined || mediaDir === undefined) {
       layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
         ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }),
         ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }),
-        ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }) });
+        ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }), ...(grade === undefined ? {} : { videoGrade: grade }) });
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
@@ -352,7 +377,12 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         duration: clip.freezeFrame ? frameSeconds : curveFrames === undefined ? sourceDuration : curveFrames * frameSeconds,
         ...(clip.freezeFrame ? { frames: 1 } : curveFrames !== undefined ? { frames: curveFrames } : clip.reversePlayback ?
           { frames: Math.max(1, Math.ceil(sourceDuration * fps.num / fps.den - 1e-9)) } : {}),
-        ...(previewGpu ? { vulkanFilters: vulkanRotation(info.rotation, info.displayWidth, info.displayHeight) } : {}),
+        ...(previewGpu ? { vulkanFilters: [
+          ...vulkanRotation(info.rotation, info.displayWidth, info.displayHeight),
+          ...(grade ? ["setparams=colorspace=smpte170m:color_trc=iec61966-2-1", `libplacebo=${rgbVulkan}`,
+            `libplacebo=${rgbVulkan}:custom_shader_path=preview-grade.hook`] : []),
+        ] } : {}),
+        ...(grade === undefined ? {} : { colorGrade: { ...grade, mode: cpuGrade ? "cpu" : "vulkan" } }),
         expectDisplay: { width: info.displayWidth, height: info.displayHeight },
         ...(signal !== undefined ? { signal } : {}),
       });
@@ -706,6 +736,9 @@ async function renderPipeline(
     }
     if (cefExecutable === undefined && layered?.some(source => source.videoMatte !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "remoção de fundo requer o helper CEF/Vulkan");
+    }
+    if (cefExecutable === undefined && layered?.some(source => source.videoGrade !== undefined)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "correção de cor requer o helper CEF/Vulkan");
     }
     if (cefExecutable === undefined && layered?.some(({ timing }) => timing.freezeFrame || timing.reversePlayback || timing.speedCurve)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento, reversão e curva de velocidade de vídeo em GPU requerem o helper CEF/Vulkan");

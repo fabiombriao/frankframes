@@ -8,6 +8,7 @@ import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps, RawClip } from "@frankframes/contract";
 import { clipSourceTimeAt } from "@frankframes/contract";
+import type { GradeShader } from "./video-grade.ts";
 import { planVideoFrames, reverseWindowFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
@@ -165,6 +166,7 @@ export interface LayeredSource {
   videoDenoise?: number;
   videoStabilize?: number;
   videoMatte?: number;
+  videoGrade?: GradeShader;
 }
 
 function denoiseFilter(strength: number): string {
@@ -404,6 +406,7 @@ async function buildLayeredArgs(
   let segment = 0;
   const videoLabels: string[] = [];
   const cameraMotion = new Map<string, Awaited<ReturnType<typeof measureCameraMotion>>>();
+  const gradeFiles = new Set<string>();
   const sourcesById = new Map(sources.map(source => [source.timing.clipId, source]));
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
@@ -426,7 +429,7 @@ async function buildLayeredArgs(
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sourcesById.get(current.clipId);
         if (!next || source.timing.reversePlayback || next.timing.reversePlayback || source.timing.freezeFrame || next.timing.freezeFrame || source.timing.speedCurve || next.timing.speedCurve || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
-            next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte ||
+            next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte || next.videoGrade?.key !== source.videoGrade?.key ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
@@ -568,6 +571,14 @@ async function buildLayeredArgs(
         // Igual à interpretação BT.601/sRGB dos quadros JPEG do caminho integral.
         filters.push(...vulkanRotation(source.timing.orientation.rotation, displayWidth, displayHeight),
           "setparams=colorspace=smpte170m:color_trc=iec61966-2-1", `${cropFilter}:${rgbVulkan}`, "format=vulkan");
+        if (source.videoGrade) {
+          const name = `grade-${source.videoGrade.key}.hook`;
+          if (!gradeFiles.has(name)) {
+            await writeFile(join(directory, name), source.videoGrade.text);
+            gradeFiles.add(name);
+          }
+          filters.push(`libplacebo=${rgbVulkan}:custom_shader_path=${name}`, "format=vulkan");
+        }
         const changes = parseVideoFilters(initial.filter);
         if (changes.length > 0) {
           const file = `color-${index}.hook`;

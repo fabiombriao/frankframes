@@ -485,6 +485,7 @@
           <label id="pitchField" hidden><input id="fieldPreservePitch" type="checkbox" checked> Preservar tom ao mudar a velocidade</label>
           <button id="editSpeedCurve" type="button" class="tool-button" aria-haspopup="dialog" hidden>Curva de velocidade</button>
           <button id="reversePlayback" type="button" class="tool-button" hidden>Inverter reprodução</button>
+          <button id="editColorGrade" type="button" class="tool-button" aria-haspopup="dialog" hidden>Correção de cor</button>
           <div id="freezeControls" hidden>
             <label>Duração da pausa (s) <input id="freezeDuration" type="number" value="1" min="0" step="any"></label>
             <button id="freezeAtPlayhead" type="button" class="tool-button">Congelar no playhead</button>
@@ -591,6 +592,50 @@
     </div>
   </footer>
 
+  <dialog id="colorGradeDialog" class="export-dialog scene-review-dialog" aria-labelledby="colorGradeTitle">
+    <div class="brand-dialog-header"><h2 id="colorGradeTitle">Correção de cor</h2><button type="button" class="tool-button" id="closeColorGrade">Fechar</button></div>
+    <form id="colorGradeForm">
+      <div class="color-grade-actions" role="group" aria-label="Presets de cor">
+        <button type="button" class="tool-button" data-grade-preset="warm">Quente</button>
+        <button type="button" class="tool-button" data-grade-preset="cool">Frio</button>
+        <button type="button" class="tool-button" data-grade-preset="mono">Preto e branco</button>
+        <button type="button" class="tool-button" data-grade-preset="soft">Contraste suave</button>
+      </div>
+      <div id="colorGradeBasic" class="color-grade-values"></div>
+      <details><summary>HSL</summary>
+        <label>Faixa de cor
+          <select id="colorGradeHue"><option value="red">Vermelho</option><option value="yellow">Amarelo</option><option value="green">Verde</option><option value="cyan">Ciano</option><option value="blue">Azul</option><option value="magenta">Magenta</option></select>
+        </label>
+        <div id="colorGradeHsl" class="color-grade-values"></div>
+      </details>
+      <details><summary>Rodas de cor</summary>
+        <label>Faixa tonal
+          <select id="colorGradeTone"><option value="shadows">Sombras</option><option value="midtones">Tons médios</option><option value="highlights">Altas luzes</option></select>
+        </label>
+        <div id="colorGradeWheel" title="Arraste a marca para ajustar a cor" aria-hidden="true"><i></i></div>
+        <div id="colorGradeWheelValues" class="color-grade-values"></div>
+      </details>
+      <details><summary>Curvas</summary>
+        <label>Canal
+          <select id="colorGradeChannel"><option value="rgb">RGB</option><option value="red">Vermelho</option><option value="green">Verde</option><option value="blue">Azul</option></select>
+        </label>
+        <canvas id="colorGradeGraph" width="520" height="145" aria-hidden="true"></canvas>
+        <div id="colorGradePoints"></div>
+        <button type="button" class="tool-button" id="addColorGradePoint">Adicionar ponto</button>
+      </details>
+      <details><summary>LUT</summary>
+        <label>Arquivo .cube <input type="file" id="colorGradeFile" accept=".cube"></label>
+        <div id="colorGradeLutName" aria-live="polite"></div>
+        <label>Intensidade da LUT (%) <input type="number" id="colorGradeLutStrength" min="0" max="100" step="any" value="100"></label>
+        <button type="button" class="tool-button" id="clearColorGradeLut">Remover LUT</button>
+      </details>
+      <div class="color-grade-actions">
+        <button type="button" class="tool-button" id="resetColorGrade">Restaurar original</button>
+        <button type="submit" class="primary" id="applyColorGrade">Aplicar cor</button>
+      </div>
+      <div id="colorGradeStatus" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
   <dialog id="speedCurveDialog" class="export-dialog scene-review-dialog" aria-labelledby="speedCurveTitle">
     <div class="brand-dialog-header"><h2 id="speedCurveTitle">Curva de velocidade</h2><button type="button" class="tool-button" id="closeSpeedCurve">Fechar</button></div>
     <div class="speed-curve-presets" role="group" aria-label="Modelos de curva">

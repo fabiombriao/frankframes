@@ -1633,3 +1633,16 @@ textarea {
 .speed-curve-point { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: .5rem; margin-block: .45rem; }
 .speed-curve-point label { display: grid; gap: .2rem; min-width: 0; }
 .speed-curve-point input { width: 100%; min-width: 0; }
+.color-grade-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .55rem; }
+.color-grade-values, .color-grade-point { display: grid; gap: .45rem; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); align-items: end; }
+#colorGradeForm details { border-top: 1px solid var(--border); padding-block: .55rem; }
+#colorGradeForm summary { cursor: pointer; }
+#colorGradeForm label { display: grid; gap: .2rem; margin-block: .35rem; min-width: 0; }
+#colorGradeForm input, #colorGradeForm select { width: 100%; min-width: 0; }
+#colorGradeGraph { display: block; width: 100%; height: auto; border-radius: .4rem; background: #111822; }
+#colorGradeWheel {
+  touch-action: none; cursor: crosshair; position: relative; width: 6.8rem; aspect-ratio: 1; margin: .7rem auto; border-radius: 50%;
+  background: radial-gradient(circle, #777 4%, transparent 70%), conic-gradient(from 90deg, #fa4a4a, #e35ccd, #6578ff, #58dbe5, #65de89, #ecdc6e, #fa4a4a);
+}
+#colorGradeWheel i { position: absolute; display: block; width: .7rem; height: .7rem; border: 2px solid #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px #0c1015; pointer-events: none; }
+#colorGradeStatus, #colorGradeLutName { overflow-wrap: anywhere; color: var(--muted); }

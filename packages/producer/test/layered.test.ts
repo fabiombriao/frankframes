@@ -396,7 +396,7 @@ test("CEF compõe duas fontes com opacidade variável e tempos independentes", a
   assert.match(translatedPlan, /custom_shader_path=video-translation-1\.hook/);
   assert.match(translatedPlan, /custom_shader_path=video-black\.hook/);
   assert.doesNotMatch(translatedPlan, /hwdownload|hwupload/);
-  await assert.rejects(writeCefRenderPlan({ capture: { frames: [{ video: lower, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] }), /translação exige CEF e duas fontes/);
+  await assert.rejects(writeCefRenderPlan({ capture: { frames: [{ video: lower, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] }), /translação exige CEF e duas fontes/);
 
 });
 

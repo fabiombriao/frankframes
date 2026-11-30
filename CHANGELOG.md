@@ -4,6 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio ajusta cor por clipe com presets, exposição, contraste, saturação, balanço, HSL, rodas tonais, curvas RGB e LUT `.cube` com intensidade. A prévia e a exportação CEF/Vulkan usam o mesmo shader, incluindo vídeo com rotação nos metadados (EDT-143).
 - O Studio edita rampas de velocidade em mídias vinculadas com presets e pontos próprios. A curva preserva a fase em cortes e aparos, retima as legendas geradas a partir da fonte e mantém a exportação de imagem em CEF/Vulkan (EDT-142).
 - O Studio permite manter ou alterar o tom com a velocidade do clipe. Preview e exportação usam a mesma escolha (EDT-142).
 - O Studio inverte áudio e vídeo vinculados na mesma edição. A exportação lê a janela invertida em blocos limitados na GPU e conserva o sincronismo na emenda (EDT-142).

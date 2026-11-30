@@ -15,13 +15,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clipSourceTimeAt, clipTimelineTimeAt, describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, resolveCurve, sampleTracks, sourceTimeAt, speedAt, springSettleSeconds, timelineTimeAt } from "@frankframes/contract";
+import { clipSourceTimeAt, clipTimelineTimeAt, describePresets, emitEasing, listPresets, loadComposition, parseComposition, parseMotionValue, parseVideoGrade, resolveCurve, sampleTracks, sourceTimeAt, speedAt, springSettleSeconds, timelineTimeAt, videoGradeActive } from "@frankframes/contract";
 import type { MotionKind, MotionSource, ResolvedClip } from "@frankframes/contract";
 import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine, warnCleanup } from "@frankframes/engine";
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
   clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve,
+  MAX_CUBE_BYTES, parseCubeLut, readProjectCube,
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionShadow,
@@ -159,6 +160,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/text-format.js": "text-format.js",
   "/transcript-review.js": "transcript-review.js",
   "/speed-editor.js": "speed-editor.js",
+  "/color-editor.js": "color-editor.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -1376,6 +1378,7 @@ data: ${JSON.stringify(job)}
         offset: clip.offset,
         playbackRate: clip.playbackRate,
         speedCurve: clip.speedCurve ?? null,
+        videoGrade: clip.videoGrade ?? null,
         freezeFrame: clip.freezeFrame === true,
         reversePlayback: clip.reversePlayback === true,
         preservePitch: clip.preservePitch !== false,
@@ -3201,6 +3204,28 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      if (pathname === "/api/color-luts") {
+        await serial(async () => {
+          const name = url.searchParams.get("name") ?? "";
+          if (extname(name).toLowerCase() !== ".cube") throw new ReplyError(400, "E_VIDEO_GRADE_INVALID", "Selecione um arquivo .cube.");
+          const chunks: Buffer[] = [];
+          let size = 0;
+          for await (const chunk of req) {
+            const bytes = Buffer.from(chunk);
+            size += bytes.length;
+            if (size > MAX_CUBE_BYTES) throw new ReplyError(413, "E_BODY_TOO_LARGE", "A LUT excede 24 MiB.");
+            chunks.push(bytes);
+          }
+          const contents = Buffer.concat(chunks);
+          try { parseCubeLut(new TextDecoder("utf-8", { fatal: true }).decode(contents)); }
+          catch (error) { throw new ReplyError(400, "E_VIDEO_GRADE_INVALID", (error as Error).message); }
+          await safeProjectFile(join(entryDir, "assets"));
+          await safeProjectFile(join(entryDir, "assets", "luts"));
+          const stored = await storeMedia((async function* () { yield contents; })(), entryDir, name, "assets/luts");
+          sendJson(res, 200, { src: stored.src });
+        });
+        return;
+      }
       if (pathname === "/api/transcribe") {
         const controller = new AbortController();
         const disconnected = () => { if (!res.writableFinished) controller.abort(); };
@@ -3453,6 +3478,28 @@ data: ${JSON.stringify(job)}
       if (snapshotMatch) { await serial(() => snapshotCopy(snapshotMatch[1]!, req, res)); return; }
       if (pathname.startsWith("/api/clips/")) {
         const rest = pathname.slice("/api/clips/".length);
+        const correction = /^([^/]+)\/color-grade$/.exec(rest);
+        if (correction) {
+          await serial(async () => {
+            const clipId = correction[1]!;
+            const { revision, grade } = objectBody(await bodyJson(req));
+            const parsed = grade === null ? null : parseVideoGrade(grade);
+            if (parsed === undefined || typeof revision !== "string") throw new ReplyError(400, "E_VIDEO_GRADE_INVALID", "Confira os controles de cor e a revisão da composição.");
+            const source = await readLocked(entryPath, "utf8");
+            if (sourceRevision(source) !== revision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+            const clip = loadComposition(source).clips.find(item => item.id === clipId);
+            if (clip?.tag !== "video" || !clip.mediaSrc || !explicitClipIds(source).has(clipId)) throw new ReplyError(400, "E_VIDEO_GRADE_INVALID", "Selecione um vídeo da composição com ID explícito.");
+            if (parsed?.lut && videoGradeActive(parsed) && (parsed.lut.strength ?? 1) > 0) {
+              try { await readProjectCube(entryDir, parsed.lut.src); }
+              catch (error) { throw new ReplyError(400, "E_VIDEO_GRADE_SOURCE", (error as Error).message); }
+            }
+            const next = applyPatches(source, [{ clipId, attributes: { "data-video-grade": parsed === null ? null : JSON.stringify(parsed) }, singleQuoted: ["data-video-grade"] }]);
+            await validatedTree(next, "O ajuste de cor deixaria a composição inválida.");
+            if (next !== source) await commit(`cor de ${clipId}`, source, next);
+            sendJson(res, 200, { ok: true, history: history.state() });
+          });
+          return;
+        }
         const extractMatch = /^([^/]+)\/extract-audio$/.exec(rest);
         if (extractMatch !== null) {
           await serial(() => extractAudio(extractMatch[1]!, req, res));

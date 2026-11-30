@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 /** Tipos do contrato FrankFrames. Nada aqui depende de DOM ou I/O. */
 import type { SpeedCurve } from "./speed.ts";
+import type { VideoGrade } from "./video-grade.ts";
 
 export type Severity = "error" | "warning";
 
@@ -63,6 +64,8 @@ export interface RawClip {
   videoStabilize?: number;
   /** Intensidade da remoção de fundo de pessoas, de 0 a 100. Zero desliga. */
   videoMatte?: number;
+  /** Ajustes de cor autorais aplicados ao vídeo antes da composição visual. */
+  videoGrade?: VideoGrade;
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;

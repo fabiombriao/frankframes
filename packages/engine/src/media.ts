@@ -1,8 +1,10 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve as absolute } from "node:path";
 import { promisify } from "node:util";
 import type { SpeedCurve } from "@frankframes/contract";
+import { removeOrWarn } from "./cleanup.ts";
 
 const run = promisify(execFile);
 
@@ -10,10 +12,11 @@ const run = promisify(execFile);
  * Como `execFile`, mas só resolve ou rejeita depois que o processo saiu. No abort o Node rejeita na hora do kill, com o filho
  * ainda vivo e com arquivos abertos; quem limpa a saída em seguida esbarra em EBUSY (Windows) ou em arquivo novo.
  */
-function runUntilExit(file: string, args: string[], options: { maxBuffer: number; signal?: AbortSignal }): Promise<void> {
+function runUntilExit(file: string, args: string[], options: { maxBuffer: number; cwd?: string; signal?: AbortSignal }, customShader = false): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, options, (error) => {
-      const settle = (): void => (error === null ? resolve() : reject(error));
+    const child = execFile(file, args, options, (error, _, stderr) => {
+      const failure = error ?? (customShader && /shaderc.*error|shader compilation failed|Failed parsing.*shader/i.test(stderr) ? new Error("O filtro de correção de cor falhou no preview Vulkan.") : null);
+      const settle = (): void => (failure === null ? resolve() : reject(failure));
       // Falha ao subir o processo (sem pid) ou já saiu: nada a esperar.
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) settle();
       else child.once("exit", settle);
@@ -67,6 +70,8 @@ export interface ExtractOptions {
   duration?: number;
   /** Decodificação no adaptador NVIDIA Vulkan, com os filtros de orientação da fonte. */
   vulkanFilters?: string[];
+  /** Shader Vulkan ou tabela da rota sem GPU, com chave baseada no conteúdo. */
+  colorGrade?: { mode: "vulkan" | "cpu"; text: string; key: string };
   /** Limite explícito para frames congelados. */
   frames?: number;
   /** Cancela o FFmpeg em andamento. */
@@ -272,9 +277,11 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
   await mkdir(options.outDir, { recursive: true });
   const rate = options.fps.den === 1 ? String(options.fps.num) : `${options.fps.num}/${options.fps.den}`;
   const vulkan = options.vulkanFilters !== undefined;
+  const grade = options.colorGrade;
   const offsetFrame = Math.round((options.offset ?? 0) * options.fps.num / options.fps.den);
   const filters = vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
-    ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"] : [`fps=${rate}`];
+    ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"] : [`fps=${rate}`,
+      ...(grade?.mode === "cpu" ? ["format=rgb24", "lut3d=file=preview-grade.cube:interp=trilinear"] : [])];
   const args = [
     "-hide_banner",
     "-loglevel",
@@ -282,7 +289,7 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
     ...(vulkan ? ["-xerror", "-init_hw_device", "vulkan=preview:NVIDIA", "-filter_hw_device", "preview",
       "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-noautorotate"] : ["-autorotate"]),
     "-i",
-    options.input,
+    grade ? absolute(options.input) : options.input,
     ...(!vulkan && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
     ...(options.duration !== undefined ? ["-t", String(options.duration)] : []),
     "-vf",
@@ -298,9 +305,14 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
     "-start_number",
     "0",
     "-y",
-    `${options.outDir}/%06d.jpg`,
+    `${grade ? absolute(options.outDir) : options.outDir}/%06d.jpg`,
   ];
-  await runUntilExit(options.ffmpeg, args, { maxBuffer: 16 << 20, ...(options.signal !== undefined ? { signal: options.signal } : {}) });
+  const gradeDir = grade && await mkdtemp(join(absolute(options.outDir), "grade-"));
+  try {
+    if (gradeDir && grade) await writeFile(join(gradeDir, grade.mode === "vulkan" ? "preview-grade.hook" : "preview-grade.cube"), grade.text, "utf8");
+    await runUntilExit(options.ffmpeg, args, { maxBuffer: 16 << 20, ...(gradeDir ? { cwd: gradeDir } : {}),
+      ...(options.signal !== undefined ? { signal: options.signal } : {}) }, grade?.mode === "vulkan");
+  } finally { if (gradeDir) await removeOrWarn(gradeDir); }
   const files = (await readdir(options.outDir)).filter((name) => name.endsWith(".jpg"));
   if (files.length === 0) throw new Error(`nenhum frame extraído de ${options.input}`);
   if (options.expectDisplay !== undefined) {

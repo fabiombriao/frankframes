@@ -46,6 +46,7 @@ export type { BatchJob, BatchJobReport, BatchRenderChoices, BatchReport, BatchSp
 export { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTimes } from "./frames.ts";
 export type { FrameStat, FramesCode, FramesMetricsReport, FramesReport, InspectFramesOptions } from "./frames.ts";
 export { physicalVideoGpuPolicy } from "./video-gpu-policy.ts";
+export { MAX_CUBE_BYTES, parseCubeLut, readProjectCube } from "./video-grade.ts";
 export { analyzeFaces, identifyFaceSource } from "./face-analysis.ts";
 export { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
