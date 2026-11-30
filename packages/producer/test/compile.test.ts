@@ -45,6 +45,17 @@ test("sub-composição de arquivo é inlinada com caminhos reescritos", async (t
   assert.ok(!merged.html.includes("data-composition-src"), "host não pode continuar externo");
 });
 
+test("compilador resolve recursos CSS isolados a partir da subpasta", async t => {
+  const dir = await tempDir(t, "ff-css-relative-");
+  await mkdir(join(dir, "cards"));
+  await writeFile(join(dir, "cards", "card.html"), '<html><head><style>@font-face{font-family:Demo;src:url(fonts/a.woff2)} .inner{background:url(img/fundo.png);font-family:Demo}</style></head><body><main data-composition-id="card" data-duration="1"><div class="inner" data-start="0" data-duration="1"></div></main></body></html>');
+  const entryHtml = '<main data-composition-id="root" data-duration="2"><div data-clip-id="host" data-composition-src="cards/card.html" data-ff-isolate-css="true" data-start="0" data-duration="1"></div></main>';
+  const compiled = await compileComposition({ entryDir: dir, entryHtml });
+  assert.equal(compiled.composition.ok, true, JSON.stringify(compiled.composition.diagnostics));
+  assert.match(compiled.html, /url\(cards\/fonts\/a\.woff2\)/);
+  assert.match(compiled.html, /url\(cards\/img\/fundo\.png\)/);
+});
+
 /** Nós do documento que o navegador monta a partir da saída. */
 function* parsedNodes(node: DefaultTreeAdapterTypes.Node): Generator<DefaultTreeAdapterTypes.Node> {
   yield node;

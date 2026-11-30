@@ -4,11 +4,22 @@ import type { CssNode } from "css-tree";
 import { createHash } from "node:crypto";
 
 /** Transforma conjuntamente folhas e atributos style de uma instância, sem alterar os originais. */
-export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], scopeId: string): { sheets: string[]; inlineStyles: string[] } {
+export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], scopeId: string, sourcePath?: string): { sheets: string[]; inlineStyles: string[] } {
   if (!/^[a-z0-9-]+$/.test(scopeId)) throw new Error("identificador CSS inválido");
   const parseError = () => { throw new Error("CSS inválido"); };
   const stylesheets = sheets.map(css => parse(css, { onParseError: parseError }));
   const inline = inlineStyles.map(css => parse(css, { context: "declarationList", onParseError: parseError }));
+  if (sourcePath !== undefined) {
+    const origin = new URL("https://frankframes.invalid/");
+    const base = new URL(sourcePath, origin);
+    if (base.origin !== origin.origin || sourcePath.startsWith("/") || sourcePath.includes("\\")) throw new Error("caminho de origem CSS inválido");
+    for (const ast of stylesheets) walk(ast, node => {
+      if (node.type !== "Url" || !node.value || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(node.value)) return;
+      const resolved = new URL(node.value, base);
+      if (resolved.origin !== origin.origin) throw new Error("URL CSS inválida");
+      node.value = resolved.pathname.slice(1) + resolved.search + resolved.hash;
+    });
+  }
   const animations = new Map<string, string>();
   const fonts = new Map<string, string>();
   const reserved = new Set(["none", "initial", "inherit", "unset", "revert", "revert-layer", "linear", "ease", "ease-in", "ease-out", "ease-in-out", "infinite", "normal", "reverse", "alternate", "alternate-reverse", "forwards", "backwards", "both", "running", "paused", "step-start", "step-end"]);

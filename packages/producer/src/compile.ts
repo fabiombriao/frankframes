@@ -168,7 +168,7 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
     const sheets = styleNodes.map(style => (style.childNodes ?? []).map(child => child.value ?? "").join(""));
     const styledNodes = [node, ...descendants].filter(child => attr(child, "style") !== undefined);
     const scopeId = `instance-${ctx.cssScopes.next++}`;
-    const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId);
+    const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId, relativePath.split(sep).join("/"));
     styleNodes.forEach((style, index) => { if (style.childNodes?.[0]) style.childNodes[0].value = isolated.sheets[index]; });
     styledNodes.forEach((child, index) => setAttr(child, "style", isolated.inlineStyles[index]!));
     setAttr(node, "data-ff-css-scope", scopeId);

@@ -70,6 +70,18 @@ test("CSS em várias folhas e estilos inline compartilham as animações da inst
   assert.throws(() => isolateBlockCssBundle(['@keyframes spin{from{opacity:0}to{opacity:1}}'], ['animation:var(--motion)'], 'copy-2'));
 });
 
+test("folhas isoladas resolvem URLs em relação ao arquivo do bloco", () => {
+  const result = isolateBlockCssBundle([
+    '@font-face{font-family:Demo;src:url("fonts/a.woff2")} .a{background:url(../imagens/a.png)} .b{mask:url(#icone)} .c{background:url(https://example.com/a.png)} .d{background:url(?v=2)}',
+  ], ['background:url(blocos/exemplo/local.png)'], 'urls', 'blocos/exemplo/index.html');
+  assert.match(result.sheets[0]!, /url\(blocos\/exemplo\/fonts\/a\.woff2\)/);
+  assert.match(result.sheets[0]!, /url\(blocos\/imagens\/a\.png\)/);
+  assert.match(result.sheets[0]!, /url\(#icone\)/);
+  assert.match(result.sheets[0]!, /url\(https:\/\/example\.com\/a\.png\)/);
+  assert.match(result.sheets[0]!, /url\(blocos\/exemplo\/index\.html\?v=2\)/);
+  assert.match(result.inlineStyles[0]!, /url\(blocos\/exemplo\/local\.png\)/);
+});
+
 test("dois CSS isolados não cruzam cores ou animações no navegador", { timeout: 30_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
