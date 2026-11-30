@@ -76,6 +76,10 @@ import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRe
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
 import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
+import { StudioMultiHistory } from "./studio-multi-history.ts";
+import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
+import { readJournal, withJournalLock } from "./studio-transaction-journal.ts";
+import { recoverTransaction } from "./studio-transaction.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
@@ -414,6 +418,9 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
     throw new Error(`entrada inacessível: ${entryPath} (${error.code ?? error.message})`, { cause: error });
   });
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
+  const transactionDir = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(entryDir)).digest("hex"));
+  await mkdir(transactionDir, { recursive: true });
+  if (withJournalLock(transactionDir, () => readJournal(transactionDir) !== null)) recoverTransaction(entryDir, transactionDir);
 
   type Pending = { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> };
   // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.
@@ -444,6 +451,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
   const history = new StudioHistory();
+  const multiHistory = new StudioMultiHistory(entryDir, transactionDir, history);
   let mutations: Promise<unknown> = Promise.resolve();
   let ffmpegPending: Promise<FfmpegPair> | undefined;
 
@@ -1866,6 +1874,29 @@ data: ${JSON.stringify(job)}
     }
     const newId = nextClipId(source);
     refuseLinkedTiming(source, [clipId]);
+    const host = loadComposition(source).clips.find(item => item.id === clipId);
+    if (host?.isSubComposition && host.src) {
+      const blockFile = subCompositionPath(host.src);
+      if (!blockFile || host.src.includes("\\") || host.src.startsWith("./")) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "caminho da subcomposição não é suportado");
+      await safeProjectFile(blockFile);
+      const block = await readLocked(blockFile, "utf8");
+      if (/<(?:style|link|script)\b|data-composition-src\s*=/i.test(block)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "duplicação independente de blocos com estilos, scripts ou subcomposições ainda não é suportada com segurança");
+      const slash = host.src.lastIndexOf("/");
+      const folder = slash < 0 ? "" : host.src.slice(0, slash + 1);
+      const copySrc = `${folder}ff-copy-${crypto.randomUUID()}.html`;
+      const copyFile = join(entryDir, copySrc);
+      let planned: ReturnType<typeof planIndependentBlockCopy>;
+      try { planned = planIndependentBlockCopy({ entryPath: entryName, entry: source, block, copyPath: copySrc, clipId, newId, at }); }
+      catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", (error as Error).message); }
+      const next = planned.manifest.changes.find(item => item.path === entryName)!.after!;
+      const composition = await validatedTree(next, "a cópia deixaria o contrato inválido", new Map([[copyFile, block]]));
+      preserveLinkedTiming(source, next);
+      if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== block) throw new ReplyError(409, "E_SOURCE_STALE", "a composição ou o bloco mudou; recarregue");
+      multiHistory.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);
+      subCompositionChanged();
+      sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), warnings: planned.warnings, history: history.state() });
+      return;
+    }
     let result: ReturnType<typeof duplicateClip>;
     try {
       result = duplicateClip(source, { clipId, at, newId });
@@ -2132,6 +2163,15 @@ data: ${JSON.stringify(job)}
 
   const travel = async (direction: "undo" | "redo", res: ServerResponse): Promise<void> => {
     const before = await compositionPayload() as { revision: string; instanceRevision: string };
+    if (history.multiTargets(direction)) {
+      try { multiHistory.travel(direction); }
+      catch (error) { if (error instanceof HistoryStaleError) throw new ReplyError(409, error.code, error.message); throw error; }
+      subCompositionChanged();
+      const entry = await readLocked(entryPath, "utf8");
+      const after = await compositionPayload() as { revision: string; instanceRevision: string };
+      sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state(), instanceRevisions: { before: { revision: before.revision, instanceRevision: before.instanceRevision }, after: { revision: after.revision, instanceRevision: after.instanceRevision } } });
+      return;
+    }
     const file = history.target(direction) ?? entryPath;
     // Sub-composição apagada fora do Studio é histórico vencido (409), não erro interno.
     await safeProjectFile(file);

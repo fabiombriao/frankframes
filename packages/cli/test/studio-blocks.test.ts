@@ -89,8 +89,10 @@ test("divisão com fade e volume preserva histórico do Studio", () =>
       {op:"move", time:1, to:0.5, track:"volume"},
       {op:"remove", time:1, track:"volume"},
     ]) {
-      const refused = await post(`${server.url}api/clips/a/keyframes`, request);
-      assert.notEqual(refused.status, 200);
+      const edited = await post(`${server.url}api/clips/a/keyframes`, request);
+      assert.equal(edited.status, 200, JSON.stringify(edited.json));
+      assert.notEqual(await readFile(entry, "utf8"), saved);
+      assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
       assert.equal(await readFile(entry, "utf8"), saved);
     }
     assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
