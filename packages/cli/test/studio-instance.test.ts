@@ -323,6 +323,83 @@ test("formulário mostra conflito e erro de rede sem anunciar sucesso", async t 
   });
 });
 
+test("EDT-115: duas abas preservam o HTML legado e a edição confirmada após conflito", { timeout: 45000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-instance-conflict-", async dir => {
+    const entry = join(dir, "index.html");
+    const sub = join(dir, "sub.html");
+    const legacy = Buffer.from([
+      "<!doctype html>",
+      '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="3">',
+      '  <div data-clip-id="a" data-composition-src="sub.html" data-start="0" data-duration="1"></div>',
+      '  <div data-clip-id="b" data-composition-src="sub.html" data-start="1" data-duration="1"></div>',
+      "</main>",
+      "",
+    ].join("\r\n"));
+    const shared = Buffer.from('<main data-composition-id="sub">\r\n <p data-clip-id="title" data-start="0" data-duration="1">Definição compartilhada</p>\r\n</main>\r\n');
+    await writeFile(entry, legacy);
+    await writeFile(sub, shared);
+    const studio = await startStudio({ entry, rememberProject: false });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    const observed = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const route = "/api/instances/color";
+    const selection = '[data-instance-id="a/title"]';
+    try {
+      const [first, second] = await Promise.all([browser.newPage(), browser.newPage()]);
+      await Promise.all([first, second].map(async page => {
+        await page.goto(studio.url);
+        await page.waitForSelector(selection);
+        await page.waitForFunction(() => (document.querySelector("#player") as HTMLIFrameElement)
+          .contentDocument?.querySelector('[data-ff-public-instance-id="b/title"]'));
+        await page.$eval(selection, el => (el as HTMLElement).click());
+      }));
+      assert.deepEqual(await readFile(entry), legacy);
+      assert.deepEqual(await readFile(sub), shared);
+
+      await second.setRequestInterception(true);
+      second.on("request", request => {
+        if (!request.url().endsWith(route) || request.method() !== "POST") { void request.continue(); return; }
+        observed.resolve();
+        void release.promise.then(() => request.continue());
+      });
+      const save = (page: typeof first, value: string) => page.$eval("#instanceColorForm", (form, color) => {
+        (form.querySelector("#instanceColor") as HTMLInputElement).value = color;
+        (form as HTMLFormElement).requestSubmit();
+      }, value);
+      const rejected = second.waitForResponse(response => response.url().endsWith(route));
+      await save(second, "#0000ff");
+      await observed.promise;
+      const accepted = first.waitForResponse(response => response.url().endsWith(route));
+      await save(first, "#ff0000");
+      assert.equal((await accepted).status(), 200);
+      const latest = await readFile(entry);
+      assert.match(latest.toString(), /#ff0000/);
+      release.resolve();
+      assert.equal((await rejected).status(), 409);
+      await second.waitForFunction(() => /mudou|mudaram/.test(document.querySelector("#instanceColorStatus")?.textContent || ""));
+      assert.deepEqual(await readFile(entry), latest);
+      assert.deepEqual(await readFile(sub), shared);
+
+      await second.reload();
+      await second.waitForSelector(selection);
+      await second.$eval(selection, el => (el as HTMLElement).click());
+      assert.equal(await second.$eval("#instanceColor", el => (el as HTMLInputElement).value), "#ff0000");
+      const undo = second.waitForResponse(response => response.url().endsWith("/api/undo"));
+      await second.locator("#undoButton:not([disabled])").click();
+      assert.equal((await undo).status(), 200);
+      await second.waitForSelector("#undoButton[disabled]");
+      assert.deepEqual(await readFile(entry), legacy);
+      assert.deepEqual(await readFile(sub), shared);
+    } finally {
+      release.resolve();
+      await browser.close();
+      await studio.close();
+    }
+  });
+});
+
 test("cor de instância persiste e participa do histórico sem alterar a fonte", async t => {
   let chrome;
   try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
