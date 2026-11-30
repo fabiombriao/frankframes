@@ -175,9 +175,13 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const generationJobs = document.getElementById("generationJobs");
   const generationReview = document.getElementById("generationReview");
   const generationVariables = document.getElementById("generationVariables");
+  const generationVariants = document.getElementById("generationVariants");
+  const generationVariantSets = document.getElementById("generationVariantSets");
   let generationSelection = null;
   let generationTimer = null;
   async function refreshGeneration() {
+    clearTimeout(generationTimer);
+    generationTimer = null;
     try {
       const response = await fetch("/api/generation", { cache: "no-store" });
       if (!response.ok) throw new Error("Não foi possível consultar as gerações.");
@@ -187,7 +191,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         const row = document.createElement("div");
         const label = document.createElement("span");
         const names = { queued: "Na fila", running: "Gerando", done: "Concluída", failed: "Falhou", canceled: "Cancelada" };
-        label.textContent = (names[job.status] || job.status) + (job.event?.kind === "attempt-start" ? " · tentativa " + job.event.n : "") + (job.message ? " · " + job.message : "");
+        label.textContent = (job.name ? job.name + " · " : "") + (names[job.status] || job.status) + (job.event?.kind === "attempt-start" ? " · tentativa " + job.event.n : "") + (job.message ? " · " + job.message : "");
         row.append(label);
         if (job.status === "done") {
           const review = document.createElement("button");
@@ -207,10 +211,13 @@ import { setupOverlayEditor } from "/overlay-editor.js";
               title.textContent = name;
               const input = document.createElement("input");
               input.dataset.variable = name;
+              input.value = data.defaults?.[name] ?? "";
               label.append(title, input);
               generationVariables.append(label);
             }
             generationReview.hidden = false;
+            generationVariantSets.replaceChildren();
+            generationVariants.hidden = !data.variables.length;
             renderDiagnostics(generationErrors, []);
             if (!data.variables.length) document.getElementById("generationPreview").click();
           });
@@ -243,6 +250,50 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   document.getElementById("generationClose").addEventListener("click", () => generationDialog.close());
   generationDialog.addEventListener("close", () => { clearTimeout(generationTimer); generationTimer = null; });
   generationDialog.addEventListener("keydown", event => event.stopPropagation());
+  document.getElementById("generationAddVariant").addEventListener("click", () => {
+    if (generationVariantSets.children.length >= 8) {
+      renderDiagnostics(generationErrors, [{ severity: "error", message: "O lote aceita até oito versões." }]);
+      return;
+    }
+    const group = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Versão " + (generationVariantSets.children.length + 1);
+    group.append(legend);
+    for (const source of generationVariables.querySelectorAll("[data-variable]")) {
+      const label = document.createElement("label");
+      label.className = "text-field";
+      const title = document.createElement("span");
+      title.textContent = source.dataset.variable;
+      const input = document.createElement("input");
+      input.dataset.variable = source.dataset.variable;
+      input.value = source.value;
+      label.append(title, input);
+      group.append(label);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remover versão";
+    remove.addEventListener("click", () => {
+      group.remove();
+      Array.from(generationVariantSets.children).forEach((item, index) => { item.querySelector("legend").textContent = "Versão " + (index + 1); });
+    });
+    group.append(remove);
+    generationVariantSets.append(group);
+    renderDiagnostics(generationErrors, []);
+  });
+  document.getElementById("generationCreateVariants").addEventListener("click", async event => {
+    if (!generationSelection) return;
+    const button = event.currentTarget;
+    const sets = Array.from(generationVariantSets.children, group => Object.fromEntries(Array.from(group.querySelectorAll("[data-variable]"), input => [input.dataset.variable, input.value])));
+    button.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/generation/" + encodeURIComponent(generationSelection.id) + "/variants", { sets });
+      if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }
+      generationVariantSets.replaceChildren();
+      renderDiagnostics(generationErrors, []);
+      await refreshGeneration();
+    } finally { button.disabled = false; }
+  });
   for (const action of ["preview", "apply"]) {
     const button = document.getElementById(action === "preview" ? "generationPreview" : "generationApply");
     button.addEventListener("click", async () => {

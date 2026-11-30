@@ -13,6 +13,7 @@ export interface GenerationJob {
   status: GenerationStatus;
   event?: GenerateEvent;
   message?: string;
+  name?: string;
 }
 
 /** Cada tarefa possui seu próprio diretório e controlador de cancelamento. */
@@ -21,7 +22,7 @@ export function createGenerationJobs(options: {
   run?: typeof runGenerate;
   agent?: GenerateOptions["agent"];
 } = {}) {
-  const jobs = new Map<string, { state: GenerationJob; controller: AbortController; dir?: string; task: Promise<void> }>();
+  const jobs = new Map<string, { state: GenerationJob; controller: AbortController; dir?: string; task: Promise<void>; source?: string; defaults?: Record<string, string> }>();
   let closed = false;
   let tail = Promise.resolve();
   const start = (input: { request: string; format: GenerateOptions["format"]; durationSeconds?: number }) => {
@@ -71,6 +72,15 @@ export function createGenerationJobs(options: {
   return {
     start,
     list: () => [...jobs.values()].map(({ state }) => structuredClone(state)),
+    createVariants(source: string, sets: Record<string, string>[]) {
+      if (closed) throw new Error("A geração foi encerrada.");
+      return sets.map((defaults, index) => {
+        const id = randomUUID();
+        jobs.set(id, { state: { id, status: "done", name: `Variante ${index + 1}` }, controller: new AbortController(), task: Promise.resolve(), source, defaults: { ...defaults } });
+        return id;
+      });
+    },
+    defaults: (id: string) => ({ ...jobs.get(id)?.defaults }),
     async cancel(id: string) {
       const item = jobs.get(id);
       if (!item) throw new Error("Geração não encontrada.");
@@ -79,7 +89,9 @@ export function createGenerationJobs(options: {
     },
     async html(id: string) {
       const item = jobs.get(id);
-      if (!item || item.state.status !== "done" || !item.dir) throw new Error("Geração concluída não encontrada.");
+      if (!item || item.state.status !== "done") throw new Error("Geração concluída não encontrada.");
+      if (item.source !== undefined) return item.source;
+      if (!item.dir) throw new Error("Geração concluída não encontrada.");
       return readFile(join(item.dir, "index.html"), "utf8");
     },
     async close() {

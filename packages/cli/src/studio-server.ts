@@ -3433,7 +3433,7 @@ data: ${JSON.stringify(job)}
           throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
         }
         const html = await generation.html(generationInfo[1]!);
-        sendJson(res, 200, { variables: collectVariables(html) });
+        sendJson(res, 200, { variables: collectVariables(html), defaults: generation.defaults(generationInfo[1]!) });
         return;
       }
       if (pathname === "/api/library") {
@@ -3632,6 +3632,22 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      const generationVariants = /^\/api\/generation\/([0-9a-f-]+)\/variants$/.exec(pathname);
+      if (generationVariants) {
+        if (!generation.list().some(job => job.id === generationVariants[1] && job.status === "done")) throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
+        const body = objectBody(await bodyJson(req));
+        if (!Array.isArray(body.sets) || body.sets.length < 1 || body.sets.length > 8) throw new ReplyError(400, "E_BODY_INVALID", "Informe entre uma e oito variantes.");
+        const source = await generation.html(generationVariants[1]!);
+        const sets = body.sets.map((set: unknown) => {
+          const values = objectBody(set);
+          if (Object.values(values).some(value => typeof value !== "string")) throw new ReplyError(400, "E_BODY_INVALID", "Os valores das variáveis devem ser textos.");
+          try { applyVariables(source, values as Record<string, string>); }
+          catch (error) { if (error instanceof VariableError) throw new ReplyError(400, error.code, error.message); throw error; }
+          return values as Record<string, string>;
+        });
+        sendJson(res, 201, { ids: generation.createVariants(source, sets) });
+        return;
+      }
       const generationAction = /^\/api\/generation\/([0-9a-f-]+)\/(preview|apply)$/.exec(pathname);
       if (generationAction) {
         const body = objectBody(await bodyJson(req));

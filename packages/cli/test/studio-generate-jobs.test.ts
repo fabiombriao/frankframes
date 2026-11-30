@@ -207,6 +207,54 @@ test("Studio revisa variável e aplica geração com desfazer e conflito de revi
   } finally { await browser.close(); await studio.close(); }
 });
 
+test("Studio cria variantes isoladas e rejeita lote inválido sem alterar o projeto", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-generation-variants-");
+  const entry = join(dir, "index.html");
+  const original = '<main data-composition-id="original" data-width="640" data-height="360" data-fps="30" data-duration="2"></main>';
+  const generated = '<main data-composition-id="nova" data-width="640" data-height="360" data-fps="30" data-duration="2"><div data-clip-id="titulo" data-start="0" data-duration="2" data-var="nome">Original</div></main>';
+  await writeFile(entry, original);
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => { await writeFile(join(options.outDir, "index.html"), generated); return {} as GenerateReport; };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs") });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.click("#generationButton");
+    await page.type("#generationRequest", "Gerar título");
+    await page.click('#generationForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector("#generationJobs button")?.textContent === "Revisar");
+    await page.click("#generationJobs button");
+    await page.waitForSelector('#generationVariables [data-variable="nome"]');
+    await page.click("#generationAddVariant");
+    await page.type('#generationVariantSets fieldset:nth-child(1) input', "Ana");
+    await page.click("#generationAddVariant");
+    await page.type('#generationVariantSets fieldset:nth-child(2) input', "Bia");
+    const created = page.waitForResponse(response => response.url().endsWith("/variants") && response.request().method() === "POST");
+    await page.click("#generationCreateVariants");
+    assert.equal((await created).status(), 201);
+    await page.waitForFunction(() => document.querySelector("#generationJobs")?.textContent?.includes("Variante 2"));
+    const { jobs } = await (await fetch(new URL("/api/generation", studio.url))).json() as { jobs: Array<{ id: string }> };
+    assert.equal(jobs.length, 3);
+    const bad = await post(`/api/generation/${jobs[0]!.id}/variants`, { sets: [{ nome: "Cris" }, { nome: 42 }] });
+    assert.equal(bad.status, 400);
+    assert.equal(((await (await fetch(new URL("/api/generation", studio.url))).json()) as { jobs: unknown[] }).jobs.length, 3);
+    assert.equal(await readFile(entry, "utf8"), original);
+    await page.evaluate(() => (document.querySelectorAll("#generationJobs button")[2] as HTMLButtonElement).click());
+    await page.waitForFunction(() => (document.querySelector('#generationVariables [data-variable="nome"]') as HTMLInputElement)?.value === "Bia");
+    for (const [id, name] of [[jobs[1]!.id, "Ana"], [jobs[2]!.id, "Bia"]]) {
+      const detail = await (await fetch(new URL(`/api/generation/${id}`, studio.url))).json() as { defaults: { nome: string } };
+      assert.equal(detail.defaults.nome, name);
+      const preview = await post(`/api/generation/${id}/preview`, { variables: detail.defaults });
+      assert.equal(preview.status, 200);
+      assert.match((await preview.json() as { html: string }).html, new RegExp(`>${name}</div>`));
+    }
+    assert.equal(await readFile(entry, "utf8"), original);
+  } finally { await browser.close(); await studio.close(); }
+});
+
 test("prévia da geração carrega vídeo e áudio do projeto", { timeout: 120000 }, async t => {
   const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
   if (!media || process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
