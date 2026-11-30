@@ -643,7 +643,7 @@ test("EDT-137: V0 e A0 têm controles independentes e cache próprio", () => {
   assert.deepEqual(absent.map(c => c.volume), [0.8, 0.8]);
 });
 
-test("EDT-137: mixer recusa escopos de subcomposição", async () => {
+test("EDT-137: mixer aceita subcomposição visual e recusa áudio em outro escopo", async () => {
   const { mergeSubCompositions } = await import("../src/compile.ts");
   const dir = resolve(".");
   const parent = `<main data-composition-id="p" data-duration="2" data-audio-mixer='[{"group":"audio","track":0,"gain":0,"mute":false}]'><div data-composition-src="child.html" data-duration="1"></div></main>`;
@@ -655,6 +655,12 @@ test("EDT-137: mixer recusa escopos de subcomposição", async () => {
   const mergedChild = await mergeSubCompositions(parent.replace(/ data-audio-mixer='[^']*'/, ''), dir, undefined, new Map([[resolve(dir, "child.html"), childMixer]]));
   assert.ok(loadComposition(mergedChild.html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"));
   assert.equal(loadComposition((await mergeSubCompositions(parent.replace(/ data-audio-mixer='[^']*'/, ''), dir, undefined, files)).html).diagnostics.some(d => d.code === "E_AUDIO_MIXER_INVALID"), false);
+  const silent = child.replace('<audio src="a.wav"', '<video src="b.mp4" data-has-audio="false"').replace('</audio>', '</video>');
+  const withVoice = parent.replace('</main>', '<audio data-clip-id="voz" src="voice.wav" data-duration="2"></audio></main>');
+  const visuals = await mergeSubCompositions(withVoice, dir, undefined, new Map([[resolve(dir, "child.html"), silent]]));
+  const compiled = loadComposition(visuals.html, { trustedCompiled: true });
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  assert.deepEqual(audioClipsFor({ composition: compiled, entryDir: dir, seconds: 2 }).map(clip => [clip.clipId, clip.volume]), [["voz", 0]]);
 });
 
 

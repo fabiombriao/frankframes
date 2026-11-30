@@ -64,6 +64,16 @@ function* includingTemplates(nodes: P5Node[] | undefined): Generator<P5Node> {
   }
 }
 
+function hasNestedAudio(nodes: P5Node[] | undefined, inSubComposition = false): boolean {
+  for (const node of nodes ?? []) {
+    const nested = inSubComposition || isHost(node) || has(node, "data-ff-subcomposition");
+    if (nested && (node.nodeName === "audio" ||
+        (node.nodeName === "video" && attr(node, "data-has-audio") !== "false" && attr(node, "data-freeze-frame") !== "true"))) return true;
+    if (hasNestedAudio(node.content?.childNodes, nested) || hasNestedAudio(node.childNodes, nested)) return true;
+  }
+  return false;
+}
+
 /** Raiz: `[data-composition-id][data-root="true"]`, senão o primeiro em ordem de documento. */
 export function findRoot(doc: P5Node): P5Node | undefined {
   let first: P5Node | undefined;
@@ -655,9 +665,9 @@ export function parseComposition(html: string, options: { trustedCompiled?: bool
   const mixer = attr(root, "data-audio-mixer");
   const descendants = [...includingTemplates(root.childNodes)];
   if (descendants.some((node) => has(node, "data-audio-mixer")) ||
-      (mixer !== undefined && descendants.some((node) => isHost(node) || has(node, "data-ff-subcomposition")))) {
-    diagnostics.push(diag(CODES.AUDIO_MIXER_INVALID, "error", "mixer com subcomposição não é suportado", {
-      hint: "remova o mixer ou as subcomposições até haver suporte a escopos separados",
+      (mixer !== undefined && hasNestedAudio(root.childNodes))) {
+    diagnostics.push(diag(CODES.AUDIO_MIXER_INVALID, "error", "mixer só aceita áudio nas faixas da composição principal", {
+      hint: "mova o áudio para a composição principal e retire o mixer dos arquivos internos",
     }));
   }
   if (mixer !== undefined) {

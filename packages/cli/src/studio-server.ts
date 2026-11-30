@@ -1663,6 +1663,9 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     const composition = validated(next, "a edição da composição deixaria o contrato inválido");
+    if (patch.audioMixer !== undefined && composition.clips.some(clip => clip.isSubComposition)) {
+      await validatedTree(next, "o mixer deixaria a árvore da composição inválida");
+    }
     const range = readCompositionFrameRange(next);
     if (range) {
       const duration = durationOf(composition);

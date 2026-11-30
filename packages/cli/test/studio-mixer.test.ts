@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { resolveFfmpeg } from "@frankframes/producer";
+import { buildCaptionComposition, resolveFfmpeg } from "@frankframes/producer";
 import assert from "node:assert/strict";
 import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -88,6 +88,14 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
       await page.locator('#audioNormalization').click();
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioNormalization === true);
 
+      const imported = await page.evaluate(async () => {
+        const response = await fetch('/api/media?name=legendas.srt', { method: 'POST', body: '1\n00:00:00,000 --> 00:00:02,000\nLegenda\n' });
+        return { status: response.status, body: await response.text() };
+      });
+      assert.equal(imported.status, 200, imported.body);
+      await page.reload();
+      await page.waitForSelector('#mixerTracks input[type=number]');
+      if (!await page.$eval('details.mixer-panel', el => (el as HTMLDetailsElement).open)) await page.click('details.mixer-panel summary');
       await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement)?.disabled);
       await page.evaluate(() => {
         const gain = document.querySelector('#mixerTracks input[type=number]') as HTMLInputElement;
@@ -125,18 +133,38 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
   });
 });
 
-test("API recusa mixer em composição com subcomposição", async () => {
+test("API grava mixer com legendas e valida o áudio das subcomposições antes de salvar", async () => {
   await withTempDir("ff-mixer-sub-", async dir => {
     const entry = join(dir, 'index.html');
-    const html = '<main data-composition-id="c" data-duration="2"><div data-composition-src="child.html" data-duration="1"></div></main>';
+    const child = join(dir, 'child.html');
+    const html = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="voz" data-duration="2" src="voz.wav"></audio><div data-composition-src="child.html" data-duration="1"></div></main>';
+    const captions = buildCaptionComposition([{ start: 0, end: 1, text: 'Legendas junto com o mixer' }]);
     await writeFile(entry, html);
-    const studio = await startStudio({ entry });
+    await writeFile(child, captions);
+    let studio = await startStudio({ entry });
     try {
-      const info = await (await fetch(new URL('/api/composition', studio.url))).json() as any;
-      const response = await fetch(new URL('/api/composition', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({ revision:info.revision, audioMixer:[] }) });
+      const get = async () => await (await fetch(new URL('/api/composition', studio.url))).json() as { revision: string; audioMixer: unknown[] };
+      const post = (path: string, body: object) => fetch(new URL(path, studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body) });
+      const mixer = [{ group: 'audio', track: 0, gain: 0.5, mute: false, solo: true }];
+      const accepted = await post('/api/composition', { revision: (await get()).revision, audioMixer: mixer });
+      assert.equal(accepted.status, 200, await accepted.text());
+      assert.deepEqual((await get()).audioMixer, mixer);
+      assert.equal(await readFile(child, 'utf8'), captions);
+      assert.equal((await post('/api/undo', {})).status, 200);
+      assert.equal(await readFile(entry, 'utf8'), html);
+
+      await writeFile(child, '<main data-composition-id="filho" data-duration="1"><audio src="musica.wav" data-duration="1"></audio></main>');
+      const response = await post('/api/composition', { revision: (await get()).revision, audioMixer: mixer });
       assert.equal(response.status, 400);
       assert.match(await response.text(), /E_AUDIO_MIXER_INVALID/);
       assert.equal(await readFile(entry, 'utf8'), html);
+
+      await writeFile(child, captions);
+      assert.equal((await post('/api/redo', {})).status, 200);
+      await studio.close();
+      studio = await startStudio({ entry });
+      assert.deepEqual((await get()).audioMixer, mixer);
+      assert.equal(await readFile(child, 'utf8'), captions);
     } finally { await studio.close(); }
   });
 });
