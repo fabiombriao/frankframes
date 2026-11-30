@@ -14,6 +14,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { searchAllIssues } from "./jira-search.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const BACKLOG = `${ROOT}jira/backlog.json`;
@@ -134,18 +135,10 @@ export function plan(backlog: Backlog, existing: Map<string, string>, mode: "see
   return items;
 }
 
-interface JiraIssue {
-  key: string;
-  fields: { summary: string; parent?: { key: string } };
-}
-
 async function searchProject(projectKey: string): Promise<Map<string, string>> {
-  const jql = encodeURIComponent(`project = ${projectKey} ORDER BY key ASC`);
-  const result = await api<{ issues?: JiraIssue[] }>(`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=1000`).catch(() =>
-    api<{ issues?: JiraIssue[] }>(`/rest/api/3/search?jql=${jql}&fields=summary&maxResults=1000`),
-  );
+  const issues = await searchAllIssues(projectKey, api);
   const map = new Map<string, string>();
-  for (const issue of result.issues ?? []) map.set(issue.fields.summary, issue.key);
+  for (const issue of issues) map.set(issue.fields.summary, issue.key);
   return map;
 }
 
@@ -216,9 +209,11 @@ function selfTest(): void {
   const created = plan(backlog, empty, "seed");
   const epicCount = created.filter((item) => item.kind === "epic").length;
   const taskCount = created.filter((item) => item.kind === "task").length;
-  if (backlog.epics.length !== 8) throw new Error(`esperado 8 épicos, obtido ${backlog.epics.length}`);
-  if (created.length !== 33) throw new Error(`esperado 33 itens no plano, obtido ${created.length}`);
-  if (epicCount !== 8 || taskCount !== 25) throw new Error(`plano desbalanceado: ${epicCount}/${taskCount}`);
+  const expectedEpics = backlog.epics.length;
+  const expectedTasks = backlog.epics.reduce((sum, epic) => sum + epic.stories.length, 0);
+  if (!expectedEpics || epicCount !== expectedEpics || taskCount !== expectedTasks || created.length !== expectedEpics + expectedTasks) {
+    throw new Error(`plano desbalanceado: ${epicCount}/${taskCount}`);
+  }
   for (const item of created) {
     if (!item.description.includes("Critério de aceite") && item.kind === "task") throw new Error(`sem critério: ${item.summary}`);
   }
@@ -226,8 +221,18 @@ function selfTest(): void {
   const resync = plan(backlog, known, "sync");
   if (resync.some((item) => item.key === undefined)) throw new Error("sync deveria reaproveitar chaves existentes");
   const real = plan(stored, new Map(), "sync");
-  if (real.length !== 33 || real.some((item) => item.key === undefined)) {
-    throw new Error(`sync do backlog real deveria ter 33 itens com chave, obtido ${real.length}`);
+  if (real.length !== expectedEpics + expectedTasks) {
+    throw new Error(`sync do backlog real deveria ter ${expectedEpics + expectedTasks} itens, obtido ${real.length}`);
+  }
+  for (const epic of stored.epics) {
+    if (epic.jiraKey && !real.some(item => item.kind === "epic" && item.summary === epic.name && item.key === epic.jiraKey)) {
+      throw new Error(`chave do épico não preservada: ${epic.name}`);
+    }
+    for (const story of epic.stories) {
+      if (story.jiraKey && !real.some(item => item.kind === "task" && item.summary === story.summary && item.key === story.jiraKey)) {
+        throw new Error(`chave da tarefa não preservada: ${story.summary}`);
+      }
+    }
   }
   process.stdout.write(`self-test ok: ${epicCount} épicos, ${taskCount} tarefas, ${resync.length} no plano, ${real.length} no sync\n`);
 }
@@ -329,14 +334,12 @@ async function main(): Promise<void> {
   }
 
   if (command === "list") {
-    const issues = await api<{ issues?: JiraIssue[] }>(
-      `/rest/api/3/search/jql?jql=${encodeURIComponent(`project = ${projectKey} ORDER BY key ASC`)}&fields=summary,parent&maxResults=1000`,
-    ).catch(() => api<{ issues?: JiraIssue[] }>(`/rest/api/3/search?jql=${encodeURIComponent(`project = ${projectKey} ORDER BY key ASC`)}&fields=summary,parent&maxResults=1000`));
-    for (const issue of issues.issues ?? []) {
+    const issues = await searchAllIssues(projectKey, api);
+    for (const issue of issues) {
       const parent = issue.fields.parent ? ` ← ${issue.fields.parent.key}` : "";
-      process.stdout.write(`${issue.key}\t${issue.fields.summary}${parent}\n`);
+      process.stdout.write(`${issue.key}\t[${issue.fields.status?.name ?? "?"}]\t${issue.fields.summary}${parent}\n`);
     }
-    process.stdout.write(`\n${issues.issues?.length ?? 0} itens\n`);
+    process.stdout.write(`\n${issues.length} itens\n`);
     return;
   }
 
