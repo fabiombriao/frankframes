@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Desfazer e refazer aguardam a gravação e a releitura ao editar os tempos de uma legenda (EDT-130).
+
 - O Studio informa a rota CUDA/NVENC solicitada ao concluir uma cópia de revisão para iPhone (EDT-147).
 
 - O EQ CUDA experimental descobre helper instalado no diretório de assets do Windows x64; instalador manual verifica SHA-256 e não sobrescreve arquivos (EDT-138).

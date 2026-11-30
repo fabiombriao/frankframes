@@ -1994,6 +1994,8 @@ A busca permite substituir todas as ocorrências literais, respeitando maiúscul
 
 Durante a gravação pendente de texto de legendas, os botões de desfazer e refazer ficam desativados e indicam a espera. Os atalhos globais entram na fila e operam sobre o histórico após a resposta, inclusive quando a gravação falha ou não há histórico. O desfazer nativo em campos de texto continua disponível e rascunhos não enviados são preservados.
 
+Ao aplicar tempos de uma legenda, o histórico também aguarda a gravação e a releitura correspondente. Se o intervalo for recusado, a operação libera o histórico sem modificar o arquivo.
+
 **Revisão da exportação (EDT-148).** O relatório de um job concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa o trabalho selecionado, verifica que o destino ainda é arquivo e informa falhas. A abertura confirma a chamada ao aplicativo associado. Reprodução, codec e compatibilidade no dispositivo exigem verificação própria.
 **Edição de camadas de subcomposição.** A gravação exige exclusividade demonstrável do arquivo na árvore da composição; referências compartilhadas, inseguras, ciclos ou links físicos adicionais são recusados com `E_LAYER_SHARED`, sem gravar. A seleção e a abertura não alteram arquivos.
 

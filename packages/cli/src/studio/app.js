@@ -1685,6 +1685,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     timingApply.addEventListener("click", () => {
       if (!panel.revision || !panel.compositionRevision || start.value === "" || end.value === "") return;
       const body = { start: Number(start.value), end: Number(end.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
+      pendingCaptionSaves++; updateToolbar();
       mutationQueue = mutationQueue.then(async () => {
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), body);
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
@@ -1698,8 +1699,15 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         if (host && host.start !== null) time.textContent = formatSeconds(host.start + body.start) + " – " + formatSeconds(host.start + body.end);
         panel.revision = result.payload.revision; panel.compositionRevision = result.payload.compositionRevision;
         if (state.captions === panel) { panel.current = undefined; paintCurrentCaption(); updateExportButton(); }
-        renderDiagnostics(diagnostics, []); await refreshComposition(); reloadPreview();
-      }).catch((error) => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]));
+        renderDiagnostics(diagnostics, []); await refreshComposition();
+        while (state.captions === panel && panel.loading) {
+          const loading = panel.loading;
+          await loading;
+          if (panel.loading === loading) break;
+        }
+        reloadPreview();
+      }).catch((error) => renderDiagnostics(diagnostics, [{ severity: "error", message: error.message }]))
+        .finally(() => { pendingCaptionSaves--; updateToolbar(); });
     });
     const diagnostics = document.createElement("div");
     diagnostics.className = "diagnostics";

@@ -498,6 +498,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       });
       await page.click(`${timingRow} button.caption-timing-apply`);
       await page.waitForFunction(() => (document.querySelector('#captionsList li[data-cue-id="cap-1"] input[aria-label^="Fim"]') as HTMLInputElement)?.dataset.saved === "3.1", { timeout: 15000 });
+      assert.equal(await disabled("#undoButton"), true, "histórico deve aguardar releitura após salvar tempos");
       assert.equal(readCaptionFile(await readFile(studio.captions, "utf8")).cues[1]!.start, 1.4);
       assert.equal(await page.$eval(`${timingRow} .caption-time`, el => el.textContent), "1.9s – 3.6s");
       await page.click("#captionsSrt");
@@ -1038,6 +1039,14 @@ test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_
       await page.waitForSelector('#redoButton:not([disabled])');
       const redo = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
       await page.click('#redoButton'); assert.equal((await redo).status(), 200); assert.equal(await readFile(studio.captions, "utf8"), edited);
+      await page.waitForSelector('#undoButton:not([disabled])');
+      const invalidStart = `${row} input[aria-label^="Início"]`;
+      await page.click(invalidStart, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(invalidStart, "2.9");
+      const rejected = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-1') && r.request().method() === 'POST');
+      await page.click(`${row} button.caption-timing-apply`);
+      assert.equal((await rejected).status(), 400);
+      await page.waitForSelector('#undoButton:not([disabled])');
+      assert.equal(await readFile(studio.captions, "utf8"), edited, "recusa não altera a legenda");
     } finally { await browser.close(); }
   });
 });
