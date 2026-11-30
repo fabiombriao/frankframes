@@ -14,6 +14,7 @@
     </div>
     <div class="toolbar" role="toolbar" aria-label="Edição">
       <button id="projectsButton" type="button" class="tool-button" aria-haspopup="dialog">Projetos</button>
+      <button id="generationButton" type="button" class="tool-button" aria-haspopup="dialog">Gerar</button>
       <button id="importButton" type="button" class="tool-button" title="Importar mídia ou sub-composição no playhead; SRT usa os tempos do arquivo">Importar</button>
       <input id="importInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.mov,.mkv,.m4a,.opus,.flac,.html,.htm,.srt,text/html">
       <button id="libraryButton" type="button" class="tool-button">Biblioteca</button>
@@ -194,6 +195,18 @@
         <button id="timelineAdjustApply" type="submit" class="primary-button">Aplicar</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="generationDialog" class="export-dialog" aria-labelledby="generationTitle">
+    <h2 id="generationTitle">Gerar composição</h2>
+    <form id="generationForm">
+      <label class="text-field"><span>Pedido</span><textarea id="generationRequest" required maxlength="4000" rows="4"></textarea></label>
+      <label class="text-field"><span>Formato</span><select id="generationFormat"><option value="9:16">Vertical 9:16</option><option value="16:9">Horizontal 16:9</option><option value="1:1">Quadrado 1:1</option></select></label>
+      <label class="text-field"><span>Duração em segundos, opcional</span><input id="generationDuration" type="number" min="0.1" step="0.1"></label>
+      <div class="export-actions"><button id="generationClose" type="button" class="tool-button">Fechar</button><button type="submit" class="primary-button">Gerar</button></div>
+    </form>
+    <div id="generationErrors" class="diagnostics" role="alert"></div>
+    <h3>Gerações</h3>
+    <div id="generationJobs" aria-live="polite"></div>
   </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>

@@ -4,6 +4,9 @@ import type { ProxyResult } from "@frankframes/producer";
 import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies, studioVideoStamp } from "./studio-proxy.ts";
 import { changedLockedTrack, clipKind, clipTrackKey } from "./studio-track-locks.ts";
 import { adjustTimeline } from "./studio-timeline-adjust.ts";
+import { createGenerationJobs } from "./studio-generate-jobs.ts";
+import { outputFormat } from "./generate-context.ts";
+import type { GenerateOptions } from "./generate.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -125,6 +128,10 @@ export interface StudioServer {
 
 export interface StudioOptions {
   entry: string;
+  /** Implementações isoladas para testar geração sem chamar o agente externo. */
+  generateRun?: typeof import("./generate.ts").runGenerate;
+  generateAgent?: GenerateOptions["agent"];
+  generateRoot?: string;
   exportOptions?: Omit<import("./studio-export.ts").ExporterOptions, "entry" | "onEvent">;
   port?: number;
   /** Cache dos mixes de preview; padrão `cache/preview-audio` do FRANKFRAMES_HOME. */
@@ -437,6 +444,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   const entryPath = resolve(options.entry);
   const entryDir = dirname(entryPath);
   const entryName = basename(entryPath);
+  const generation = createGenerationJobs({ root: options.generateRoot, run: options.generateRun, agent: options.generateAgent });
   const audioCacheDir = resolve(options.audioCacheDir ?? assetPath("cache", "preview-audio"));
   const brandRoot = resolve(options.brandKitDir ?? assetPath("brand-kits"));
   const waveformCacheDir = options.waveformCacheDir === undefined ? undefined : resolve(options.waveformCacheDir);
@@ -3406,6 +3414,10 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "GET") {
+      if (pathname === "/api/generation") {
+        sendJson(res, 200, { jobs: generation.list() });
+        return;
+      }
       if (pathname === "/api/library") {
         sendJson(res, 200, await library());
         return;
@@ -3602,6 +3614,24 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      if (pathname === "/api/generation") {
+        const body = objectBody(await bodyJson(req));
+        if (typeof body.request !== "string" || !body.request.trim() || body.request.length > 4000 ||
+            (body.format !== "16:9" && body.format !== "9:16" && body.format !== "1:1") ||
+            (body.duration !== undefined && (typeof body.duration !== "number" || !Number.isFinite(body.duration) || body.duration <= 0))) {
+          throw new ReplyError(400, "E_BODY_INVALID", "Informe o pedido, o formato e uma duração válida.");
+        }
+        const id = generation.start({ request: body.request, format: outputFormat(body.format), durationSeconds: body.duration as number | undefined });
+        sendJson(res, 202, { id });
+        return;
+      }
+      const generationCancel = /^\/api\/generation\/([0-9a-f-]+)\/cancel$/.exec(pathname);
+      if (generationCancel) {
+        if (!generation.list().some(job => job.id === generationCancel[1])) throw new ReplyError(404, "E_GENERATION_MISSING", "Geração não encontrada.");
+        await generation.cancel(generationCancel[1]!);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
       if (pathname === "/api/library/proxy") {
         await updateLibraryProxy(req, res);
         return;
@@ -4328,6 +4358,7 @@ data: ${JSON.stringify(job)}
       server.closeAllConnections();
       // Fechar o Studio com export rodando aborta o render e espera a limpeza.
       await exporter.close();
+      await generation.close();
       for (const client of clients) client.end();
       clients.clear();
       await closed.promise;

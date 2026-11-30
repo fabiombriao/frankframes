@@ -170,6 +170,63 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const playheadEl = document.getElementById("playhead");
   const snapGuideEl = document.getElementById("snapGuide");
   const importButton = document.getElementById("importButton");
+  const generationDialog = document.getElementById("generationDialog");
+  const generationErrors = document.getElementById("generationErrors");
+  const generationJobs = document.getElementById("generationJobs");
+  let generationTimer = null;
+  async function refreshGeneration() {
+    try {
+      const response = await fetch("/api/generation", { cache: "no-store" });
+      if (!response.ok) throw new Error("Não foi possível consultar as gerações.");
+      const { jobs } = await response.json();
+      generationJobs.replaceChildren();
+      for (const job of jobs) {
+        const row = document.createElement("div");
+        const label = document.createElement("span");
+        const names = { queued: "Na fila", running: "Gerando", done: "Concluída", failed: "Falhou", canceled: "Cancelada" };
+        label.textContent = (names[job.status] || job.status) + (job.event?.kind === "attempt-start" ? " · tentativa " + job.event.n : "") +
+          (job.status === "done" ? " · prévia e aplicação em desenvolvimento" : "") + (job.message ? " · " + job.message : "");
+        row.append(label);
+        if (job.status === "queued" || job.status === "running") {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.className = "tool-button";
+          cancel.textContent = "Cancelar";
+          cancel.addEventListener("click", async () => {
+            cancel.disabled = true;
+            const result = await mutate("POST", "/api/generation/" + encodeURIComponent(job.id) + "/cancel", {});
+            if (!result.ok) renderDiagnostics(generationErrors, result.diagnostics);
+            await refreshGeneration();
+          });
+          row.append(cancel);
+        }
+        generationJobs.append(row);
+      }
+      if (generationDialog.open) generationTimer = setTimeout(refreshGeneration, 1500);
+    } catch (error) {
+      renderDiagnostics(generationErrors, [{ severity: "error", message: error.message }]);
+    }
+  }
+  document.getElementById("generationButton").addEventListener("click", () => {
+    generationDialog.showModal();
+    refreshGeneration();
+  });
+  document.getElementById("generationClose").addEventListener("click", () => generationDialog.close());
+  generationDialog.addEventListener("close", () => { clearTimeout(generationTimer); generationTimer = null; });
+  generationDialog.addEventListener("keydown", event => event.stopPropagation());
+  document.getElementById("generationForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const duration = document.getElementById("generationDuration").valueAsNumber;
+    const result = await mutate("POST", "/api/generation", {
+      request: document.getElementById("generationRequest").value,
+      format: document.getElementById("generationFormat").value,
+      ...(Number.isFinite(duration) ? { duration } : {}),
+    });
+    if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }
+    renderDiagnostics(generationErrors, []);
+    clearTimeout(generationTimer);
+    await refreshGeneration();
+  });
   const importInput = document.getElementById("importInput");
   const insertRectangleButton = document.getElementById("insertRectangleButton");
   const insertTextButton = document.getElementById("insertTextButton");

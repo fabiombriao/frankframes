@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { createGenerationJobs } from "../src/studio-generate-jobs.ts";
 import type { GenerateOptions, GenerateReport } from "../src/generate.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { startStudio } from "../src/studio-server.ts";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
 
 test("cancelar variante preserva origem e variante concluída e permite nova tentativa", async t => {
   const dir = await tempDir(t, "ff-generation-jobs-");
@@ -49,4 +52,78 @@ test("cancelar variante preserva origem e variante concluída e permite nova ten
     assert.equal(await jobs.html(retry), "segunda");
     assert.equal(await jobs.html(first), "primeira");
   } finally { await jobs.close(); }
+});
+
+test("API do Studio acompanha e cancela uma geração sem afetar outra", async t => {
+  const dir = await tempDir(t, "ff-generation-api-");
+  const entry = join(dir, "index.html");
+  const source = '<main data-composition-id="original" data-width="640" data-height="360" data-duration="2"></main>';
+  await writeFile(entry, source);
+  const started = Promise.withResolvers<void>();
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => {
+    options.onEvent?.({ kind: "attempt-start", n: 1, total: 3, repair: false });
+    if (options.request === "cancelar") {
+      started.resolve();
+      await new Promise<void>((resolve, reject) => options.signal!.addEventListener("abort", () => reject(options.signal!.reason), { once: true }));
+    }
+    await writeFile(join(options.outDir, "index.html"), options.request);
+    return {} as GenerateReport;
+  };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs") });
+  const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const list = async () => (await (await fetch(new URL("/api/generation", studio.url))).json() as {
+    jobs: Array<{ id: string; status: string; event?: { kind: string } }>;
+  }).jobs;
+  try {
+    const first = await post("/api/generation", { request: "primeira", format: "9:16" });
+    assert.equal(first.status, 202);
+    const firstId = (await first.json() as { id: string }).id;
+    const second = await post("/api/generation", { request: "cancelar", format: "16:9" });
+    assert.equal(second.status, 202);
+    const secondId = (await second.json() as { id: string }).id;
+    await started.promise;
+    assert.equal((await list()).find(job => job.id === secondId)?.event?.kind, "attempt-start");
+    assert.equal((await post(`/api/generation/${secondId}/cancel`, {})).status, 200);
+    const deadline = Date.now() + 5000;
+    while ((await list()).find(job => job.id === firstId)?.status !== "done") {
+      assert.ok(Date.now() < deadline);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual((await list()).map(job => job.status), ["done", "canceled"]);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("/api/generation", { request: "", format: "16:9" })).status, 400);
+  } finally { await studio.close(); }
+});
+
+test("Studio inicia a geração e mostra o andamento no diálogo", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-generation-ui-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<main data-composition-id="original" data-width="640" data-height="360" data-duration="2"></main>');
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => {
+    options.onEvent?.({ kind: "attempt-start", n: 1, total: 3, repair: false });
+    await new Promise<void>((resolve, reject) => options.signal!.addEventListener("abort", () => reject(options.signal!.reason), { once: true }));
+    return {} as GenerateReport;
+  };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs") });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.click("#generationButton");
+    await page.type("#generationRequest", "Um vídeo com uma frase");
+    const response = page.waitForResponse(item => item.url().endsWith("/api/generation") && item.request().method() === "POST");
+    await page.click('#generationForm button[type="submit"]');
+    assert.equal((await response).status(), 202);
+    await page.waitForFunction(() => document.querySelector("#generationJobs")?.textContent?.includes("Gerando"));
+    await page.waitForSelector("#generationJobs button");
+    await page.click("#generationJobs button");
+    await page.waitForFunction(() => document.querySelector("#generationJobs")?.textContent?.includes("Cancelada"));
+  } finally {
+    await browser.close();
+    await studio.close();
+  }
 });
