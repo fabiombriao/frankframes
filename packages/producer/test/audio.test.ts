@@ -186,6 +186,21 @@ test("fadeOut maior que a duração clampa st em 0 e avisa", () => {
   assert.match(graph.warnings[0] ?? "", /fadeOut.*maior que a duração.*st ajustado para 0/);
 });
 
+test("janelas consecutivas e contínuas da mesma fonte compartilham o reamostrador", () => {
+  const first = clip({ clipId: "a", file: "/media/voz.m4a", start: 0.15, offset: 5, duration: 0.5 });
+  const second = clip({ clipId: "b", file: first.file, start: 0.65, offset: 5.5, duration: 0.5 });
+  const whole = buildAudioGraph([{ ...first, duration: 1 }], 2);
+  assert.deepEqual(buildAudioGraph([first, second], 2), whole);
+  for (const modified of [
+    { ...second, offset: 5.50001 },
+    { ...second, start: 0.66 },
+    { ...second, volume: 0.9 },
+    { ...second, role: "voice" as const },
+    { ...second, fadeIn: 0.1 },
+  ]) assert.equal(buildAudioGraph([first, modified], 2).inputs.length, 2);
+  assert.equal(first.duration, 0.5);
+});
+
 test("playbackRate fora da faixa do contrato é clampado e avisa", () => {
   const graph = buildAudioGraph([clip({ clipId: "rapido", file: "/media/r.wav", playbackRate: 20 })], 1);
 

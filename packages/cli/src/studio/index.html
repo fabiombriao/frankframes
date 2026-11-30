@@ -34,7 +34,9 @@
       <button id="moveFrameRight" type="button" class="tool-button" title="Mover seleção e vínculos um quadro para frente" disabled>1 quadro ▶</button>
       <button id="moveToPlayhead" type="button" class="tool-button" title="Mover início do clip e seus vínculos ao playhead" disabled>Alinhar ao playhead</button>
       <button id="closeGapButton" type="button" class="tool-button" title="Fechar a lacuna vazia antes do clip selecionado" disabled>Fechar lacuna</button>
+      <button id="timelineAdjustButton" type="button" class="tool-button" aria-haspopup="dialog" disabled>Ajustar corte</button>
       <button id="deleteButton" type="button" class="tool-button" title="Excluir o clip selecionado, sem mover o resto (Delete)" disabled>Excluir</button>
+      <button id="deleteRippleButton" type="button" class="tool-button" title="Excluir e fechar o intervalo nas faixas selecionadas (Shift+Delete)" disabled>Excluir com ripple</button>
       <button id="reframeButton" type="button" class="tool-button" aria-haspopup="dialog" disabled>Reenquadrar podcast</button>
       <button id="swapFaces" type="button" class="tool-button">Inverter rostos</button>
       <button id="undoButton" type="button" class="tool-button" title="Desfazer (Ctrl+Z)" disabled>Desfazer</button>
@@ -171,6 +173,28 @@
     </section>
     <div id="brandDiagnostics" class="diagnostics" aria-live="polite"></div>
   </dialog>
+  <dialog id="timelineAdjustDialog" class="export-dialog" aria-labelledby="timelineAdjustTitle">
+    <h2 id="timelineAdjustTitle">Ajustar corte</h2>
+    <form id="timelineAdjustForm">
+      <label class="text-field"><span>Operação</span>
+        <select id="timelineAdjustMode" aria-describedby="timelineAdjustHelp">
+          <option value="roll">Ajustar corte entre dois clipes (roll)</option>
+          <option value="slip">Deslizar o trecho da fonte (slip)</option>
+          <option value="slide">Deslocar o clipe entre vizinhos (slide)</option>
+        </select>
+      </label>
+      <p id="timelineAdjustHelp"></p>
+      <label class="text-field"><span>Deslocamento em quadros</span>
+        <input id="timelineAdjustFrames" type="number" required step="1" value="1" aria-describedby="timelineAdjustDirection">
+      </label>
+      <p id="timelineAdjustDirection">Use um valor negativo para recuar.</p>
+      <div id="timelineAdjustErrors" class="diagnostics" aria-live="polite"></div>
+      <div class="export-actions">
+        <button id="timelineAdjustCancel" type="button" class="tool-button">Cancelar</button>
+        <button id="timelineAdjustApply" type="submit" class="primary-button">Aplicar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>
     <p>Os atalhos de edição funcionam fora dos campos de texto.</p>
@@ -184,6 +208,7 @@
       <div><dt>S / Delete</dt><dd>Dividir / excluir seleção</dd></div>
       <div><dt>Ctrl+Z / Ctrl+Shift+Z</dt><dd>Desfazer / refazer</dd></div>
       <div><dt>Ctrl+C / Ctrl+V / Ctrl+D</dt><dd>Copiar / colar / duplicar clip</dd></div>
+      <div><dt>Shift+Delete</dt><dd>Excluir com ripple</dd></div>
       <div><dt>K / L</dt><dd>Adicionar keyframe / repetir reprodução</dd></div>
       <div><dt>+ / −</dt><dd>Alterar zoom da timeline</dd></div>
     </dl>

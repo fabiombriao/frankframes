@@ -34,7 +34,7 @@ test("EDT-120: arrasto de seleção preserva faixas e restaura após erro", asyn
     assert.notEqual(changed, html); assert.match(changed, /data-track="1"/); assert.match(changed, /data-track="2"/);
     await fetch(`${studio.url}api/undo`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(await readFile(entry, "utf8"), html);
-    await page.reload({ waitUntil: "networkidle2" });
+    await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForSelector(v);
     await page.click(v);
     await page.keyboard.down("Control"); await page.click(a); await page.keyboard.up("Control");

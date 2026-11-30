@@ -69,7 +69,7 @@ export interface FileStat {
 /** Chave do mix: só o que entra no grafo. Editar texto ou layout não a muda. */
 export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>, normalization = true): string {
   return createHash("sha256")
-    .update(JSON.stringify({ v: 5, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false }))
+    .update(JSON.stringify({ v: 6, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false }))
     .digest("hex");
 }
 

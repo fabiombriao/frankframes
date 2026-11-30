@@ -262,8 +262,28 @@ function fmt(value: number): string {
   return String(Number(value.toFixed(6)));
 }
 
+/** Evita reiniciar o reamostrador numa emenda contínua da mesma fonte. */
+function contiguousAudioWindows(clips: AudioClip[]): AudioClip[] {
+  const plain = (clip: AudioClip) => clip.start >= 0 && clip.offset >= 0 && clip.duration > 0 &&
+    clip.playbackRate === 1 && !clip.speedCurve && !clip.reversePlayback && clip.role === undefined &&
+    !clip.fadeIn && !clip.fadeOut && clip.fadeDuration === undefined && clip.fadeElapsed === undefined &&
+    !clip.fadeSourcePadding && !clip.keyframes?.length && !clip.volumeExtensionKeyframes?.length;
+  const sameTime = (a: number, b: number) => Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+  const windows: AudioClip[] = [];
+  for (const clip of clips) {
+    const previous = windows.at(-1);
+    if (previous && plain(previous) && plain(clip) && previous.file === clip.file && previous.volume === clip.volume &&
+        sameTime(previous.start + previous.duration, clip.start) && sameTime(previous.offset + previous.duration, clip.offset)) {
+      windows[windows.length - 1] = { ...previous, duration: clip.start + clip.duration - previous.start };
+    } else {
+      windows.push(clip);
+    }
+  }
+  return windows;
+}
+
 /**
- * Monta o filter_complex da mixagem: uma cadeia por clip e uma mistura final.
+ * Monta o filter_complex da mixagem: uma cadeia por janela de áudio e uma mistura final.
  * `inputs` é a ordem exata dos `-i` esperados pelo chamador.
  */
 export function buildAudioGraph(
@@ -272,6 +292,7 @@ export function buildAudioGraph(
   masterGain = 1,
   options: GraphOptions = {},
 ): AudioGraph {
+  clips = contiguousAudioWindows(clips);
   const sampleRate = options.sampleRate ?? 48000;
   const warnings: string[] = [];
   const inputs: string[] = [];

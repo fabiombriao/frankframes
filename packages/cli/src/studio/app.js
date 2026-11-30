@@ -179,6 +179,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const unlinkButton = document.getElementById("unlinkButton");
   const duplicateButton = document.getElementById("duplicateButton");
   const closeGapButton = document.getElementById("closeGapButton");
+  const deleteRippleButton = document.getElementById("deleteRippleButton");
+  const timelineAdjustButton = document.getElementById("timelineAdjustButton");
   const deleteButton = document.getElementById("deleteButton");
   const undoButton = document.getElementById("undoButton");
   const redoButton = document.getElementById("redoButton");
@@ -1968,6 +1970,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       selected?.parentId !== null || selected.start === null || selected.end === null || Boolean(selected.linkGroup);
     splitButton.disabled = state.busy || locked || splittable() === null;
     deleteButton.disabled = state.busy || locked || deletable() === null;
+    deleteRippleButton.disabled = deleteButton.disabled;
+    timelineAdjustButton.disabled = deleteButton.disabled || state.selectedIds.size !== 1 || selected?.parentId !== null;
     closeGapButton.disabled = state.busy || locked || state.selectedIds.size !== 1 || deletable() === null;
     const selectedClips = [...state.selectedIds].map(findClip);
     for (const id of ["moveFrameLeft", "moveFrameRight"]) document.getElementById(id).disabled = state.busy || !state.markerRevision || !selectedClips.length || selectedClips.some(clip => !clip || !clip.editable || clip.parentId !== null || clip.start === null);
@@ -2646,7 +2650,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     });
   }
 
-  function deleteSelected() {
+  function deleteSelected(ripple = false) {
     const clip = deletable();
     if (clip === null) {
       renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Selecione um clip editável para excluir." }]);
@@ -2654,8 +2658,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     }
     return runTool(async () => {
       const ids = [...state.selectedIds];
-      const result = ids.length > 1
-        ? await mutate("POST", "/api/clips/delete-batch", { ids, revision: state.markerRevision })
+      const result = ripple || ids.length > 1
+        ? await mutate("POST", ripple ? "/api/clips/delete-ripple" : "/api/clips/delete-batch", { ids, revision: state.markerRevision })
         : await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/delete", {});
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
@@ -2664,7 +2668,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       }
       clearInspector();
       await refreshComposition();
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: ids.length > 1 ? ids.length + " clips excluídos." : clip.id + " excluído; o resto da timeline não se moveu." }]);
+      const message = ripple ? result.payload.count + " clip(s) excluído(s) com ripple." :
+        ids.length > 1 ? ids.length + " clips excluídos." : clip.id + " excluído; o resto da timeline não se moveu.";
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message }]);
     });
   }
 
@@ -4795,7 +4801,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     // Sem keyframe selecionado, Delete/Backspace exclui o clip selecionado.
     if (!mod && !event.altKey && (event.key === "Delete" || event.key === "Backspace") && state.selectedId !== null) {
       event.preventDefault();
-      deleteSelected();
+      deleteSelected(event.shiftKey);
       return;
     }
     if (!mod && !event.altKey && key === "k") {
@@ -5434,6 +5440,52 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   }));
   splitButton.addEventListener("click", () => splitSelected());
   deleteButton.addEventListener("click", () => deleteSelected());
+  deleteRippleButton.addEventListener("click", () => deleteSelected(true));
+  const adjustDialog = document.getElementById("timelineAdjustDialog");
+  const adjustMode = document.getElementById("timelineAdjustMode");
+  const adjustFrames = document.getElementById("timelineAdjustFrames");
+  const adjustErrors = document.getElementById("timelineAdjustErrors");
+  const adjustApply = document.getElementById("timelineAdjustApply");
+  let adjustSelection = null;
+  const adjustHelp = {
+    roll: "Move o corte anterior ao clipe selecionado. As bordas externas ficam no mesmo lugar.",
+    slip: "Muda o trecho da fonte que passa dentro do clipe. A posição e a duração na timeline ficam iguais.",
+    slide: "Desloca o clipe e apara os dois vizinhos. O trecho da fonte do clipe selecionado fica igual.",
+  };
+  function updateAdjustHelp() {
+    document.getElementById("timelineAdjustHelp").textContent = adjustHelp[adjustMode.value];
+  }
+  timelineAdjustButton.addEventListener("click", () => {
+    const clip = deletable();
+    if (!clip || timelineAdjustButton.disabled) return;
+    adjustSelection = { clipId: clip.id, revision: state.markerRevision };
+    adjustMode.querySelector('option[value="slip"]').disabled = !["video", "audio"].includes(clip.tag);
+    if (adjustMode.selectedOptions[0]?.disabled) adjustMode.value = "roll";
+    adjustFrames.value = "1";
+    updateAdjustHelp();
+    renderDiagnostics(adjustErrors, []);
+    adjustDialog.showModal();
+  });
+  adjustMode.addEventListener("change", updateAdjustHelp);
+  adjustDialog.addEventListener("keydown", event => event.stopPropagation());
+  document.getElementById("timelineAdjustCancel").addEventListener("click", () => adjustDialog.close());
+  document.getElementById("timelineAdjustForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!adjustSelection || adjustApply.disabled) return;
+    const body = { ...adjustSelection, mode: adjustMode.value, frames: adjustFrames.valueAsNumber };
+    adjustApply.disabled = true;
+    runTool(async () => {
+      try {
+        const result = await mutate("POST", "/api/clips/adjust-timeline", body);
+        if (result.payload?.history) applyHistory(result.payload.history);
+        if (!result.ok) { renderDiagnostics(adjustErrors, result.diagnostics); return; }
+        adjustDialog.close();
+        state.inspectorDirty = false;
+        await refreshComposition();
+        reloadPreview();
+      } finally { adjustApply.disabled = false; }
+    });
+  });
   function reframeSelection() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
     return state.markerRevision && state.clips.length === 1 && clip?.tag.toLowerCase() === "video" &&

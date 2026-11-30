@@ -3,6 +3,7 @@ import { createVideoThumbnailer, detectVulkanScenes, generateProxy, ProxyError }
 import type { ProxyResult } from "@frankframes/producer";
 import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies, studioVideoStamp } from "./studio-proxy.ts";
 import { changedLockedTrack, clipKind, clipTrackKey } from "./studio-track-locks.ts";
+import { adjustTimeline } from "./studio-timeline-adjust.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -2874,17 +2875,26 @@ data: ${JSON.stringify(job)}
     const delta = gapDelta ?? numeric(body, "delta");
     const source = await readLocked(entryPath, "utf8");
     if (typeof body.revision !== "string" || body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    const { source: next, composition: result } = moveTimelineClips(source, new Map((ids as string[]).map(id => [id, delta])));
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
+    if (next !== source) await commit(`mover ${ids.length} clips`, source, next, entryPath, true);
+    sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
+  };
+
+  const moveTimelineClips = (source: string, deltas: ReadonlyMap<string, number>) => {
     const groups = clipLinkGroups(source);
-    const selected = new Set<string>(ids);
-    for (const id of selected) {
+    const offsets = (id: string) => deltas.get(id) ?? 0;
+    for (const [id, delta] of deltas) {
       const group = groups.get(id);
-      if (group && linkedClipMembers(source, group).some(member => !selected.has(member))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "Selecione todos os membros do vínculo.");
+      if (group && linkedClipMembers(source, group).some(member => deltas.get(member) !== delta)) {
+        throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "Mova todos os membros do vínculo pelo mesmo intervalo.");
+      }
     }
     const composition = loadComposition(source);
     const explicit = explicitClipIds(source);
-    for (const id of selected) {
+    for (const [id, delta] of deltas) {
       const clip = composition.clips.find((item) => item.id === id);
-      if (!clip || !explicit.has(id) || clip.start === undefined || !Number.isFinite(clip.start) || clip.start + delta < 0) {
+      if (!Number.isFinite(delta) || !clip || !explicit.has(id) || clip.start === undefined || !Number.isFinite(clip.start) || clip.start + delta < 0) {
         throw new ReplyError(400, "E_BODY_INVALID", `clip inválido ou início não resolvido: ${id}`);
       }
     }
@@ -2901,14 +2911,14 @@ data: ${JSON.stringify(job)}
     const flatten = (clips: typeof composition.clips): typeof composition.clips => clips.flatMap((clip) => [clip, ...flatten(clip.children)]);
     const allClips = flatten(composition.clips);
     const patches: ClipPatch[] = [];
-    if (delta !== 0) for (const clip of allClips) {
-      const moves = selected.has(clip.id);
+    for (const clip of allClips) {
+      const delta = offsets(clip.id);
       const expr = clip.startExpr;
       if (expr.kind === "absolute") {
-        if (moves) patches.push({ clipId: clip.id, attributes: { "data-start": decimal(clip.start! + delta) } });
-      } else if (moves !== selected.has(expr.refId)) {
+        if (delta !== 0) patches.push({ clipId: clip.id, attributes: { "data-start": decimal(clip.start! + delta) } });
+      } else if (delta !== offsets(expr.refId)) {
         if (!explicit.has(clip.id) || clip.start === undefined) throw new ReplyError(400, "E_MOVE_RELATIVE", `não é possível preservar o início de "${clip.id}"; defina um ID e resolva suas referências`);
-        const offset = expr.offset + (moves ? delta : -delta);
+        const offset = expr.offset + delta - offsets(expr.refId);
         if (!Number.isFinite(offset)) throw new ReplyError(400, "E_MOVE_RELATIVE", `deslocamento inválido em "${clip.id}"`);
         patches.push({ clipId: clip.id, attributes: { "data-start": `${expr.refId} ${offset < 0 ? "-" : "+"} ${decimal(Math.abs(offset))}` } });
       }
@@ -2924,23 +2934,86 @@ data: ${JSON.stringify(job)}
     if (groups.size !== afterGroups.size || [...groups].some(([id, group]) => afterGroups.get(id) !== group)) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O movimento alteraria vínculos.");
     for (const [id] of groups) {
       const before = composition.clips.find(c => c.id === id), after = result.clips.find(c => c.id === id);
-      if (!before || !after || before.offset !== after.offset || before.playbackRate !== after.playbackRate || (before.end === undefined || after.end === undefined || Math.abs(after.end - (before.end + (selected.has(id) ? delta : 0))) > 8 * Number.EPSILON * Math.max(1, Math.abs(after.end)))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O movimento alteraria mídia vinculada.");
+      if (!before || !after || before.offset !== after.offset || before.playbackRate !== after.playbackRate || (before.end === undefined || after.end === undefined || Math.abs(after.end - (before.end + offsets(id))) > 8 * Number.EPSILON * Math.max(1, Math.abs(after.end)))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O movimento alteraria mídia vinculada.");
     }
     const resultClips = flatten(result.clips);
     for (const clip of allClips) {
       const actual = resultClips.find((item) => item.id === clip.id)?.start;
-      const expected = clip.start === undefined ? undefined : clip.start + (selected.has(clip.id) ? delta : 0);
+      const expected = clip.start === undefined ? undefined : clip.start + offsets(clip.id);
       if (actual === undefined ? expected !== undefined : expected === undefined || Math.abs(actual - expected) > 8 * Number.EPSILON * Math.max(1, Math.abs(expected))) {
         throw new ReplyError(400, "E_MOVE_RELATIVE", `não é possível preservar com segurança o início de "${clip.id}"`);
       }
     }
-    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
-    if (next !== source) await commit(`mover ${ids.length} clips`, source, next, entryPath, true);
-    sendJson(res, 200, { ok: true, duration: durationOf(result), history: history.state() });
+    return { source: next, composition: result };
   };
 
-  /** Exclui o lote em memória antes de validar e gravar uma única versão. */
-  const removeBatch = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const rippleDeltas = (source: string, selected: ReadonlySet<string>, groups: ReadonlyMap<string, string>): Map<string, number> => {
+    const clips = loadComposition(source).clips;
+    const epsilon = 1e-9;
+    const fail = (message: string): never => { throw new ReplyError(400, "E_RIPPLE_UNSUPPORTED", message); };
+    const intervals = new Map<string, { start: number; end: number }[]>();
+    for (const id of selected) {
+      const clip = clips.find(item => item.id === id);
+      if (clip?.start === undefined || clip.end === undefined || clip.end <= clip.start) return fail(`Resolva o intervalo de "${id}" antes de excluir com ripple.`);
+      const key = clipTrackKey(clip);
+      const row = intervals.get(key) ?? [];
+      row.push({ start: clip.start, end: clip.end });
+      intervals.set(key, row);
+    }
+    for (const [key, row] of intervals) {
+      const merged: typeof row = [];
+      for (const current of row.sort((a, b) => a.start - b.start)) {
+        const last = merged.at(-1);
+        if (last && current.start <= last.end + epsilon) last.end = Math.max(last.end, current.end);
+        else merged.push(current);
+      }
+      intervals.set(key, merged);
+    }
+    const remaining = clips.filter(clip => !selected.has(clip.id));
+    const deltas = new Map<string, number>();
+    for (const clip of remaining) {
+      const row = intervals.get(clipTrackKey(clip));
+      if (!row) continue;
+      const { start, end } = clip;
+      if (start === undefined || end === undefined) return fail(`Resolva os tempos de "${clip.id}" antes de fechar o intervalo.`);
+      if (row.some(span => start < span.end - epsilon && end > span.start + epsilon)) {
+        return fail(`"${clip.id}" se sobrepõe à seleção na mesma faixa. Ajuste a seleção antes de fechar o intervalo.`);
+      }
+      const elapsed = row.reduce((sum, span) => span.end <= start + epsilon ? sum + (span.end - span.start) : sum, 0);
+      deltas.set(clip.id, -elapsed);
+    }
+    for (const [id, delta] of deltas) {
+      const group = groups.get(id);
+      if (!group || delta === 0) continue;
+      for (const [member, key] of groups) {
+        if (key !== group) continue;
+        const planned = deltas.get(member);
+        if (planned !== undefined && Math.abs(planned - delta) > epsilon) return fail(`As faixas do vínculo de "${id}" precisam fechar o mesmo intervalo.`);
+        deltas.set(member, delta);
+      }
+    }
+    const affectedRows = new Set(remaining.filter(clip => deltas.get(clip.id)).map(clipTrackKey));
+    for (const key of affectedRows) {
+      const row = remaining.filter(clip => clipTrackKey(clip) === key);
+      if (row.some(clip => clip.start === undefined || clip.end === undefined)) return fail("Resolva os tempos da faixa antes de mover os vínculos.");
+      row.sort((a, b) => a.start! - b.start!);
+      for (const [index, clip] of row.entries()) {
+        const shift = deltas.get(clip.id) ?? 0;
+        for (let later = index + 1; later < row.length; later++) {
+          const neighbor = row[later]!;
+          const neighborShift = deltas.get(neighbor.id) ?? 0;
+          if (Math.abs(shift - neighborShift) <= epsilon) continue;
+          if (clip.end! > neighbor.start! + epsilon || clip.end! + shift > neighbor.start! + neighborShift + epsilon) {
+            return fail(`Mover o vínculo alteraria a sobreposição entre "${clip.id}" e "${neighbor.id}".`);
+          }
+        }
+      }
+    }
+    return new Map([...deltas].filter(([, delta]) => delta !== 0));
+  };
+
+  /** Exclui e, quando solicitado, fecha o intervalo em uma única versão. */
+  const removeBatch = async (req: IncomingMessage, res: ServerResponse, ripple = false): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const ids = body.ids;
     if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(ids).size !== ids.length) {
@@ -2949,23 +3022,29 @@ data: ${JSON.stringify(job)}
     const source = await readLocked(entryPath, "utf8");
     const groups = clipLinkGroups(source);
     const selected = new Set<string>(ids);
+    if (ripple) {
+      const selectedGroups = new Set([...selected].map(id => groups.get(id)).filter(id => id !== undefined));
+      for (const [id, group] of groups) if (selectedGroups.has(group)) selected.add(id);
+    }
     const linked = [...selected].filter(id => groups.has(id));
-    if (linked.length && (typeof body.revision !== "string" || body.revision !== sourceRevision(source))) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
+    if ((ripple || linked.length) && body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
     for (const id of linked) {
       if (linkedClipMembers(source, groups.get(id)!).some(member => !selected.has(member))) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "Selecione todos os membros do vínculo.");
     }
+    const deltas = ripple ? rippleDeltas(source, selected, groups) : new Map<string, number>();
     let next = source;
     try {
-      for (const id of ids as string[]) next = deleteClip(next, { clipId: id });
+      for (const id of selected) next = deleteClip(next, { clipId: id });
     } catch (error) {
       if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
       throw error;
     }
     preserveLinkedTiming(linked.length ? unlinkClips(source, linked) : source, next);
+    if (deltas.size) next = moveTimelineClips(next, deltas).source;
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
     if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
-    await commit(`excluir ${ids.length} clips`, source, next, entryPath, linked.length > 0);
-    sendJson(res, 200, { ok: true, duration: durationOf(composition), history: history.state() });
+    await commit(ripple ? "excluir com ripple" : `excluir ${ids.length} clips`, source, next, entryPath, ripple || linked.length > 0);
+    sendJson(res, 200, { ok: true, count: selected.size, duration: durationOf(composition), history: history.state() });
   };
 
   /** `POST /api/clips/<id>/delete` com `{}`; ver `deleteClip`. */
@@ -2983,6 +3062,59 @@ data: ${JSON.stringify(job)}
     const composition = validated(next, "a exclusão deixaria o contrato inválido");
     await commit(`excluir ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id: clipId, duration: durationOf(composition), history: history.state() });
+  };
+
+  const adjustTimelineRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const { clipId, mode, frames, revision } = body;
+    if (typeof clipId !== "string" || !clipId || (mode !== "roll" && mode !== "slip" && mode !== "slide") ||
+        typeof frames !== "number" || !Number.isSafeInteger(frames) || frames === 0) {
+      throw new ReplyError(400, "E_BODY_INVALID", "Escolha um clipe, um ajuste e um número inteiro de quadros diferente de zero.");
+    }
+    const source = await readLocked(entryPath, "utf8");
+    if (revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    let adjusted: ReturnType<typeof adjustTimeline>;
+    try { adjusted = adjustTimeline(source, { clipId, mode, frames }); }
+    catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    await protectTrackEdit(source, adjusted.source);
+    const composition = await validatedTree(adjusted.source, "O ajuste deixaria a composição inválida.");
+    const measured = new Map<string, { path: string; stamp: string; duration: number }>();
+    for (const media of adjusted.media) {
+      const path = subCompositionPath(media.src);
+      if (!path) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "O ajuste exige uma fonte local dentro do projeto.");
+      const key = media.tag + ":" + path;
+      let stat = measured.get(key);
+      if (!stat) {
+        await safeProjectFile(path);
+        const stamp = await studioVideoStamp(path);
+        if (!stamp) throw new ReplyError(404, "E_MEDIA_MISSING", `Arquivo de mídia não encontrado: ${media.src}`);
+        let duration: number;
+        try {
+          duration = options.measureLibraryMedia ? await options.measureLibraryMedia(path, media.tag) :
+            (await measureMedia(await ffprobePath(), path, media.tag)).duration;
+          if (!Number.isFinite(duration) || duration <= 0) throw new Error("duração inválida");
+        } catch (error) {
+          throw new ReplyError(400, "E_MEDIA_PROBE", `Não foi possível medir ${media.src}: ${(error as Error).message}`);
+        }
+        stat = { path, stamp, duration };
+        measured.set(key, stat);
+      }
+      const needed = media.end + (media.frozen ? composition.fps.den / composition.fps.num : 0);
+      if (needed - stat.duration > 0.5e-6 + Number.EPSILON * Math.max(needed, stat.duration)) {
+        throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `O ajuste precisa de ${needed.toFixed(3)} s de "${media.src}", que tem ${stat.duration.toFixed(3)} s.`);
+      }
+    }
+    for (const { path, stamp } of measured.values()) {
+      await safeProjectFile(path);
+      if (await studioVideoStamp(path) !== stamp) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou durante o ajuste.");
+    }
+    if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante o ajuste.");
+    const labels = { roll: "ajustar corte", slip: "deslizar mídia", slide: "deslocar entre vizinhos" };
+    if (adjusted.source !== source) await commit(labels[mode], source, adjusted.source, entryPath, true);
+    sendJson(res, 200, { ok: true, revision: sourceRevision(adjusted.source), duration: durationOf(composition), history: history.state() });
   };
 
   /** `POST /api/clips/<id>/transition` com `{preset, dur, params?}`; ver `applyTransition`. */
@@ -3742,12 +3874,16 @@ data: ${JSON.stringify(job)}
         await serial(() => moveBatch(req, res, true));
         return;
       }
+      if (pathname === "/api/clips/adjust-timeline") {
+        await serial(() => adjustTimelineRequest(req, res));
+        return;
+      }
       if (pathname === "/api/clips/move-batch") {
         await serial(() => moveBatch(req, res));
         return;
       }
-      if (pathname === "/api/clips/delete-batch") {
-        await serial(() => removeBatch(req, res));
+      if (pathname === "/api/clips/delete-batch" || pathname === "/api/clips/delete-ripple") {
+        await serial(() => removeBatch(req, res, pathname.endsWith("/delete-ripple")));
         return;
       }
       if (pathname === "/api/clipboard/paste") { await serial(() => snapshotPaste(req, res)); return; }
