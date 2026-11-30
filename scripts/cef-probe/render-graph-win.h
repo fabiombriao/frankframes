@@ -35,6 +35,20 @@ inline void Require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+inline const AVCodec* FindVulkanDecoder(AVCodecID id) {
+  void* iterator = nullptr;
+  while (const AVCodec* codec = av_codec_iterate(&iterator)) {
+    if (codec->id != id || !av_codec_is_decoder(codec)) continue;
+    for (int index = 0; const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index); ++index) {
+      if (config->device_type == AV_HWDEVICE_TYPE_VULKAN && config->pix_fmt == AV_PIX_FMT_VULKAN &&
+          (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
+        return codec;
+      }
+    }
+  }
+  return nullptr;
+}
+
 struct PlanSource {
   std::string label;
   std::string path;
@@ -90,11 +104,16 @@ class Input {
 
   void Open(const PlanSource& source, AVBufferRef* device) {
     CheckAv(avformat_open_input(&demux_, source.path.c_str(), nullptr, nullptr), "abertura da fonte de vídeo");
-    CheckAv(avformat_find_stream_info(demux_, nullptr), "informações da fonte de vídeo");
-    const AVCodec* codec = nullptr;
-    index_ = av_find_best_stream(demux_, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    // Usa os metadados do contêiner. avformat_find_stream_info pode abrir um
+    // decoder por conta própria antes de configurarmos o dispositivo Vulkan.
+    index_ = av_find_best_stream(demux_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     CheckAv(index_, "stream de vídeo");
     stream = demux_->streams[index_];
+    const AVCodec* codec = FindVulkanDecoder(stream->codecpar->codec_id);
+    if (!codec) {
+      throw std::runtime_error(std::string("codec sem decoder Vulkan: ") + avcodec_get_name(stream->codecpar->codec_id));
+    }
+    timestamp_origin_ = stream->start_time;
     decoder_ = avcodec_alloc_context3(codec);
     frame = av_frame_alloc();
     packet_ = av_packet_alloc();
@@ -110,7 +129,7 @@ class Input {
     };
     CheckAv(avcodec_open2(decoder_, codec, nullptr), "abertura do decoder");
     Require(Next(), "fonte de vídeo sem frames");
-    std::fprintf(stdout, "decoder Vulkan %s\n", source.label.c_str());
+    std::fprintf(stdout, "decoder Vulkan %s: %s\n", source.label.c_str(), codec->name);
   }
 
   bool Next() {
@@ -122,8 +141,8 @@ class Input {
         Require(frame->best_effort_timestamp != AV_NOPTS_VALUE, "frame decodificado sem timestamp");
         // Como -display_rotation 0 no caminho CLI: o grafo aplica a rotação de exibição uma vez.
         av_frame_remove_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX);
-        frame->pts = frame->best_effort_timestamp -
-            (stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time);
+        if (timestamp_origin_ == AV_NOPTS_VALUE) timestamp_origin_ = frame->best_effort_timestamp;
+        frame->pts = frame->best_effort_timestamp - timestamp_origin_;
         return true;
       }
       if (got == AVERROR_EOF) return false;
@@ -167,6 +186,7 @@ class Input {
   AVCodecContext* decoder_ = nullptr;
   AVPacket* packet_ = nullptr;
   int index_ = -1;
+  int64_t timestamp_origin_ = AV_NOPTS_VALUE;
   bool first_ = true;
   bool flushed_ = false;
   bool closed_ = false;

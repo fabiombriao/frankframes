@@ -161,7 +161,7 @@ test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45
   });
 });
 
-test("EDT-132: Studio rastreia e exporta dois painéis na GPU", { timeout: 120_000 }, async t => {
+for (const codec of ["h264", "av1"]) test(`EDT-132: Studio rastreia e exporta dois painéis na GPU com fonte ${codec}`, { timeout: 120_000 }, async t => {
   const portrait = process.env.FRANKFRAMES_FACE_TEST_PORTRAIT;
   if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !portrait) {
     return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_FACE_TEST_PORTRAIT");
@@ -177,7 +177,7 @@ test("EDT-132: Studio rastreia e exporta dois painéis na GPU", { timeout: 120_0
     await run(ffmpeg, ["-nostdin", "-v", "error", "-xerror", "-init_hw_device", "vulkan=vk:NVIDIA", "-filter_hw_device", "vk",
       "-hwaccel", "vulkan", "-hwaccel_device", "vk", "-hwaccel_output_format", "vulkan", "-ss", "3", "-i", portrait,
       "-t", "2", "-filter_complex", graph, "-map", "[out]", "-map", "0:a:0", "-c:a", "copy",
-      "-c:v", "h264_vulkan", "-b:v", "3M", media], { windowsHide: true });
+      "-c:v", `${codec}_vulkan`, "-b:v", "3M", media], { windowsHide: true });
     const source = '<main data-composition-id="base" data-width="720" data-height="640" data-fps="30" data-duration="2"><video data-clip-id="interview" src="two-panels.mp4" data-start="0" data-duration="2"></video></main>';
     await writeFile(entry, source);
     const studio = await startStudio({ entry });

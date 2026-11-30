@@ -54,6 +54,11 @@ na mesma GPU. A barra usa um shader alimentado por valores numéricos. O process
 pasta também contém os logs nativos. Helpers antigos limitam o trecho a 16.384 frames; o helper atualizado anuncia suporte a marcador RGB24. O limite teórico do marcador não garante que trechos próximos desse tamanho possam ser processados, pois a saída do supervisor, a memória e o tempo também impõem limites. Reconstrua e instale o helper para usar o novo protocolo.
 A integração Linux depende da importação e sincronização de superfícies DMA-BUF.
 
+Para abrir uma fonte, o helper seleciona um decoder do codec que anuncie suporte ao dispositivo e
+ao formato de quadro Vulkan. As informações iniciais vêm do contêiner. Formatos que não exponham
+os dados necessários no momento da abertura podem ser recusados. A análise opt-in de
+`packages/cli/test/studio-reframe.test.ts` cobre render de fontes H.264 e AV1 na RTX 4060.
+
 O build gera também `ff-cef-supervisor.exe`, que deve permanecer ao lado do helper. Ele controla
 um Job Object por execução e aguarda seus processos terminarem antes da limpeza. Para executar os
 testes Windows de cancelamento e captura GPU sintética, informe o helper compilado:
