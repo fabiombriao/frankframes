@@ -1079,8 +1079,8 @@ test("PCM: primeiro aparo de música com automação e ducking preserva fades", 
   for (const [name, hz] of [["music.wav", 330], ["voice.wav", 660]] as const)
     await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `sine=frequency=${hz}:sample_rate=48000:duration=10`, "-y", join(dir,name)]);
   const source = `<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="music.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="music" data-fade-in="1" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9},{"time":4,"volume":0.4}]'></audio><audio data-clip-id="v" src="voice.wav" data-start="1" data-duration="1" data-audio-role="voice"></audio><audio data-clip-id="v2" src="voice.wav" data-start="3.6" data-duration="0.8" data-audio-role="voice"></audio></main>`;
-  for (const rate of [1, 1.5]) for (const cut of [.75, 3.75]) {
-    const original = source.replace('src="music.wav"', `src="music.wav" data-playback-rate="${rate}"`);
+  for (const speed of ['data-playback-rate="1"','data-playback-rate="1.5"',`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}'`]) for (const cut of [.75, 3.75]) {
+    const original = source.replace('src="music.wav"', `src="music.wav" ${speed}`);
     const edited = trimClipStart(original, {clipId:"a", start:cut});
     const buffers: Buffer[] = [];
     for (const [i, html] of [original, edited].entries()) {
@@ -1093,6 +1093,27 @@ test("PCM: primeiro aparo de música com automação e ducking preserva fades", 
     for (let sample=Math.ceil((cut+.02)*48000); sample<4.48*48000; sample++) {
       const delta=Math.abs(buffers[0]!.readInt16LE(sample*2)-buffers[1]!.readInt16LE(sample*2));
       assert.ok(delta<=3, `corte ${cut}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
+test("PCM: primeiro aparo em curva de velocidade preserva fases dos fades", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(); const dir=await tempDir(t,"ff-trim-speed-fade-");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=8","-y",join(dir,"source.wav")]);
+  const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="source.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1"></audio></main>`;
+  for(const pitch of [true,false]) for(const [cut,previous] of [[.75,false],[3.75,false],[3.75,true]] as const){
+    const authored=source.replace('data-start="0.5"',`data-preserve-pitch="${pitch}" data-start="0.5"`);
+    const original=previous ? trimClipStart(authored,{clipId:"a",start:2}) : authored;
+    const edited=trimClipStart(original,{clipId:"a",start:cut}), samples:Buffer[]=[];
+    for(const [i,html] of [original,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5});
+      const out=join(dir,`${cut}-${i}.wav`),raw=join(dir,`${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil((cut+.02)*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`corte ${cut}, amostra ${sample}: diferença ${delta}`);
     }
   }
 });

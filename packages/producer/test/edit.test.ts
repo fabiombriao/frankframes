@@ -1143,6 +1143,15 @@ test("primeiro aparo dentro de fade cria janela recuperável e recusa casos não
   }
 });
 
+test("aparo em curva dentro do fade mantém curva, offset e restauração", () => {
+  const source = `<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="a.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1"></audio></main>`;
+  const cut=trimClipStart(source,{clipId:"a",start:.75});
+  const c=clipsOf(cut).get("a")!;
+  assert.deepEqual([c.fadeDuration,c.fadeElapsed,c.speedCurve?.elapsed,c.offset],[4,.25,.25,.640625]);
+  const restored=clipsOf(trimClipStart(cut,{clipId:"a",start:.5})).get("a")!;
+  assert.deepEqual([restored.fadeElapsed,restored.speedCurve?.elapsed,restored.offset],[0,0,.5]);
+});
+
 test("aparo com motion não é bloqueado por transição entre outros clips", () => {
   const source = `<div data-composition-id="main" data-root="true" data-duration="12"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="3" data-transition="empurrar"></div><div data-clip-id="c" data-start="b + 1" data-duration="3" data-enter="surgir dur=2"></div></div>`;
   const before = loadComposition(source);
