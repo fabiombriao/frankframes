@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseChangeManifest, TransactionConflictError, type ChangeManifest, type FileChange } from "./studio-change-manifest.ts";
@@ -41,7 +41,15 @@ function publish(root: string, change: FileChange): void {
   try {
     const fd = openSync(temporary, "wx");
     try { writeFileSync(fd, change.after, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(temporary, file);
+    if (change.before === null) {
+      // A criação precisa ser exclusiva mesmo se outro processo criar o destino
+      // entre a última conferência e a publicação.
+      try { linkSync(temporary, file); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new TransactionConflictError();
+        throw error;
+      }
+    } else renameSync(temporary, file);
   } finally { rmSync(temporary, { force: true }); }
 }
 function roots(project: string, journal: string): string {
@@ -87,7 +95,7 @@ function finish(root: string, directory: string, manifest: ChangeManifest, compl
     check(root, manifest.changes, i, recovering && i === completed);
     const change = manifest.changes[i]!;
     const actual = contents(root, change);
-    if (actual === change.before) publish(root, change);
+    if (actual === change.before) { step?.("before-publish", i); publish(root, change); }
     else if (!(recovering && i === completed && actual === change.after)) throw new TransactionConflictError();
     step?.("published", i);
     writeJournal(directory, { version: 1, manifest, completed: i + 1, project: root });

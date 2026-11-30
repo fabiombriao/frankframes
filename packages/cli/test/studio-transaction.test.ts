@@ -109,6 +109,19 @@ test("rechecagem bloqueia mudança entre validação e publicação", () => {
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test("criação concorrente na publicação nunca é sobrescrita", () => {
+  const { base, root, journal } = fixture();
+  try {
+    const create = { version: 1, changes: [{ path: "b", before: null, after: "cópia" }] };
+    assert.throws(() => applyTransaction(root, journal, create, name => {
+      if (name === "before-publish") writeFileSync(join(root, "b"), "externo");
+    }), { code: "E_TRANSACTION_CONFLICT" });
+    assert.equal(readFileSync(join(root, "b"), "utf8"), "externo");
+    assert.throws(() => recoverTransaction(root, journal), { code: "E_TRANSACTION_CONFLICT" });
+    assert.ok(existsSync(join(journal, "journal.json")));
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("recuperação recusa outro projeto e mantém journal e arquivos", () => {
   const { base, root, journal } = fixture();
   try {
