@@ -29,3 +29,13 @@ um quadro na rota `cef-vulkan`, um pelas marcas salvas e outro pelo intervalo ex
 em Vulkan distinguiram o gráfico azul da sequência alternativa e o laranja da principal. O teste também
 verificou os HTMLs autorais intactos, a serialização dos renders e a continuação após um conflito de publicação.
 
+Com o helper `FF_CEF_HTML_ONLY_V1`, o Studio também exportou um trecho de quatro quadros e uma capa de
+uma composição gráfica de 256 × 256, sem fonte de vídeo. O trecho saiu em AV1 com áudio AAC. O relatório
+confirmou `cef-vulkan`, zero callbacks em software e ausência da passagem de geometria de vídeo.
+As amostras 2 × 2 em Vulkan confirmaram fundo branco, troca de verde para magenta e capa no quadro 6.
+A sondagem reconheceu o helper anterior como incompatível com esta rota e recusou mídia incorporada fora da timeline.
+
+Uma rodada da sonda com textura de entrada de 32 × 32, 12 quadros e preset `draft` levou 1,19 s em 1920 × 1080
+e 1,07 s em 1080 × 1920, a 30 FPS na RTX 4060. São tempos pontuais da sondagem, sem comparação de latência
+com a versão anterior. O teste com mídia A001 passou pelo mesmo helper instalado.
+

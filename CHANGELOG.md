@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- CEF/Vulkan exporta composições gráficas e capas sem fonte de vídeo em um passe. A sondagem Vulkan escala a textura de teste na GPU.
+
 - Studio seleciona composições salvas do projeto e enfileira um lote com destino e intervalo por sequência.
 
 - Studio exporta uma capa AVIF do quadro escolhido pela fila CEF/Vulkan estrita.

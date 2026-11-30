@@ -78,7 +78,7 @@ inline RenderPlan LoadRenderPlan(const std::string& path) {
   Require(background == "0" || background == "1", "fundo do plano CEF inválido");
   plan.background = background == "1";
   const int count = std::stoi(line());
-  Require(!plan.output.empty() && plan.rate > 0 && count > 0 && count <= 4096, "plano CEF inválido");
+  Require(!plan.output.empty() && plan.rate > 0 && count <= 4096 && (count != 0 || !plan.background), "plano CEF inválido");
   for (int i = 0; i < count; ++i) {
     PlanSource src;
     src.label = line();

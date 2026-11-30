@@ -47,7 +47,13 @@ O `--vram` também encontra o executável em `cef/win64/ff-cef-probe.exe` abaixo
 `cmake --install out/cef-probe/repro --config Release --prefix vendor/cef`.
 Ao atualizar uma instalação antiga, reconstrua os dois executáveis e repita a instalação no mesmo prefixo; `setup` e `doctor` avisam se o supervisor estiver ausente. O CEF é opcional nesses comandos. Uma execução CEF iniciada falha se não puder usar GPU.
 
-O primeiro passe em CEF transmite só os metadados de vídeo e layout. O segundo entrega texturas
+Para composições sem fonte de vídeo, o helper que anuncia `FF_CEF_HTML_ONLY_V1` recebe um plano
+com zero fontes. O grafo consome apenas a textura da composição. Há um único passe de captura e
+encode Vulkan. A área transparente do documento recebe o branco da captura integral, com os
+marcadores mantidos fora desse fundo. O teste opt-in `studio-cef-html-gpu.test.ts` cobre MP4 com
+áudio, capa AVIF e um intervalo que atravessa uma troca visual.
+
+Nas composições com vídeo, o primeiro passe em CEF transmite só os metadados de vídeo e layout. O segundo entrega texturas
 para o grafo libavfilter nativo, que decodifica, compõe vídeo, vidro, gradiente e HTML e codifica AV1
 na mesma GPU. A barra usa um shader alimentado por valores numéricos. O processo principal monta o
 áudio e o MP4. Use `--keep` para guardar o plano e os shaders. Com `FRANKFRAMES_CEF_TRACE=1` essa

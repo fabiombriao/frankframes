@@ -30,6 +30,19 @@ test("CEF antigo com offset falha com orientação acionável", () => {
 });
 const run = promisify(execFile);
 
+test("CEF compõe HTML puro com zero fontes e sem transferência dos quadros ao host", async (t) => {
+  const directory = await tempDir(t, "ff-cef-html-plan-");
+  await writeCefRenderPlan({
+    capture: { frames: [], hashes: new Map(), rgbFrames: new Set(), background: false },
+    sources: [], viewport: { width: 256, height: 256 }, fps: { num: 12, den: 1 },
+    directory, outPath: join(directory, "html.mp4"), codec: "av1", preset: "draft", warnings: [],
+  });
+  const [version, , , background, sources, graph] = (await readFile(join(directory, "cef.plan"), "utf8")).split(/\r?\n/);
+  assert.deepEqual([version, background, sources], ["frankframes-cef-v1", "0", "0"]);
+  assert.match(graph!, /^\[cefhtml\].*libplacebo=.*format=vulkan\[out\]$/);
+  assert.doesNotMatch(graph!, /hwupload|hwdownload|rawvideo|cefv\d/);
+});
+
 test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader", async (t) => {
   const directory = await tempDir(t, "ff-cef-plan-");
   const video = { clipId: "source", fit: "cover" as const, position: [.5, .5] as [number, number],

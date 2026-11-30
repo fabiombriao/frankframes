@@ -193,10 +193,10 @@ export async function probeLayeredVram(
   const file = join(directory, "probe-vram.mp4");
   let stage: "codificação" | "decodificação" = "codificação";
   try {
-    const inputFilter = "format=nv12,hwupload,format=vulkan";
-    const filter = delivery.outputColorProfile === undefined ? inputFilter : `${inputFilter},${vulkanOutputFilter(undefined, delivery.outputColorProfile)}`;
+    // O teste gera só uma textura mínima no host. Valida as dimensões de saída depois da escala na GPU.
+    const filter = `format=nv12,hwupload,format=vulkan,${vulkanOutputFilter(viewport, delivery.outputColorProfile)}`;
     await execute(ffmpeg, [
-      ...common, "-f", "lavfi", "-i", `testsrc2=s=${viewport.width}x${viewport.height}:r=${fps.num}/${fps.den}`,
+      ...common, "-f", "lavfi", "-i", `testsrc2=s=32x32:r=${fps.num}/${fps.den}`,
       "-vf", filter, "-frames:v", "12",
       ...vulkanEncoderArgs(viewport, fps, preset, delivery.targetVideoBitrate), "-y", file,
     ], probe);
@@ -319,8 +319,13 @@ interface CefSource {
 export async function writeCefRenderPlan(options: LayeredEncodeOptions): Promise<void> {
   if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const sources: CefSource[] = [];
-  await buildLayeredArgs({ ...options, vram: true }, new Set(), new Map(), sources);
-  const graph = await readFile(join(options.directory, "layers.filter"), "utf8");
+  let graph: string;
+  if (options.sources.length === 0) {
+    graph = `[cefhtml]setparams=colorspace=gbr:color_trc=iec61966-2-1:color_primaries=bt709,${vulkanOutputFilter(options.outputSize, options.outputColorProfile)}[out]\n`;
+  } else {
+    await buildLayeredArgs({ ...options, vram: true }, new Set(), new Map(), sources);
+    graph = await readFile(join(options.directory, "layers.filter"), "utf8");
+  }
   const fields = [
     "frankframes-cef-v1", options.outPath,
     String(options.targetVideoBitrate ?? vulkanBitrate(options.outputSize ?? options.viewport, options.fps, options.preset)), options.capture.background ? "1" : "0",

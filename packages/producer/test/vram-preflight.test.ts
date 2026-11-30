@@ -100,3 +100,20 @@ test("sonda distingue decodificação e preserva cancelamento", async () => {
     await assert.rejects(probeLayeredVram(...args, controller.signal, cancel), { name: "AbortError" });
   });
 });
+
+test("sonda Vulkan amplia a textura mínima na GPU até a resolução solicitada", async () => {
+  const { probeLayeredVram } = await import("../src/layered-encode.ts");
+  const { withTempDir } = await import("../../../scripts/test-support/temp.ts");
+  await withTempDir("ff-probe-vram-scale-", async dir => {
+    const commands: string[][] = [];
+    const result = await probeLayeredVram("fake", [], { width: 1920, height: 1080 }, { num: 30, den: 1 }, "draft", dir, undefined, async (_exe, args) => {
+      commands.push(args);
+    });
+    assert.equal(result, undefined);
+    const encode = commands[0]!;
+    assert.ok(encode.includes("testsrc2=s=32x32:r=30/1"));
+    const filter = encode[encode.indexOf("-vf") + 1]!;
+    assert.match(filter, /hwupload,format=vulkan,libplacebo=w=1920:h=1080/);
+    assert.doesNotMatch(filter, /hwdownload/);
+  });
+});

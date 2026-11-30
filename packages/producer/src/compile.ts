@@ -511,10 +511,13 @@ export function annotateCompiled(html: string, composition: Composition): Compil
 }
 
 /** A mídia mantém a caixa CSS, mas o Chrome não pede a fonte original para capturar as camadas. */
-export function layeredPage(html: string): { html: string; scripted: boolean } {
+export function layeredPage(html: string): { html: string; scripted: boolean; hasEmbeddedMedia: boolean } {
   const document = parse(html) as unknown as P5Node;
+  const embeddedMediaTags = new Set(["video", "iframe", "object", "embed"]);
   let scripted = false;
+  let hasEmbeddedMedia = false;
   for (const node of walk(document.childNodes)) {
+    if (node.tagName !== undefined && embeddedMediaTags.has(node.tagName)) hasEmbeddedMedia = true;
     if (node.tagName === "video") {
       removeAttr(node, "src");
       removeAttr(node, "poster");
@@ -522,7 +525,7 @@ export function layeredPage(html: string): { html: string; scripted: boolean } {
     }
     if (node.tagName === "script" || node.attrs?.some(({ name }) => name.startsWith("on"))) scripted = true;
   }
-  return { html: serialize(document as never), scripted };
+  return { html: serialize(document as never), scripted, hasEmbeddedMedia };
 }
 
 /** Conveniência do producer: merge + ids + contrato + anotação numa chamada. */

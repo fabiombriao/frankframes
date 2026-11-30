@@ -100,15 +100,23 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
 export const CEF_FRAME_LIMIT = 16_384;
 export const CEF_RGB24_FRAME_LIMIT = 16_777_215;
 
-export async function cefFrameLimit(executable: string, signal?: AbortSignal): Promise<number> {
+async function cefCapabilities(executable: string, signal?: AbortSignal): Promise<string[]> {
   try {
     const { stdout } = await runCef(executable, ["--ff-capabilities"], dirname(executable), 15_000, signal);
-    return stdout.split(/\r?\n/).includes("FF_CEF_MARKER_RGB24_V1") ? CEF_RGB24_FRAME_LIMIT : CEF_FRAME_LIMIT;
+    return stdout.split(/\r?\n/);
   } catch (error) {
     signal?.throwIfAborted();
-    if ((error as { code?: unknown }).code === 2) return CEF_FRAME_LIMIT;
+    if ((error as { code?: unknown }).code === 2) return [];
     throw error;
   }
+}
+
+export async function cefFrameLimit(executable: string, signal?: AbortSignal): Promise<number> {
+  return (await cefCapabilities(executable, signal)).includes("FF_CEF_MARKER_RGB24_V1") ? CEF_RGB24_FRAME_LIMIT : CEF_FRAME_LIMIT;
+}
+
+export async function cefSupportsHtmlOnly(executable: string, signal?: AbortSignal): Promise<boolean> {
+  return (await cefCapabilities(executable, signal)).includes("FF_CEF_HTML_ONLY_V1");
 }
 const wrapperName = "__ff_cef_render.html";
 
@@ -152,7 +160,7 @@ interface CefOptions {
   entryDir: string;
   html: string;
   sparse: boolean;
-  manifest: LayeredMediaManifest;
+  manifest?: LayeredMediaManifest;
   sources: LayeredSource[];
   viewport: Viewport;
   fps: Fps;
@@ -229,8 +237,12 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
   }
   if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const { viewport, fps, total, signal } = options;
+  const htmlOnly = options.sources.length === 0;
   const entryName = basename(options.entry);
-  const inspect = `<script>window.__ffCefProbeInspect = () => (${inspectFrame.toString()})(${options.sparse}, true);</script>`;
+  const inspect = htmlOnly
+    ? `<script>window.__ffCefProbeInspect = () => document.querySelector("video, iframe, object, embed")
+      ? { error: "vídeo ou mídia incorporada fora da timeline" } : {};</script>`
+    : `<script>window.__ffCefProbeInspect = () => (${inspectFrame.toString()})(${options.sparse}, true);</script>`;
   // O helper usa o FPS do MP4. O adaptador aplica a fase da seleção só aos seeks
   // do helper, sem alterar __ff na página ou a API dos scripts autorais.
   const sourceStartSeconds = options.videoClock?.sourceStartSeconds ?? 0;
@@ -250,17 +262,20 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
       }
     });
   </script>`;
-  const html = options.html.replace("</head>", () => inspect + "</head>");
+  const page = htmlOnly
+    ? options.html.replace(/<head\b[^>]*>/i, opening => opening + `<meta http-equiv="Content-Security-Policy" content="media-src 'none'; frame-src 'none'; object-src 'none'">`)
+    : options.html;
+  const html = page.replace("</head>", () => inspect + "</head>");
   const virtualPath = resolve(options.entryDir, wrapperName);
   let background: string | undefined;
   const server = await startServer(options.entryDir, {
     page: { path: entryName, html },
-    manifest: options.manifest,
+    ...(options.manifest === undefined ? {} : { manifest: options.manifest }),
     readFile: (path) => {
       if (path !== virtualPath) return readFile(path);
       const style = background?.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
       return Promise.resolve(Buffer.from(`<!doctype html><meta charset="utf-8">
-<style>html,body{margin:0;overflow:hidden;background:transparent}iframe{display:block;border:0}</style>
+<style>html,body{margin:0;overflow:hidden;background:transparent}iframe{display:block;border:0${htmlOnly ? ";background:white" : ""}}</style>
 ${clockAdapter}
 ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;${style}"></div>`}
 <iframe id="composition" src="/${encodeURIComponent(entryName)}" width="${viewport.width}" height="${viewport.height}"${style === undefined ? "" : ' style="visibility:hidden"'}></iframe>`));
@@ -289,9 +304,12 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
     } finally { if (traceFd !== undefined) closeSync(traceFd); }
   };
   try {
-    const metadata = cefMetadataReader(total);
-    await execute("--scan", "na inspeção da cena", metadata);
-    const frames = metadata.finish();
+    let frames: PageFrame[] = [];
+    if (!htmlOnly) {
+      const metadata = cefMetadataReader(total);
+      await execute("--scan", "na inspeção da cena", metadata);
+      frames = metadata.finish();
+    }
     background = frames[0]?.background;
     if (frames.some((frame) => frame.background !== background)) throw new LayeredError("o gradiente de fundo precisa ser estático");
     await writeCefRenderPlan({

@@ -1514,6 +1514,18 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   usa a mesma fila, revisão, cancelamento e publicação atômica sem sobrescrita por padrão. O relatório mostra
   o quadro escolhido e abre a imagem pelo aplicativo associado ao AVIF no sistema.
 
+  **Composições gráficas em CEF/Vulkan.** O mesmo modo estrito atende composições sem vídeo com
+  helper que anuncie `FF_CEF_HTML_ONLY_V1`. Há um único passe de captura e o grafo codifica a textura
+  HTML na GPU. Quando o documento é transparente, o viewport recebe o branco da captura integral.
+  A trilha de áudio continua a partir do mix da timeline. Se a composição não tem vídeo na timeline,
+  vídeo e mídia incorporada na página são recusados explicitamente. O Studio pede atualização quando
+  a capacidade de captura gráfica falta no helper.
+
+  A sondagem de encode Vulkan transfere uma textura de teste NV12 de 32 × 32 por quadro e usa
+  libplacebo para obter as dimensões solicitadas já na GPU. São 18.432 bytes de pixels NV12 de entrada
+  para 12 quadros, em vez de 37.324.800 no caso nominal de uma sonda de 1920 × 1080. A conta compara
+  o payload dos pixels de entrada, sem contabilizar alinhamento ou tráfego interno do driver.
+
   **Lote de sequências (EDT-146).** `GET /api/export/sequences` lista as composições HTML na pasta da
   entrada e em `sequences/`, com a revisão, sugestão de destino e marcas I/O quando salvas. A lista ignora
   arquivos sem raiz de composição e subcomposições de legenda. Os destinos sugeridos preservam a hierarquia

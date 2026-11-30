@@ -25,7 +25,7 @@ import type { OutputColorProfile } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
-import { CEF_FRAME_LIMIT, cefFrameLimit, CefInstallationError, CefTerminationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
+import { CEF_FRAME_LIMIT, cefFrameLimit, cefSupportsHtmlOnly, CefInstallationError, CefTerminationError, renderCefLayers, resolveCefExecutable } from "./cef-render.ts";
 
 const run = promisify(execFile);
 
@@ -448,8 +448,12 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     const cef = await resolveCefExecutable();
     throwIfCanceled(signal, "probe");
     if (cef === undefined) return { available: false, cef: false, proof: "unavailable", reason: "executável CEF indisponível para esta plataforma" };
-    if (prepared.layeredSources === undefined || prepared.layeredSources.length === 0)
-      return { available: false, cef: true, proof: "unavailable", reason: "a composição não possui fontes de vídeo compatíveis com camadas" };
+    if (prepared.layeredSources === undefined) {
+      if (layeredPage(prepared.compiledHtml).hasEmbeddedMedia)
+        return { available: false, cef: true, proof: "unavailable", reason: "vídeo ou mídia incorporada fora da timeline; adicione as fontes de vídeo como clips" };
+      if (!await cefSupportsHtmlOnly(cef, signal))
+        return { available: false, cef: true, proof: "unavailable", reason: "atualize o helper CEF para exportar composições sem vídeo pela GPU" };
+    }
     if (totalFrames > CEF_FRAME_LIMIT) {
       const limit = await cefFrameLimit(cef, signal);
       if (totalFrames > limit) return { available: false, cef: true, proof: "unavailable", reason: `CEF suporta até ${limit} frames` };
@@ -457,7 +461,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
     try {
-      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, options.outputSize ?? prepared.viewport, fps, options.preset ?? "standard", directory, signal, undefined, options);
+      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources ?? [], options.outputSize ?? prepared.viewport, fps, options.preset ?? "standard", directory, signal, undefined, options);
       throwIfCanceled(signal, "probe");
       return reason === undefined ? { available: true, cef: true, proof: "pending" } : { available: false, cef: true, proof: "unavailable", reason };
     } finally { await rm(directory, { recursive: true, force: true }); }
@@ -648,29 +652,36 @@ async function renderPipeline(
     const layerManifest: LayeredMediaManifest | undefined = layered === undefined
       ? undefined
       : { layered: true, fps, clips: layered.map(({ timing }) => timing) };
-    const cefExecutable = options.vram === true && codec === "av1" && gpu !== "software" && layerManifest !== undefined
+    const candidate = options.vram === true && codec === "av1" && gpu !== "software"
       ? await resolveCefExecutable()
       : undefined;
+    const htmlOnly = candidate !== undefined && layered === undefined && !layeredPage(prepared.compiledHtml).hasEmbeddedMedia &&
+      await cefSupportsHtmlOnly(candidate, signal);
+    const cefExecutable = layerManifest !== undefined || htmlOnly ? candidate : undefined;
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
       warnings.push("Captura CEF indisponível para esta combinação: as camadas HTML serão capturadas pelo Chrome e transferidas pela memória do host.");
     }
+    if (candidate !== undefined && layered === undefined && !htmlOnly) {
+      warnings.push("A rota CEF/Vulkan sem vídeo está indisponível para esta composição; usando a rota integral de captura.");
+    }
     const manifest = layerManifest ?? prepared.manifest;
     const layersDir = join(workDir, "layers");
-    if (layered !== undefined) await mkdir(layersDir);
+    if (layered !== undefined || htmlOnly) await mkdir(layersDir);
     else if (keepFrames) await mkdir(framesDir, { recursive: true });
     throwIfCanceled(signal, "capture");
     progress("capture", 25, workerPlan.summary);
     let cefRendered = false;
     let videoRoute: NonNullable<RenderResult["videoRoute"]> = layered === undefined ? "integral" : "camadas";
-    if (cefExecutable !== undefined && page !== undefined && layered !== undefined && layerManifest !== undefined) {
-      progress("capture", 25, "CEF: inspeção de geometria e tempos");
+    if (cefExecutable !== undefined) {
+      if (!htmlOnly) progress("capture", 25, "CEF: inspeção de geometria e tempos");
       let cefPercent = 25;
       try {
         await renderCefLayers({
-          executable: cefExecutable, entry: prepared.entry, entryDir, html: page.html, sparse: !page.scripted,
-          manifest: layerManifest, sources: layered, viewport, fps, total: totalFrames, startFrame, directory: layersDir,
+          executable: cefExecutable, entry: prepared.entry, entryDir, html: page?.html ?? prepared.compiledHtml, sparse: page?.scripted === false,
+          ...(layerManifest === undefined ? {} : { manifest: layerManifest }),
+          sources: layered ?? [], viewport, fps, total: totalFrames, startFrame, directory: layersDir,
           outPath: videoPath, preset, warnings, ...signalOption,
           ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
           ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),

@@ -346,6 +346,7 @@ int main(int argc, char** argv) {
   if (sub >= 0) return sub;
   if (argc == 2 && std::string(argv[1]) == "--ff-capabilities") {
     std::puts("FF_CEF_MARKER_RGB24_V1");
+    std::puts("FF_CEF_HTML_ONLY_V1");
     return 0;
   }
   if (argc != 7 && argc != 8 && argc != 9) {
