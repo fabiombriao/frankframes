@@ -335,6 +335,24 @@ test("colisão autoral aninhada é recusada, inclusive após variável; cópias 
   assert.equal(repeated.composition.ok, true, JSON.stringify(repeated.composition.diagnostics));
 });
 
+test("cópia independente mantém IDs e referências locais sem ocultar colisões internas", async t => {
+  const dir = await tempDir(t, "ff-independent-scope-");
+  const block = '<main data-composition-id="sub"><div data-clip-id="first" data-start="0" data-duration="1" data-enter="subir dur=0.3"></div><div data-clip-id="second" data-start="first + 0.5" data-duration="1"></div></main>';
+  await writeFile(join(dir, "original.html"), block);
+  await writeFile(join(dir, "copy.html"), block);
+  const entry = '<main data-composition-id="root" data-duration="8"><div data-clip-id="one" data-composition-id="sub" data-composition-src="original.html" data-start="0" data-duration="3"></div><div data-clip-id="two" data-composition-id="sub" data-composition-src="copy.html" data-ff-independent-scope="true" data-start="3" data-duration="3"></div></main>';
+  const result = await compileComposition({ entryDir: dir, entryHtml: entry });
+  assert.equal(result.composition.ok, true, JSON.stringify(result.composition.diagnostics));
+  assert.deepEqual(result.composition.clips.map(c => c.children.map(item => item.start)), [[0, 1.5], [0, 1.5]]);
+  assert.notEqual(result.composition.clips[0]!.children[0]!.id, result.composition.clips[1]!.children[0]!.id);
+  assert.match(result.html, /data-enter="subir dur=0.3"/);
+  const bad = block.replace('data-clip-id="second"', 'data-clip-id="first"');
+  await writeFile(join(dir, "copy.html"), bad);
+  const invalid = await compileComposition({ entryDir: dir, entryHtml: entry });
+  assert.equal(invalid.composition.ok, false);
+  assert.ok(invalid.composition.diagnostics.some(d => d.code === "E_DUPLICATE_ID"));
+});
+
 test("ID gerado substituído por variável igual é autoral e marcadores da fonte não o ocultam", async t => {
   const { applyVariables } = await import("../src/variables.ts");
   const { materializeClipIds, validateAuthoredIds } = await import("../src/compile.ts");

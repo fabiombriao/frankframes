@@ -22,7 +22,7 @@ export function planIndependentBlockCopy(input: {
   const block = loadComposition(input.block);
   if (!block.ok) throw new Error("subcomposição inválida");
   const copied = duplicateClip(input.entry, { clipId: input.clipId, newId: input.newId, at: input.at });
-  const entry = applyPatches(copied.source, [{ clipId: input.newId, attributes: { "data-composition-src": input.copyPath } }]);
+  const entry = applyPatches(copied.source, [{ clipId: input.newId, attributes: { "data-composition-src": input.copyPath, "data-ff-independent-scope": "true" } }]);
   if (!loadComposition(entry).ok) throw new Error("cópia deixaria composição inválida");
   return {
     manifest: parseChangeManifest({ version: 1, changes: [

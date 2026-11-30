@@ -273,23 +273,26 @@ function materializeSourceIds(html: string, source = ""): string {
 /** Detecta colisões autorais antes que os IDs privados de instância as ocultem. */
 export function validateAuthoredIds(html: string, composition: Composition): void {
   const document = parse(html) as unknown as P5Node;
-  const seen = new Map<string, string>();
+  const seen = new Map<string, Map<string, string>>();
+  let nextScope = 0;
   const root = [...walk(document.childNodes)].find(node => attr(node, "data-composition-id") !== undefined);
-  const visit = (nodes: P5Node[] | undefined): void => { for (const node of nodes ?? []) {
+  const visit = (nodes: P5Node[] | undefined, scope = "root"): void => { for (const node of nodes ?? []) {
     const transparent = attr(node, "data-ff-template-root") === "true";
     const host = !transparent && (attr(node, "data-composition-id") !== undefined || attr(node, "data-ff-subcomposition") === "true" || attr(node, "data-composition-src") !== undefined);
     const timed = !transparent && (attr(node, "data-start") !== undefined || (attr(node, "data-track") !== undefined && attr(node, "data-duration") !== undefined) || MEDIA[node.nodeName] === true);
-    if (!host && !timed) { visit(node.childNodes); continue; }
+    if (!host && !timed) { visit(node.childNodes, scope); continue; }
     const origin = attr(node, "data-ff-origin-node");
     const id = (attr(node, "data-clip-id") ?? attr(node, "data-composition-id"))?.trim();
     if (origin && id && id !== attr(node, "data-ff-generated-id")) {
-      const previous = seen.get(id);
+      let local = seen.get(scope);
+      if (!local) { local = new Map(); seen.set(scope, local); }
+      const previous = local.get(id);
       if (previous && previous !== origin) {
         composition.diagnostics.push({ code: "E_DUPLICATE_ID", severity: "error", message: `id de clip duplicado: "${id}"`, clipId: id, hint: "use IDs distintos para elementos autorais diferentes" });
         composition.ok = false;
-      } else seen.set(id, origin);
+      } else local.set(id, origin);
     }
-    if (host) visit(node.childNodes);
+    if (host) visit(node.childNodes, attr(node, "data-ff-subcomposition") === "true" && attr(node, "data-ff-independent-scope") === "true" ? `copy-${nextScope++}` : scope);
   } };
   visit(root?.childNodes);
 }
