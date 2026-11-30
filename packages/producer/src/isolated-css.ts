@@ -1,13 +1,15 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { generate, parse, walk } from "css-tree";
 
-/** Gera CSS por instância. Não altera o HTML nem libera automaticamente casos não suportados. */
-export function isolateBlockCss(css: string, scopeId: string): string {
+/** Transforma conjuntamente folhas e atributos style de uma instância, sem alterar os originais. */
+export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], scopeId: string): { sheets: string[]; inlineStyles: string[] } {
   if (!/^[a-z0-9-]+$/.test(scopeId)) throw new Error("identificador CSS inválido");
-  const ast = parse(css, { onParseError: () => { throw new Error("CSS inválido"); } });
+  const parseError = () => { throw new Error("CSS inválido"); };
+  const stylesheets = sheets.map(css => parse(css, { onParseError: parseError }));
+  const inline = inlineStyles.map(css => parse(css, { context: "declarationList", onParseError: parseError }));
   const animations = new Map<string, string>();
   const reserved = new Set(["none", "initial", "inherit", "unset", "revert", "revert-layer", "linear", "ease", "ease-in", "ease-out", "ease-in-out", "infinite", "normal", "reverse", "alternate", "alternate-reverse", "forwards", "backwards", "both", "running", "paused", "step-start", "step-end"]);
-  walk(ast, node => {
+  for (const ast of stylesheets) walk(ast, node => {
     if (node.type === "Raw") throw new Error("CSS contém sintaxe não analisada");
     if (node.type !== "Atrule") return;
     const name = node.name.toLowerCase();
@@ -18,7 +20,8 @@ export function isolateBlockCss(css: string, scopeId: string): string {
       animations.set(original, `ff-${scopeId}-${original}`);
     } else if (name !== "media" && name !== "supports") throw new Error(`regra @${name} ainda não suportada`);
   });
-  walk(ast, node => {
+  for (const ast of [...stylesheets, ...inline]) walk(ast, node => {
+    if (node.type === "Raw") throw new Error("CSS contém sintaxe não analisada");
     if (node.type === "Atrule" && ["keyframes", "-webkit-keyframes"].includes(node.name.toLowerCase()) && node.prelude?.type === "AtrulePrelude") {
       const name = node.prelude.children.first;
       if (name?.type === "Identifier") name.name = animations.get(name.name)!;
@@ -33,5 +36,13 @@ export function isolateBlockCss(css: string, scopeId: string): string {
     if (node.type === "TypeSelector" && /^(?:html|body)$/i.test(node.name)) throw new Error("seletor global html/body não suportado");
     if (node.type === "PseudoClassSelector" && node.name.toLowerCase() === "root") throw new Error("seletor global :root não suportado");
   });
-  return `@scope ([data-ff-css-scope="${scopeId}"]) {${generate(ast)}}`;
+  return {
+    sheets: stylesheets.map(ast => `@scope ([data-ff-css-scope="${scopeId}"]) {${generate(ast)}}`),
+    inlineStyles: inline.map(ast => generate(ast)),
+  };
+}
+
+/** Gera CSS por instância. Não altera o HTML nem libera automaticamente casos não suportados. */
+export function isolateBlockCss(css: string, scopeId: string): string {
+  return isolateBlockCssBundle([css], [], scopeId).sheets[0]!;
 }
