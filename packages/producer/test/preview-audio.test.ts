@@ -22,6 +22,38 @@ import { fadeAudioTrack, trimClipStart, splitClip, splitLinkedClips } from "../s
 
 const run = promisify(execFile);
 
+test("divisão de música sem fade preserva PCM com ducking de voz", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-music-split-duck-");
+  await writeFile(join(dir, "tone.wav"), tone(4));
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume="0.3"></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.7"></audio></main>`;
+  const split = splitClip(source, { clipId: "m", at: 2, newId: "m2" });
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 4 }), totalSeconds: 4, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  const before = await pcm(source, "before.wav"), after = await pcm(split, "after.wav");
+  assert.equal(after.length, before.length);
+  for (let i = 0; i < before.length; i += 2) assert.ok(Math.abs(before.readInt16LE(i) - after.readInt16LE(i)) <= 2, `amostra ${i / 2}`);
+});
+
+test("divisão vinculada de voz e música preserva PCM com ducking", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-linked-music-voice-"); await writeFile(join(dir, "tone.wav"), tone(4));
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" data-ff-link-group="g" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume="0.3"></audio><audio data-clip-id="v" data-ff-link-group="g" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.7"></audio></main>`;
+  const split = splitLinkedClips(source, { groupId: "g", at: 2, newGroupId: "g2", newIds: { m: "m2", v: "v2" } });
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 4 }), totalSeconds: 4, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  const before = await pcm(source, "before.wav"), after = await pcm(split, "after.wav"); assert.equal(after.length, before.length);
+  for (let i = 0; i < before.length; i += 2) assert.ok(Math.abs(before.readInt16LE(i) - after.readInt16LE(i)) <= 2, `amostra ${i / 2}`);
+});
+
 test("divisão vinculada dentro de fades preserva PCM das faixas", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
   const dir = await tempDir(t, "ff-linked-fade-");

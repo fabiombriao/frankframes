@@ -1848,6 +1848,8 @@ O aceite opt-in do Vídeo 3 copia os arquivos, altera o fundo pela API do Studio
 
 A divisão de clip preserva a duração e a fase originais dos presets `data-enter`, `data-exit`, `data-emphasis` e `data-camera` na raiz, inclusive em mídias vinculadas. Foram comparadas amostras de entrada, saída e ênfase no preview e no histórico, além de regiões de 2×2 pixels de quadros exportados em CEF/Vulkan para entrada e câmera. Motion em descendentes, divisão de texto e outros casos ainda sujeitos a recusa não ficam cobertos por esse aceite; o corte dentro de uma transição continua pendente.
 
+A divisão de voz ou música em velocidade 1 mantém a janela original de processamento para preservar resampling e ducking, também em cortes vinculados. Regressões comparam PCM antes e depois e exercitam o histórico do Studio. Cortes com velocidade alterada são recusados até que o mesmo comportamento seja comprovado; a âncora usa as restrições existentes de edição posterior de volume e pode exigir nova implementação para permitir esses ajustes.
+
 Aceite local de revisão pelo Studio: em 2026-11-29, `FRANKFRAMES_IPHONE_MASTER=out/a001/a001-cef-vram.mp4 node --test packages/cli/test/studio-iphone-acceptance.test.ts`, com FFmpeg LGPL do projeto e RTX 4060, passou. O teste usa a interface, exige opt-in, confere H.264/AAC e hash do master. Não comprova reprodução em iPhone físico.
 
 A mixagem reconcilia lacunas e sobreposições nos timestamps de áudio antes da velocidade e dos efeitos: lacunas produzem silêncio e sobreposições descartam amostras. Diferenças inferiores a 1 ms ficam sujeitas à precisão do resampler. A chave do cache de prévia muda quando o grafo é atualizado.

@@ -820,10 +820,12 @@ export function splitClip(source: string, request: SplitRequest): string {
   const originalDuration = clip.fadeDuration ?? (clip.end - clip.start);
   const insideFade = (clip.fadeIn !== undefined && elapsed + at - clip.start < clip.fadeIn) ||
     (clip.fadeOut !== undefined && elapsed + at - clip.start > Math.max(0, originalDuration - clip.fadeOut));
-  const needsWindow = insideFade || clip.fadeDuration !== undefined ||
+  const roleWindow = clip.audioRole === "music" || clip.audioRole === "voice";
+  if (roleWindow && clip.playbackRate !== 1) throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": divisão de voz ou música com velocidade alterada ainda não preserva a mixagem`);
+  const needsWindow = roleWindow || insideFade || clip.fadeDuration !== undefined ||
     (clip.fadeOut !== undefined && at - clip.start < clip.fadeOut) ||
     (clip.fadeIn !== undefined && clip.end - at < clip.fadeIn);
-  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (clip.fadeIn !== undefined || clip.fadeOut !== undefined) &&
+  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (roleWindow || clip.fadeIn !== undefined || clip.fadeOut !== undefined) &&
     clip.playbackRate === 1;
   if ((insideFade || clip.fadeDuration !== undefined) && !anchored) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade com velocidade ou automação: comportamento não comprovado`);
@@ -1365,7 +1367,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
     const clip = topLevelClip(composition, id, "E_SPLIT_UNSUPPORTED");
     const node = locateClip(source, id).node;
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.isSubComposition || clip.children.length || (node.childNodes ?? []).some(child => child.nodeName !== "#text" || (child.value ?? "").trim())) return fail(`clip "${id}" não é mídia simples`);
-    if (clip.audioRole === "voice" || clip.audioRole === "music" || attr(node, "id") !== undefined) return fail(`clip "${id}" usa automação ou atributo não comprovado`);
+    if (attr(node, "id") !== undefined) return fail(`clip "${id}" usa atributo não comprovado`);
   }
   let result = source;
   for (const id of members) result = splitClip(result, { clipId: id, at: request.at, newId: request.newIds[id]! });

@@ -1073,3 +1073,10 @@ test("split preserva ênfase e câmera durante a animação", () => {
     }
   }
 });
+
+test("divisão de voz ou música com velocidade alterada é recusada sem modificar a origem", () => {
+  for (const role of ["voice", "music"]) {
+    const source = `<main data-composition-id="main" data-duration="6"><audio data-clip-id="a" data-start="0" data-duration="4" data-playback-rate="1.5" data-audio-role="${role}" src="a.wav"></audio></main>`;
+    assert.throws(() => splitClip(source, { clipId: "a", at: 2, newId: "b" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /velocidade/.test(error.message));
+  }
+});

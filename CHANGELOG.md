@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Dividir voz e música preserva o contexto de mixagem e ducking, inclusive em faixas vinculadas, para velocidade normal.
+
 - A divisão de clipes preserva também presets de ênfase e câmera na raiz.
 
 - A divisão preserva presets de entrada e saída na raiz do clipe, inclusive em mídias vinculadas.

@@ -6,6 +6,25 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 
+test("corte vinculado de voz e música preserva janela de mixagem e histórico", async t => {
+  const dir = await tempDir(t, "ff-links-voice-music-"); const entry = join(dir, "index.html");
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="m" data-ff-link-group="g" src="m.wav" data-start="0" data-duration="4" data-audio-role="music"></audio><audio data-clip-id="v" data-ff-link-group="g" src="v.wav" data-start="0.5" data-duration="3" data-audio-role="voice"></audio></main>`;
+  await writeFile(entry, source); let studio = await startStudio({ entry });
+  try {
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const revision = (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+    const cut = await post("/api/clips/m/split", { at: 2, revision }); assert.equal(cut.status, 200, await cut.clone().text());
+    const edited = await readFile(entry, "utf8"), composition = loadComposition(edited);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const music = composition.clips.filter(c => c.audioRole === "music"), voice = composition.clips.filter(c => c.audioRole === "voice");
+    assert.deepEqual(music.map(c => [c.fadeElapsed, c.fadeDuration]), [[0, 4], [2, 4]]);
+    assert.deepEqual(voice.map(c => [c.fadeElapsed, c.fadeDuration]), [[0, 3], [1.5, 3]]);
+    assert.equal((await post("/api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("/api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), edited);
+    await studio.close(); studio = await startStudio({ entry }); assert.equal(await readFile(entry, "utf8"), edited);
+  } finally { await studio.close(); }
+});
+
 test("corte vinculado após transição mantém movimento e histórico", async t => {
   const dir = await tempDir(t, "ff-links-transition-");
   const entry = join(dir, "index.html");
