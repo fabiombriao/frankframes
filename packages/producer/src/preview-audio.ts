@@ -8,6 +8,7 @@ import { DEFAULT_DUCK, DELIVERY_LOUDNESS, mixAudio } from "./audio.ts";
 import type { AudioClip } from "./audio.ts";
 import { timedClips } from "./render.ts";
 import type { PreparedComposition } from "./render.ts";
+import { resolveCudaEqHelper } from "./audio-eq-helper.ts";
 
 /** Acima disto o preview não baixa o mix (WAV 48 kHz decodificado ≈ 23 MB por minuto no navegador). */
 export const PREVIEW_AUDIO_MAX_SECONDS = 20 * 60;
@@ -228,8 +229,7 @@ export async function renderPreviewAudio(
   let eqHelper: string | undefined, eqHash: string | undefined;
   if (clips.some(clip => clip.audioEq?.some(value => value !== 0))) {
     try {
-      const configured = process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
-      if (!configured) throw new Error("helper CUDA não configurado");
+      const configured = await resolveCudaEqHelper();
       eqHelper = await realpath(resolve(configured));
       eqHash = await helperDigest(eqHelper, options.signal);
     } catch (error) {

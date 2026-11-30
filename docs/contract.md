@@ -70,7 +70,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-clip-id` | identidade estável, alvo de `data-start`; padrão `<tag>#<n>` |
 | `data-animation-elapsed` / `data-animation-duration` | Segundos finitos não negativos: tempo decorrido no início visível e duração original do motion. Decorrido positivo exige duração explícita; o intervalo visível deve caber nela, inclusive após probe. Valores inválidos geram `E_ANIMATION_ANCHOR_INVALID`. O motion usa a duração original e sua origem antecede o início visível pelo tempo decorrido. |
 | `data-offset` | instante dentro da fonte, segundos ≥ 0. **Nome único** para esse conceito |
-| `data-audio-eq` | Em áudio ou vídeo com `src`, JSON `[graves,médios,agudos]` em dB, três números finitos de −12 a 12. EQ ativo exige helper NVIDIA CUDA configurado em `FRANKFRAMES_AUDIO_EQ_CUDA`. Valores inválidos impedem o render. |
+| `data-audio-eq` | Em áudio ou vídeo com `src`, JSON `[graves,médios,agudos]` em dB, três números finitos de −12 a 12. EQ ativo exige helper NVIDIA CUDA instalado ou configurado em `FRANKFRAMES_AUDIO_EQ_CUDA`. Valores inválidos impedem o render. |
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
 | `data-preserve-pitch` | Áudio ou vídeo. `true` (padrão) conserva o tom ao mudar velocidade. `false` deixa a frequência acompanhar a taxa. |
 | `data-freeze-frame` | Vídeo com duração explícita e interpolação desligada. `true` mantém o quadro da fonte em `data-offset` e silencia o clip. |
@@ -2045,7 +2045,9 @@ descontínuas ou fonte incompatível falham antes de publicar; o EQ e seu contex
 na emenda. O mixer aplica esse agrupamento automaticamente aos clipes contíguos elegíveis.
 
 O `mixAudio` aceita `audioEq: [graves, médios, agudos]` em dB e `cudaEqHelper`, com
-configuração alternativa por `FRANKFRAMES_AUDIO_EQ_CUDA`; não há fallback de processamento para CPU.
+configuração alternativa por `FRANKFRAMES_AUDIO_EQ_CUDA`; na ausência de ambos, Windows x64 procura
+`audio/cuda/win64/cuda-audio-eq.exe` em `FRANKFRAMES_HOME` (ou no diretório padrão de assets).
+Uma opção explícita inválida não cai silenciosamente no helper instalado; não há fallback para CPU.
 Valores neutros mantêm o caminho existente. Com EQ ativo, prepara a janela autoral na GPU antes de
 velocidade constante, volume e fades; clips contíguos elegíveis com a mesma fonte e ganhos compartilham
 o filtro. A emenda compartilhada exige WAV PCM estéreo de 48 kHz e alinhamento de amostras; fontes fora
@@ -2057,8 +2059,11 @@ prévia e são preservados no próprio WAV em cache; erros e bloqueio de áudio 
 A chave do cache de preview inclui o hash do helper,
 e a ausência ou troca do executável não reaproveita silenciosamente um mix antigo. Pedidos concorrentes
 da mesma chave são serializados no mesmo processo; cancelamento enquanto espera não libera outro mix
-antes do ativo terminar. A instalação e distribuição do helper, suporte aos casos recusados e redução
-de ruído de voz ainda não estão concluídos.
+antes do ativo terminar. Para instalar manualmente um executável compilado de origem confiável, use
+`node scripts/install-cuda-audio-eq.ts <executável> <sha256>`. O instalador confere a cópia e não
+sobrescreve um helper existente. O SHA-256 precisa vir de uma fonte confiável; calculá-lo do próprio
+arquivo apenas verifica integridade da cópia. O `setup` ainda não distribui esse binário; suporte aos
+casos recusados e redução de ruído de voz também não estão concluídos.
 
 ### Faster Whisper local CUDA (API backend)
 

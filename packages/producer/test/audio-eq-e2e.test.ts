@@ -32,6 +32,7 @@ test("EQ do contrato chega ao preview e ao MP4 com a mesma intenção sonora", {
   const original = sound(96000); await writeFile(input, original);
   await writeFile(entry, `<main data-composition-id="x" data-width="256" data-height="256" data-fps="12" data-duration="2" data-audio-normalization="false"><div data-clip-id="visual" data-start="0" data-duration="2" style="position:absolute;inset:0;background:#abcdef"></div><audio data-clip-id="voice" src="voice.wav" data-start="0" data-duration="2" data-audio-eq='[6,0,0]'></audio></main>`);
   const previous = process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
+  const previousHome = process.env.FRANKFRAMES_HOME;
   const helperCopy = join(dir, "helper.exe");
   await copyFile(helper, helperCopy);
   process.env.FRANKFRAMES_AUDIO_EQ_CUDA = helperCopy;
@@ -61,11 +62,14 @@ test("EQ do contrato chega ao preview e ao MP4 com a mesma intenção sonora", {
     assert.ok(Math.abs(Math.sqrt(renderPower / previewPower) - 1) < 0.1, "níveis de preview e MP4 devem ser próximos");
     assert.deepEqual(await readFile(input), original);
     delete process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
+    process.env.FRANKFRAMES_HOME = join(dir, "sem-helper");
     await assert.rejects(renderPreviewAudio({ prepared, ffmpeg: pair.ffmpeg, cacheDir: join(dir, "cache") }), /EQ CUDA indisponível/);
+    if (previousHome === undefined) delete process.env.FRANKFRAMES_HOME; else process.env.FRANKFRAMES_HOME = previousHome;
     await writeFile(helperCopy, "helper substituído");
     process.env.FRANKFRAMES_AUDIO_EQ_CUDA = helperCopy;
     await assert.rejects(renderPreviewAudio({ prepared, ffmpeg: pair.ffmpeg, cacheDir: join(dir, "cache") }), /falha ao mixar/);
   } finally {
+    if (previousHome === undefined) delete process.env.FRANKFRAMES_HOME; else process.env.FRANKFRAMES_HOME = previousHome;
     if (previous === undefined) delete process.env.FRANKFRAMES_AUDIO_EQ_CUDA; else process.env.FRANKFRAMES_AUDIO_EQ_CUDA = previous;
   }
 });

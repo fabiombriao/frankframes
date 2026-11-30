@@ -9,6 +9,7 @@ import { sourceTimeAt } from "@frankframes/contract";
 import type { SpeedCurve } from "@frankframes/contract";
 import { atempoChain, renderSpeedAudio } from "./audio-speed.ts";
 import { experimentalCudaEqContiguousClips, experimentalCudaEqMedia } from "./audio-eq-media.ts";
+import { resolveCudaEqHelper } from "./audio-eq-helper.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
 
 const run = promisify(execFile);
@@ -618,8 +619,7 @@ async function prepareEqualizedClips(options: MixOptions, workspace: string, sam
   }
   if (!active.length) return { clips: options.clips, warnings: [] };
   if (sampleRate !== 48000) throw new Error("E_AUDIO_EQ_UNSUPPORTED: o EQ CUDA exige mix a 48 kHz.");
-  const helper = options.cudaEqHelper ?? process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
-  if (!helper) throw new Error("E_AUDIO_EQ_UNAVAILABLE: configure FRANKFRAMES_AUDIO_EQ_CUDA com o helper CUDA.");
+  const helper = await resolveCudaEqHelper(options.cudaEqHelper);
   const ffprobe = options.ffprobe ?? (await resolveFfmpeg()).ffprobe;
   const prepared: AudioClip[] = [], warnings: string[] = [];
   const cache = new Map<string, { file: string; peak: boolean }>();

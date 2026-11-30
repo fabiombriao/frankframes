@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O EQ CUDA experimental descobre helper instalado no diretório de assets do Windows x64; instalador manual verifica SHA-256 e não sobrescreve arquivos (EDT-138).
+
 - A prévia exibe avisos de áudio e os preserva no cache, inclusive para picos do EQ CUDA (EDT-138).
 
 - O inspetor oferece EQ CUDA experimental por clip; preview e render usam o mesmo ajuste, com cache por hash do helper (EDT-138).
