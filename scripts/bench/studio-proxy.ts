@@ -7,11 +7,8 @@ import { parseArgs, promisify } from "node:util";
 import puppeteer from "puppeteer-core";
 import type { Page } from "puppeteer-core";
 import { assetHome, chromeArgs, resolveChrome } from "@frankframes/engine";
-import { resolveFfmpeg } from "@frankframes/producer";
-import { startStudio } from "../../packages/cli/src/studio-server.ts";
 import type { ExportJob } from "../../packages/cli/src/studio-export.ts";
 import { withTempDir } from "../test-support/temp.ts";
-import { compareA001Quality } from "./a001-quality.ts";
 
 const run = promisify(execFile);
 const fps = 30;
@@ -97,19 +94,39 @@ async function deviceMemory(): Promise<number> {
   return stdout.trim().split(/\s+/).map(Number).reduce((total, value) => total + value, 0);
 }
 
-const { values } = parseArgs({ options: { source: { type: "string" }, out: { type: "string" }, seconds: { type: "string", default: "20" } } });
+async function underLoad(page: Page, totalFrames: number) {
+  const samples: number[] = [];
+  const started = performance.now();
+  let stopped: number | undefined;
+  const observation = measure(page, totalFrames, 27);
+  void observation.finally(() => { stopped = performance.now(); }).catch(() => {});
+  while (stopped === undefined) {
+    samples.push(await deviceMemory());
+    if (stopped === undefined) await delay(250);
+  }
+  return { metrics: await observation, started, stopped, peakVramMiB: Math.max(...samples) };
+}
+
+const { values } = parseArgs({ options: { source: { type: "string" }, out: { type: "string" },
+  faces: { type: "string" }, "face-seconds": { type: "string" }, seconds: { type: "string", default: "20" } } });
 const seconds = Number(values.seconds);
-if (!values.source || !values.out || !Number.isInteger(seconds) || seconds < 8 || seconds > 60) {
-  throw new Error("Uso: --source VÍDEO --out JSON_NOVO [--seconds 8 a 60]. O vídeo deve cobrir seconds + 2 s.");
+const faceSeconds = Number(values["face-seconds"] ?? seconds);
+if (!values.source || !values.out || !Number.isInteger(seconds) || seconds < 8 || seconds > 60 ||
+    !Number.isFinite(faceSeconds) || faceSeconds <= 0) {
+  throw new Error("Uso: --source VÍDEO --out JSON_NOVO [--seconds 8 a 60] [--faces MP4_HORIZONTAL --face-seconds N]. A fonte do player deve cobrir seconds + 2 s.");
 }
 const home = assetHome(), input = resolve(values.source), output = resolve(values.out);
+const faces = values.faces ? resolve(values.faces) : undefined;
 const report = await withTempDir("ff-bench-studio-proxy-", async dir => {
   const labHome = join(dir, "home");
   await mkdir(labHome);
-  for (const folder of ["browsers", "cef", "ffmpeg", "fonts"]) {
+  for (const folder of ["browsers", "cef", "ffmpeg", "fonts", ...(faces ? ["models"] : [])]) {
     await symlink(join(home, folder), join(labHome, folder), process.platform === "win32" ? "junction" : "dir");
   }
   process.env.FRANKFRAMES_HOME = labHome;
+  const [{ startStudio }, { analyzeFaces, resolveFfmpeg }, { compareA001Quality }] = await Promise.all([
+    import("../../packages/cli/src/studio-server.ts"), import("@frankframes/producer"), import("./a001-quality.ts"),
+  ]);
   const ext = extname(input).toLowerCase();
   if (![".mp4", ".mov"].includes(ext)) throw new Error("Use MP4 ou MOV.");
   const src = "assets/source" + ext, source = join(dir, src), entry = join(dir, "index.html");
@@ -164,15 +181,48 @@ const report = await withTempDir("ff-bench-studio-proxy-", async dir => {
           }, { timeout: 90_000 });
           const idleVramMiB = await deviceMemory();
           const idle = await measure(page, seconds * fps, 13);
+          if (faces) {
+            const analysisDir = join(dir, mode);
+            await mkdir(analysisDir);
+            await copyFile(faces, join(analysisDir, "faces.mp4"));
+            const analysisEntry = join(analysisDir, "index.html");
+            await writeFile(analysisEntry, `<html><body><main data-composition-id="analysis" data-width="720" data-height="640" data-fps="30" data-duration="${faceSeconds}"><video src="faces.mp4" data-clip-id="faces" data-start="0" data-duration="${faceSeconds}"></video></main></body></html>`);
+            const entered = Promise.withResolvers<number>();
+            let finishedAt = 0;
+            const vision = await startStudio({ entry: analysisEntry, rememberProject: false, reframeAnalyze: async (...args) => {
+              entered.resolve(performance.now());
+              try { return await analyzeFaces(...args); }
+              finally { finishedAt = performance.now(); }
+            } });
+            try {
+              const { revision } = await (await fetch(new URL("api/composition", vision.url))).json() as { revision: string };
+              const analysis = fetch(new URL("api/reframe/analyze", vision.url), {
+                method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ clipId: "faces", revision, start: 0, end: faceSeconds }),
+              }).then(async response => {
+                const result = await response.json() as { decoder: string; adapter: string; samples: number; left: number; right: number };
+                if (!response.ok || result.decoder !== "D3D11VideoDecoder" || !result.adapter?.includes("NVIDIA")) {
+                  throw new Error(JSON.stringify(result));
+                }
+                return { decoder: result.decoder, adapter: result.adapter, samples: result.samples, left: result.left, right: result.right };
+              });
+              const analysisStartedAt = await Promise.race([entered.promise, analysis.then(() => { throw new Error("O Studio não executou a análise."); })]);
+              const observed = await underLoad(page, seconds * fps);
+              const result = await analysis;
+              results.push({ mode, prepSeconds, idleVramMiB, loadedPeakVramMiB: observed.peakVramMiB, idle, loaded: observed.metrics,
+                analysis: { ...result, seconds: (finishedAt - analysisStartedAt) / 1000,
+                  observationSeconds: (observed.stopped - observed.started) / 1000,
+                  overlappingSeconds: Math.max(0, Math.min(observed.stopped, finishedAt) - observed.started) / 1000,
+                  throughout: finishedAt >= observed.stopped } });
+              process.stderr.write(`${mode}: análise concluída, seek p95 ${observed.metrics.seekPaintP95Ms} ms\n`);
+            } finally { await vision.close(); }
+            continue;
+          }
           const started = await post("api/export", { preset: "draft", strictVram: true, vram: true, output: `${mode}-master.mp4` });
           if (started.status !== 202) throw new Error(await started.text());
           const loadStart = await waitExport(studio.url, job => job.stage === "capture" && job.percent >= 50 && job.percent < 74);
-          const samples: number[] = [];
-          const loaded = measure(page, seconds * fps, 27);
-          let sampling = true;
-          void loaded.finally(() => { sampling = false; }).catch(() => {});
-          while (sampling) { samples.push(await deviceMemory()); if (sampling) await delay(250); }
-          const metrics = await loaded;
+          const observed = await underLoad(page, seconds * fps);
+          const metrics = observed.metrics;
           const loadEnd = await studioState(studio.url);
           const exported = await waitExport(studio.url, job => job.status === "done");
           if (exported.result?.videoRoute !== "cef-vulkan") throw new Error(JSON.stringify(exported));
@@ -185,7 +235,7 @@ const report = await withTempDir("ff-bench-studio-proxy-", async dir => {
           }
           masters.push(exported.output);
           process.stderr.write(`${mode}: exportação concluída, seek p95 ${metrics.seekPaintP95Ms} ms sob carga\n`);
-          results.push({ mode, prepSeconds, idleVramMiB, loadedPeakVramMiB: Math.max(...samples),
+          results.push({ mode, prepSeconds, idleVramMiB, loadedPeakVramMiB: observed.peakVramMiB,
             idle, loaded: metrics, export: { route: exported.result.videoRoute, width: master.width,
               height: master.height, frames: Number(master.nb_frames),
               beginStage: loadStart.stage, beginPercent: loadStart.percent, endStage: loadEnd.stage, endPercent: loadEnd.percent,
@@ -193,14 +243,14 @@ const report = await withTempDir("ff-bench-studio-proxy-", async dir => {
         } finally { await page.close(); }
       } finally { await studio.close(); }
     }
-    const comparison = await compareA001Quality({ candidate: masters[1]!, comparison: masters[0]!, sceneStarts: [0] }, pair);
+    const comparison = faces ? undefined : await compareA001Quality({ candidate: masters[1]!, comparison: masters[0]!, sceneStarts: [0] }, pair);
     return { build: chrome.version, browserGpu: {
       devices: gpu.devices.map(device => device.deviceString),
       compositing: gpu.featureStatus?.gpu_compositing,
       rasterization: gpu.featureStatus?.rasterization,
-    }, compositionSeconds: seconds, fps, gpuDriverMemoryMiB: "total de todos os processos", results,
-    masterComparison: { frames: comparison.frames, psnrDb: comparison.psnrDb, worstFrameDb: comparison.minimumFrameDb,
-      readbackBytes: comparison.videoReadbackBytes } };
+    }, compositionSeconds: seconds, fps, load: faces ? "face-analysis" : "export", gpuDriverMemoryMiB: "total de todos os processos", results,
+    ...(comparison ? { masterComparison: { frames: comparison.frames, psnrDb: comparison.psnrDb, worstFrameDb: comparison.minimumFrameDb,
+      readbackBytes: comparison.videoReadbackBytes } } : {}) };
   } finally {
     await browser.close();
     process.env.FRANKFRAMES_HOME = home;
