@@ -576,6 +576,7 @@ fabricante virtual 1414. O dispositivo DXG é o canal de acesso à GPU do Window
 | Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → AV1 | Três quadros NVDEC → `scale_cuda` → `av1_nvenc` em 360×640. O log confirmou `pixfmt:cuda` no grafo e contexto CUDA no encoder. |
 | Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → H.264 | A mesma sonda de três quadros passou com `h264_nvenc`. Este ensaio é do FFmpeg; o fluxo de revisão no Studio foi validado no Windows. |
 | Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → AV1 Vulkan | `-init_hw_device vulkan=ffgpu:NVIDIA` encerrou com `Unable to find device "NVIDIA"` antes de decodificar. |
+| Ubuntu x64 no WSL 2 · RTX 4060 | Proxies de AV1 e H.264 | `generateProxy` publicou AV1 pela rota CUDA/NVENC para amostras de 3 s, validou o arquivo e reutilizou o cache. SHA-256 de ambas as origens preservado. A análise `FRAMES` e `SCENES` devolveu o diagnóstico de DXG/Vulkan. |
 | Linux nativo · CEF | CEF/DMA-BUF → AV1 | Qualificação pendente em instalação Linux com compositor e helper próprios. |
 | AMD e Intel | Decodificação, composição e encode | Qualificação pendente em hardware de cada fabricante. |
 

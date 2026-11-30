@@ -7,8 +7,10 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { detectFfmpeg, assertFfmpegAllowed, EncodePolicyError } from "@frankframes/encode";
+import { physicalVideoGpuPolicy, VideoGpuPolicyError } from "./video-gpu-policy.ts";
 
 const run = promisify(execFile);
+const cudaInput = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-nofind_stream_info"];
 async function runFfmpeg(file: string, args: string[], signal?: AbortSignal): Promise<void> {
   canceled(signal);
   await new Promise<void>((resolve, reject) => {
@@ -84,33 +86,18 @@ async function identity(path: string, signal?: AbortSignal): Promise<string> {
 async function route(signal?: AbortSignal): Promise<ProxyRoute> {
   canceled(signal);
   try {
-    let devices: string[];
-    if (process.platform === "win32") {
-      const result = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "@(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty PNPDeviceID) | ConvertTo-Json -Compress"], { signal, windowsHide: true });
-      const parsed: unknown = JSON.parse(result.stdout);
-      devices = (Array.isArray(parsed) ? parsed : [parsed]).filter((x): x is string => typeof x === "string" && /^PCI\\/i.test(x));
-    } else if (process.platform === "linux") {
-      const root = "/sys/bus/pci/devices";
-      devices = [];
-      for (const entry of await readdir(root)) {
-        const base = join(root, entry);
-        const cls = (await readFile(join(base, "class"), "utf8")).trim();
-        if (/^0x03/i.test(cls)) devices.push((await readFile(join(base, "vendor"), "utf8")).trim());
-      }
-    } else throw new Error("inventário físico indisponível nesta plataforma");
-    if (devices.some((d) => /VEN_10DE|^0x10de$/i.test(d))) return "nvidia";
-    if (devices.length) throw new ProxyError("E_PROXY_GPU_UNSUPPORTED", "GPU física sem rota suportada", "Use GPU NVIDIA compatível; CPU exige ausência física de GPU.");
-    if (process.platform === "win32") throw new ProxyError("E_PROXY_GPU_PROBE", "inventário de vídeo vazio não comprova ausência física no Windows", "Verifique dispositivos e drivers PCI antes de gerar o proxy.");
-    return "cpu";
+    return await physicalVideoGpuPolicy("PROXY", undefined, process.platform, signal);
   } catch (error) {
     canceled(signal);
-    if (error instanceof ProxyError) throw error;
-    throw diskFailure(error) ?? new ProxyError("E_PROXY_GPU_PROBE", "não foi possível inventariar GPUs físicas", "Verifique o inventário PCI; CPU exige ausência física comprovada.", error);
+    if (error instanceof VideoGpuPolicyError) {
+      throw new ProxyError(error.code, error.detail, "Confira a visibilidade do adaptador, os drivers e o suporte a CUDA/NVENC.", error);
+    }
+    throw error;
   }
 }
 async function sourceCodec(file: string, ffprobe: string, signal?: AbortSignal): Promise<{ description: string; duration: number }> {
   try {
-    const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,pix_fmt,width,height:format=duration", "-of", "json", file], { signal, windowsHide: true });
+    const { stdout } = await run(ffprobe, ["-v", "error", "-skip_frame:v", "all", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,width,height:format=duration", "-of", "json", file], { signal, windowsHide: true });
     const parsed = JSON.parse(stdout) as { streams?: Array<Record<string, unknown>>; format?: { duration?: string } };
     const stream = parsed.streams?.[0];
     const duration = Number(parsed.format?.duration);
@@ -130,11 +117,12 @@ async function validate(file: string, ffprobe: string, ffmpeg: string, duration:
   const info = await lstat(file);
   if (!info.isFile() || info.size === 0) throw new Error("arquivo de cache inválido");
   if (expected !== undefined && await digest(file, signal) !== expected) throw new Error("digest do cache divergente");
-  const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height:format=duration", "-of", "json", file], { signal, windowsHide: true });
-  const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_name?: string; width?: number; height?: number }>; format?: { duration?: string } };
-  const actual = Number(parsed.format?.duration);
+  const { stdout } = await run(ffprobe, ["-v", "error", "-nofind_stream_info", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height,duration:format=duration", "-of", "json", file], { signal, windowsHide: true });
+  const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_name?: string; width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
+  const actual = Number(parsed.format?.duration ?? parsed.streams?.[0]?.duration);
   if (parsed.streams?.[0]?.codec_name !== "av1" || !parsed.streams[0].width || !parsed.streams[0].height || !Number.isFinite(actual) || Math.abs(actual - duration) > Math.max(0.25, duration * 0.02)) throw new Error("codec ou duração do proxy inválido");
-  await runFfmpeg(ffmpeg, ["-v", "error", "-xerror", ...(selected === "nvidia" ? ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] : []), "-i", file, "-map", "0:v:0", "-c:v", "wrapped_avframe", "-f", "null", "-"], signal);
+  await runFfmpeg(ffmpeg, ["-v", "error", "-xerror", ...(selected === "nvidia" ? cudaInput : []), "-i", file,
+    "-map", "0:v:0", ...(selected === "nvidia" ? ["-vf", "format=cuda"] : []), "-c:v", "wrapped_avframe", "-f", "null", "-"], signal);
 }
 /** Serializa a publicação com lock liberado pelo sistema ao encerrar o processo. */
 export async function acquireProxyPublicationLock(cacheDir: string, signal?: AbortSignal): Promise<() => void> {
@@ -196,7 +184,7 @@ export async function generateProxy(options: ProxyOptions): Promise<ProxyResult>
     temp = join(cacheDir, `.${randomUUID()}.partial`);
     await mkdir(temp);
     const output = join(temp, "proxy.mp4");
-    const args = ["-hide_banner", "-loglevel", "verbose", "-xerror", ...(selected === "nvidia" ? ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] : []), "-i", real.real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", selected === "nvidia" ? "scale_cuda=w='min(960,iw)':h=-2" : "scale='min(960,iw)':-2", "-c:v", selected === "nvidia" ? "av1_nvenc" : "libsvtav1", ...(selected === "nvidia" ? ["-preset", "p4", "-cq", "28"] : ["-preset", "10", "-crf", "42"]), "-c:a", "aac", "-fs", String(maxTemporaryBytes), "-n", output];
+    const args = ["-hide_banner", "-loglevel", "verbose", "-xerror", ...(selected === "nvidia" ? cudaInput : []), "-i", real.real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", selected === "nvidia" ? "scale_cuda=w='min(960,iw)':h=-2" : "scale='min(960,iw)':-2", "-c:v", selected === "nvidia" ? "av1_nvenc" : "libsvtav1", ...(selected === "nvidia" ? ["-pix_fmt", "cuda", "-preset", "p4", "-cq", "28"] : ["-preset", "10", "-crf", "42"]), "-c:a", "aac", "-fs", String(maxTemporaryBytes), "-n", output];
     try { await runFfmpeg(ffmpeg, args, signal); }
     catch (error) { throw diagnoseProxyFailure(error, selected, codec.description, signal); }
     if ((await stat(output)).size >= maxTemporaryBytes)

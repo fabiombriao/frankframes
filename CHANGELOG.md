@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A geração de proxies AV1 usa CUDA/NVENC quando a NVIDIA é exposta pelo WSL. A inspeção de quadros e cenas informa quando o ambiente expõe DXG e a rota exige Vulkan (EDT-113, EDT-127).
+
 - O helper CEF ganha perfil opt-in de seek, inspeção, paint, transferência e encode. O perfil informa também os bytes de marcadores lidos pela aplicação (EDT-111).
 
 - Ganho, mute e solo do mixer funcionam em projetos com legendas e outras subcomposições visuais (EDT-148).

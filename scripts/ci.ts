@@ -36,6 +36,7 @@ const FAST_TESTS = [
   "packages/producer/test/proxy.test.ts",
   "packages/producer/test/iphone-review.test.ts",
   "packages/producer/test/proxy-lock.test.ts",
+  "packages/producer/test/video-gpu-policy.test.ts",
   "packages/producer/test/proxy-disk.test.ts",
   "packages/producer/test/audio.test.ts",
   "packages/producer/test/keyframes-edit.test.ts",

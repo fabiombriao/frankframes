@@ -6,6 +6,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireProxyPublicationLock, generateProxy, ProxyError } from "../src/proxy.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
+import { withTempDir } from "../../../scripts/test-support/temp.ts";
+
+test("aceite CUDA: proxy preserva a orientação de um MOV e reutiliza o AV1", { timeout: 90000 }, async t => {
+  const fixture = process.env.FRANKFRAMES_PROXY_ROTATED_VIDEO;
+  if (!fixture) return t.skip("defina FRANKFRAMES_PROXY_ROTATED_VIDEO para um MOV com rotação");
+  const pair = await resolveFfmpeg();
+  await withTempDir("ff-proxy-rotation-", async dir => {
+    const source = join(dir, "original.mov");
+    execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-nofind_stream_info", "-i", fixture, "-map", "0:v:0",
+      "-map", "0:a:0", "-t", "2", "-c", "copy", source], { windowsHide: true });
+    const tracks = (path: string) => (JSON.parse(execFileSync(pair.ffprobe, ["-v", "error", "-nofind_stream_info",
+      "-show_entries", "stream=codec_type,codec_name,width,height:stream_side_data=rotation", "-of", "json", path],
+    { encoding: "utf8", windowsHide: true })) as {
+      streams: Array<{ codec_type: string; codec_name: string; width?: number; height?: number; side_data_list?: Array<{ rotation?: number }> }>;
+    }).streams;
+    const before = await readFile(source);
+    const options = { ...pair, source, cacheDir: join(dir, "cache") };
+    const result = await generateProxy(options);
+    assert.equal(result.route, "nvidia");
+    assert.equal(result.cached, false);
+    const output = tracks(result.file);
+    const original = tracks(source).find(track => track.codec_type === "video")!;
+    const proxy = output.find(track => track.codec_type === "video")!;
+    assert.equal(proxy.codec_name, "av1");
+    assert.equal(output.find(track => track.codec_type === "audio")?.codec_name, "aac");
+    const rotation = original.side_data_list?.find(item => item.rotation !== undefined)?.rotation;
+    assert.ok(rotation === -90 || rotation === 90, "a amostra deve ter rotação de 90 graus");
+    assert.equal(proxy.side_data_list?.find(item => item.rotation !== undefined)?.rotation, rotation);
+    assert.ok(Math.abs(proxy.width! / proxy.height! - original.width! / original.height!) < 0.01);
+    assert.ok(proxy.width! <= 960);
+    assert.deepEqual(await readFile(source), before);
+    assert.deepEqual(await generateProxy(options), { ...result, cached: true });
+  });
+});
 
 test("limite temporário rejeita geração sem apagar temporário alheio", async () => {
   const dir = await mkdtemp(join(tmpdir(), "proxy-temp-limit-"));
