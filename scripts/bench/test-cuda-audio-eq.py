@@ -11,12 +11,14 @@ if len(sys.argv) != 2:
     raise SystemExit("uso: python scripts/bench/test-cuda-audio-eq.py <executável>")
 binary = str(Path(sys.argv[1]).resolve())
 rate = 48000
-frames = rate * 5
+frames = rate * 5 + 1
 time = np.arange(frames, dtype=np.float64) / rate
 left = 0.15 * np.sin(2 * np.pi * 100 * time) + 0.1 * np.sin(2 * np.pi * 1000 * time)
 right = 0.15 * np.sin(2 * np.pi * 9000 * time)
 signal = np.column_stack((left, right)).astype("<f4")
 signal[rate * 2, 0] = 0.95
+signal[rate - 1, 1] = 0.4
+signal[rate, 1] = -0.4
 
 
 def coefficients(hz):
@@ -56,6 +58,8 @@ with tempfile.TemporaryDirectory(prefix="ff-cuda-eq-") as directory:
     assert maximum_error < 0.00002, f"diferença máxima {maximum_error}"
     assert int(np.argmax(np.abs(filtered[:, 0]))) == rate * 2, "impulso mudou de posição"
     assert metrics["frames"] == frames and neutral_metrics["frames"] == frames
+    assert metrics["blocks"] == 6, "último bloco de uma amostra não foi processado"
+    assert metrics["device_buffer_bytes"] < 800000, "VRAM de trabalho deveria ser limitada por bloco"
     assert metrics["upload_bytes"] > signal.nbytes and metrics["download_bytes"] == signal.nbytes
     assert np.all(np.isfinite(filtered))
     print(json.dumps({"frames": frames, "max_error": maximum_error, "neutral_exact": True,

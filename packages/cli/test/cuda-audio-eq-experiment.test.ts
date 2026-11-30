@@ -14,7 +14,7 @@ test("protótipo CUDA de EQ preserva sinal neutro, tempo e referência", { timeo
   assert.equal(result.status, 0, result.stderr || "teste CUDA não iniciou");
   const report = JSON.parse(result.stdout.trim()) as { neutral_exact: boolean; frames: number; impulse_frame: number; max_error: number };
   assert.equal(report.neutral_exact, true);
-  assert.equal(report.frames, 240000);
+  assert.equal(report.frames, 240001);
   assert.equal(report.impulse_frame, 96000);
   assert.ok(report.max_error < 0.00002);
 });

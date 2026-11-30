@@ -47,11 +47,21 @@ ou pico de VRAM; o áudio é decodificado e os arquivos trafegam pela memória d
 
 Com graves +6 dB e agudos −6 dB, o pico absoluto do exemplo subiu de 1,008 para 1,464. O protótipo
 não limita picos nem faz loudness, não implementa redução de ruído e não é usado no Studio. Antes de
-integrá-lo faltam processamento em blocos sem descontinuidade, aplicação não destrutiva por clip,
+integrá-lo faltam aplicação não destrutiva por clip,
 preview e exportação equivalentes, tratamento de pico, cancelamento, distribuição do helper e testes
 de sincronismo com cortes, palavras e automação. A resposta de frequência é aproximada e não equivale
 a um equalizador paramétrico. A compilação exige CUDA Toolkit, MSVC e NumPy para o teste; depois de
 compilar o helper, rode `FF_TEST_CUDA_AUDIO_EQ=<executável> node --test packages/cli/test/cuda-audio-eq-experiment.test.ts`.
+
+Na revisão seguinte, o protótipo passou a ler blocos de 48.000 quadros com 64 quadros de contexto de
+cada lado e escreve apenas a região central. A comparação independente cobriu 240.001 quadros,
+incluindo impulso na emenda e bloco final de um quadro: neutralidade bit a bit e erro máximo 9,81×10⁻⁸.
+No mesmo áudio real, 40 blocos reservaram 771.080 bytes de buffers CUDA explicitamente alocados,
+transferiram 15.189.136 bytes à GPU e 15.148.168 de volta; eventos CUDA registraram 3,677 ms de
+upload, 3,360 ms de kernel e 5,949 ms de download. Decodificação levou 70 ms e o processo completo
+161 ms. É uma rodada isolada, com inicialização, arquivos PCM e memória do driver não detalhados;
+os buffers declarados não equivalem ao pico total de VRAM. A saída parcial pode permanecer se o
+protótipo falhar e ainda não há publicação transacional ou suporte a cancelamento.
 
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
