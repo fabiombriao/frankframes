@@ -23,6 +23,17 @@ test("rota estrita exige pedido explícito de VRAM e não inicia render", async 
   await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", strictVram: true, vram: true, codec: "vp9" }), /rota CEF\/Vulkan indisponível/);
 });
 
+test("taxa manual é validada e exige CEF/Vulkan estrito antes de ler a edição", async () => {
+  const isBitrateError = (error: unknown) => error instanceof RenderError && error.code === "E_VIDEO_BITRATE";
+  for (const targetVideoBitrate of [0, -5, 0.75, 536_870_912]) {
+    await assert.rejects(probeVram({ entry: "inexistente.html", targetVideoBitrate }), isBitrateError);
+  }
+  const options = { entry: "inexistente.html", outPath: "out.mp4", targetVideoBitrate: 900_000 };
+  await assert.rejects(renderComposition(options), isBitrateError);
+  await assert.rejects(renderComposition({ ...options, strictVram: true, vram: true, codec: "vp9" }), isBitrateError);
+  await assert.rejects(renderComposition({ ...options, strictVram: true, vram: true, gpu: "software" }), isBitrateError);
+});
+
 test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
   const { probeLayeredVram } = await import("../src/layered-encode.ts");
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");

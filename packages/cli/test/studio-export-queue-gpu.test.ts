@@ -40,7 +40,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
     const start = async (output: string, frameRange?: { startFrame: number; endFrame: number }, omitCaptions = false) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, omitCaptions, ...(frameRange ? { enqueue: true, frameRange } : {}) }),
+        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, omitCaptions, ...(frameRange ? { enqueue: true, frameRange, targetVideoBitrate: 900_000 } : {}) }),
       });
       const body = await response.json();
       assert.equal(response.status, 202, JSON.stringify(body));
@@ -61,6 +61,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed"], JSON.stringify(jobs));
       assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 4]]);
       assert.equal(jobs[1]?.omitCaptions, true);
+      assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
       assert.equal(jobs[2]?.error?.code, "E_EXPORT_EXISTS");
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), html);

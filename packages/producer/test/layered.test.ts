@@ -42,9 +42,10 @@ test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader"
       hashes: new Map(), rgbFrames: new Set(), background: true },
     sources: [{ input: join(directory, "source.mp4"), timing: { clipId: "source", start: 0, offset: 0,
       playbackRate: 1, duration: 1, orientation: { rotation: 0, mirrored: false, displayWidth: 256, displayHeight: 256 } } }],
-    viewport, fps, directory, startFrame: 6, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", warnings: [],
+    viewport, fps, directory, startFrame: 6, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", targetVideoBitrate: 900_000, warnings: [],
   });
   const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.equal(plan.split(/\r?\n/)[2], "900000");
   assert.match(plan, /\[cefv0\]fps=/);
   assert.match(plan, /trim=start_frame=6:end_frame=7/);
   assert.match(plan, /\[cefbackground\]libplacebo/);

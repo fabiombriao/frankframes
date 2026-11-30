@@ -20,6 +20,7 @@ import type { EncodeRun } from "./pipe-encode.ts";
 import { audioClipsFor } from "./preview-audio.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
+import { MAX_VULKAN_VIDEO_BITRATE, validVulkanVideoBitrate } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
@@ -362,6 +363,8 @@ export interface RenderOptions {
   vram?: boolean;
   /** Exige CEF/Vulkan, sem troca de rota. */
   strictVram?: boolean;
+  /** Taxa média alvo de vídeo em bits/s. Exige AV1 e CEF/Vulkan estrito. */
+  targetVideoBitrate?: number;
   /** `false` entrega o mix sem normalizar para −14 LUFS. */
   loudness?: false;
   ffmpeg?: string;
@@ -409,10 +412,11 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions" | "targetVideoBitrate">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
   validateFrameRange(options.frameRange);
+  validateVideoBitrate(options.targetVideoBitrate);
   if (options.frameRange === undefined && ((options.codec ?? "av1") !== "av1" || options.gpu === "software")) {
     return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
   }
@@ -439,7 +443,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
     try {
-      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, prepared.viewport, prepared.fps, options.preset ?? "standard", directory, signal);
+      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, prepared.viewport, prepared.fps, options.preset ?? "standard", directory, signal, undefined, options.targetVideoBitrate);
       throwIfCanceled(signal, "probe");
       return reason === undefined ? { available: true, cef: true, proof: "pending" } : { available: false, cef: true, proof: "unavailable", reason };
     } finally { await rm(directory, { recursive: true, force: true }); }
@@ -447,6 +451,12 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     throwIfCanceled(signal, "probe");
     if (error instanceof CefInstallationError) return { available: false, cef: false, proof: "unavailable", reason: error.message };
     throw error;
+  }
+}
+
+function validateVideoBitrate(value: number | undefined): void {
+  if (value !== undefined && !validVulkanVideoBitrate(value)) {
+    throw new RenderError("E_VIDEO_BITRATE", "probe", `a taxa alvo deve ser um número inteiro de 1 a ${MAX_VULKAN_VIDEO_BITRATE} bits/s`);
   }
 }
 
@@ -491,6 +501,10 @@ async function renderPipeline(
 ): Promise<RenderResult> {
   const range = options.frameRange;
   validateFrameRange(range);
+  validateVideoBitrate(options.targetVideoBitrate);
+  if (options.targetVideoBitrate !== undefined && (options.strictVram !== true || options.vram !== true || (options.codec ?? "av1") !== "av1" || options.gpu === "software")) {
+    throw new RenderError("E_VIDEO_BITRATE", "probe", "taxa alvo exige AV1 com CEF/Vulkan estrito");
+  }
   if (range !== undefined && options.layered === true && options.vram !== true)
     throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
   if (options.strictVram === true) {
@@ -600,6 +614,7 @@ async function renderPipeline(
           executable: cefExecutable, entry: prepared.entry, entryDir, html: page.html, sparse: !page.scripted,
           manifest: layerManifest, sources: layered, viewport, fps, total: totalFrames, startFrame, directory: layersDir,
           outPath: videoPath, preset, warnings, ...signalOption,
+          ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
           onEncode: () => { cefPercent = 50; progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"); },
           onFrames: (phase, count) => {
             const percent = (phase === "scan" ? 25 : 50) + Math.floor(count / totalFrames * 24);

@@ -23,8 +23,15 @@ export function vulkanBitrate(viewport: Viewport, fps: Fps, preset: Preset): num
   return Math.max(100_000, Math.round(viewport.width * viewport.height * fps.num / fps.den * perPixel));
 }
 
-export function vulkanEncoderArgs(viewport: Viewport, fps: Fps, preset: Preset): string[] {
-  const rate = vulkanBitrate(viewport, fps, preset);
+/** O libavcodec recebe buffer de quatro vezes a taxa em um inteiro assinado de 32 bits. */
+export const MAX_VULKAN_VIDEO_BITRATE = Math.floor(0x7fff_ffff / 4);
+
+export function validVulkanVideoBitrate(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= MAX_VULKAN_VIDEO_BITRATE;
+}
+
+export function vulkanEncoderArgs(viewport: Viewport, fps: Fps, preset: Preset, targetVideoBitrate?: number): string[] {
+  const rate = targetVideoBitrate ?? vulkanBitrate(viewport, fps, preset);
   return ["-c:v", "av1_vulkan", "-bf", "0", "-tune", "hq", "-rc_mode", "vbr", "-b:v", String(rate), "-maxrate", String(rate * 2), "-bufsize", String(rate * 4)];
 }
 

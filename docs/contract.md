@@ -1477,6 +1477,13 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   e a prévia continuam com as legendas visíveis conforme a edição. A opção se aplica às faixas geradas pelo
   FrankFrames, inclusive referências aninhadas, e o seletor para baixar SRT lista as faixas editáveis de topo.
 
+  **Taxa alvo de vídeo (EDT-146).** A exportação AV1 com CEF/Vulkan estrito aceita `targetVideoBitrate` em
+  bits/s inteiros, de 1 a 536.870.911. O limite protege o buffer de quatro vezes a taxa do encoder. A sondagem
+  aceita o mesmo campo para AV1 e o produtor confirma a taxa na execução. O encoder continua em VBR, com pico
+  configurado em duas vezes o alvo, sujeito à GPU e ao driver. O Studio exibe Mbit/s e estima o tamanho a partir
+  da duração escolhida, da taxa alvo e de AAC a 192 kbit/s. A presença de áudio, o VBR e o contêiner podem alterar
+  o resultado. Deixar o campo vazio preserva a taxa automática do preset.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

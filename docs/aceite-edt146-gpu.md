@@ -14,3 +14,5 @@ O teste local `packages/cli/test/studio-export-queue-gpu.test.ts` usou o A001 ex
 
 Com a opção de legendas, o mesmo teste exporta o master com a faixa visível e o trecho com `omitCaptions: true`. A comparação do quadro 6 do master com o quadro 0 do trecho usa decodificação Vulkan e baixa apenas uma amostra de 2×2 pixels por saída. A amostra confirma o magenta do host de legendas no master e o verde do gráfico debaixo desse host no trecho, com o HTML autoral intacto.
 
+O trecho também usou a taxa alvo configurada de 900.000 bits/s em AV1 CEF/Vulkan. O teste do plano CEF verifica o valor exato enviado ao helper. O arquivo final tem taxa variável.
+

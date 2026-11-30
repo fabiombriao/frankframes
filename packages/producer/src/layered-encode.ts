@@ -169,6 +169,7 @@ interface LayeredEncodeOptions {
   outPath: string;
   codec: VideoCodec;
   preset: Preset;
+  targetVideoBitrate?: number;
   av1Nvenc?: boolean;
   vram?: boolean;
   signal?: AbortSignal;
@@ -178,7 +179,7 @@ interface LayeredEncodeOptions {
 
 type ProbeRunner = (file: string, args: string[], options: { timeout: number; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal }) => Promise<unknown>;
 
-export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal, execute: ProbeRunner = run): Promise<string | undefined> {
+export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal, execute: ProbeRunner = run, targetVideoBitrate?: number): Promise<string | undefined> {
   if (sources.some(({ timing }) => timing.orientation.mirrored)) return "a orientação espelhada requer o render por camadas";
   const probe = { timeout: 20_000, maxBuffer: 2 << 20, windowsHide: true, ...(signal === undefined ? {} : { signal }) };
   const common = ["-hide_banner", "-loglevel", "error", "-xerror", ...vulkanDeviceArgs];
@@ -188,7 +189,7 @@ export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[],
     await execute(ffmpeg, [
       ...common, "-f", "lavfi", "-i", `testsrc2=s=${viewport.width}x${viewport.height}:r=${fps.num}/${fps.den}`,
       "-vf", "format=nv12,hwupload,format=vulkan", "-frames:v", "12",
-      ...vulkanEncoderArgs(viewport, fps, preset), "-y", file,
+      ...vulkanEncoderArgs(viewport, fps, preset, targetVideoBitrate), "-y", file,
     ], probe);
     stage = "decodificação";
     await execute(ffmpeg, [...common, ...vulkanDecodeArgs, "-i", file, "-map", "0:v:0", "-c:v", "av1_vulkan", "-bf", "0", "-an", "-f", "null", "-"], probe);
@@ -313,7 +314,7 @@ export async function writeCefRenderPlan(options: LayeredEncodeOptions): Promise
   const graph = await readFile(join(options.directory, "layers.filter"), "utf8");
   const fields = [
     "frankframes-cef-v1", options.outPath,
-    String(vulkanBitrate(options.viewport, options.fps, options.preset)), options.capture.background ? "1" : "0",
+    String(options.targetVideoBitrate ?? vulkanBitrate(options.viewport, options.fps, options.preset)), options.capture.background ? "1" : "0",
     String(sources.length), ...sources.flatMap(({ label, path }) => [label, path]),
   ];
   if (fields.some((field) => /[\x00\r\n]/.test(field))) throw new LayeredError("caminho inválido no plano CEF");

@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 export { renderComposition, prepare, probeVram, RenderError, timedClips, frameCountFor } from "./render.ts";
+export { MAX_VULKAN_VIDEO_BITRATE, validVulkanVideoBitrate } from "./layered-vram.ts";
 export { RENDER_ERROR_CODES, sanitizeMessage, toErrorPayload } from "./errors.ts";
 export type { ErrorPayload, RenderCode } from "./errors.ts";
 export type { VramPreflight, PrepareOptions, PreparedComposition, RenderOptions, RenderResult, RenderStage } from "./render.ts";

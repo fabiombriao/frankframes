@@ -170,6 +170,9 @@ import { createLayerEditor } from "/layers.js";
   const exportCaptionTrack = document.getElementById("exportCaptionTrack");
   const exportCaptionDownload = document.getElementById("exportCaptionDownload");
   const exportBurnCaptions = document.getElementById("exportBurnCaptions");
+  const exportBitrateFields = document.getElementById("exportBitrateFields");
+  const exportBitrate = document.getElementById("exportBitrate");
+  const exportSizeEstimate = document.getElementById("exportSizeEstimate");
   let exportCaptionPending = false;
   const exportSetup = document.getElementById("exportSetup");
   const exportPreset = document.getElementById("exportPreset");
@@ -1758,6 +1761,7 @@ import { createLayerEditor } from "/layers.js";
       exportCodec.value = defaults.codecs[0];
     }
     if (exportOutput.value === "") exportOutput.value = defaults.output;
+    if (Number.isSafeInteger(defaults.maxTargetVideoBitrate)) exportBitrate.max = String(defaults.maxTargetVideoBitrate / 1_000_000);
   }
 
   /* Trocar o codec troca a extensão do destino (vp9 = .webm; av1 e h264 = .mp4). */
@@ -1818,6 +1822,28 @@ import { createLayerEditor } from "/layers.js";
     exportCaptionDownload.disabled = exportCaptionPending;
   }
 
+  function supportsExportBitrate() {
+    return exportCodec.value === "av1" && exportAcceleration.value === "strict";
+  }
+
+  function exportTargetRate() {
+    return supportsExportBitrate() && exportBitrate.value !== "" && exportBitrate.validity.valid
+      ? Math.round(exportBitrate.valueAsNumber * 1_000_000)
+      : undefined;
+  }
+
+  function renderExportBitrate(review) {
+    exportBitrateFields.hidden = review || !supportsExportBitrate();
+    if (exportBitrateFields.hidden) return;
+    const rate = exportTargetRate();
+    const selection = document.getElementById("exportRange").value === "selection";
+    const seconds = selection
+      ? state.rangeIn !== null && state.rangeOut !== null ? (state.rangeOut - state.rangeIn + 1) / state.fps : 0
+      : state.total;
+    const estimate = rate === undefined || seconds <= 0 ? undefined : ((rate + 192_000) * seconds) / 8_000_000;
+    exportSizeEstimate.textContent = estimate === undefined ? "" : "Tamanho aproximado de " + estimate.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB com áudio AAC. A taxa variável muda o tamanho real.";
+  }
+
   function renderExport() {
     updateExportButton();
     if (!exportDialog.open) return;
@@ -1826,7 +1852,10 @@ import { createLayerEditor } from "/layers.js";
     const showJob = state.exportView === "job" && job !== null;
     const running = exportRunning();
     const review = document.getElementById("exportKind").value === "review";
-    if (!showJob) renderExportCaptions(review);
+    if (!showJob) {
+      renderExportCaptions(review);
+      renderExportBitrate(review);
+    }
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
@@ -1868,7 +1897,8 @@ import { createLayerEditor } from "/layers.js";
       const frames = Number.isSafeInteger(result.frames) && result.frames >= 0 ? " · " + result.frames.toLocaleString("pt-BR") + " quadros" : "";
       const duration = Number.isFinite(result.durationSeconds) && result.durationSeconds >= 0 ? " · " + result.durationSeconds.toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " s" : "";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
-      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
+      const rate = job.targetVideoBitrate ? " · Alvo de " + (job.targetVideoBitrate / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 6 }) + " Mbit/s" : "";
+      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
@@ -1899,7 +1929,8 @@ import { createLayerEditor } from "/layers.js";
     renderExport();
     exportCapability.textContent = "Verificando GPU, fontes e CEF…";
     try {
-      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}), ...(exportBurnCaptions.checked ? {} : { omitCaptions: true }) }), signal: controller.signal });
+      const targetVideoBitrate = exportTargetRate();
+      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}), ...(exportBurnCaptions.checked ? {} : { omitCaptions: true }), ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }) }), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
       exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
@@ -1972,12 +2003,15 @@ import { createLayerEditor } from "/layers.js";
         document.getElementById("reviewConsent").checked = false;
         state.exportShownId = result.payload.id; state.exportView = "job"; await loadExport(); return;
       }
+      if (supportsExportBitrate() && !exportBitrate.reportValidity()) return;
       const selectedRange = document.getElementById("exportRange").value === "selection";
       if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de exportar a seleção." }]);
         return;
       }
       const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
+      const targetVideoBitrate = exportTargetRate();
+      if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
@@ -4583,6 +4617,7 @@ import { createLayerEditor } from "/layers.js";
   exportPreset.addEventListener("change", updateExportCapability);
   exportAcceleration.addEventListener("change", updateExportCapability);
   exportBurnCaptions.addEventListener("change", updateExportCapability);
+  exportBitrate.addEventListener("input", () => renderExportBitrate(false));
   document.getElementById("exportRange").addEventListener("change", updateExportCapability);
   exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });
   exportForm.addEventListener("submit", (event) => {
