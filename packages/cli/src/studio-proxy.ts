@@ -33,6 +33,15 @@ export class StudioProxies {
     return undefined;
   }
 
+  async snapshot(): Promise<Map<string, ProxyResult>> {
+    const current = new Map<string, ProxyResult>();
+    await Promise.all([...this.#active.keys()].map(async file => {
+      const proxy = await this.get(file);
+      if (proxy) current.set(file, proxy);
+    }));
+    return current;
+  }
+
   async enable(file: string, generate: () => Promise<ProxyResult>, signal: AbortSignal): Promise<ProxyResult> {
     this.#generating.add(file);
     try {

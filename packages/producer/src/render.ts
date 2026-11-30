@@ -22,6 +22,7 @@ import { curveFrameWindow } from "./video-timing.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
 import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, rgbVulkan, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
+import type { ProxyResult } from "./proxy.ts";
 import { makeGradeShader, readProjectCube } from "./video-grade.ts";
 import type { CubeLut } from "./video-grade.ts";
 import { makeSoftwareGrade } from "./video-grade-software.ts";
@@ -154,6 +155,8 @@ export interface PrepareOptions {
   /** Exportações incompatíveis recusam efeitos Vulkan antes de qualquer extração de vídeo. */
   rejectGpuVideoEffects?: boolean;
   probeVideoWithAudio?: typeof probeVideoWithAudio;
+  /** O Studio pode escolher um derivado só para extrair os quadros do preview. */
+  previewProxyFor?: (file: string) => ProxyResult | undefined;
 }
 
 export interface PreparedComposition {
@@ -372,23 +375,30 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     const curveFrames = window ? window.last - window.first + 1 : undefined;
     let extracted: Awaited<ReturnType<typeof extractFramesCached>>;
     try {
-      if (previewGpu && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
+      const proxy = grade || clip.speedCurve || clip.reversePlayback || clip.freezeFrame || clip.videoOverlay ||
+        clip.frameInterpolation || clip.videoDenoise || clip.videoStabilize || clip.videoMatte || info.mirrored
+        ? undefined : options.previewProxyFor?.(input);
+      const media = proxy ? (await probeVideoWithAudio(ffprobe, proxy.file, signal, true)).video : info;
+      const vk = proxy === undefined && previewGpu;
+      if (vk && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
+      const direction = media.rotation === -90 ? "clock" : media.rotation === 90 ? "cclock" : media.rotation === -180 ? "reversal" : undefined;
       extracted = await extractFramesCached({
         ffmpeg,
-        input,
+        input: proxy?.file ?? input,
         outDir: join(mediaDir, dir),
         fps,
         offset: window ? window.first * frameSeconds : clip.offset,
         duration: clip.freezeFrame ? frameSeconds : curveFrames === undefined ? sourceDuration : curveFrames * frameSeconds,
         ...(clip.freezeFrame ? { frames: 1 } : curveFrames !== undefined ? { frames: curveFrames } : clip.reversePlayback ?
           { frames: Math.max(1, Math.ceil(sourceDuration * fps.num / fps.den - 1e-9)) } : {}),
-        ...(previewGpu ? { vulkanFilters: [
+        ...(vk ? { vulkanFilters: [
           ...vulkanRotation(info.rotation, info.displayWidth, info.displayHeight),
           ...(grade ? ["setparams=colorspace=smpte170m:color_trc=iec61966-2-1", `libplacebo=${rgbVulkan}`,
             `libplacebo=${rgbVulkan}:custom_shader_path=preview-grade.hook`] : []),
         ] } : {}),
+        ...(proxy?.route === "nvidia" ? { cudaFilters: direction ? [`transpose_cuda=dir=${direction}`] : [] } : {}),
         ...(grade === undefined ? {} : { colorGrade: { ...grade, mode: cpuGrade ? "cpu" : "vulkan" } }),
-        expectDisplay: { width: info.displayWidth, height: info.displayHeight },
+        expectDisplay: { width: media.displayWidth, height: media.displayHeight },
         ...(signal !== undefined ? { signal } : {}),
       });
     } catch (error) {

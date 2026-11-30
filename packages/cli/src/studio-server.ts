@@ -492,7 +492,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   const clients = new Set<ServerResponse>();
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
-  let preview: { mtimeMs: number; revision: number; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
+  let preview: { mtimeMs: number; revision: number; proxyKey: string; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
   const history = new StudioProjectHistory(entryDir, transactionDir, entryPath);
@@ -712,14 +712,17 @@ data: ${JSON.stringify(job)}
 
   const loadPreview = async (): Promise<NonNullable<typeof preview>> => {
     const current = await stat(entryPath);
+    const activeProxies = await proxies.snapshot();
+    const proxyKey = JSON.stringify([...activeProxies].map(([file, proxy]) => [file, proxy.key]).sort());
     // Lida antes do `prepare`: uma escrita durante a preparação deixa o cache vencido.
     const seen = revision;
-    if (preview !== undefined && preview.mtimeMs === current.mtimeMs && preview.revision === seen) {
+    if (preview !== undefined && preview.mtimeMs === current.mtimeMs && preview.revision === seen && preview.proxyKey === proxyKey) {
       return preview;
     }
     const layers = new Map<string, StudioLayer>();
     const prepared = await prepare({
       entry: entryPath,
+      previewProxyFor: file => activeProxies.get(file),
       readSource: (file) => readLocked(file, "utf8"),
       annotateSource: (source, file, host) => {
         if (file !== entryPath && host === undefined) return source;
@@ -744,7 +747,7 @@ data: ${JSON.stringify(job)}
       // `autoplay: false`: o Studio abre pausado no 0 (§9d); só a recarga pós-edição restaura o play.
       preview: { fps: prepared.fps, frames: prepared.totalFrames, id: prepared.composition.id, reload: false, autoplay: false, clickToToggle: true },
     }).replace(/<head[^>]*>/i, (head) => `${head}<base href="${SITE_PREFIX}">`);
-    preview = { mtimeMs: current.mtimeMs, revision: seen, prepared, html, layers };
+    preview = { mtimeMs: current.mtimeMs, revision: seen, proxyKey, prepared, html, layers };
     return preview;
   };
 
@@ -2258,6 +2261,7 @@ data: ${JSON.stringify(job)}
       await safeProjectFile(file);
       if (!enabled) {
         proxies.disable(file);
+        scheduleChange();
         sendJson(res, 200, { active: false });
         return;
       }
@@ -2266,6 +2270,7 @@ data: ${JSON.stringify(job)}
         const pair = await ffmpegPair();
         return generateProxy({ ...pair, source: file, cacheDir: options.proxyCacheDir ?? assetPath("cache", "proxies"), signal });
       }, signal));
+      scheduleChange();
       sendJson(res, 200, { active: true, proxy: { key: result.key, route: result.route }, cached: result.cached });
     } catch (error) {
       if (controller.signal.aborted) return;

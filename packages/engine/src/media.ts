@@ -70,6 +70,8 @@ export interface ExtractOptions {
   duration?: number;
   /** Decodificação no adaptador NVIDIA Vulkan, com os filtros de orientação da fonte. */
   vulkanFilters?: string[];
+  /** Decodificação CUDA e filtros antes da leitura da superfície para o preview. */
+  cudaFilters?: string[];
   /** Shader Vulkan ou tabela da rota sem GPU, com chave baseada no conteúdo. */
   colorGrade?: { mode: "vulkan" | "cpu"; text: string; key: string };
   /** Limite explícito para frames congelados. */
@@ -149,6 +151,7 @@ export function parseDisplayMatrix(text: string, file: string): { rotation: numb
 interface RawStream {
   width?: unknown;
   height?: unknown;
+  duration?: unknown;
   side_data_list?: Array<{ side_data_type?: unknown; displaymatrix?: unknown }>;
 }
 
@@ -166,8 +169,9 @@ export function parseVideoProbe(json: string, file: string): VideoProbe {
   if (typeof width !== "number" || typeof height !== "number" || !(width > 0) || !(height > 0)) {
     throw new Error(`dimensões inválidas em ${file}: ${String(width)}x${String(height)}`);
   }
-  const duration = Number(raw.format?.duration);
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error(`duração inválida em ${file}: ${String(raw.format?.duration)}`);
+  const rawDuration = raw.format?.duration ?? stream.duration;
+  const duration = Number(rawDuration);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error(`duração inválida em ${file}: ${String(rawDuration)}`);
 
   const matrix = stream.side_data_list?.find((item) => item.side_data_type === "Display Matrix");
   let orientation = { rotation: 0, mirrored: false };
@@ -207,10 +211,10 @@ export async function probeVideo(ffprobe: string, file: string, signal?: AbortSi
 }
 
 /** Sonda vídeo e presença de áudio em uma única execução, preservando o parser público. */
-export async function probeVideoWithAudio(ffprobe: string, file: string, signal?: AbortSignal): Promise<{ video: VideoProbe; hasAudio: boolean }> {
+export async function probeVideoWithAudio(ffprobe: string, file: string, signal?: AbortSignal, containerMetadataOnly = false): Promise<{ video: VideoProbe; hasAudio: boolean }> {
   const { stdout } = await run(ffprobe, [
-    "-v", "error", "-show_entries",
-    "stream=codec_type,width,height:stream_side_data=side_data_type,displaymatrix:format=duration",
+    "-v", "error", ...(containerMetadataOnly ? ["-nofind_stream_info"] : []), "-show_entries",
+    "stream=codec_type,width,height,duration:stream_side_data=side_data_type,displaymatrix:format=duration",
     "-of", "json", "--", file,
   ], signal !== undefined ? { signal } : {});
   let raw: { streams?: unknown; format?: unknown };
@@ -277,21 +281,32 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
   await mkdir(options.outDir, { recursive: true });
   const rate = options.fps.den === 1 ? String(options.fps.num) : `${options.fps.num}/${options.fps.den}`;
   const vulkan = options.vulkanFilters !== undefined;
+  const cuda = options.cudaFilters !== undefined;
   const grade = options.colorGrade;
+  if (cuda && (vulkan || grade)) throw new Error("O preview CUDA não combina os filtros de outra rota.");
   const offsetFrame = Math.round((options.offset ?? 0) * options.fps.num / options.fps.den);
+  const cudaWindow = options.offset ?? 0;
+  const firstPtsAt = (seconds: number) => Math.ceil(seconds * options.fps.num / options.fps.den - 1e-9);
+  // O filtro fps deixa o timebase em uma unidade por quadro. Os limites reproduzem a seleção por PTS.
+  const cudaTrim = `trim=start_pts=${firstPtsAt(cudaWindow)}` +
+    (options.duration === undefined ? "" : `:end_pts=${firstPtsAt(cudaWindow + options.duration)}`);
   const filters = vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
-    ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"] : [`fps=${rate}`,
+    ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"]
+    : cuda ? [`fps=${rate}`, cudaTrim, "setpts=PTS-STARTPTS", "format=cuda",
+      ...options.cudaFilters!, "scale_cuda=format=nv12", "hwdownload", "format=nv12"] : [`fps=${rate}`,
       ...(grade?.mode === "cpu" ? ["format=rgb24", "lut3d=file=preview-grade.cube:interp=trilinear"] : [])];
   const args = [
     "-hide_banner",
     "-loglevel",
     "error",
     ...(vulkan ? ["-xerror", "-init_hw_device", "vulkan=preview:NVIDIA", "-filter_hw_device", "preview",
-      "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-noautorotate"] : ["-autorotate"]),
+      "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-noautorotate"]
+      : cuda ? ["-xerror", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-nofind_stream_info", "-noautorotate"]
+      : ["-autorotate"]),
     "-i",
     grade ? absolute(options.input) : options.input,
-    ...(!vulkan && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
-    ...(options.duration !== undefined ? ["-t", String(options.duration)] : []),
+    ...(!vulkan && !cuda && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
+    ...(!cuda && options.duration !== undefined ? ["-t", String(options.duration)] : []),
     "-vf",
     filters.join(","),
     // O filtro já amostra na grade desejada. No image2, a sincronização CFR

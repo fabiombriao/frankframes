@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
+import { jpegSize } from "../../engine/src/media.ts";
 import { resolveFfmpeg } from "@frankframes/producer";
 import type { RenderResult } from "@frankframes/producer";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -157,7 +158,8 @@ test("interface da Biblioteca alterna o endereço da prévia pelo botão de prox
         await page.click("#libraryButton");
         await page.waitForSelector("#libraryProxy", { visible: true });
         await page.click("#libraryProxy");
-        await page.waitForFunction(() => document.querySelector("#libraryPreview video")?.getAttribute("src")?.includes("proxy=v1"));
+        await page.waitForFunction(() => document.querySelector("#libraryProxy")?.textContent === "Usar original" &&
+          document.querySelector("#libraryPreview video")?.getAttribute("src")?.includes("proxy=v1"));
         assert.equal(await page.$eval("#libraryProxy", button => button.textContent), "Usar original");
         assert.match(await page.$eval("#libraryProxyStatus", status => status.textContent ?? ""), /CUDA/);
         await page.click("#libraryProxy");
@@ -168,12 +170,13 @@ test("interface da Biblioteca alterna o endereço da prévia pelo botão de prox
   });
 });
 
-test("aceite CUDA: Biblioteca entrega proxy AV1 de um MOV real", { timeout: 90000 }, async t => {
+test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeout: 90000 }, async t => {
   const fixture = process.env.FRANKFRAMES_PROXY_SOURCE_VIDEO;
   if (!fixture) return t.skip("defina FRANKFRAMES_PROXY_SOURCE_VIDEO");
   const pair = await resolveFfmpeg();
   await withTempDir("ff-studio-proxy-nvidia-", async dir => {
     const { entry, source } = await prepareProject(dir);
+    await writeFile(entry, html.replace('data-duration="1" src=', 'data-duration="0.3" data-offset="0.325" src='));
     execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-nofind_stream_info", "-i", fixture, "-map", "0:v:0",
       "-map", "0:a:0", "-t", "2", "-c", "copy", source], { windowsHide: true });
     const original = await readFile(source);
@@ -196,6 +199,19 @@ test("aceite CUDA: Biblioteca entrega proxy AV1 de um MOV real", { timeout: 9000
       assert.equal(rotation(tracks[0]), rotation(sourceTrack));
       assert.ok(Math.abs(tracks[0].width / tracks[0].height - sourceTrack.width / sourceTrack.height) < 0.01);
       assert.equal(tracks[1]?.codec_name, "aac");
+      const timeline = await fetch(new URL("preview", studio.url));
+      const markup = await timeline.text();
+      assert.equal(timeline.status, 200, markup.slice(0, 500));
+      const match = /window\.__ffMedia=(.+?);<\/script>/.exec(markup);
+      assert.ok(match);
+      const { clips: [clip] } = JSON.parse(match[1]!);
+      assert.equal(clip.offset, 0.325);
+      assert.equal(clip.frameCount, 9);
+      const jpeg = await fetch(new URL(`__ff_media/${clip.dir}/000000.jpg`, studio.url));
+      assert.equal(jpeg.status, 200);
+      const size = jpegSize(Buffer.from(await jpeg.arrayBuffer()));
+      assert.equal(Math.max(size.width, size.height), 960);
+      assert.equal(Math.max(clip.orientation.displayWidth, clip.orientation.displayHeight), Math.max(sourceTrack.width, sourceTrack.height));
       assert.deepEqual(await readFile(source), original);
       assert.equal((await enable(studio.url, false)).status, 200);
       assert.equal((await (await enable(studio.url, true)).json() as { cached?: boolean }).cached, true);

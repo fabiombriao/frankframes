@@ -73,6 +73,8 @@ test("chave muda com janela e com conteúdo", () => {
   assert.notEqual(frameCacheKey(base), frameCacheKey({ ...base, digest: "b".repeat(64), }));
   assert.notEqual(frameCacheKey(base), frameCacheKey({ ...base, gradeKey: "basic" }));
   assert.notEqual(frameCacheKey({ ...base, vulkan: true, gradeKey: "basic" }), frameCacheKey({ ...base, vulkan: true, gradeKey: "lut" }));
+  assert.notEqual(frameCacheKey(base), frameCacheKey({ ...base, cudaFilters: [] }));
+  assert.notEqual(frameCacheKey({ ...base, cudaFilters: [] }), frameCacheKey({ ...base, cudaFilters: ["transpose_cuda=clock"] }));
   assert.equal(frameCacheKey(base), frameCacheKey({ ...base }));
 });
 
