@@ -2808,6 +2808,29 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     return mutationQueue;
   }
 
+  function toggleSelectedMixer(property) {
+    const clip = state.selectedIds.size === 1 ? findClip(state.selectedId) : null;
+    if (!clip?.hasAudio || !state.markerRevision) return false;
+    const id = clip.id, group = clip.kind === "audio" ? "audio" : "visual", track = clip.track ?? 0;
+    runTool(async () => {
+      const currentClip = findClip(id);
+      if (!currentClip?.hasAudio || (currentClip.kind === "audio" ? "audio" : "visual") !== group || (currentClip.track ?? 0) !== track) {
+        renderDiagnostics(toolDiagnostics, [{ severity: "error", message: "A faixa selecionada mudou; selecione o clipe novamente." }]); return;
+      }
+      const current = state.audioMixer.find(item => item.group === group && item.track === track) || { group, track, gain: 1, mute: false };
+      const updated = { ...current, [property]: !current[property] };
+      if (!updated.solo) delete updated.solo;
+      const mixer = state.audioMixer.filter(item => item.group !== group || item.track !== track);
+      mixer.push(updated);
+      const result = await mutate("POST", "/api/composition", { audioMixer: mixer, revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      renderDiagnostics(toolDiagnostics, result.ok ? [] : result.diagnostics);
+      await refreshComposition();
+      if (result.ok) reloadPreview();
+    });
+    return true;
+  }
+
   function travel(direction) {
     return runTool(async () => {
       const selected = state.selectedInstance;
@@ -5024,6 +5047,12 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       return;
     }
     const key = event.key.toLowerCase();
+    if (!mod && !event.altKey && key === "m" && !event.repeat &&
+        (!event.target?.closest?.("button, a, [role=button]") || event.target?.closest?.(".clip-bar")) &&
+        toggleSelectedMixer(event.shiftKey ? "solo" : "mute")) {
+      event.preventDefault();
+      return;
+    }
     if (!mod && !event.altKey && !event.shiftKey && (key === "i" || key === "o")) {
       event.preventDefault();
       setRangePoint(key === "i" ? "in" : "out");

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Atalhos M e Shift+M alternam mute e solo da faixa do clipe selecionado, com histórico (EDT-123).
+
 - Divisão e união de legendas protegem histórico e exportação SRT durante gravação e releitura (EDT-130).
 
 - Desfazer e refazer aguardam a gravação e a releitura ao editar os tempos de uma legenda (EDT-130).

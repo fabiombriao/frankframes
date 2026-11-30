@@ -7,6 +7,86 @@ import { join } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
+/** Soma somente o chunk PCM; WAV pode ter metadados depois do áudio. */
+function pcm16Level(wav: Buffer): number {
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+  for (let offset = 12; offset + 8 <= wav.length;) {
+    const size = wav.readUInt32LE(offset + 4), end = offset + 8 + size;
+    assert.ok(end <= wav.length, "chunk WAV truncado");
+    if (wav.toString("ascii", offset, offset + 4) === "data") {
+      assert.equal(size % 2, 0);
+      let sum = 0;
+      for (let i = offset + 8; i < end; i += 2) sum += Math.abs(wav.readInt16LE(i));
+      return sum;
+    }
+    offset = end + (size % 2);
+  }
+  throw new Error("chunk de áudio WAV ausente");
+}
+
+test("atalhos de mute e solo atuam só na faixa selecionada e são reversíveis", { timeout: 45000 }, async t => {
+  const { resolveChrome } = await import("@frankframes/engine");
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const puppeteer = (await import("puppeteer-core")).default;
+  await withTempDir("ff-mixer-shortcuts-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, `<main data-composition-id="c" data-duration="2" data-audio-mixer='[{"group":"audio","track":0,"gain":0.5,"mute":false},{"group":"audio","track":1,"gain":0.7,"mute":true},{"group":"visual","track":0,"gain":0.8,"mute":false}]'><video data-clip-id="v" src="v.mp4" data-has-audio="true" data-duration="2" data-track="0"></video><audio data-clip-id="a" src="a.wav" data-duration="2" data-track="0"></audio><audio data-clip-id="b" src="b.wav" data-duration="2" data-track="1"></audio></main>`);
+    const studio = await startStudio({ entry, rememberProject: false });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", request => { if (new URL(request.url()).pathname === "/preview") void request.respond({ status: 200, contentType: "text/html", body: "<!doctype html>" }); else void request.continue(); });
+      await page.goto(studio.url);
+      await page.focus('.clip-bar[data-clip-id="a"]'); await page.keyboard.press("Enter");
+      await page.waitForSelector('.clip-bar[data-clip-id="a"][aria-pressed="true"]');
+      const mixer = async () => (await (await fetch(new URL("/api/composition", studio.url))).json() as { audioMixer: Array<{ group: string; track: number; gain: number; mute: boolean; solo?: boolean }> }).audioMixer;
+      const sendKey = async (key: "m", shift = false) => {
+        const saved = page.waitForResponse(r => r.url().endsWith("/api/composition") && r.request().method() === "POST", { timeout: 5000 });
+        if (shift) await page.keyboard.down("Shift");
+        try { await page.keyboard.press(key); } finally { if (shift) await page.keyboard.up("Shift"); }
+        assert.equal((await saved).status(), 200);
+        await page.waitForSelector('#undoButton:not([disabled])');
+      };
+      await sendKey("m");
+      let tracks = await mixer();
+      assert.deepEqual(tracks.find(x => x.group === "audio" && x.track === 0), { group: "audio", track: 0, gain: 0.5, mute: true });
+      assert.deepEqual(tracks.find(x => x.track === 1), { group: "audio", track: 1, gain: 0.7, mute: true });
+      assert.deepEqual(tracks.find(x => x.group === "visual" && x.track === 0), { group: "visual", track: 0, gain: 0.8, mute: false });
+      await sendKey("m", true);
+      tracks = await mixer(); assert.equal(tracks.find(x => x.group === "audio" && x.track === 0)?.solo, true);
+      assert.equal(tracks.find(x => x.track === 1)?.solo, undefined);
+      await page.keyboard.down("Control"); await page.keyboard.press("z"); await page.keyboard.up("Control");
+      await page.waitForFunction(async () => !(await (await fetch('/api/composition')).json()).audioMixer.find((x: any) => x.group === 'audio' && x.track === 0)?.solo);
+      tracks = await mixer(); assert.equal(tracks.find(x => x.group === "audio" && x.track === 0)?.mute, true);
+      await page.waitForSelector('#undoButton:not([disabled])');
+      let savedCount = 0;
+      const bothSaved = new Promise<void>(resolve => page.on("response", response => {
+        if (response.url().endsWith("/api/composition") && response.request().method() === "POST" && ++savedCount === 2) resolve();
+      }));
+      await page.evaluate(() => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+      });
+      await bothSaved;
+      await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).audioMixer.find((x: any) => x.group === 'audio' && x.track === 0)?.mute === true);
+      assert.equal((await mixer()).find(x => x.track === 1)?.mute, true);
+      await page.waitForSelector('#undoButton:not([disabled])');
+      await page.focus('.clip-bar[data-clip-id="v"]'); await page.keyboard.press("Enter");
+      await page.waitForSelector('.clip-bar[data-clip-id="v"][aria-pressed="true"]');
+      await sendKey("m");
+      tracks = await mixer();
+      assert.equal(tracks.find(x => x.group === "visual" && x.track === 0)?.mute, true);
+      assert.equal(tracks.find(x => x.group === "audio" && x.track === 0)?.mute, true);
+      const before = await readFile(entry, "utf8");
+      await page.evaluate(() => { const input = document.createElement("input"); document.body.append(input); input.focus(); });
+      await page.keyboard.type("m");
+      assert.equal(await readFile(entry, "utf8"), before, "digitação não altera o mixer");
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("fades por faixa são atômicos, versionados e persistem no histórico", async () => {
   await withTempDir("ff-track-fades-", async dir => {
     const entry = join(dir, "index.html");
@@ -193,9 +273,7 @@ test("preview serve amostras atualizadas após mixer, histórico e edição exte
       const config = JSON.parse(match[1]!); assert.ok(config.src, JSON.stringify(config));
       const response = await fetch(new URL(config.src, studio.url)); assert.equal(response.status, 200);
       const data = Buffer.from(await response.arrayBuffer());
-      const pos = data.indexOf("data", 12, "ascii"); assert.ok(pos > 0);
-      let sum = 0; for (let i = pos + 8; i + 1 < data.length; i += 2) sum += Math.abs(data.readInt16LE(i));
-      return sum;
+      return pcm16Level(data);
     };
     try {
       const full = await level(); assert.ok(full > 100000);
@@ -424,8 +502,7 @@ test("reativar faixas preserva mixer e amostras, histórico e reabertura", { tim
       const html = await (await fetch(new URL('/preview', studio.url))).text();
       const match = /window\.__ffPreviewAudio=(\{[^;]*\});/.exec(html); assert.ok(match);
       const data = Buffer.from(await (await fetch(new URL(JSON.parse(match[1]!).src, studio.url))).arrayBuffer());
-      const pos = data.indexOf('data', 12, 'ascii'); assert.ok(pos > 0);
-      let sum = 0; for (let i = pos + 8; i + 1 < data.length; i += 2) sum += Math.abs(data.readInt16LE(i)); return sum;
+      return pcm16Level(data);
     };
     try {
       const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url); await page.click('details.mixer-panel summary');
