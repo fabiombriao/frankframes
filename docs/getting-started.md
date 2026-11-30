@@ -100,6 +100,8 @@ Na barra do topo:
 - **Projetos** cria uma pasta de edição em 16:9, 9:16 ou 1:1 e abre composições recentes.
   Informe o caminho completo do HTML ou da pasta que contém `index.html`. Se a pasta mudou, informe
   o caminho atual. O botão de sessão abre em outra aba, onde o histórico salvo acompanha o projeto.
+- **Formatar seleção** no inspetor aplica fonte, cor, contorno ou sombra ao trecho marcado no campo de texto.
+  O mesmo controle aparece ao selecionar uma camada de texto em **Camadas**.
 
 - **Importar** (ou arraste o arquivo para a janela): vídeo, áudio ou imagem vai para `assets/` e entra
   como clip no playhead, com a duração medida. Vários arquivos de uma vez entram em sequência. Um `.html`

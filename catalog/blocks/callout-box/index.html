@@ -27,14 +27,20 @@
     top: 292px;
     width: 1320px;
     height: 500px;
-    background: #fffdf6;
-    border: 8px solid #151513;
+    border: 8px solid transparent;
+    isolation: isolate;
     display: grid;
     grid-template-columns: 260px 1fr;
     align-items: center;
   }
-  .box::after {
-    content: "";
+  .box-fill, .box-border {
+    position: absolute;
+    inset: -8px;
+    z-index: -1;
+  }
+  .box-fill { background: #fffdf6; }
+  .box-border { border: 8px solid #151513; }
+  .box-mark {
     position: absolute;
     left: -8px;
     bottom: -8px;
@@ -127,13 +133,16 @@
   <div class="stamp" data-clip-id="stamp" data-start="0.1" data-duration="3.3" data-enter="subir distance=22 dur=0.6 curve=ease-out">NOTA 07</div>
   <div class="note" data-clip-id="note" data-start="0.25" data-duration="3.15" data-enter="surgir dur=0.6 curve=ease-out">Regra de corte<br>vale para toda a série</div>
 
-  <div class="box" data-clip-id="callout" data-start="0.15" data-duration="3.25" data-enter="subir distance=36 dur=0.65 curve=cubic-bezier(0.22,0.8,0.2,1)">
-    <div class="icon-cell"><div class="tri" data-enter="crescer amount=0.55 dur=0.5 at=0.35 curve=cubic-bezier(0.22,0.8,0.2,1)"></div></div>
+  <div class="box" data-clip-id="callout" data-ff-label="Cartão de destaque" data-start="0.15" data-duration="3.25" data-enter="subir distance=36 dur=0.65 curve=cubic-bezier(0.22,0.8,0.2,1)">
+    <div class="box-fill" data-ff-background="" data-ff-label="Fundo do cartão" aria-hidden="true"></div>
+    <div class="box-border" data-ff-label="Borda do cartão" aria-hidden="true"></div>
+    <div class="icon-cell"><div class="tri" data-ff-label="Ícone de atenção" data-enter="crescer amount=0.55 dur=0.5 at=0.35 curve=cubic-bezier(0.22,0.8,0.2,1)"></div></div>
     <div class="content">
-      <div class="kicker" data-enter="surgir dur=0.5 at=0.4 curve=ease-out">atenção</div>
-      <div class="headline"><span data-enter="subir distance=22 dur=0.6 at=0.29 curve=ease-out">Não é o corte.</span><span data-enter="subir distance=22 dur=0.6 at=0.41 curve=ease-out">É a ordem.</span></div>
-      <div class="body" data-enter="surgir dur=0.6 at=0.65 curve=ease-out">Reordenar as cenas resolveu o que <b>três reedições</b> não resolveram: o problema estava na sequência, não no material.</div>
+      <div class="kicker" data-ff-label="Chamada" data-enter="surgir dur=0.5 at=0.4 curve=ease-out">atenção</div>
+      <div class="headline"><span data-ff-label="Título · primeira linha" data-enter="subir distance=22 dur=0.6 at=0.29 curve=ease-out">Não é o corte.</span><span data-ff-label="Título · segunda linha" data-enter="subir distance=22 dur=0.6 at=0.41 curve=ease-out">É a ordem.</span></div>
+      <div class="body" data-ff-label="Texto de apoio" data-enter="surgir dur=0.6 at=0.65 curve=ease-out">Reordenar as cenas resolveu o que <b>três reedições</b> não resolveram: o problema estava na sequência, não no material.</div>
     </div>
+    <div class="box-mark" data-ff-label="Detalhe inferior" aria-hidden="true"></div>
   </div>
 </div>
 </body>

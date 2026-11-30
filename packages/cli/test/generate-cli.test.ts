@@ -54,7 +54,8 @@ test("generate --no-render --json com o Codex falso: ok, versão do agente e arq
     assert.deepEqual(report.agent, { name: "codex", version: "codex-cli 0.0.0-fake" });
     assert.equal(report.attempts.length, 1);
     assert.equal(report.render, null);
-    assert.equal(readFileSync(join(out, "index.html"), "utf8"), VALID);
+    assert.equal(readFileSync(join(out, "index.html"), "utf8"),
+      VALID.replace('data-enter="subir">', 'data-enter="subir" data-ff-label="Relatório do trimestre">'));
     assert.ok(existsSync(join(out, "generate.json")));
     assert.ok(!existsSync(join(out, "draft.mp4")));
     assert.match(result.stderr, /tentativa 1\/3/);

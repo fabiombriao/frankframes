@@ -4,6 +4,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio formata trechos de texto com fontes locais, cores de marca, contorno e sombra. A compilação preserva as unidades e os tempos da tipografia cinética.
+- Geração atribui nomes a camadas reconhecíveis. As duas caixas de destaque do catálogo separam fundo, borda e detalhe gráfico para edição independente.
+
 - A inspeção `frames` decodifica e calcula luminância em NVIDIA Vulkan. `--stats-only` agrupa instantes próximos e lê 16 bytes de métricas por quadro analisado.
 
 - O painel Projetos do Studio cria composições em 16:9, 9:16 ou 1:1, abre um HTML pelo caminho e mostra projetos recentes.

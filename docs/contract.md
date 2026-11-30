@@ -1673,6 +1673,16 @@ Na transcrição com provedor compatível com OpenAI, tempos ausentes, vazios, n
 
 Clips de topo com ID explícito podem receber `data-ff-label`, texto autoral opcional exibido na timeline e editado no inspetor. Vazio remove o atributo; sem nome, a timeline usa o ID. A edição exige a revisão exibida, preserva IDs e tempos, escapa o valor no HTML e integra undo/redo. Revisão vencida recusa a alteração.
 
+### Studio: formatação por trecho (EDT-118)
+
+**Formatar seleção** aparece nos campos de texto HTML editáveis do clipe e da camada. A seleção aceita fonte do catálogo instalado, tamanho em pixels, peso, cor, cores dos kits de identidade, contorno e sombra. **Limpar estilo do trecho** restaura o estilo herdado no intervalo. Imagens e canvas aparecem como superfícies inteiras, editáveis nos controles da respectiva camada.
+
+`POST /api/clips/:id` e `POST /api/layers` aceitam `textFormat` com uma lista de edições `{index, original, start, end, style}`. A revisão precisa corresponder à exibida. O `index` identifica o campo de texto e `original` é o conteúdo apresentado antes da edição. `start` e `end` são offsets UTF-16 sobre o conteúdo que será salvo nesse campo. Os limites precisam coincidir com grafemas inteiros. `style` aceita `family`, `size`, `weight`, `color`, `stroke: {width,color}` e `shadow: {x,y,blur,color}`. Propriedades ausentes são mantidas. Uma propriedade nula restaura sua herança. `style: null` limpa o estilo do intervalo. Uma edição pode trazer a alteração textual junto da formatação e entra como um único passo no histórico.
+
+O elemento que contém o texto guarda `data-ff-text-format` com índices dos seus nós de texto diretos e listas ordenadas de intervalos. Cada intervalo contém `start`, `end` e `style`. O HTML autoral conserva o conteúdo e suas tags. Ao editar o texto, os grafemas iguais nas pontas conservam o estilo e o conteúdo digitado herda o estilo do ponto editado. O compilador aplica os intervalos dentro das unidades de tipografia já resolvidas. Quebras autorais, âncoras e atraso entre unidades seguem a estrutura do texto. Estilos de fonte e tamanho podem alterar a geometria da linha conforme o layout CSS.
+
+Novas gerações pedem elementos distintos para texto, fundo, borda, ícones e mídia. A saída conserva nomes fornecidos e preenche rótulos de elementos reconhecíveis a partir do texto, título acessível, tipo ou ID. Os blocos `callout-box` e `vertical-callout` oferecem fundo, borda e detalhe editáveis separadamente dentro do cartão animado.
+
 ### Criação e reabertura de projetos (EDT-125)
 
 O painel **Projetos** usa caminhos absolutos nesta máquina. **Novo projeto** cria uma pasta exclusiva, `assets/` e `index.html` com 30 fps e proporção 1920×1080, 1080×1920 ou 1080×1080. Uma pasta preexistente é recusada. **Abrir projeto** aceita HTML válido ou uma pasta com `index.html`. O servidor local reutiliza sessões da mesma composição e retorna o endereço para outra aba. Encerrar a instância que iniciou o Studio encerra suas sessões abertas pelo painel.

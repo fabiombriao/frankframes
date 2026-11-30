@@ -1,4 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
+import { textFormatControls } from "./text-format.js";
 const MARKER = "data-ff-studio-layer";
 const PROPERTIES = [
   ["text-align", "Alinhamento do texto"],
@@ -83,6 +84,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   const name = panel.querySelector("#layerName");
   const fields = panel.querySelector("#layerProperties");
   const textFields = panel.querySelector("#layerTextFields");
+  const surfaceHint = panel.querySelector("#layerSurfaceHint");
   const raw = panel.querySelector("#layerCss");
   const apply = panel.querySelector("#layerApply");
   const separate = panel.querySelector("#layerSeparateBackground");
@@ -170,7 +172,11 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     name.defaultValue = selected?.name ?? "";
     name.value = name.defaultValue;
     fields.hidden = selected === null;
-    textFields.replaceChildren(...(selected?.text ?? []).map(({ index, text }) => {
+    surfaceHint.hidden = !selected?.surface;
+    surfaceHint.textContent = selected?.surface === "canvas" ? "Canvas · desenho editável como um elemento." :
+      selected?.surface === "image" ? "Imagem · pixels editáveis como um elemento." : "";
+    textFields.replaceChildren(...(selected?.text ?? []).map(part => {
+      const { index, text } = part;
       const label = document.createElement("label");
       label.className = "text-field";
       label.textContent = "Texto";
@@ -179,7 +185,10 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       field.dataset.index = String(index);
       field.defaultValue = text;
       label.append(field);
-      return label;
+      if (part.formatUnsupported) return label;
+      const group = document.createElement("div");
+      group.append(label, textFormatControls(field, part, edit => submit(undefined, [edit])));
+      return group;
     }));
     for (const [property, { input }] of inputs) {
       const current = style.getPropertyValue(styleProperty(property, element));
@@ -283,7 +292,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
   }
 
-  async function persist(style, text = [], layerName, positionLocked) {
+  async function persist(style, text = [], layerName, positionLocked, textFormat) {
     if (saving || selected === null) return false;
     const draftFields = () => [name, raw, ...inputs.values()].map((field) => field.input ?? field)
       .concat([...textFields.querySelectorAll("textarea")]);
@@ -297,6 +306,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       if (positionLocked !== undefined) changes.positionLocked = positionLocked;
       if (style !== undefined) changes.style = style;
       if (text.length > 0) changes.text = text;
+      if (textFormat?.length) changes.textFormat = textFormat;
       const revision = await save(changes);
       if (revision === null) return false;
       for (const layer of layers) {
@@ -304,7 +314,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
         if (layer.id === selected.id) {
           if (positionLocked !== undefined) layer.positionLocked = positionLocked;
           if (style !== undefined) layer.style = style;
-          if (text.length > 0) layer.text = layer.text.map((part) => text.find((edit) => edit.index === part.index) ?? part);
+          if (text.length > 0) layer.text = layer.text.map(part => ({ ...part, text: text.find(edit => edit.index === part.index)?.text ?? part.text }));
         }
       }
       const laterFields = draftFields().map((field, index) => field.value !== sentFields[index] ? field.value : null);
@@ -322,9 +332,9 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     return true;
   }
 
-  function submit(event) {
-    event.preventDefault();
-    if (!dirty || !selected) return;
+  function submit(event, textFormat) {
+    event?.preventDefault();
+    if ((!dirty && !textFormat?.length) || !selected) return;
     const rawChanged = raw.value !== raw.defaultValue;
     const style = declarations(raw.value);
     let styleText = raw.value;
@@ -354,12 +364,12 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     const text = [...textFields.querySelectorAll("textarea")].filter((field) => field.value !== field.defaultValue)
       .map((field) => ({ index: Number(field.dataset.index), original: field.defaultValue, text: field.value }));
     const layerName = name.value !== name.defaultValue ? name.value : undefined;
-    if (!editedStyle && !rawChanged && text.length === 0 && layerName === undefined) {
+    if (!editedStyle && !rawChanged && text.length === 0 && layerName === undefined && !textFormat?.length) {
       setDirty(false);
       if (previewPending) refresh();
       return;
     }
-    persist(editedStyle ? styleText : rawChanged ? raw.value : undefined, text, layerName);
+    return persist(editedStyle ? styleText : rawChanged ? raw.value : undefined, text, layerName, undefined, textFormat);
   }
 
   function pointerDown(event) {
@@ -564,6 +574,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     persist(undefined, [], undefined, value).then((ok) => { if (!ok) renderFields(); });
   });
   panel.addEventListener("input", (event) => {
+    if (event.target.closest?.(".text-format-controls")) return;
     if (event.target.dataset.layerProperty === "text-align") {
       const element = elementFor(selected);
       if (element) {

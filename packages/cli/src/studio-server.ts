@@ -41,6 +41,7 @@ import {
   duplicateStudioLayer,
   authoredClipText,
   authoredClipLabels,
+  parseTextFormatEdits, TextFormatError, TEXT_FORMAT_ATTR,
   editCaptionText,
   shiftCaptions,
   editCaptionTiming,
@@ -150,6 +151,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/layers.js": "layers.js",
   "/brand.js": "brand.js",
   "/projects.js": "projects.js",
+  "/text-format.js": "text-format.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -806,6 +808,17 @@ data: ${JSON.stringify(job)}
 
   const fontAvailable = async (family: (typeof FONT_CATALOG)[number]): Promise<boolean> =>
     (await Promise.all(family.weights.map(async weight => (await statIfPresent(join(assetPath("fonts"), fontFileName(family, weight))))?.isFile() === true))).every(Boolean);
+
+  const checkedTextFormat = async (input: unknown) => {
+    const edits = parseTextFormatEdits(input);
+    const families = new Set(edits.flatMap(({ style }) => typeof style?.family === "string" ? [style.family] : []));
+    for (const family of families) {
+      if (!await fontAvailable(FONT_CATALOG.find(font => font.name === family)!)) {
+        throw new ReplyError(400, "E_FONT_UNAVAILABLE", "Instale a família " + family + " no catálogo de fontes local.");
+      }
+    }
+    return edits;
+  };
 
   const brandCatalog = async (method: string, pathname: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (pathname === "/api/brand/kits") {
@@ -1502,6 +1515,11 @@ data: ${JSON.stringify(job)}
     }
 
     const source = await readLocked(entryPath, "utf8");
+    if (patch.attributes && Object.hasOwn(patch.attributes, TEXT_FORMAT_ATTR)) throw new ReplyError(400, "E_TEXT_FORMAT", "Use os controles de formatação por trecho.");
+    if (body.textFormat !== undefined) {
+      if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "O texto mudou. Reabra o clipe antes de formatar.");
+      patch.textFormat = await checkedTextFormat(body.textFormat);
+    }
     if (patch.attributes && Object.hasOwn(patch.attributes, "data-ff-link-group")) throw new ReplyError(400, "E_ATTRIBUTE_INVALID", "Use a API de vínculos.");
     if (patch.attributes && ["data-start", "data-duration", "data-end", "data-offset"].some((key) => Object.hasOwn(patch.attributes!, key))) {
       try { refuseLinkedTiming(source, [clipId]); }
@@ -1519,7 +1537,8 @@ data: ${JSON.stringify(job)}
       throw error;
     }
     preserveLinkedTiming(source, next);
-    const composition = validated(next, "a edição deixaria o contrato inválido");
+    const composition = patch.textFormat || ((patch.textParts || patch.text !== undefined) && next.includes(TEXT_FORMAT_ATTR))
+      ? await validatedTree(next, "a edição deixaria o contrato inválido") : validated(next, "a edição deixaria o contrato inválido");
     await commit(`editar ${clipId}`, source, next);
     sendJson(res, 200, {
       ok: true,
@@ -1640,12 +1659,12 @@ data: ${JSON.stringify(job)}
   };
 
   const patchLayer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const { id, revision: expected, style, text, name, positionLocked } = objectBody(await bodyJson(req));
+    const { id, revision: expected, style, text, name, positionLocked, textFormat } = objectBody(await bodyJson(req));
     if (typeof id !== "string" || typeof expected !== "string" ||
-      (style !== undefined && typeof style !== "string") || (name !== undefined && typeof name !== "string") || (positionLocked !== undefined && typeof positionLocked !== "boolean") || (style === undefined && text === undefined && name === undefined && positionLocked === undefined)) {
+      (style !== undefined && typeof style !== "string") || (name !== undefined && typeof name !== "string") || (positionLocked !== undefined && typeof positionLocked !== "boolean") || (style === undefined && text === undefined && name === undefined && positionLocked === undefined && textFormat === undefined)) {
       throw new ReplyError(400, "E_BODY_INVALID", "informe a camada, a versão e o estilo ou texto a editar");
     }
-    const patch = { ...(positionLocked !== undefined ? { positionLocked } : {}), ...(name !== undefined ? { name } : {}), ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}) };
+    const patch = { ...(positionLocked !== undefined ? { positionLocked } : {}), ...(name !== undefined ? { name } : {}), ...(style !== undefined ? { style } : {}), ...(text !== undefined ? { textParts: parseTextParts(text) } : {}), ...(textFormat !== undefined ? { textFormat: await checkedTextFormat(textFormat) } : {}) };
     const { layers } = await loadPreview();
     const layer = layers.get(id);
     if (!layer) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "camada não encontrada no preview");
@@ -3409,6 +3428,10 @@ data: ${JSON.stringify(job)}
       }
       if (error instanceof BrandKitError || error instanceof StudioProjectError) {
         sendJson(res, error.status, { code: error.code, message: error.message });
+        return;
+      }
+      if (error instanceof TextFormatError) {
+        sendJson(res, 400, { code: error.code, message: error.message });
         return;
       }
       if (error instanceof HistoryStaleError || (error instanceof JournalError && ["E_JOURNAL_LOCKED", "E_JOURNAL_PENDING", "E_JOURNAL_CONFLICT"].includes(error.code))) {

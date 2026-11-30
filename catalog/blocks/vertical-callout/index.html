@@ -38,11 +38,17 @@
     right: 96px;
     top: 620px;
     height: 720px;
-    border: 6px solid #f2efe6;
-    background: rgba(242, 239, 230, 0.04);
+    border: 6px solid transparent;
+    isolation: isolate;
   }
-  .box::before {
-    content: "";
+  .box-fill, .box-border {
+    position: absolute;
+    inset: -6px;
+    z-index: -1;
+  }
+  .box-fill { background: rgba(242, 239, 230, 0.04); }
+  .box-border { border: 6px solid #f2efe6; }
+  .box-mark {
     position: absolute;
     left: 0;
     top: 0;
@@ -127,11 +133,14 @@
   <div class="lede" data-clip-id="lede" data-start="0" data-duration="3.6" data-enter="subir distance=26 dur=0.7 at=0.18 curve=ease-out">O gargalo não está <span>na gravação.</span></div>
   <div class="mark" data-clip-id="mark" data-start="0" data-duration="3.6" data-enter="surgir dur=0.5 at=0.3 curve=ease-out"></div>
 
-  <div class="box" data-clip-id="callout" data-start="0.15" data-duration="3.45" data-enter="subir distance=40 dur=0.65 curve=cubic-bezier(0.22,0.8,0.2,1)">
-    <div class="label">Amostra / 128 projetos</div>
-    <div class="number" data-enter="subir distance=34 dur=0.7 at=0.27 curve=cubic-bezier(0.22,0.8,0.2,1)">38<small>%</small></div>
-    <div class="support">começam a edição <span>sem decupagem escrita.</span></div>
-    <div class="source">Fonte: auditoria interna de fluxo</div>
+  <div class="box" data-clip-id="callout" data-ff-label="Cartão de destaque" data-start="0.15" data-duration="3.45" data-enter="subir distance=40 dur=0.65 curve=cubic-bezier(0.22,0.8,0.2,1)">
+    <div class="box-fill" data-ff-background="" data-ff-label="Fundo do cartão" aria-hidden="true"></div>
+    <div class="box-border" data-ff-label="Borda do cartão" aria-hidden="true"></div>
+    <div class="box-mark" data-ff-label="Detalhe superior" aria-hidden="true"></div>
+    <div class="label" data-ff-label="Rótulo">Amostra / 128 projetos</div>
+    <div class="number" data-ff-label="Número" data-enter="subir distance=34 dur=0.7 at=0.27 curve=cubic-bezier(0.22,0.8,0.2,1)">38<small data-ff-label="Percentual">%</small></div>
+    <div class="support" data-ff-label="Texto de apoio">começam a edição <span>sem decupagem escrita.</span></div>
+    <div class="source" data-ff-label="Procedência">Fonte: auditoria interna de fluxo</div>
   </div>
 </div>
 </body>

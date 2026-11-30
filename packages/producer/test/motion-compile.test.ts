@@ -6,7 +6,7 @@ import { loadComposition } from "@frankframes/contract";
 import { annotateTiming, compileComposition } from "../src/compile.ts";
 import { annotateMotion, toRuntimeSpec } from "../src/motion.ts";
 import type { MotionRuntimeSpec } from "../src/motion.ts";
-import { EditError, splitClip } from "../src/edit.ts";
+import { splitClip } from "../src/edit.ts";
 import { RENDER_ERROR_CODES, toErrorPayload } from "../src/errors.ts";
 
 const wrap = (body: string, root = 'data-composition-id="main" data-root="true" data-fps="30" data-duration="6"'): string =>
@@ -116,14 +116,17 @@ test("toRuntimeSpec: duração mínima de 1 ms e atraso em 3 casas", () => {
   assert.equal(spec.a[0]!.d, 234.96);
 });
 
-test("dividir clip com motion é recusado com E_SPLIT_UNSUPPORTED", () => {
+test("dividir clip com motion conserva os atrasos absolutos no HTML compilado", async () => {
   const source = wrap(`<div data-clip-id="t" data-start="1" data-duration="4" data-enter="surgir"></div>`);
-  assert.throws(
-    () => splitClip(source, { clipId: "t", at: 3, newId: "t-2" }),
-    (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /motion/.test(error.message),
-  );
-  const plain = source.replace(' data-enter="surgir"', "");
-  assert.doesNotThrow(() => splitClip(plain, { clipId: "t", at: 3, newId: "t-2" }));
+  const divided = splitClip(source, { clipId: "t", at: 3, newId: "t-2" });
+  const before = await compileComposition({ entryHtml: source, entryDir: "." });
+  const after = await compileComposition({ entryHtml: divided, entryDir: "." });
+  assert.equal(after.composition.ok, true);
+  const original = specs(before.html.replaceAll("data-clip-id=", "id=")).t;
+  const parts = specs(after.html.replaceAll("data-clip-id=", "id="));
+  assert.ok(original);
+  assert.deepEqual(parts.t, original);
+  assert.deepEqual(parts["t-2"], original);
 });
 
 test("E_MOTION_RUNTIME é um código de render publicado", () => {

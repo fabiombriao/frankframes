@@ -6,6 +6,7 @@ import { parse, serialize } from "parse5";
 import { loadComposition, parseTimeExpr } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 import { annotateMotion } from "./motion.ts";
+import { applyTextFormats, collectTextFormats, TEXT_FORMAT_ATTR } from "./text-format.ts";
 import { STUDIO_LAYER_ATTR } from "./edit.ts";
 import { validateReservedVariableTargets } from "./variables.ts";
 import { isolateBlockCssBundle } from "./isolated-css.ts";
@@ -504,9 +505,12 @@ export interface CompiledAnnotation extends AnnotateResult {
 
 /** Tempo resolvido + motion, num parse só: o motion lê o `data-ff-comp-start` recém-escrito. */
 export function annotateCompiled(html: string, composition: Composition): CompiledAnnotation {
-  const document = parse(html) as unknown as P5Node;
+  const parsed = parse(html);
+  const document = parsed as unknown as P5Node;
   const annotations = annotateDocument(document, composition);
-  const motion = annotateMotion(document, composition);
+  const formats = html.includes(TEXT_FORMAT_ATTR) ? collectTextFormats(parsed) : undefined;
+  const motion = annotateMotion(document, composition, formats);
+  if (formats) applyTextFormats(formats);
   return { html: serialize(document as never), annotations, motion };
 }
 

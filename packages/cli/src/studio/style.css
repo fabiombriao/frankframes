@@ -237,6 +237,10 @@ textarea {
 .brand-control-row label { flex: 1; min-width: 0; }
 .brand-dialog .brand-wide { grid-column: 1 / -1; }
 .brand-dialog textarea { width: 100%; resize: vertical; }
+.text-format-controls { margin: 3px 0 10px; padding: 6px; border: 1px solid var(--border); }
+.text-format-controls summary { cursor: pointer; }
+.text-format-controls .export-actions { flex-wrap: wrap; margin-top: 8px; }
+.text-format-selection { overflow-wrap: anywhere; white-space: pre-wrap; }
 .projects-dialog form { display: grid; gap: 8px; }
 .projects-dialog .brand-control-row > label { flex: 1; }
 .projects-dialog h3 { margin: 12px 0 0; font-size: 0.9rem; }

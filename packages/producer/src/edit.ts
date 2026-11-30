@@ -3,6 +3,8 @@ import { parse } from "parse5";
 import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
 import { ATTRS, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
+import { HTML_NAMESPACE, TEXT_FORMAT_ATTR, TextFormatError, patchTextRuns, readTextFormats, rebaseTextRuns, validateTextRunBounds } from "./text-format.ts";
+import type { TextFormatEdit, TextRun } from "./text-format.ts";
 
 interface P5Location {
   startOffset: number;
@@ -15,6 +17,7 @@ interface P5Location {
 interface P5Node {
   nodeName: string;
   value?: string;
+  namespaceURI?: string;
   attrs?: Array<{ name: string; value: string }>;
   childNodes?: P5Node[];
   content?: { childNodes: P5Node[] };
@@ -25,6 +28,8 @@ export interface ClipTextPart {
   index: number;
   tag: string;
   text: string;
+  formatUnsupported?: true;
+  runs?: TextRun[];
 }
 
 export interface ClipPatch {
@@ -35,6 +40,7 @@ export interface ClipPatch {
   text?: string;
   /** Edita nós de texto sem substituir os elementos que os contêm. */
   textParts?: Array<{ index: number; original: string; text: string }>;
+  textFormat?: TextFormatEdit[];
   /**
    * Atributos escritos entre aspas simples (JSON legível: `data-keyframes='[{"time":1}]'`). O valor
    * guarda `"` sem escape; só `&` e `'` viram entidade.
@@ -49,6 +55,7 @@ export const EDIT_ERROR_CODES = [
   "E_CLIP_NOT_FOUND",
   "E_AMBIGUOUS_CLIP",
   "E_TEXT_NOT_EDITABLE",
+  "E_TEXT_FORMAT",
   "E_ATTRIBUTE_INVALID",
   "E_SPLIT_UNSUPPORTED",
   "E_SPLIT_OUT_OF_RANGE",
@@ -137,23 +144,41 @@ const NON_VISUAL_TEXT = new Set([
   "script", "style", "template", "noscript", "title", "textarea",
   "iframe", "xmp", "noembed", "noframes", "plaintext", "audio", "video", "canvas",
 ]);
-type TextRange = Omit<ClipTextPart, "index"> & Pick<Replacement, "start" | "end">;
+type TextRange = Pick<ClipTextPart, "tag" | "text"> & Pick<Replacement, "start" | "end"> & { owner: P5Node; localIndex: number };
+
+function presentTextParts(ranges: Generator<TextRange>): ClipTextPart[] {
+  const formats = new Map<P5Node, Map<number, TextRun[]>>();
+  return Array.from(ranges, ({ tag, text, owner, localIndex }, index) => {
+    if (owner.namespaceURI !== HTML_NAMESPACE) return { index, tag, text, formatUnsupported: true };
+    const raw = attr(owner, TEXT_FORMAT_ATTR);
+    if (raw === undefined) return { index, tag, text };
+    let parsed = formats.get(owner);
+    if (!parsed) {
+      parsed = readTextFormats(raw);
+      formats.set(owner, parsed);
+    }
+    const runs = parsed.get(localIndex);
+    return { index, tag, text, ...(runs?.length && { runs }) };
+  });
+}
 
 function* clipTextRanges(node: P5Node, descendants = true): Generator<TextRange> {
   if (NON_VISUAL_TEXT.has(node.nodeName)) return;
   const children = node.childNodes ?? [];
   const location = node.sourceCodeLocation;
   if (children.length === 0 && location?.startTag && location.endTag) {
-    yield { tag: node.nodeName, text: "", start: location.startTag.endOffset, end: location.endTag.startOffset };
+    yield { tag: node.nodeName, text: "", start: location.startTag.endOffset, end: location.endTag.startOffset, owner: node, localIndex: 0 };
     return;
   }
+  let localIndex = 0;
   for (const child of children) {
     if (child.nodeName === "#text") {
       const range = child.sourceCodeLocation;
       const value = child.value ?? "";
       if (range && (value.trim() !== "" || children.length === 1)) {
-        yield { tag: node.nodeName, text: value, start: range.startOffset, end: range.endOffset };
+        yield { tag: node.nodeName, text: value, start: range.startOffset, end: range.endOffset, owner: node, localIndex };
       }
+      localIndex++;
     } else if (descendants && attr(child, "data-composition-id") === undefined &&
       attr(child, "data-composition-src") === undefined) {
       yield* clipTextRanges(child);
@@ -168,7 +193,7 @@ export function authoredClipText(source: string): Map<string, { text: string | n
     const id = attr(node, "data-clip-id");
     if (id === undefined || result.has(id)) continue;
     if (attr(node, "data-composition-src") !== undefined) continue;
-    const parts = Array.from(clipTextRanges(node), ({ tag, text }, index) => ({ index, tag, text }));
+    const parts = presentTextParts(clipTextRanges(node));
     const plain = (node.childNodes ?? []).every((child) => child.nodeName === "#text");
     result.set(id, { text: plain ? parts[0]?.text.trim() ?? null : null, parts });
   }
@@ -199,6 +224,7 @@ export interface AuthoredLayer {
   clipId: string | null;
   style: string;
   text: ClipTextPart[];
+  surface?: "image" | "canvas";
 }
 
 function* layerNodes(node: P5Node, depth = 0): Generator<{ node: P5Node; depth: number }> {
@@ -206,12 +232,38 @@ function* layerNodes(node: P5Node, depth = 0): Generator<{ node: P5Node; depth: 
     if (!child.attrs || LAYER_EXCLUDED.has(child.nodeName)) continue;
     const visible = child.nodeName !== "template" && child.sourceCodeLocation?.startTag !== undefined;
     if (visible) yield { node: child, depth };
-    yield* layerNodes(child, depth + Number(visible));
+    if (child.nodeName !== "canvas") yield* layerNodes(child, depth + Number(visible));
   }
 }
 
 function layerRoot(source: string): P5Node | undefined {
   return findRoot(parseSource(source) as unknown as Parameters<typeof findRoot>[0]) as unknown as P5Node | undefined;
+}
+
+/** Dá nomes autorais aos elementos de uma saída nova de geração, preservando rótulos já escolhidos. */
+export function nameGeneratedLayers(source: string): string {
+  const root = layerRoot(source);
+  if (!root) return source;
+  const replacements: Replacement[] = [];
+  for (const { node } of layerNodes(root)) {
+    if (attr(node, "data-ff-label") !== undefined) continue;
+    let label = attr(node, "aria-label")?.trim();
+    if (!label) {
+      if (node.nodeName === "img") label = attr(node, "alt")?.trim() || "Imagem";
+      else if (node.nodeName === "canvas") label = "Canvas";
+      else if (node.nodeName === "video") label = "Vídeo";
+      else if (node.nodeName === "audio") label = "Áudio";
+      else if (attr(node, "data-ff-background") !== undefined) label = "Fundo";
+      else label = Array.from(clipTextRanges(node, false), part => part.text.trim()).filter(Boolean).join(" ") || attr(node, "data-clip-id");
+    }
+    label = label?.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!label) continue;
+    const location = node.sourceCodeLocation!;
+    replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
+      clipId: "", attributes: { "data-ff-label": label },
+    }));
+  }
+  return applyReplacements(source, replacements);
 }
 
 /** Adiciona identificadores ao HTML servido no Studio. O arquivo autoral nunca recebe os identificadores. */
@@ -223,7 +275,7 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     const id = prefix + ordinal;
     const clipId = attr(node, "data-clip-id") ?? null;
     const style = attr(node, "style") ?? "";
-    const text = Array.from(clipTextRanges(node, false), ({ tag, text }, index) => ({ tag, text, index }));
+    const text = presentTextParts(clipTextRanges(node, false));
     const summary = text.map((part) => part.text.trim()).filter(Boolean).join(" ").slice(0, 65);
     const className = attr(node, "class")?.trim().split(/\s+/).filter(Boolean).join(".");
     const name = attr(node, "data-ff-label") ?? "";
@@ -233,12 +285,13 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
       clipId: "", attributes: { [STUDIO_LAYER_ATTR]: id },
     }));
-    return { id, ordinal, depth: startDepth + depth, label, name, positionLocked: attr(node, "data-ff-position-locked") === "true", clipId, style, text };
+    const surface = node.nodeName === "img" ? "image" : node.nodeName === "canvas" ? "canvas" : undefined;
+    return { id, ordinal, depth: startDepth + depth, label, name, positionLocked: attr(node, "data-ff-position-locked") === "true", clipId, style, text, ...(surface && { surface }) };
   });
   return { html: applyReplacements(source, replacements), layers };
 }
 
-export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts"> & { style?: string; name?: string; positionLocked?: boolean }): string {
+export function editStudioLayer(source: string, ordinal: number, patch: Pick<ClipPatch, "textParts" | "textFormat"> & { style?: string; name?: string; positionLocked?: boolean }): string {
   const root = layerRoot(source);
   const node = root ? Array.from(layerNodes(root))[ordinal]?.node : undefined;
   const location = node?.sourceCodeLocation;
@@ -256,8 +309,8 @@ export function editStudioLayer(source: string, ordinal: number, patch: Pick<Cli
       clipId: "", attributes: { style: patch.style.trim() === "" ? null : patch.style },
     }));
   }
-  if (patch.textParts) {
-    replacements.push(...textReplacements(Array.from(clipTextRanges(node, false)), patch.textParts, "camada"));
+  if (patch.textParts || patch.textFormat) {
+    replacements.push(...textReplacements(source, Array.from(clipTextRanges(node, false)), patch, "camada"));
   }
   return applyReplacements(source, replacements);
 }
@@ -384,16 +437,55 @@ export function separateStudioBackground(source: string, ordinal: number): strin
   return applyReplacements(source, replacements);
 }
 
-function textReplacements(parts: TextRange[], updates: NonNullable<ClipPatch["textParts"]>, label: string): Replacement[] {
-  const seen = new Set<number>();
+function textReplacements(source: string, parts: TextRange[], patch: Pick<ClipPatch, "textParts" | "textFormat">, label: string): Replacement[] {
+  const textChanges = new Map<number, string>();
   const replacements: Replacement[] = [];
-  for (const { index, original, text } of updates) {
+  const owners = new Map<P5Node, { runs: Map<number, TextRun[]>; removed: number[] }>();
+  const originalPart = (index: number, original: string): TextRange => {
     const part = parts[index];
-    if (!part || part.text !== original || seen.has(index)) {
+    if (!part || part.text !== original) {
       throw new EditError("E_TEXT_NOT_EDITABLE", `trecho inválido ou alterado em "${label}"; recarregue o inspetor`);
     }
-    seen.add(index);
-    if (text !== original) replacements.push({ start: part.start, end: part.end, text: escapeText(text) });
+    return part;
+  };
+  const ownerState = (owner: P5Node) => {
+    let found = owners.get(owner);
+    if (!found) {
+      found = { runs: readTextFormats(attr(owner, TEXT_FORMAT_ATTR)), removed: [] };
+      owners.set(owner, found);
+    }
+    return found;
+  };
+  for (const { index, original, text } of patch.textParts ?? []) {
+    const part = originalPart(index, original);
+    if (textChanges.has(index)) throw new EditError("E_TEXT_NOT_EDITABLE", "O mesmo trecho foi editado duas vezes.");
+    textChanges.set(index, text);
+    if (text === original) continue;
+    replacements.push({ start: part.start, end: part.end, text: escapeText(text) });
+    if (attr(part.owner, TEXT_FORMAT_ATTR) !== undefined || patch.textFormat?.length) {
+      const state = ownerState(part.owner);
+      const runs = state.runs.get(part.localIndex) ?? [];
+      validateTextRunBounds(original, runs);
+      state.runs.set(part.localIndex, rebaseTextRuns(original, text, runs));
+      if (text === "") state.removed.push(part.localIndex);
+    }
+  }
+  for (const edit of patch.textFormat ?? []) {
+    const part = originalPart(edit.index, edit.original);
+    if (part.owner.namespaceURI !== HTML_NAMESPACE) throw new TextFormatError("Esta camada usa outra forma de desenho. Selecione um trecho HTML.");
+    const value = textChanges.get(edit.index) ?? part.text;
+    const state = ownerState(part.owner);
+    const previous = state.runs.get(part.localIndex) ?? [];
+    validateTextRunBounds(value, previous);
+    state.runs.set(part.localIndex, patchTextRuns(value, previous, edit));
+  }
+  for (const [owner, { runs, removed }] of owners) {
+    const location = owner.sourceCodeLocation!;
+    const author = Object.fromEntries([...runs].filter(([, ranges]) => ranges.length).map(([index, ranges]) =>
+      [index - removed.filter(old => old < index).length, ranges]));
+    const value = Object.keys(author).length ? JSON.stringify(author) : null;
+    if ((attr(owner, TEXT_FORMAT_ATTR) ?? null) === value) continue;
+    replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, { clipId: "", attributes: { [TEXT_FORMAT_ATTR]: value } }));
   }
   return replacements;
 }
@@ -450,11 +542,11 @@ export function applyPatches(source: string, patches: ClipPatch[]): string {
 
     replacements.push(...attributeReplacements(source, location.startTag, location.attrs, patch));
 
-    if (patch.textParts !== undefined) {
+    if (patch.textParts !== undefined || patch.textFormat !== undefined) {
       if (patch.text !== undefined) {
         throw new EditError("E_TEXT_NOT_EDITABLE", 'envie "text" ou "textParts"');
       }
-      replacements.push(...textReplacements(Array.from(clipTextRanges(node)), patch.textParts, patch.clipId));
+      replacements.push(...textReplacements(source, Array.from(clipTextRanges(node)), patch, patch.clipId));
     }
 
     if (patch.text !== undefined) {
@@ -466,11 +558,9 @@ export function applyPatches(source: string, patches: ClipPatch[]): string {
       const textNode = texts[0]!;
       const range = textNode.sourceCodeLocation;
       if (!range) throw new EditError("E_TEXT_NOT_EDITABLE", `clip "${patch.clipId}" sem localização de texto`);
-      replacements.push({
-        start: range.startOffset,
-        end: range.endOffset,
-        text: escapeText(patch.text),
-      });
+      replacements.push(...textReplacements(source, Array.from(clipTextRanges(node)), {
+        textParts: [{ index: 0, original: textNode.value ?? "", text: patch.text }],
+      }, patch.clipId));
     }
   }
 

@@ -158,6 +158,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_START_INVALID` | erro | contrato |
 | `E_STUDIO` | erro | studio |
 | `E_TEMPLATE_INVALID` | erro | studio |
+| `E_TEXT_FORMAT` | erro | edição |
 | `E_TEXT_NOT_EDITABLE` | erro | edição |
 | `E_TIMEOUT` | erro | render |
 | `E_TRANSCRIBE` | erro | cli |

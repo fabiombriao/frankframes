@@ -299,6 +299,7 @@ export function buildPrompt(input: PromptInput): string {
     "- Animação por atributos de motion (`data-enter`, `data-exit`, `data-emphasis`, `data-transition`, `data-keyframes`) ou por CSS `@keyframes` com nome único por cena. Nada de JavaScript.",
     "- A raiz é o elemento com `data-composition-id`, `data-root=\"true\"`, `data-width`, `data-height`, `data-fps` e `data-duration` (todos obrigatórios), no formato acima.",
     "- Só as fontes do contrato (§9b). Sem imagem, áudio ou vídeo externos, a não ser os listados em project.json.",
+    "- Mantenha fundo, borda, ícones, texto e mídia como elementos HTML ou SVG distintos quando tiverem edição independente. Use data-ff-label com um nome curto e visível no Studio. Use data-ff-background no elemento que pinta o fundo de um grupo. Coloque a animação comum no grupo, preservando os filhos editáveis.",
   ];
   if (input.hasProject) {
     lines.push("- project.json (no MATERIAL) lista as mídias do projeto (caminho, tipo, duração). Referencie-as pelo caminho dele; nunca invente arquivos.");

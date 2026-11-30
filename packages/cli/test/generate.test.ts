@@ -16,6 +16,7 @@ import { runGenerate } from "../src/generate.ts";
 import type { GenerateOptions } from "../src/generate.ts";
 
 const VALID = readFileSync(fileURLToPath(new URL("./fixtures/video-1080p.html", import.meta.url)), "utf8");
+const LABELED = VALID.replace('data-enter="subir">', 'data-enter="subir" data-ff-label="Relatório do trimestre">');
 const FORMAT = outputFormat("16:9");
 
 const reply = (html: string): string => JSON.stringify({ html, blocks: [], notes: "" });
@@ -100,7 +101,7 @@ test("lint reprova na 1ª tentativa; o reparo recebe E_NO_ROOT, previous.html e 
   assert.match(fake.seen[1]!.prompt, /E_NO_ROOT/);
   assert.equal(fake.seen[1]!.previous, "<div>sem raiz</div>");
   assert.match(fake.seen[1]!.diagnostics ?? "", /E_NO_ROOT/);
-  assert.equal(readFileSync(join(dir, "index.html"), "utf8"), VALID);
+  assert.equal(readFileSync(join(dir, "index.html"), "utf8"), LABELED);
   assert.ok(existsSync(join(dir, ".generate", "attempt-1.html")) && existsSync(join(dir, ".generate", "attempt-2.html")));
   assert.ok(existsSync(join(dir, "generate.json")));
   assert.equal(report.render, null, "--no-render não gera draft");
@@ -205,7 +206,7 @@ test("pasta de saída com index.html sem --force é E_GEN_OUT_EXISTS e o agente 
   assert.equal(readFileSync(join(dir, "index.html"), "utf8"), "<p>velho</p>");
   const report = await runGenerate(base(dir, fake.agent, { force: true }));
   assert.equal(report.ok, true);
-  assert.equal(readFileSync(join(dir, "index.html"), "utf8"), VALID);
+  assert.equal(readFileSync(join(dir, "index.html"), "utf8"), LABELED);
 });
 
 test("privacidade: bytes de mídia do projeto nunca entram no prompt nem no contexto; só nome e duração", async (t) => {
@@ -425,6 +426,8 @@ test("buildPrompt: material, regras duras e nenhum pedido para ler arquivos", ()
   assert.match(prompt, /MATERIAL[\s\S]*TEXTO-DA-SKILL/);
   assert.match(prompt, /Nenhum `<script>`/);
   assert.match(prompt, /data-media-start/);
+  assert.match(prompt, /fundo, borda, ícones, texto e mídia/);
+  assert.match(prompt, /data-ff-label/);
   assert.match(prompt, /não consegue ler arquivos/);
   assert.ok(!prompt.includes("<<<ANTERIOR"));
   assert.ok(!/CORREÇÃO/.test(prompt));

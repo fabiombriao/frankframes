@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { cleanupWarning, removeOrWarn, removeTree } from "@frankframes/engine";
-import { RenderError, inspectFrames, renderComposition, resolveFfmpeg } from "@frankframes/producer";
+import { RenderError, inspectFrames, nameGeneratedLayers, renderComposition, resolveFfmpeg } from "@frankframes/producer";
 import type { FramesReport, RenderOptions, RenderResult } from "@frankframes/producer";
 import { buildContextDir, buildPrompt, checkGeneratedHtml, validateRequest, writeRepairFiles } from "./generate-context.ts";
 import type { OutputFormat, ProjectInput } from "./generate-context.ts";
@@ -214,7 +214,7 @@ export async function runGenerate(options: GenerateOptions): Promise<GenerateRep
           }),
         );
         if (errors(diagnostics).length === 0) {
-          await writeFile(entry, html);
+          await writeFile(entry, nameGeneratedLayers(html));
           wroteEntry = true;
           if (options.render) {
             emit({ kind: "render", n });

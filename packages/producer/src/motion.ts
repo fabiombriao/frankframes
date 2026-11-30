@@ -8,6 +8,8 @@ import { defaultTreeAdapter, html } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { bindingsFor, motionElements, scanSplit, splitText } from "@frankframes/contract";
 import type { Composition, DomNode, MotionTarget, MotionTrack } from "@frankframes/contract";
+import { insertFormattedText } from "./text-format.ts";
+import type { TextRun } from "./text-format.ts";
 
 /** Formato de `data-ff-motion`, versão 1. */
 export interface MotionRuntimeSpec {
@@ -100,7 +102,7 @@ function span(attrs: Array<{ name: string; value: string }>): P5Element {
  * `data-unit` do autor só ganham `data-ff-unit` e `display:inline-block`. O texto passa pelo
  * serializer do parse5, que escapa; nada de HTML concatenado.
  */
-function rewriteSplit(owner: string, element: DomNode, target: MotionTarget): DomNode[] {
+function rewriteSplit(owner: string, element: DomNode, target: MotionTarget, formats: Map<DefaultTreeAdapterTypes.TextNode, TextRun[]>): DomNode[] {
   const split = target.split!;
   const scan = scanSplit(element);
   const units: DomNode[] = [];
@@ -120,17 +122,23 @@ function rewriteSplit(owner: string, element: DomNode, target: MotionTarget): Do
       if (parent === null) throw new Error(`motion: texto de "${owner}" sem pai no documento compilado`);
       let wrapper: P5Element | undefined;
       let wrapperWord: number | undefined;
+      let offset = 0;
+      const runs = formats.get(node as DefaultTreeAdapterTypes.TextNode);
       for (const piece of pieces) {
+        const start = offset;
+        offset += piece.text.length;
         if (!piece.unit) {
           wrapper = undefined;
-          defaultTreeAdapter.insertTextBefore(parent, piece.text, node);
+          if (runs) insertFormattedText(parent, piece.text, runs, start, node);
+          else defaultTreeAdapter.insertTextBefore(parent, piece.text, node);
           continue;
         }
         const unit = span([
           { name: "data-ff-unit", value: String(units.length) },
           { name: "style", value: INLINE_BLOCK },
         ]);
-        defaultTreeAdapter.insertText(unit, piece.text);
+        if (runs) insertFormattedText(unit, piece.text, runs, start);
+        else defaultTreeAdapter.insertText(unit, piece.text);
         if (split.mode === "letter") {
           if (wrapper === undefined || wrapperWord !== piece.word) {
             wrapper = span([{ name: "style", value: NOWRAP }]);
@@ -166,7 +174,7 @@ function absoluteStarts(clips: Composition["clips"], base: number, into: Map<str
  * alvos receberam `data-ff-motion`. Depende de o documento ser o mesmo que o contrato leu:
  * o ordinal de cada alvo é a posição em `motionElements`.
  */
-export function annotateMotion(document: { childNodes?: DomNode[] }, composition: Composition): number {
+export function annotateMotion(document: { childNodes?: DomNode[] }, composition: Composition, formats = new Map<DefaultTreeAdapterTypes.TextNode, TextRun[]>()): number {
   const owners = Object.keys(composition.motion);
   if (owners.length === 0) return 0;
 
@@ -217,7 +225,7 @@ export function annotateMotion(document: { childNodes?: DomNode[] }, composition
       // Com split, `tracks` é só o que vale pro elemento inteiro (data-keyframes); o resto vai por unidade.
       if (target.tracks.length > 0) setAttr(element, "data-ff-motion", JSON.stringify(toRuntimeSpec(target, clipStart, scope)));
       if (target.split !== undefined && target.units !== undefined) {
-        const unitNodes = rewriteSplit(owner, element, target);
+        const unitNodes = rewriteSplit(owner, element, target, formats);
         for (const [i, unit] of unitNodes.entries()) {
           const tracks = target.units[i]!;
           if (tracks.length > 0) setAttr(unit, "data-ff-motion", JSON.stringify(toRuntimeSpec({ tracks }, clipStart, scopes.get(unit) ?? scope)));

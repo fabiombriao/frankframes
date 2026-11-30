@@ -6,6 +6,7 @@ import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 import { setupBrandPanel } from "/brand.js";
 import { setupProjectsPanel } from "/projects.js";
+import { textFormatControls } from "/text-format.js";
 
 (() => {
   "use strict";
@@ -807,7 +808,10 @@ import { setupProjectsPanel } from "/projects.js";
       field.rows = 2;
       field.defaultValue = part.text;
       label.append(title, field);
-      return label;
+      if (!clip.editable || part.formatUnsupported) return label;
+      const group = document.createElement("div");
+      group.append(label, textFormatControls(field, part, edit => applyChanges([edit])));
+      return group;
     }));
     state.inspectorDirty = false;
     renderDiagnostics(inspectorDiagnostics, []);
@@ -2575,9 +2579,9 @@ import { setupProjectsPanel } from "/projects.js";
     }
   }
 
-  async function applyChanges() {
+  async function applyChanges(textFormat) {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
-    if (!clip) return;
+    if (!clip || applyButton.disabled) return;
 
     /* Só vai o campo que o usuário editou (texto diferente do exibido): o resto fica byte a byte no HTML. */
     const numericFields = [
@@ -2633,13 +2637,14 @@ import { setupProjectsPanel } from "/projects.js";
       const original = field.defaultValue;
       return field.value === original ? [] : [{ index, original, text: field.value }];
     });
-    if (!Object.keys(attributes).length && textParts.length === 0) {
+    if (!Object.keys(attributes).length && textParts.length === 0 && !textFormat?.length) {
       renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Nenhuma alteração para aplicar." }]);
       return;
     }
 
     const body = { attributes, revision: inspectorRevision };
     if (textParts.length > 0) body.textParts = textParts;
+    if (textFormat?.length) body.textFormat = textFormat;
 
     applyButton.disabled = true;
     try {
@@ -5326,12 +5331,14 @@ import { setupProjectsPanel } from "/projects.js";
     fieldFadeIn.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-  inspector.addEventListener("input", () => {
+  inspector.addEventListener("input", (event) => {
+    if (event.target.closest?.(".text-format-controls")) return;
     updateFadeWarning();
     state.inspectorDirty = true;
   });
 
-  inspector.addEventListener("change", () => {
+  inspector.addEventListener("change", (event) => {
+    if (event.target.closest?.(".text-format-controls")) return;
     state.inspectorDirty = true;
   });
 
