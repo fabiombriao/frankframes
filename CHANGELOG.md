@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A revisão das gerações prepara o vídeo e o áudio locais pela mesma rota do preview do Studio (EDT-134).
+
 - O diálogo de geração aceita solicitar até oito versões em fila, com cancelamento individual (EDT-134).
 
 - O Studio inicia e cancela gerações independentes e permite revisar variáveis e aplicar o resultado com Desfazer (EDT-134).

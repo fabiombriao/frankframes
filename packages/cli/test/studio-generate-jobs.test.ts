@@ -1,6 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createGenerationJobs } from "../src/studio-generate-jobs.ts";
@@ -204,5 +204,44 @@ test("Studio revisa variável e aplica geração com desfazer e conflito de revi
     assert.equal(await readFile(entry, "utf8"), original);
     assert.equal((await post("/api/redo", {})).status, 200);
     assert.match(await readFile(entry, "utf8"), />Brião<\/div>/);
+  } finally { await browser.close(); await studio.close(); }
+});
+
+test("prévia da geração carrega vídeo e áudio do projeto", { timeout: 120000 }, async t => {
+  const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (!media || process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
+  const chrome = await resolveChrome();
+  const dir = await tempDir(t, "ff-generation-preview-media-");
+  const entry = join(dir, "index.html");
+  const original = '<main data-composition-id="original" data-width="640" data-height="360" data-fps="30" data-duration="1"></main>';
+  const generated = '<!doctype html><html><head></head><body><main data-composition-id="nova" data-width="640" data-height="360" data-fps="30" data-duration="1"><video data-clip-id="v" data-start="0" data-duration="1" src="video.mp4"></video></main></body></html>';
+  await writeFile(entry, original);
+  await copyFile(media, join(dir, "video.mp4"));
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => {
+    await writeFile(join(options.outDir, "index.html"), generated);
+    return {} as GenerateReport;
+  };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs"), audioCacheDir: join(dir, "audio") });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.click("#generationButton");
+    await page.type("#generationRequest", "Gerar vídeo");
+    await page.click('#generationForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector("#generationJobs button")?.textContent === "Revisar");
+    const preview = page.waitForResponse(response => response.url().includes("/api/generation/") && response.url().endsWith("/preview"));
+    await page.click("#generationJobs button");
+    const response = await preview;
+    assert.equal(response.status(), 200, await response.text());
+    const frame = await (await page.waitForSelector("#generationPlayer"))!.contentFrame();
+    assert.ok(frame);
+    await frame.waitForSelector("[data-ff-media]", { timeout: 30000 });
+    await frame.waitForFunction(() => {
+      const image = document.querySelector("[data-ff-media]") as HTMLImageElement | null;
+      return image?.complete && image.naturalWidth > 0;
+    }, { timeout: 30000 });
+    assert.ok(await frame.evaluate(() => Boolean((window as unknown as { __ffPreviewAudio?: { src?: string } }).__ffPreviewAudio?.src)));
+    assert.equal(await readFile(entry, "utf8"), original);
   } finally { await browser.close(); await studio.close(); }
 });

@@ -446,6 +446,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   const entryDir = dirname(entryPath);
   const entryName = basename(entryPath);
   const generation = createGenerationJobs({ root: options.generateRoot, run: options.generateRun, agent: options.generateAgent });
+  const generationMedia = new Map<string, { root: string; dirs: Set<string> }>();
   const audioCacheDir = resolve(options.audioCacheDir ?? assetPath("cache", "preview-audio"));
   const brandRoot = resolve(options.brandKitDir ?? assetPath("brand-kits"));
   const waveformCacheDir = options.waveformCacheDir === undefined ? undefined : resolve(options.waveformCacheDir);
@@ -3415,6 +3416,13 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "GET") {
+      const generatedMedia = /^\/__ff_generation_media\/([0-9a-f-]+)\/([^/]+)\/(\d+\.jpg)$/.exec(pathname);
+      if (generatedMedia) {
+        const media = generationMedia.get(generatedMedia[1]!);
+        if (!media?.dirs.has(generatedMedia[2]!)) throw new ReplyError(404, "E_GENERATION_MISSING", "Quadro não encontrado.");
+        await serveAsset(res, media.root, `${generatedMedia[2]}/${generatedMedia[3]}`);
+        return;
+      }
       if (pathname === "/api/generation") {
         sendJson(res, 200, { jobs: generation.list() });
         return;
@@ -3642,13 +3650,30 @@ data: ${JSON.stringify(job)}
         if (action === "preview") {
           const compiled = await compileComposition({ entryHtml: html, entryDir, entryPath });
           if (!compiled.composition.ok) throw new ReplyError(400, "E_CONTRACT_INVALID", "A composição gerada é inválida.", compiled.composition.diagnostics);
-          if (flattenClips(compiled.composition.clips).some(item => item.clip.mediaSrc)) {
-            throw new ReplyError(400, "E_GENERATION_PREVIEW_MEDIA", "Esta prévia ainda não suporta mídia incorporada.");
+          for (const { clip } of flattenClips(compiled.composition.clips)) {
+            if (!clip.mediaSrc) continue;
+            const file = subCompositionPath(clip.mediaSrc);
+            if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
+            await safeProjectFile(file);
+            if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
           }
-          const seconds = durationOf(compiled.composition);
-          const fps = compiled.composition.fps;
-          if (seconds === null || !fps) throw new ReplyError(400, "E_CONTRACT_INVALID", "A composição precisa de duração e FPS definidos.");
-          sendJson(res, 200, { html: injectEngine(compiled.html, { preview: { fps, frames: Math.ceil(seconds * fps.num / fps.den), reload: false } }) });
+          const activePreviewProxies = await proxies.snapshot();
+          const prepared = await prepare({
+            entry: entryPath, signal: previewLifetime.signal,
+            readSource: file => file === entryPath ? Promise.resolve(html) : readLocked(file, "utf8"),
+            previewProxyFor: file => activePreviewProxies.get(file),
+            schedulePreviewProxyExtraction: runStudioPreviewExtraction,
+          });
+          if (prepared.mediaDir && prepared.manifest) generationMedia.set(generationAction[1]!, {
+            root: prepared.mediaDir, dirs: new Set(prepared.manifest.clips.map(clip => clip.dir)),
+          });
+          const audio = await previewAudioConfig(prepared);
+          const mediaPrefix = `/__ff_generation_media/${generationAction[1]}/`;
+          const result = injectEngine(prepared.compiledHtml, {
+            manifest: prepared.manifest, fontsBase: FONTS_PREFIX.slice(0, -1), ...(audio ? { audio } : {}),
+            preview: { fps: prepared.fps, frames: prepared.totalFrames, id: prepared.composition.id, reload: false, autoplay: false },
+          }).replaceAll("/__ff_media/", mediaPrefix).replace(/<head[^>]*>/i, head => `${head}<base href="${SITE_PREFIX}">`);
+          sendJson(res, 200, { html: result });
           return;
         }
         await serial(async () => {
