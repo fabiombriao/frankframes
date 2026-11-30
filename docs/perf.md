@@ -495,6 +495,39 @@ Cada JSON registra eventos e tempos entre a primeira ocorrência de cada estági
 
 Teste sem GPU: `node --test packages/producer/test/bench-a001.test.ts` usa dependências simuladas e não comprova desempenho nem hardware.
 
+#### Comparação de fidelidade na GPU
+
+```powershell
+node scripts/bench/a001-quality.ts --candidate out/a001/bench-quente-01/run-1.mp4 --comparison out/a001/a001-swoosh.mp4 --scene-start-frames 0,405,918
+```
+
+O comparador exige a mesma dimensão, cadência, contagem e os mesmos PTS em ordem. Decodifica ambos
+os vídeos em Vulkan, calcula a diferença em RGB sRGB com primárias BT.709 e reduz a raiz do erro
+quadrático médio em shader. Lê 16 bytes por quadro para calcular PSNR global e por trecho. Guarde
+o relatório com `--out JSON_NOVO`. O áudio é verificado por hash dos pacotes e offsets das faixas.
+
+Na referência registrada em 2026-11-28 (`bench-edt109-20261128`), com cache existente e
+driver 610.88, o tempo total foi 104,34 s, 104,26 s e 103,90 s. Mediana de 104,26 s, com
+74,10 s de CEF na rodada mediana, 1.357 quadros e zero callbacks em software nas três rodadas.
+A RAM livre no início ficou entre 3.778 e 4.117 MiB.
+
+Em 2026-11-30 foram comparados os três resultados com `a001-swoosh.mp4`. Cada comparação
+levou entre 3,76 e 4,14 s e leu 21.712 bytes de métricas de vídeo. As três bateram em todos os
+PTS e produziram os mesmos valores em RGB:
+
+| Intervalo de quadros [início, fim) | PSNR | Menor PSNR por quadro |
+|---|---:|---:|
+| 0–405 | 36,28 dB | 34,97 dB |
+| 405–918 | 35,92 dB | 34,87 dB |
+| 918–1357 | 35,96 dB | 35,09 dB |
+| Composição inteira | 36,04 dB | 34,87 dB |
+
+As duas rotas de decodificação foram confirmadas como NVIDIA Vulkan. O valor usa RGB
+normalizado segundo os metadados de cada entrada. Use a mesma métrica para comparar novas
+rodadas. Os três arquivos têm hash de pacotes de áudio idêntico ao da referência, faixa
+iniciando junto com o vídeo e cauda de 0,066667 s compartilhada com a referência.
+O aceite ainda requer as três repetições em condição fria controlada.
+
 
 ### Áudio de intervalo normalizado — Windows, 2026-11-29
 
