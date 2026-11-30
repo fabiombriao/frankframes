@@ -435,6 +435,17 @@ test("Studio apara fade com curva de velocidade e desfaz", () =>
     assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
   }));
 
+test("Studio apara fade invertido e preserva histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source=`<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><video data-clip-id="v" src="source.mp4" data-start="0.5" data-duration="4" data-offset="0.5" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-playback-reverse="true" data-fade-in="1" data-fade-out="1"></video></main>`;
+    await writeFile(entry,source,"utf8");
+    const response=await post(`${server.url}api/clips/v/trim`,{start:.75}); assert.equal(response.status,200,JSON.stringify(response.json));
+    const edited=await readFile(entry,"utf8"),clip=loadComposition(edited).clips.find(item=>item.id==="v")!;
+    assert.deepEqual([clip.fadeElapsed,clip.fadeDuration,clip.offset,clip.reversePlayback],[.25,4,.5,true]);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+  }));
+
 test("aparo repetido de keyframes visuais persiste e desfaz cada edição", () =>
   withStudio(async (server, _dir, entry) => {
     const source = HTML.replace('data-duration="2">', 'data-duration="4">').replace(

@@ -1118,6 +1118,24 @@ test("PCM: primeiro aparo em curva de velocidade preserva fases dos fades", {tim
   }
 });
 
+test("PCM: primeiro aparo em mídia invertida preserva fades e velocidade", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(); const dir=await tempDir(t,"ff-trim-reverse-fade-");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=8","-y",join(dir,"source.wav")]);
+  for(const speed of ['data-playback-rate="1.5"',`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}'`]) for(const cut of [.75,3.75]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="source.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-playback-reverse="true" ${speed} data-fade-in="1" data-fade-out="1"></audio></main>`;
+    const edited=trimClipStart(source,{clipId:"a",start:cut}), samples:Buffer[]=[];
+    for(const [i,html] of [source,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}),out=join(dir,`${cut}-${i}.wav`),raw=join(dir,`${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil((cut+.02)*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`corte ${cut}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
 test("PCM do fade ancorado conserva alinhamento após aparo preciso e extensão", { timeout: 120_000 }, async (t) => {
   const {ffmpeg} = await resolveFfmpeg();
   const dir = await tempDir(t, "ff-fade-precision-");

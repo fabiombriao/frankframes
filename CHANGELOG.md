@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O aparo dentro de fade aceita áudio invertido e vídeo invertido com curva de velocidade, preservando a janela original (EDT-121, parcial).
+
 - Ao remover uma LUT, a próxima começa com intensidade de 100%, mesmo que a anterior estivesse desativada (EDT-143).
 
 - A detecção Vulkan identifica prováveis flashes logo no início do trecho quando há quadro anterior disponível (EDT-151).

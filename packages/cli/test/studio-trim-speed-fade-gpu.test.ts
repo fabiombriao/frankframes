@@ -13,13 +13,13 @@ import { tempDir } from "../../../scripts/test-support/temp.ts";
 import type { ExportJob } from "../src/studio-export.ts";
 import { startStudio } from "../src/studio-server.ts";
 
-test("EDT-121: aparo com curva e fade preserva vídeo real no CEF/Vulkan", {timeout:180000}, async t => {
+for (const reverse of [false,true]) test(`EDT-121: aparo com curva e fade preserva vídeo real ${reverse ? "invertido" : "normal"} no CEF/Vulkan`, {timeout:180000}, async t => {
   const video=process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
   if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1"||!video) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_ACCEPTANCE_VIDEO");
   const dir=await tempDir(t,"ff-trim-curve-gpu-");
   const media=join(dir,"source.mov"),entry=join(dir,"index.html"); await copyFile(video,media);
   const hash=async()=>createHash("sha256").update(await readFile(media)).digest("hex"); const beforeHash=await hash();
-  const source=`<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="2" data-audio-normalization="false"><video data-clip-id="v" src="source.mov" data-start="0" data-duration="2" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":2,"rate":2}]}' data-fade-in="1" data-fade-out="0.5" style="position:absolute;inset:0;width:640px;height:360px;object-fit:cover"></video></main>`;
+  const source=`<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="2" data-audio-normalization="false"><video data-clip-id="v" src="source.mov" data-start="0" data-duration="2" ${reverse ? 'data-playback-reverse="true"' : ''} data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":2,"rate":2}]}' data-fade-in="1" data-fade-out="0.5" style="position:absolute;inset:0;width:640px;height:360px;object-fit:cover"></video></main>`;
   await writeFile(entry,source);
   const studio=await startStudio({entry,rememberProject:false,audioCacheDir:join(dir,"audio")});
   const post=(path:string,body:object)=>fetch(new URL(path,studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});

@@ -1426,7 +1426,8 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   const media = clip.tag === "video" || clip.tag === "audio";
   const crossesFade = media && clip.fadeDuration === undefined && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && delta < clip.fadeIn) ||
       (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)));
-  const anchorNewFade = crossesFade && delta > 0 && !clip.reversePlayback && !clip.freezeFrame &&
+  const anchorNewFade = crossesFade && delta > 0 && !clip.freezeFrame &&
+    (!clip.reversePlayback || clip.tag === "audio" || clip.speedCurve !== undefined) &&
     !clip.volumeExtensionKeyframes?.length && clip.audioRole !== "voice";
   if (crossesFade && !anchorNewFade) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);

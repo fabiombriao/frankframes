@@ -1138,9 +1138,28 @@ test("primeiro aparo dentro de fade cria janela recuperável e recusa casos não
     const restored = clipsOf(trimClipStart(cut, {clipId:"a", start:.5})).get("a")!;
     assert.equal(restored.fadeElapsed, 0); assert.equal(restored.offset, .5);
   }
-  for (const addition of ['data-playback-reverse="true"', 'data-audio-role="voice"', 'data-volume-extension-keyframes=\'[{"time":0,"volume":1}]\'']) {
+  for (const addition of ['data-audio-role="voice"', 'data-volume-extension-keyframes=\'[{"time":0,"volume":1}]\'']) {
     assert.throws(() => trimClipStart(source.replace('data-start="0.5"', `data-start="0.5" ${addition}`), {clipId:"a", start:.75}), {code:"E_TRIM_UNSUPPORTED"}, addition);
   }
+});
+
+test("aparo invertido em fade preserva quadros, offset e retorno da borda", () => {
+  const fps={num:30,den:1};
+  for(const speed of [`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}'`]){
+    const source=`<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="4" data-offset="0.5" data-playback-reverse="true" ${speed} data-fade-in="1" data-fade-out="1"></video></main>`;
+    const cut=trimClipStart(source,{clipId:"v",start:.25});
+    const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const a=read(source),b=read(cut);
+    assert.deepEqual([b.fadeDuration,b.fadeElapsed,b.offset],[4,.25,.5]);
+    for(let frame=8;frame<120;frame++){
+      const sample=(timing:typeof a)=>{const plan=planVideoFrames(timing,fps,frame,frame+1,0);return plan.reverseWindow!.last-plan.requested[0]!.raw;};
+      assert.equal(sample(b),sample(a),`quadro ${frame}, ${speed}`);
+    }
+    const restored=read(trimClipStart(cut,{clipId:"v",start:0}));
+    assert.deepEqual([restored.fadeElapsed,restored.offset],[0,.5]);
+  }
+  const constant='<main data-composition-id="c" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset="0.5" data-playback-reverse="true" data-playback-rate="1.5" data-fade-in="1"></video></main>';
+  assert.throws(()=>trimClipStart(constant,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
 });
 
 test("aparo em curva dentro do fade mantém curva, offset e restauração", () => {
