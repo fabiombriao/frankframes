@@ -1,6 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,8 +19,8 @@ async function cardAtTen(frame: Frame) {
     engine.stopLive();
     await document.fonts.ready;
     await engine.seek(10000);
-    const card = document.querySelector(".folha-cartao")!;
-    const fundo = card.querySelector(".folha-fundo")!;
+    const card = document.querySelector('[data-clip-id="folha"]')!;
+    const fundo = card.querySelector(".folha-fundo,[data-ff-background]")!;
     const title = card.querySelector("small")!;
     const plus = card.querySelector("em")!;
     const cost = card.querySelector("p")!;
@@ -37,7 +37,7 @@ async function cardAtTen(frame: Frame) {
   });
 }
 
-test("EDT-116: Vídeo 3 legado edita fundo e título aos 10 s e exporta a edição reaberta", { timeout: 150000 }, async t => {
+for (const variant of ["pré-separado", "agrupado reconstruído"]) test(`EDT-116: Vídeo 3 ${variant} edita fundo e título aos 10 s e exporta a edição reaberta`, { timeout: 180000 }, async t => {
   const legacy = process.env.FRANKFRAMES_FOLHA_LEGACY_HTML;
   const project = process.env.FRANKFRAMES_FOLHA_MEDIA_DIR;
   if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !legacy || !project) {
@@ -48,7 +48,17 @@ test("EDT-116: Vídeo 3 legado edita fundo e título aos 10 s e exporta a ediç�
   await withTempDir("ff-folha-video3-", async dir => {
     const entry = join(dir, "index.html");
     await copyFile(legacy, entry);
-    const original = await readFile(entry, "utf8");
+    if (variant === "agrupado reconstruído") {
+      const input = await readFile(entry, "utf8");
+      const reconstructed = input.replace('class="panel folha-cartao"', 'class="panel cost"')
+        .replace(/\s*<div class="panel cost folha-fundo"[^>]*><\/div>/, "")
+        .replace('<div class="folha-textos" data-clip-id="folha-textos">', "")
+        .replace("custo fixo</p></div>", "custo fixo</p>");
+      assert.notEqual(reconstructed, input);
+      assert.ok(!reconstructed.includes('class="panel cost folha-fundo"'));
+      await writeFile(entry, reconstructed);
+    }
+    let original = await readFile(entry, "utf8");
     await mkdir(join(dir, "assets"));
     await mkdir(join(dir, "compositions"));
     for (const name of ["fala.mp4", "swoosh.wav", "LeagueSpartan.ttf", "OpenSans.ttf", "Briao-logo-fundo-azul.png"]) {
@@ -64,9 +74,9 @@ test("EDT-116: Vídeo 3 legado edita fundo e título aos 10 s e exporta a ediç�
       const response = await post("/api/library/proxy", { src: "assets/fala.mp4", enabled: true });
       assert.equal(response.status, 200, await response.text());
     };
-    const exportSample = async (name: string) => {
+    const exportSample = async (name: string, startFrame = 300) => {
       const output = join(dir, name);
-      const response = await post("/api/export", { output, preset: "draft", strictVram: true, vram: true, frameRange: { startFrame: 300, endFrame: 306 } });
+      const response = await post("/api/export", { output, preset: "draft", strictVram: true, vram: true, frameRange: { startFrame, endFrame: startFrame + 6 } });
       assert.equal(response.status, 202, await response.text());
       const deadline = Date.now() + 40000;
       for (;;) {
@@ -83,12 +93,31 @@ test("EDT-116: Vídeo 3 legado edita fundo e título aos 10 s e exporta a ediç�
     const frameFor = async (page: Page) => {
       const frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
-      await frame.waitForSelector(".folha-fundo[data-ff-studio-layer]");
+      await frame.waitForSelector(".folha-fundo[data-ff-studio-layer],[data-ff-background][data-ff-studio-layer]");
       await frame.waitForSelector("[data-ff-scrub]");
       return frame;
     };
     try {
       const reference = await exportSample("antes.mp4");
+      if (variant === "agrupado reconstruído") {
+        const entryReference = await exportSample("entrada-antes.mp4", 287);
+        const exitReference = await exportSample("saida-antes.mp4", 337);
+        const payload = await (await fetch(new URL("/api/layers", studio.url))).json() as { layers: Array<{ id: string; clipId: string; revision: string }> };
+        const card = payload.layers.find(layer => layer.clipId === "folha"); assert.ok(card);
+        const separated = await post("/api/layers/separate-background", { id: card.id, revision: card.revision });
+        assert.equal(separated.status, 200, await separated.text());
+        original = await readFile(entry, "utf8"); assert.match(original, /data-ff-background/);
+        const converted = await exportSample("separado.mp4");
+        const preserved = await compareA001Quality({ candidate: converted, comparison: reference, sceneStarts: [0] }, pair);
+        assert.equal(preserved.frames, 6); assert.equal(preserved.audio?.samePackets, true);
+        assert.deepEqual(preserved.scenes.map(scene => scene.minimumFrameDb), ["inf"]);
+        for (const [name, start, before] of [["entrada", 287, entryReference], ["saida", 337, exitReference]] as const) {
+          const after = await exportSample(`${name}-separado.mp4`, start);
+          const motion = await compareA001Quality({ candidate: after, comparison: before, sceneStarts: [0] }, pair);
+          assert.equal(motion.frames, 6); assert.equal(motion.audio?.samePackets, true);
+          assert.deepEqual(motion.scenes.map(scene => scene.minimumFrameDb), ["inf"], name);
+        }
+      }
       await proxy();
       const page = await browser.newPage();
       page.setDefaultTimeout(15000);
