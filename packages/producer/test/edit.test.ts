@@ -1102,5 +1102,12 @@ test("edição de volume na metade de música preserva a outra metade e sua jane
     assert.deepEqual(changed.clips.find(c => c.id === "a")!.keyframes, aBefore.keyframes);
   }
   const noTrack = splitClip(source.replace(` data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'`, ""), { clipId: "a", at: 2, newId: "b" });
-  assert.throws(() => editKeyframes(noTrack, { clipId: "b", op: "add", time: 1, prop: "volume", value: 0.3 }), { code: "E_KEYFRAME_PROP" });
+  for (const time of [0, 1, 2]) {
+    const added = loadComposition(editKeyframes(noTrack, { clipId: "b", op: "add", time, prop: "volume", value: 0.3 }));
+    assert.equal(added.ok, true, JSON.stringify(added.diagnostics));
+    assert.equal(added.clips.find(c => c.id === "a")!.keyframes, undefined);
+    const second = added.clips.find(c => c.id === "b")!;
+    assert.equal(second.keyframes?.find(p => p.time === time + 2)?.volume, 0.3);
+    assert.equal(second.volumeElapsed, 2); assert.equal(second.volumeWindowStart, 0); assert.equal(second.volumeWindowDuration, 4);
+  }
 });

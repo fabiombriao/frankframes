@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- É possível criar o primeiro keyframe de volume em metade de voz ou música dividida sem fade real.
+
 - Trilhas de volume existentes podem ser editadas independentemente em metades de voz ou música ancoradas sem fade real.
 
 - Dividir voz e música preserva o contexto de mixagem e ducking, inclusive em faixas vinculadas, para velocidade normal.

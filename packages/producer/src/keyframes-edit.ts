@@ -192,6 +192,20 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
 export function editKeyframes(source: string, request: KeyframeRequest, volumeAnchor?: number): string {
   const { clipId } = request;
   const initialNode = locateClip(source, clipId).node;
+  if (request.op === "add" && request.prop === "volume" && attributeOf(initialNode, "data-fade-duration") !== undefined &&
+      Number(attributeOf(initialNode, "data-fade-in") ?? 0) === 0 && Number(attributeOf(initialNode, "data-fade-out") ?? 0) === 0 &&
+      ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration", "data-volume-elapsed", "data-volume-extension-keyframes"].every(name => attributeOf(initialNode, name) === undefined)) {
+    const clip = topLevelClip(loadComposition(source), clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");
+    if ((clip.audioRole === "voice" || clip.audioRole === "music") && clip.fadeDuration !== undefined && clip.fadeElapsed !== undefined &&
+        clip.start !== undefined && clip.end !== undefined && !(clip.keyframes?.length) && !(clip.volumeExtensionKeyframes?.length)) {
+      const local = roundTime(request.time, "time");
+      if (local < 0 || local > clip.end - clip.start + SAME_TIME) throw new EditError("E_KEYFRAME_OUT_OF_RANGE", "time fora do clip");
+      const at = round3(local + clip.fadeElapsed);
+      const neutral = [{ time: 0, volume: 1 }, { time: clip.fadeDuration, volume: 1 }].filter(point => Math.abs(point.time - at) > SAME_TIME);
+      const prepared = applyPatches(source, [{ clipId, attributes: { "data-volume-keyframes": JSON.stringify(neutral), "data-volume-elapsed": String(clip.fadeElapsed), "data-volume-window-start": "0", "data-volume-window-duration": String(clip.fadeDuration) }, singleQuoted: ["data-volume-keyframes"] }]);
+      return editKeyframes(prepared, request, volumeAnchor);
+    }
+  }
   const unsupportedAnchoredVolume = attributeOf(initialNode, "data-fade-duration") !== undefined &&
     (Number(attributeOf(initialNode, "data-fade-in") ?? 0) > 0 || Number(attributeOf(initialNode, "data-fade-out") ?? 0) > 0 ||
       ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration"].some(name => attributeOf(initialNode, name) === undefined));
