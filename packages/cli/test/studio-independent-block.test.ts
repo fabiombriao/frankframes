@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { loadComposition } from "@frankframes/contract";
 import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
 
 test("API duplica bloco em arquivo independente e desfaz/refaz", async t => {
   const dir = await tempDir(t, "ff-independent-api-");
@@ -57,4 +59,37 @@ test("API recusa bloco com CSS compartilhado sem alterar arquivos", async t => {
     assert.equal(await readFile(entry, "utf8"), original);
     assert.equal(await readFile(blockPath, "utf8"), block);
   } finally { await studio.close(); }
+});
+
+test("Studio duplica bloco pela timeline e desfaz/refaz pela interface", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-independent-ui-");
+  const entry = join(dir, "index.html"), blockPath = join(dir, "block.html");
+  const original = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="host" data-composition-id="sub" data-composition-src="block.html" data-start="0" data-duration="3"></div></main>';
+  const block = '<main data-composition-id="sub" data-duration="3"><div data-clip-id="card" data-start="0" data-duration="3">Olá</div></main>';
+  await writeFile(entry, original); await writeFile(blockPath, block);
+  const studio = await startStudio({ entry });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector('.clip-bar[data-clip-id="host"]');
+    await page.click('.clip-bar[data-clip-id="host"]');
+    const duplicated = page.waitForResponse(r => r.url().endsWith('/api/clips/host/duplicate') && r.request().method() === 'POST');
+    await page.keyboard.down("Control"); await page.keyboard.press("KeyD"); await page.keyboard.up("Control");
+    const response = await duplicated; assert.equal(response.status(), 200, await response.text());
+    const result = await response.json() as { id: string };
+    await page.waitForSelector(`.clip-bar[data-clip-id="${result.id}"]`);
+    await page.waitForSelector('#undoButton:not([disabled])');
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+    await page.click('#undoButton'); assert.equal((await undo).status(), 200);
+    await page.waitForFunction(id => !document.querySelector(`.clip-bar[data-clip-id="${id}"]`), {}, result.id);
+    assert.equal(await readFile(entry, "utf8"), original);
+    await page.waitForSelector('#redoButton:not([disabled])');
+    const redo = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
+    await page.click('#redoButton'); assert.equal((await redo).status(), 200);
+    await page.waitForSelector(`.clip-bar[data-clip-id="${result.id}"]`);
+    assert.equal(await readFile(blockPath, "utf8"), block);
+  } finally { await browser.close(); await studio.close(); }
 });
