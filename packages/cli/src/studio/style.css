@@ -559,6 +559,8 @@ textarea {
   font-size: 11px;
 }
 
+#interpolationField[hidden] { display: none; }
+
 .field-grid input,
 .field-grid select,
 .text-field textarea {

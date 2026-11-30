@@ -30,3 +30,10 @@ test("timestamp fracionário de origem afeta a amostra da fonte na grade de saí
     { raw: 3, output: 0 }, { raw: 5, output: 1 }, { raw: 7, output: 2 },
   ] });
 });
+
+test("grade para interpolação preserva o começo da seleção e avança a câmera lenta a cada quadro", () => {
+  const result = planVideoFrames({ start: 0, offset: 0, duration: 3, playbackRate: 0.5 }, { num: 30, den: 1 },
+    0, 3, 0, { fps: { num: 24, den: 1 }, sourceStartSeconds: 0.5 }, { num: 60, den: 1 });
+  assert.deepEqual(result.requested, [{ raw: 15, output: 0 }, { raw: 16, output: 1 }, { raw: 17, output: 2 }]);
+  assert.equal(result.sourceEnd, 18);
+});

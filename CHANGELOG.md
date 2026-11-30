@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio exporta câmera lenta interpolada por fluxo óptico Vulkan com três qualidades por clip, preservando tempo, emendas e áudio.
+
 - Studio monta duas câmeras com sincronização pelo áudio, troca de ângulo no quadro escolhido e uma trilha contínua de fala da câmera principal.
 
 - Studio permite revisar as sugestões de corte na prévia e escolher quais viram marcadores. A análise Vulkan sinaliza mudanças breves que retornam ao plano anterior como prováveis flashes.

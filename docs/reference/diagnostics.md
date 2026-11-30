@@ -72,6 +72,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_FONT_LOAD` | erro | render |
 | `E_FONT_UNAVAILABLE` | erro | studio |
 | `E_FPS_INVALID` | erro | contrato |
+| `E_FRAME_INTERPOLATION_INVALID` | erro | contrato |
 | `E_FRAME_RANGE` | erro | render |
 | `E_FRAME_RANGE_UNSUPPORTED` | erro | render |
 | `E_FRAMES_INPUT` | erro | frames |

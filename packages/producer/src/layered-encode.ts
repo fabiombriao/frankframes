@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { buildMuxArgs, buildVideoArgs } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
-import type { Fps } from "@frankframes/contract";
+import type { Fps, RawClip } from "@frankframes/contract";
 import { planVideoFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
@@ -158,6 +158,7 @@ async function writeProgress(path: string, frames: Array<ProgressFrame | undefin
 export interface LayeredSource {
   timing: LayeredMediaManifest["clips"][number];
   input: string;
+  frameInterpolation?: NonNullable<RawClip["frameInterpolation"]>;
 }
 
 interface LayeredEncodeOptions {
@@ -224,6 +225,15 @@ export async function probeLayeredVram(
     } catch {
       signal?.throwIfAborted();
       return "falha na decodificação Vulkan de uma fonte de vídeo; verifique seu codec e o suporte da GPU";
+    }
+  }
+  if (sources.some(source => source.frameInterpolation !== undefined)) {
+    try {
+      await execute(ffmpeg, [...common, "-f", "lavfi", "-i", "testsrc2=s=64x64:r=24:d=0.25",
+        "-vf", "format=nv12,hwupload,fruc_vulkan=fps=48:perf=fast", "-frames:v", "4", "-f", "null", "-"], probe);
+    } catch {
+      signal?.throwIfAborted();
+      return "fluxo óptico Vulkan indisponível; confira o suporte do driver ao VK_NV_optical_flow";
     }
   }
   return undefined;
@@ -389,7 +399,7 @@ async function buildLayeredArgs(
         const current = sequence[end]!;
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sources.find(({ timing }) => timing.clipId === current.clipId);
-        if (!next || next.input !== source.input || current.filter !== initial.filter ||
+        if (!next || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
@@ -421,7 +431,10 @@ async function buildLayeredArgs(
           ? [] : [{ value: frame[column]!, index }]);
         return `${field}='${frameExpression(changes, "n", ({ index }) => index, ({ value }) => value)}'`;
       }).join(":");
-      const { seekFrame, sourceEnd, requested } = planVideoFrames(source.timing, fps, first, end, options.startFrame ?? 0, options.videoClock);
+      const interpolation = source.frameInterpolation;
+      const sampleFps = interpolation === undefined ? undefined : { num: Math.ceil(fps.num / fps.den / source.timing.playbackRate - 1e-8), den: 1 };
+      const sampling = sampleFps === undefined ? source.timing : { ...source.timing, offset: 0 };
+      const { seekFrame, sourceEnd, requested } = planVideoFrames(sampling, fps, first, end, options.startFrame ?? 0, options.videoClock, sampleFps);
       const begin = requested[0]!.raw;
       // A extração de referência aplica fps antes de -ss. O trim preserva a fase dessa grade.
       const reuse = shared && panel === 1;
@@ -442,20 +455,32 @@ async function buildLayeredArgs(
         const select = frameExpression(requested, "n", ({ raw }) => raw - begin, ({ raw }) => `eq(n,${raw - begin})`);
         timing.push(`select='${select}'`);
       }
-      if (options.videoClock !== undefined) timing.push("settb=1/90000");
-      if (requested.some(({ output }, index) => output !== index) || options.videoClock !== undefined) {
+      const explicitClock = options.videoClock !== undefined || sampleFps !== undefined;
+      if (explicitClock) timing.push("settb=1/90000");
+      if (requested.some(({ output }, index) => output !== index) || explicitClock) {
         const pts = frameExpression(requested, "N", (_, index) => index, ({ output }) => String(output));
         // Sem duração após o último PTS, fps pode descartá-lo e o tpad posterior clona o quadro anterior.
-        const expression = options.videoClock === undefined ? pts : `(${pts})/(${rate}*TB)`;
+        const expression = explicitClock ? `(${pts})/(${rate}*TB)` : pts;
         timing.push(`setpts='${expression}'`, `tpad=stop=${count}:stop_mode=clone`, `fps=fps=${rate}:start_time=0`);
       } else timing.push("setpts=N");
       // O concat estima a duração pelo último PTS; um quadro auxiliar evita duração zero.
-      const filters = [
-        `fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`,
+      const filters: string[] = [];
+      if (sampleFps !== undefined) {
+        if (cefSources === undefined) throw new LayeredError("interpolação exige CEF/Vulkan");
+        const offset = source.timing.offset.toFixed(9);
+        const limit = (source.timing.offset + source.timing.duration * source.timing.playbackRate).toFixed(9);
+        filters.push(`trim=start=${offset}:end=${limit}`, "settb=AVTB", `setpts=PTS-${offset}/TB`,
+          `fruc_vulkan=fps=${sampleFps.num}:perf=${interpolation}`, `fps=fps=${sampleFps.num}:start_time=0`,
+          // Uma seleção pode começar depois do último PTS que o filtro conseguiu interpolar.
+          `tpad=stop=${sourceEnd}:stop_mode=clone`);
+      } else {
+        filters.push(`fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`);
+      }
+      filters.push(
         `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
-      ];
+      );
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
       if (vram) {
         // Igual à interpretação BT.601/sRGB dos quadros JPEG do caminho integral.

@@ -56,6 +56,7 @@ import { createLayerEditor } from "/layers.js";
   const fieldFadeOut = document.getElementById("fieldFadeOut");
   const fieldRole = document.getElementById("fieldRole");
   const fieldRate = document.getElementById("fieldRate");
+  const fieldInterpolation = document.getElementById("fieldInterpolation");
   const clipTextFields = document.getElementById("clipTextFields");
   const inspectorPanel = inspector.closest(".inspector-panel");
   const applyButton = document.getElementById("applyButton");
@@ -342,6 +343,7 @@ import { createLayerEditor } from "/layers.js";
       volume: asNumber(raw.volume),
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
+      frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
       textParts: Array.isArray(raw.textParts) ? raw.textParts : [],
       track: asNumber(raw.track) ?? 0,
       kind: raw.kind === "audio" || raw.kind === "video" ? raw.kind : "text",
@@ -773,6 +775,9 @@ import { createLayerEditor } from "/layers.js";
     document.getElementById("silenceClip").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
+    document.getElementById("interpolationField").hidden = clip.tag.toLowerCase() !== "video" || !clip.editable;
+    fieldInterpolation.value = clip.frameInterpolation;
+    fieldInterpolation.dataset.shown = fieldInterpolation.value;
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
       const label = document.createElement("label");
       label.className = "text-field";
@@ -2563,6 +2568,7 @@ import { createLayerEditor } from "/layers.js";
       })),
     );
     const attributes = changes.attributes;
+    if (fieldInterpolation.value !== fieldInterpolation.dataset.shown) attributes["data-frame-interpolation"] = fieldInterpolation.value || null;
     if (fieldLabel.value !== fieldLabel.defaultValue) attributes["data-ff-label"] = fieldLabel.value || null;
     if (fieldGainDb.value !== fieldGainDb.dataset.shown) {
       const db = Number(fieldGainDb.value);

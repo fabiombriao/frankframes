@@ -281,6 +281,14 @@ function buildClip(
     depth,
     children,
   };
+  const interpolation = attr(node, "data-frame-interpolation");
+  if (interpolation !== undefined) {
+    if (tag === "video" && attr(node, "src")?.trim() && rate >= 0.25 && rate < 1 && (interpolation === "fast" || interpolation === "medium" || interpolation === "slow")) {
+      clip.frameInterpolation = interpolation;
+    } else {
+      diagnostics.push(diag(CODES.FRAME_INTERPOLATION_INVALID, "error", 'interpolação exige um vídeo com src, velocidade de 0.25x a menos de 1x e qualidade fast, medium ou slow', { clipId: id }));
+    }
+  }
   const authored = duration ?? nestedDuration;
   if (authored !== undefined) clip.authoredDuration = authored;
   const elapsedRaw = attr(node, "data-animation-elapsed");

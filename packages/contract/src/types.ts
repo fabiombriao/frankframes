@@ -47,6 +47,8 @@ export interface RawClip {
   /** `data-offset`: onde a mídia começa dentro da fonte. */
   offset: number;
   playbackRate: number;
+  /** Qualidade de fluxo óptico em câmera lenta. Ausente usa amostragem comum. */
+  frameInterpolation?: "fast" | "medium" | "slow";
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;

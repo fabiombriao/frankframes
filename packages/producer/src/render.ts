@@ -146,6 +146,8 @@ export interface PrepareOptions {
   annotateSource?: NonNullable<Parameters<typeof mergeSubCompositions>[4]>;
   readSource?: (file: string) => Promise<string>;
   omitCaptions?: boolean;
+  /** Exportações incompatíveis recusam efeitos Vulkan antes de qualquer extração de vídeo. */
+  rejectVideoInterpolation?: boolean;
   probeVideoWithAudio?: typeof probeVideoWithAudio;
 }
 
@@ -283,6 +285,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   let mediaDir: string | undefined;
   let manifest: MediaManifest | undefined;
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
+  if (options.rejectVideoInterpolation && videos.some(({ clip }) => clip.frameInterpolation !== undefined)) {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a câmera lenta interpolada exige exportação AV1 com CEF/Vulkan");
+  }
   const layeredSources: LayeredSource[] = [];
   if (videos.length > 0 && options.layered !== true) {
     progress("extract", 20);
@@ -304,7 +309,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     };
     const input = resolve(entryDir, clip.mediaSrc!);
     if (manifest === undefined || mediaDir === undefined) {
-      layeredSources.push({ timing, input });
+      layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }) });
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
@@ -595,6 +600,7 @@ async function renderPipeline(
     ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
     ...(options.omitCaptions === undefined ? {} : { omitCaptions: options.omitCaptions }),
     ...(options.layered === true || options.vram === true ? { layered: true } : {}),
+    rejectVideoInterpolation: options.vram !== true || codec !== "av1" || options.gpu === "software",
   });
   const pair = await resolveFfmpeg();
   const ffmpeg = options.ffmpeg ?? pair.ffmpeg;
@@ -658,6 +664,9 @@ async function renderPipeline(
     const htmlOnly = candidate !== undefined && layered === undefined && !layeredPage(prepared.compiledHtml).hasEmbeddedMedia &&
       await cefSupportsHtmlOnly(candidate, signal);
     const cefExecutable = layerManifest !== undefined || htmlOnly ? candidate : undefined;
+    if (cefExecutable === undefined && layered?.some(source => source.frameInterpolation !== undefined)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "câmera lenta interpolada requer o helper CEF/Vulkan");
+    }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {

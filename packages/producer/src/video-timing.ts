@@ -7,8 +7,9 @@ export function planVideoFrames(
   timing: { start: number; offset: number; duration: number; playbackRate: number },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
+  sampleFps?: Fps,
 ): { seekFrame: number; sourceEnd: number; requested: Array<{ raw: number; output: number }> } {
-  const sourceFps = videoClock?.fps ?? fps;
+  const sourceFps = sampleFps ?? videoClock?.fps ?? fps;
   const sourceStartSeconds = videoClock?.sourceStartSeconds ?? 0;
   if (!Number.isInteger(first) || !Number.isInteger(end) || !Number.isInteger(startFrame) || first < 0 || end <= first || startFrame < 0 ||
       ![timing.start, timing.offset, timing.duration, timing.playbackRate, fps.num, fps.den, sourceFps.num, sourceFps.den, sourceStartSeconds].every(Number.isFinite) ||
@@ -20,10 +21,11 @@ export function planVideoFrames(
   const framesPerSecond = sourceFps.num / sourceFps.den;
   const seekFrame = Math.round(timing.offset / frameSeconds);
   const maxFrame = Math.max(0, Math.ceil(timing.duration * timing.playbackRate / frameSeconds - 1e-9) - 1);
+  const phaseTolerance = sampleFps === undefined ? 0 : 1e-9;
   const requested: Array<{ raw: number; output: number }> = [];
   for (let frame = first; frame < end; frame += 1) {
     const seconds = sourceStartSeconds + timeOfFrame(frame + startFrame, fps);
-    const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - timing.start) * timing.playbackRate * framesPerSecond)));
+    const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - timing.start) * timing.playbackRate * framesPerSecond + phaseTolerance)));
     if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
   }
   return { seekFrame, sourceEnd: seekFrame + requested.at(-1)!.raw + 1, requested };
