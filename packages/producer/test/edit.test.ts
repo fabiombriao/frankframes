@@ -111,7 +111,7 @@ test("split fora de transições preserva amostras e vizinhos", () => {
   for (const id of ["a", "c", "d"]) assert.equal(after.clips.find(c => c.id === id)!.start, before.clips.find(c => c.id === id)!.start);
   assert.match(result, /data-start="b2 - 1"/);
   for (const at of [3, 6]) assert.doesNotThrow(() => splitClip(source, {clipId:"b", at, newId:"b2"}));
-  assert.throws(() => splitClip(source, {clipId:"b", at: 6.5, newId:"b2"}), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED");
+  assert.doesNotThrow(() => splitClip(source, {clipId:"b", at: 6.5, newId:"b2"}));
 });
 
 test("split dentro da transição de entrada preserva curvas e parceiro", () => {
@@ -134,8 +134,8 @@ test("split dentro da transição de entrada preserva curvas e parceiro", () => 
   }
 });
 
-test("split da saída preserva transições que não a movimentam", () => {
-  for (const preset of ["dissolver", "cortina", "zoom", "iris"]) {
+test("split da saída preserva as transições", () => {
+  for (const preset of ["dissolver", "cortina", "zoom", "iris", "empurrar"]) {
     const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="a.mp4" data-start="0" data-duration="3" data-offset="1" data-camera="aproximar amount=1.1"></video><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="${preset}"></div><div data-clip-id="c" data-start="a + 1" data-duration="1"></div></main>`;
     const before = loadComposition(source);
     assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
@@ -149,6 +149,45 @@ test("split da saída preserva transições que não a movimentam", () => {
       assert.ok(Math.abs(part.offset + time - part.start! - (1 + time)) < 1e-9);
       assert.deepEqual(sampleTracks(after.motion[part.id]![0]!, time - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.a![0]!, time));
       assert.deepEqual(sampleTracks(after.motion.b![0]!, time - 2), sampleTracks(before.motion.b![0]!, time - 2));
+    }
+  }
+});
+
+test("split vinculado da saída preserva empurrar e sincronismo", () => {
+  const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" data-ff-link-group="g" src="a.mp4" data-start="0" data-duration="3" data-offset="1"></video><audio data-clip-id="audio" data-ff-link-group="g" src="a.wav" data-start="0" data-duration="3" data-offset="1"></audio><video data-clip-id="b" src="b.mp4" data-start="a - 1" data-duration="4" data-transition="empurrar"></video></main>`;
+  const before = loadComposition(source);
+  const after = loadComposition(splitLinkedClips(source, { groupId: "g", at: 2.5, newGroupId: "h", newIds: { a: "a2", audio: "audio2" } }));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const time of [2.1, 2.4, 2.5, 2.8]) {
+    const part = after.clips.find(c => ["a", "a2"].includes(c.id) && c.start! <= time && time < c.end!)!;
+    const audio = after.clips.find(c => ["audio", "audio2"].includes(c.id) && c.start! <= time && time < c.end!)!;
+    assert.ok(Math.abs(part.offset + time - part.start! - (1 + time)) < 1e-9);
+    assert.ok(Math.abs(audio.offset + time - audio.start! - (1 + time)) < 1e-9);
+    assert.deepEqual(sampleTracks(after.motion[part.id]![0]!, time - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.a![0]!, time));
+  }
+});
+
+test("transição em partes recusa cadeia quebrada e exclusão que a invalidaria", () => {
+  const source = `<main data-composition-id="main" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="empurrar"></div></main>`;
+  const split = splitClip(source, { clipId: "a", at: 2.5, newId: "a2" });
+  assert.equal(loadComposition(split).ok, true);
+  const broken = split.replace('data-start="a"', 'data-start="2.5"');
+  assert.equal(loadComposition(broken).ok, false);
+  assert.throws(() => deleteClip(split, { clipId: "a" }), (error: unknown) => error instanceof EditError && error.code === "E_DELETE_UNSUPPORTED");
+});
+
+test("dividir entrada e saída em qualquer ordem preserva empurrar", () => {
+  const source = `<main data-composition-id="main" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="empurrar"></div></main>`;
+  const before = loadComposition(source);
+  for (const order of [["a", "b"], ["b", "a"]] as const) {
+    let edited = source;
+    for (const id of order) edited = splitClip(edited, { clipId: id, at: id === "a" ? 2.75 : 2.5, newId: `${id}2` });
+    const after = loadComposition(edited);
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    for (const time of [2.1, 2.4, 2.5, 2.6, 2.75, 2.9]) for (const id of ["a", "b"]) {
+      const part = after.clips.find(c => (c.id === id || c.id === `${id}2`) && c.start! <= time && time < c.end!)!;
+      const original = before.clips.find(c => c.id === id)!;
+      assert.deepEqual(sampleTracks(after.motion[part.id]![0]!, time - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion[id]![0]!, time - original.start!), `${order}, ${id}, ${time}`);
     }
   }
 });

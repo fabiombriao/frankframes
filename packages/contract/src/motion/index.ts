@@ -57,7 +57,7 @@ interface Planned {
 }
 
 /** Resultado do planejamento de `data-transition` de um clip B (§7b.10). */
-type TransitionPlan = "failed" | "waiting" | { plan: Planned; partner?: { id: string; plan: Planned } };
+type TransitionPlan = "failed" | "waiting" | { plan: Planned; partner?: { ids: string[]; plan: Planned } };
 
 /** Propriedades de CSS declaradas no `style` inline, em minúsculas. */
 function inlineProperties(style: string | undefined): Set<string> {
@@ -108,18 +108,18 @@ export function resolveMotion(
     if (!clip) continue;
     const found = planTransition(source, clip, siblingsOf.get(clip.id) ?? [], duration, diagnostics);
     transitions.set(source, found);
-    if (typeof found === "object" && found.partner !== undefined) {
-      const list = partnerPlans.get(found.partner.id) ?? [];
+    if (typeof found === "object" && found.partner !== undefined) for (const id of found.partner.ids) {
+      const list = partnerPlans.get(id) ?? [];
       // Janelas não sobrepostas podem ser partes da mesma transição dividida.
       // Janelas simultâneas continuam gerando conflito, mesmo com curvas iguais.
       const signature = JSON.stringify(found.partner.plan);
-      const windows = partnerWindows.get(found.partner.id) ?? [];
+      const windows = partnerWindows.get(id) ?? [];
       const matching = windows.filter(window => window.plan === signature);
       const start = clip.start!, end = clip.end!;
       if (matching.length === 0 || matching.some(window => start < window.end - EPS && end > window.start + EPS)) list.push(found.partner.plan);
       windows.push({ plan: signature, start, end });
-      partnerWindows.set(found.partner.id, windows);
-      partnerPlans.set(found.partner.id, list);
+      partnerWindows.set(id, windows);
+      partnerPlans.set(id, list);
     }
   }
   // A sem atributo de motion próprio também precisa de alvo: o próprio elemento (`own`).
@@ -674,13 +674,30 @@ function planTransition(
   const dB = clip.end - clip.start;
   const dA = partner.end - partner.start;
   const smallest = Math.min(dA, dB);
+  const partnerParts = [partner];
+  if (preset.buildPartner !== undefined && overlap > dA + EPS && clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined) {
+    const seen = new Set([partner.id]);
+    let current = partner;
+    while (current.start !== undefined && current.start > clip.start + EPS && current.startExpr.kind === "reference" && Math.abs(current.startExpr.offset) <= EPS) {
+      const previousId = current.startExpr.refId;
+      const previous = siblings.find(item => item.id === previousId);
+      if (!previous || seen.has(previous.id) || previous.start === undefined || previous.end === undefined || current.end === undefined ||
+          Math.abs(previous.end - current.start) > 1e-6 || previous.animationDuration === undefined || current.animationDuration === undefined ||
+          Math.abs(previous.animationDuration - current.animationDuration) > 1e-6 ||
+          Math.abs((current.animationElapsed ?? 0) - (previous.animationElapsed ?? 0) - (current.start - previous.start)) > 1e-6) break;
+      partnerParts.push(previous);
+      seen.add(previous.id);
+      current = previous;
+    }
+  }
   // Uma janela explícita pode terminar antes da transição original: o próximo
   // clipe dividido continua a curva a partir de transitionElapsed.
   const truncatedWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && dB < overlap;
   // Quando o preset não anima A, uma janela explícita de B pode começar antes
   // da parte final de A: as partes anteriores continuam visíveis normalmente.
   const passivePartnerWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && preset.buildPartner === undefined;
-  if ((overlap > dA + EPS && !passivePartnerWindow) || (overlap > dB + EPS && !truncatedWindow)) {
+  const continuousPartnerWindow = partnerParts.length > 1 && partnerParts[partnerParts.length - 1]!.start! <= clip.start + EPS;
+  if ((overlap > dA + EPS && !passivePartnerWindow && !continuousPartnerWindow) || (overlap > dB + EPS && !truncatedWindow)) {
     error(
       CODES.MOTION_OUT_OF_RANGE,
       `a sobreposição de ${overlap} s em ${where} passa da duração do menor clip (${round6(smallest)} s)`,
@@ -711,5 +728,5 @@ function planTransition(
   plan.start = round6((clip.animationElapsed ?? 0) - elapsed);
   if (plan.partner === undefined) return { plan };
   const { start, duration: length, segments } = plan.partner;
-  return { plan, partner: { id: partner.id, plan: { kind: "transition", preset, start, duration: length, segments } } };
+  return { plan, partner: { ids: partnerParts.map(part => part.id), plan: { kind: "transition", preset, start, duration: length, segments } } };
 }

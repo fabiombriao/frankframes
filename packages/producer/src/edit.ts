@@ -814,15 +814,15 @@ export function splitClip(source: string, request: SplitRequest): string {
   const partnerId = incoming && clip.startExpr.kind === "reference" ? clip.startExpr.refId : undefined;
   const partner = partnerId === undefined ? undefined : all.find(c => c.id === partnerId);
   const splitOutgoing = outgoing.filter(c => c.start === undefined || at > c.start);
-  const movingOutgoing = splitOutgoing.some(c => {
+  const unsupportedOutgoing = splitOutgoing.some(c => {
     if (c.start === undefined || !explicitClipIds(source).has(c.id)) return true;
     const raw = attr(locateClip(source, c.id).node, "data-transition");
     const parsed = parseMotionValue(raw ?? "");
     if (!parsed.ok) return true;
     const preset = listPresets("transition").find(item => item.name === parsed.preset);
-    return preset === undefined || preset.buildPartner !== undefined;
+    return preset === undefined;
   });
-  if ((incoming && partner?.end === undefined) || movingOutgoing) {
+  if ((incoming && partner?.end === undefined) || unsupportedOutgoing) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de transição ou parceiro não resolvido`);
   }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
@@ -1064,7 +1064,9 @@ export function deleteClip(source: string, request: DeleteRequest): string {
 
   const patched = patches.length > 0 ? applyPatches(source, patches) : source;
   const location = locateClip(patched, clipId);
-  return removeRange(patched, location.start, location.end);
+  const result = removeRange(patched, location.start, location.end);
+  if (composition.ok && !loadComposition(result).ok) throw new EditError("E_DELETE_UNSUPPORTED", "exclusão invalidaria uma transição ou referência dependente");
+  return result;
 }
 
 export interface TrimStartRequest {

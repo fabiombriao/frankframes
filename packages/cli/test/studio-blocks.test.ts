@@ -94,9 +94,9 @@ test("divisão dentro da transição persiste no histórico do Studio", () =>
     } finally { await reopened.close(); }
   }));
 
-test("divisão da saída durante dissolução persiste no histórico do Studio", () =>
+for (const preset of ["dissolver", "empurrar"]) test(`divisão da saída durante ${preset} persiste no histórico do Studio`, () =>
   withStudio(async (server, _dir, entry) => {
-    const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="v.mp4" data-start="0" data-duration="3"></video><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="dissolver"></div></main>`;
+    const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="v.mp4" data-start="0" data-duration="3"></video><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="${preset}"></div></main>`;
     await writeFile(entry, source, "utf8");
     const cut = await post(`${server.url}api/clips/a/split`, { at: 2.5 });
     assert.equal(cut.status, 200, JSON.stringify(cut.json));
