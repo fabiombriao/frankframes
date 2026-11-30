@@ -60,6 +60,7 @@ async function verifyStudioReview(master: string, expected?: { width: number; he
         const diagnostics = await page.$eval('#exportDiagnostics', e => e.textContent || '');
         assert.match(message, /Exportado:/, diagnostics);
         assert.ok(message.includes(output), message);
+        assert.match(message, /CUDA.*NVENC/, "resultado deve informar a rota solicitada para revisão");
         const outputStreams = await streams(pair.ffprobe, output);
         const video = outputStreams.find(s => s.codec_type === 'video');
         assert.equal(video?.codec_name, 'h264');

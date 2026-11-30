@@ -2493,7 +2493,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const color = result.outputColorProfile === "rec709" ? " · Rec.709 SDR" : "";
       exportMessage.textContent = job.kind === "cover"
         ? "Capa exportada: " + job.output + " · Quadro " + job.coverFrame + resolution + color + size + (route ? " · " + route : "")
-        : "Exportado: " + job.output + resolution + fps + color + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
+        : "Exportado: " + job.output + resolution + fps + color + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (job.kind === "review" ? " · Rota solicitada: CUDA/NVENC" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";

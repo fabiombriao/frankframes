@@ -2130,6 +2130,8 @@ A CLI `frankframes iphone-review <master> -o <revisão.mp4> --allow-h264` e a AP
 
 Antes de publicar, o programa verifica duração, dimensões pares, macroblocos, taxas informadas, bitrate médio e sincronismo de áudio, com tolerância de 150 ms. Picos instantâneos, VBV/HRD, quadros de referência e timestamps individuais não são certificados. O aceite com um trecho real na RTX 4060 comprovou a rota solicitada CUDA/NVENC e disputa de publicação, não a reprodução em iPhone físico nem ausência de cópias internas do driver.
 
+Ao concluir a cópia de revisão, o Studio apresenta CUDA/NVENC como rota solicitada; a mensagem não comprova a ausência de cópias internas nem substitui o aceite em um iPhone físico.
+
 O programa faz uma cópia temporária da origem e compara hashes antes, durante e depois da conversão: são três leituras integrais da origem, com SHA-256 na CPU e I/O em disco. Mudança e restauração entre verificações podem não ser detectadas. Cancelamento simultâneo à publicação pode ocorrer depois do link atômico, deixando a cópia publicada; se a limpeza falhar após publicação, o erro informa o destino. O aceite de sinal no Windows continua pendente.
 
 A medição de mídia do Studio encaminha o sinal de cancelamento às sondagens de áudio, duração e vídeo do ffprobe; requisições já canceladas não devem aguardar a leitura da mídia.
