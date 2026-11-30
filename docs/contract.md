@@ -2043,6 +2043,16 @@ positivas e dentro da fonte. A saída informa offsets em amostras relativos ao W
 descontínuas ou fonte incompatível falham antes de publicar; o EQ e seu contexto são compartilhados
 na emenda. A API é experimental e ainda não conecta esse agrupamento à timeline do Studio.
 
+O `mixAudio` aceita internamente `audioEq: [graves, médios, agudos]` em dB e `cudaEqHelper`, com
+configuração alternativa por `FRANKFRAMES_AUDIO_EQ_CUDA`; não há fallback de processamento para CPU.
+Valores neutros mantêm o caminho existente. Com EQ ativo, prepara a janela autoral na GPU antes de
+velocidade constante, volume e fades; clips contíguos elegíveis com a mesma fonte e ganhos compartilham
+o filtro. A emenda compartilhada exige WAV PCM estéreo de 48 kHz e alinhamento de amostras; fontes fora
+desse subconjunto retornam erro. Curva de velocidade, reversão, preenchimento de fonte e mix em outra
+taxa ainda são recusados com EQ ativo. Um pico de EQ acima de 1 gera aviso, mas ainda pode saturar no
+mix PCM; não é um limitador. Apenas chamadas internas explícitas usam esse caminho: os atributos de
+composição, preview e controles do Studio ainda não o ativam.
+
 `resolveProvider({ provider: "faster-whisper", fasterWhisper: { python, modelPath, cudaPaths } })` seleciona explicitamente o adaptador. `python` aponta ao Python com faster-whisper e CTranslate2 instalados; `modelPath` é o diretório absoluto de um modelo CTranslate2 já instalado e `cudaPaths` contém diretórios absolutos das bibliotecas CUDA/cuBLAS e cuDNN compatíveis. A entrada pode ser áudio ou vídeo suportado pelo faster-whisper. O processo filho usa CUDA e float16, dois threads de CPU, beam size 1 e timestamps de palavras em segundos relativos à fonte; idioma e cancelamento seguem o contrato `Transcriber`. Não há instalação, download ou fallback para CPU. Erros de inicialização, CUDA ou inferência retornam `E_WHISPER_FAILED`; configuração inválida retorna `E_TRANSCRIBE_UNAVAILABLE` e saída inválida `E_WHISPER_OUTPUT`. A saída JSON do processo é limitada a 16 MiB; exceder o limite encerra o processo e retorna `E_WHISPER_OUTPUT`. Mensagens do processo filho não são repassadas ao usuário, pois podem conter dados sensíveis. No Linux, os diretórios CUDA também são adicionados a `LD_LIBRARY_PATH`.
 
 Quando o modelo retorna palavras com início igual ao fim, o adaptador tenta alocar até 20 ms por palavra no espaço anterior ou no início da palavra seguinte, dentro do segmento. A fronteira da palavra vizinha pode ser ajustada, e o intervalo total é preservado. Os tempos corrigidos são estimativas, não medições adicionais. Se não houver ao menos 1 ms por palavra ou se os tempos estiverem invertidos ou fora de ordem, a resposta é recusada com `E_WHISPER_OUTPUT`.

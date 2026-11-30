@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O mixer aceita EQ CUDA por opção interna experimental, com agrupamento de cortes compatíveis e aviso de pico (EDT-138).
+
 - O agrupamento experimental de EQ CUDA compartilha contexto entre cortes contíguos de WAV PCM compatível (EDT-138).
 
 - A preparação experimental do EQ CUDA aceita janela da fonte antes de reconstruir timestamps e preserva a lacuna testada (EDT-138).

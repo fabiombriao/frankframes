@@ -8,6 +8,8 @@ import { cleanupWarning, warnCleanup } from "@frankframes/engine";
 import { sourceTimeAt } from "@frankframes/contract";
 import type { SpeedCurve } from "@frankframes/contract";
 import { atempoChain, renderSpeedAudio } from "./audio-speed.ts";
+import { experimentalCudaEqContiguousClips, experimentalCudaEqMedia } from "./audio-eq-media.ts";
+import { resolveFfmpeg } from "./ffmpeg.ts";
 
 const run = promisify(execFile);
 
@@ -31,6 +33,8 @@ export interface AudioClip {
   reversePlayback?: true;
   /** Ganho linear, 1 = 0 dB. */
   volume: number;
+  /** Ganhos de graves, médios e agudos em dB; processamento experimental CUDA. */
+  audioEq?: readonly [number, number, number];
   fadeIn?: number;
   fadeOut?: number;
   fadeElapsed?: number;
@@ -404,6 +408,9 @@ export interface MixOptions {
   /** Duração integral da composição ao exportar um trecho. */
   fullSeconds?: number;
   ffmpeg: string;
+  /** Executável de sondagem e helper CUDA pré-instalado para o EQ experimental. */
+  ffprobe?: string;
+  cudaEqHelper?: string;
   clips: AudioClip[];
   totalSeconds: number;
   outPath: string;
@@ -602,6 +609,83 @@ async function prepareSpeedClips(options: MixOptions, filterOption: string, work
   return clips;
 }
 
+async function prepareEqualizedClips(options: MixOptions, workspace: string, sampleRate: number): Promise<{ clips: AudioClip[]; warnings: string[] }> {
+  const active = options.clips.filter(clip => clip.audioEq !== undefined && clip.audioEq.some(value => value !== 0));
+  for (const clip of options.clips) {
+    if (clip.audioEq !== undefined && (clip.audioEq.length !== 3 || clip.audioEq.some(value => !Number.isFinite(value) || value < -12 || value > 12))) {
+      throw new Error(`E_AUDIO_EQ_GAIN: ganhos inválidos no clip ${clip.clipId}.`);
+    }
+  }
+  if (!active.length) return { clips: options.clips, warnings: [] };
+  if (sampleRate !== 48000) throw new Error("E_AUDIO_EQ_UNSUPPORTED: o EQ CUDA exige mix a 48 kHz.");
+  const helper = options.cudaEqHelper ?? process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
+  if (!helper) throw new Error("E_AUDIO_EQ_UNAVAILABLE: configure FRANKFRAMES_AUDIO_EQ_CUDA com o helper CUDA.");
+  const ffprobe = options.ffprobe ?? (await resolveFfmpeg()).ffprobe;
+  const prepared: AudioClip[] = [], warnings: string[] = [];
+  const cache = new Map<string, { file: string; peak: boolean }>();
+  const grouped = new Map<number, { file: string; offset: number; peak: boolean }>();
+  const candidates = new Map<string, Array<{ clip: AudioClip; index: number }>>();
+  for (const [index, clip] of options.clips.entries()) {
+    if (!clip.audioEq || clip.audioEq.every(value => value === 0) || clip.playbackRate !== 1 || clip.speedCurve || clip.reversePlayback || clip.fadeSourcePadding || clip.fadeDuration !== undefined || clip.fadeElapsed !== undefined) continue;
+    const key = JSON.stringify([clip.file, clip.audioEq]);
+    const items = candidates.get(key) ?? [];
+    items.push({ clip, index }); candidates.set(key, items);
+  }
+  let groupNumber = 0;
+  const exactFrame = (seconds: number): number => {
+    const value = seconds * sampleRate, rounded = Math.round(value);
+    if (!Number.isSafeInteger(rounded) || Math.abs(value - rounded) > 1e-5) throw new Error("E_AUDIO_EQ_UNSUPPORTED: a emenda de EQ exige tempos alinhados às amostras.");
+    return rounded;
+  };
+  for (const items of candidates.values()) {
+    items.sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
+    let group: typeof items = [];
+    const publishGroup = async () => {
+      if (group.length < 2) return;
+      const first = group[0]!.clip;
+      const windows = group.map(({ clip }) => ({ startFrame: exactFrame(clip.offset), frames: exactFrame(clip.duration) }));
+      const file = join(workspace, `eq-group-${groupNumber++}.wav`);
+      const result = await experimentalCudaEqContiguousClips({ input: first.file, output: file, helper, ffmpeg: options.ffmpeg, ffprobe, gainsDb: first.audioEq!, clips: windows, signal: options.signal });
+      for (const [position, item] of group.entries()) grouped.set(item.index, { file, offset: result.offsets[position]! / sampleRate, peak: result.exceedsFullScale });
+    };
+    for (const item of items) {
+      const previous = group.at(-1)?.clip;
+      if (previous && (Math.abs(previous.start + previous.duration - item.clip.start) > 1e-8 || Math.abs(previous.offset + previous.duration - item.clip.offset) > 1e-8)) {
+        await publishGroup(); group = [];
+      }
+      group.push(item);
+    }
+    await publishGroup();
+  }
+  for (const [index, clip] of options.clips.entries()) {
+    if (!clip.audioEq || clip.audioEq.every(value => value === 0)) { prepared.push(clip); continue; }
+    if (clip.speedCurve || clip.reversePlayback || clip.fadeSourcePadding || !Number.isFinite(clip.playbackRate) || clip.playbackRate < MIN_RATE || clip.playbackRate > MAX_RATE) {
+      throw new Error(`E_AUDIO_EQ_UNSUPPORTED: EQ com curva de velocidade, reversão ou preenchimento não é suportado no clip ${clip.clipId}.`);
+    }
+    const shared = grouped.get(index);
+    if (shared) {
+      if (shared.peak) warnings.push(`EQ do clip "${clip.clipId}" produziu pico acima de 1; ajuste o ganho antes da exportação.`);
+      prepared.push({ ...clip, file: shared.file, offset: shared.offset, audioEq: undefined });
+      continue;
+    }
+    const anchor = clip.fadeElapsed ?? 0;
+    const start = clip.offset - anchor * clip.playbackRate;
+    const duration = (clip.fadeDuration ?? clip.duration) * clip.playbackRate;
+    if (start < 0 || !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0) throw new Error(`E_AUDIO_EQ_UNSUPPORTED: janela inválida no clip ${clip.clipId}.`);
+    const key = JSON.stringify([clip.file, start, duration, clip.audioEq]);
+    let item = cache.get(key);
+    if (!item) {
+      const file = join(workspace, `eq-${cache.size}.wav`);
+      const processed = await experimentalCudaEqMedia({ input: clip.file, output: file, helper, ffmpeg: options.ffmpeg, ffprobe, gainsDb: clip.audioEq, sourceWindow: { start, duration }, signal: options.signal });
+      item = { file, peak: processed.exceedsFullScale };
+      cache.set(key, item);
+    }
+    if (item.peak) warnings.push(`EQ do clip "${clip.clipId}" produziu pico acima de 1; ajuste o ganho antes da exportação.`);
+    prepared.push({ ...clip, file: item.file, offset: clip.offset - start, audioEq: undefined });
+  }
+  return { clips: prepared, warnings };
+}
+
 /** Executa a mixagem. O filter graph vai por arquivo temporário, apagado sempre. */
 export async function mixAudio(options: MixOptions): Promise<{ outPath: string; warnings: string[] }> {
   const sampleRate = options.sampleRate ?? 48000;
@@ -642,7 +726,8 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
   let result: { outPath: string; warnings: string[] } | undefined;
   try {
     const scriptOption = await scriptOptionFor(options.ffmpeg);
-    const clips = await prepareSpeedClips(options, scriptOption, workspace, sampleRate);
+    const equalized = await prepareEqualizedClips(options, workspace, sampleRate);
+    const clips = await prepareSpeedClips({ ...options, clips: equalized.clips }, scriptOption, workspace, sampleRate);
     const initial = buildAudioGraph(clips, options.totalSeconds, options.masterGain ?? 1, {
       duck: options.duck, sampleRate, startSeconds: options.startSeconds,
     });
@@ -697,7 +782,7 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
       );
     };
     await encode(final, "filter.txt");
-    const warnings = [...initial.warnings, ...final.warnings];
+    const warnings = [...equalized.warnings, ...initial.warnings, ...final.warnings];
 
     // EDT-90: o loudnorm limita o PCM; o AAC/Opus sobe os picos entre amostras. A garantia vale para o arquivo entregue.
     if (loudness !== undefined && normalize && format !== "wav") {
