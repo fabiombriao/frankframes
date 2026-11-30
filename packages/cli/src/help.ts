@@ -47,7 +47,7 @@ uso:
                                      sem ele os frames vão direto ao FFmpeg, sem PNG em disco)
   frankframes render a.html b.html [c.html…] -o <pasta>/ [--concurrency N] [opções de render]
   frankframes render --batch lote.json [--concurrency N] [--json]
-  frankframes frames <video.mp4|.webm> [--at 10%,50%,90%|1.5,3] [-o pasta] [--json]
+  frankframes frames <video.mp4|.webm> [--at 10%,50%,90%|1.5,3] [-o pasta] [--stats-only] [--json]
                                     (extrai PNGs de instantes-chave e marca frames chapados: confira o render)
   frankframes generate "<pedido>" [-o pasta] [--format 16:9|9:16|1:1] [--duration S] [--attempts N]
                                     [--model M] [--timeout S] [--project pasta] [--no-render] [--no-studio]

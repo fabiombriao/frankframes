@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A inspeção `frames` decodifica e calcula luminância em NVIDIA Vulkan. `--stats-only` agrupa instantes próximos e lê 16 bytes de métricas por quadro analisado.
+
 - O painel Projetos do Studio cria composições em 16:9, 9:16 ou 1:1, abre um HTML pelo caminho e mostra projetos recentes.
 
 - Studio conserva até 200 passos de desfazer e refazer ao reabrir ou mover um projeto, inclusive operações que alteram subcomposições.

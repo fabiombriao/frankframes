@@ -1,15 +1,18 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { probeDuration } from "@frankframes/engine";
+import { probeDuration, probeVideo, removeOrWarn } from "@frankframes/engine";
+import { inspectVulkanLuma, inspectVulkanLumaGroup, vulkanLumaReadbackBytes, writeFrameLumaShader } from "./frame-luma-vulkan.ts";
+import { physicalVideoGpuPolicy } from "./video-gpu-policy.ts";
 
 const run = promisify(execFile);
 
 /** Códigos do comando `frames` (entram no `docs/reference/diagnostics.md`). */
-export const FRAMES_ERROR_CODES = ["E_FRAMES_INPUT", "E_FRAMES_TIME"] as const;
+export const FRAMES_ERROR_CODES = ["E_FRAMES_INPUT", "E_FRAMES_TIME", "E_FRAMES_GPU"] as const;
 export type FramesCode = (typeof FRAMES_ERROR_CODES)[number];
 
 /** Falha do `frames`, com código estável e dica acionável. */
@@ -30,21 +33,27 @@ const THUMB_WIDTH = 64;
 const THUMB_HEIGHT = 36;
 /** Abaixo deste desvio padrão (escala 0–255) o frame é chapado: tela preta, fundo sem texto. */
 const UNIFORM_STD = 2;
+const VULKAN_GROUP_WINDOW = 8;
+const VULKAN_GROUP_LIMIT = 64;
 const TIME_HINT = "use segundos ou porcentagem, ex. `--at 10%,2.5`";
 
-export interface FrameStat {
+interface FrameLuma {
   /** Instante em segundos (arredondado a 1 ms). */
   t: number;
-  png: string;
   meanLuma: number;
   stdLuma: number;
   /** `stdLuma < 2`: nada para ver neste instante. */
   uniform: boolean;
 }
+export interface FrameStat extends FrameLuma { png: string }
 
-export interface FramesReport {
+export interface FramesMetricsReport {
   file: string;
   durationSeconds: number;
+  frames: Array<FrameLuma & { png?: string }>;
+  processing?: { route: "vulkan" | "cpu"; analysisReadbackBytes: number };
+}
+export interface FramesReport extends FramesMetricsReport {
   frames: FrameStat[];
 }
 
@@ -105,6 +114,16 @@ async function ffmpeg(binary: string, args: string[]): Promise<Buffer> {
   }
 }
 
+function groupTimes(times: number[]): number[][] {
+  const groups: number[][] = [];
+  for (const time of times) {
+    const group = groups.at(-1);
+    if (group && group.length < VULKAN_GROUP_LIMIT && time - group[0]! <= VULKAN_GROUP_WINDOW) group.push(time);
+    else groups.push([time]);
+  }
+  return groups;
+}
+
 export interface InspectFramesOptions {
   ffmpeg: string;
   ffprobe: string;
@@ -112,13 +131,16 @@ export interface InspectFramesOptions {
   /** Mesma forma do `--at`: `"10%,50%"` ou `"1.5,3"`. */
   at: string;
   outDir: string;
+  statsOnly?: boolean;
 }
 
 /**
  * Extrai um PNG por instante e mede a luminância de uma miniatura 64×36 cinza: dá ao agente (ou à pessoa) uma
  * conferência objetiva de "tem alguma coisa na tela" antes de abrir as imagens. Não decodifica nada além do necessário.
  */
-export async function inspectFrames(options: InspectFramesOptions): Promise<FramesReport> {
+export function inspectFrames(options: InspectFramesOptions & { statsOnly?: false }): Promise<FramesReport>;
+export function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport>;
+export async function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport> {
   if (!existsSync(options.input)) {
     throw new FramesError("E_FRAMES_INPUT", `arquivo ausente: ${options.input}`, "renderize antes: `frankframes render … --preset draft`");
   }
@@ -129,25 +151,67 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
     throw new FramesError("E_FRAMES_INPUT", `não consegui medir a duração de ${options.input}: ${(error as Error).message}`, "renderize antes: `frankframes render … --preset draft`");
   }
   const times = parseFrameTimes(options.at, durationSeconds);
-  await mkdir(options.outDir, { recursive: true });
+  let route: "nvidia" | "cpu";
+  try { route = await physicalVideoGpuPolicy("FRAMES"); }
+  catch (error) { throw new FramesError("E_FRAMES_GPU", (error as Error).message, "Confira o adaptador e o driver de vídeo."); }
+  const file = options.input;
+  const duration = Math.round(durationSeconds * 1000) / 1000;
+  const frameStats = (t: number, png: string | undefined, meanLuma: number, stdLuma: number) =>
+    ({ t, ...(png === undefined ? {} : { png }), meanLuma: round1(meanLuma), stdLuma: round1(stdLuma), uniform: stdLuma < UNIFORM_STD });
+  if (route === "nvidia") {
+    const directory = await mkdtemp(join(tmpdir(), "ff-luma-vulkan-"));
+    try {
+      const orientation = await probeVideo(options.ffprobe, options.input);
+      if (!options.statsOnly) await mkdir(options.outDir, { recursive: true });
+      await writeFrameLumaShader(directory);
+      const frames: FramesMetricsReport["frames"] = [];
+      const analysis = { ffmpeg: options.ffmpeg, input: resolve(options.input), directory, orientation };
+      let analysisReadbackBytes = 0;
+      const groups = options.statsOnly ? groupTimes(times) : times.map(t => [t]);
+      for (const group of groups) {
+        const measuredGroup = group.length > 1 ? await inspectVulkanLumaGroup(analysis, group) : undefined;
+        analysisReadbackBytes += measuredGroup?.bytes ?? 0;
+        for (const [index, t] of group.entries()) {
+          const png = options.statsOnly ? undefined : join(options.outDir, `t-${ms(t)}.png`);
+          let measured = measuredGroup?.frames[index];
+          if (!measured) {
+            measured = await inspectVulkanLuma({ ...analysis, time: t, png: png === undefined ? undefined : resolve(png) });
+            if (measured) analysisReadbackBytes += vulkanLumaReadbackBytes;
+          }
+          if (!measured || (png !== undefined && !existsSync(png))) {
+            throw new FramesError("E_FRAMES_TIME", `o vídeo não tem frame em t=${t} s`, "use um instante um pouco antes do fim, ex. `--at 90%`");
+          }
+          frames.push(frameStats(t, png, measured.meanLuma, measured.stdLuma));
+        }
+      }
+      return { file, durationSeconds: duration, frames, processing: { route: "vulkan", analysisReadbackBytes } };
+    } catch (error) {
+      if (error instanceof FramesError) throw error;
+      const stderr = (error as { stderr?: Buffer }).stderr;
+      throw new FramesError("E_FRAMES_GPU", stderr?.length ? tail(stderr.toString()) : (error as Error).message,
+        "Confira se o FFmpeg do FrankFrames e o driver NVIDIA suportam o codec e a orientação deste vídeo.");
+    } finally { await removeOrWarn(directory); }
+  }
+  if (!options.statsOnly) await mkdir(options.outDir, { recursive: true });
 
-  const frames: FrameStat[] = [];
+  const frames: FramesMetricsReport["frames"] = [];
   for (const t of times) {
-    const png = join(options.outDir, `t-${ms(t)}.png`);
+    const png = options.statsOnly ? undefined : join(options.outDir, `t-${ms(t)}.png`);
+    const grayFilter = `scale=${THUMB_WIDTH}:${THUMB_HEIGHT},format=gray`;
     const gray = await ffmpeg(options.ffmpeg, [
       "-ss", String(t), "-i", options.input, "-an",
-      "-filter_complex", `[0:v]split=2[png][thumb];[thumb]scale=${THUMB_WIDTH}:${THUMB_HEIGHT},format=gray[gray]`,
-      "-map", "[png]", "-frames:v", "1", "-y", png,
+      ...(png === undefined ? ["-filter_complex", `[0:v]${grayFilter}[gray]`] :
+        ["-filter_complex", `[0:v]split=2[png][thumb];[thumb]${grayFilter}[gray]`, "-map", "[png]", "-frames:v", "1", "-y", png]),
       "-map", "[gray]", "-frames:v", "1", "-f", "rawvideo", "pipe:1",
     ]);
-    if (!existsSync(png)) {
+    if (png !== undefined && !existsSync(png)) {
       throw new FramesError("E_FRAMES_TIME", `o vídeo não tem frame em t=${t} s`, "use um instante um pouco antes do fim, ex. `--at 90%`");
     }
     if (gray.length !== THUMB_WIDTH * THUMB_HEIGHT) {
       throw new FramesError("E_FRAMES_INPUT", `miniatura de t=${t} s com ${gray.length} bytes (esperado ${THUMB_WIDTH * THUMB_HEIGHT})`, "renderize antes: `frankframes render … --preset draft`");
     }
     const { meanLuma, stdLuma } = lumaStats(gray);
-    frames.push({ t, png, meanLuma: round1(meanLuma), stdLuma: round1(stdLuma), uniform: stdLuma < UNIFORM_STD });
+    frames.push(frameStats(t, png, meanLuma, stdLuma));
   }
-  return { file: options.input, durationSeconds: Math.round(durationSeconds * 1000) / 1000, frames };
+  return { file, durationSeconds: duration, frames, processing: { route: "cpu", analysisReadbackBytes: 0 } };
 }

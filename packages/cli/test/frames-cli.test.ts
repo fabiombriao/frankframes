@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { resolveFfmpeg } from "@frankframes/producer";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { makeFrameFixture } from "../../../scripts/test-support/frame-fixture.ts";
 
 const run = promisify(execFile);
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
@@ -58,12 +59,7 @@ test("frames --json devolve os instantes pedidos, com estatística e PNG", async
     return;
   }
   const dir = await tempDir(t, "ff-frames-cli-");
-  const video = join(dir, "v.webm");
-  await run(pair.ffmpeg, [
-    "-hide_banner", "-loglevel", "error",
-    "-f", "lavfi", "-i", "testsrc2=s=320x180:d=2:r=30",
-    "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-y", video,
-  ], { timeout: 60_000 });
+  const { video, route } = await makeFrameFixture(pair.ffmpeg, dir);
 
   const out = join(dir, "pngs");
   const outcome = await cli(["frames", video, "--at", "25%,1.5", "-o", out, "--json"]);
@@ -72,12 +68,14 @@ test("frames --json devolve os instantes pedidos, com estatística e PNG", async
   assert.deepEqual(report.frames.map((frame) => frame.t), [0.5, 1.5]);
   for (const frame of report.frames) {
     assert.ok(existsSync(frame.png), frame.png);
-    assert.equal(frame.uniform, false);
+    assert.equal(frame.uniform, frame.t < 1);
     assert.equal(typeof frame.meanLuma, "number");
   }
   assert.ok(Math.abs(report.durationSeconds - 2) < 0.1);
 
-  const text = await cli(["frames", video, "--at", "50%", "-o", out]);
+  const text = await cli(["frames", video, "--at", "55%", "--stats-only", "-o", out]);
   assert.equal(text.code, 0, text.stderr);
-  assert.match(text.stdout, /t=1 s/);
+  assert.match(text.stdout, /t=1\.1 s/);
+  assert.doesNotMatch(text.stdout, /t-1100\.png/);
+  assert.match(text.stdout, route === "nvidia" ? /· vulkan/ : /· cpu/);
 });

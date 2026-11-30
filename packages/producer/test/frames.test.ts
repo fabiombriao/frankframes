@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTimes } from "../src/frames.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { makeFrameFixture } from "../../../scripts/test-support/frame-fixture.ts";
 
 const run = promisify(execFile);
 
@@ -41,7 +42,7 @@ test("parseFrameTimes: instante fora de [0, duração) e forma inválida dão E_
 });
 
 test("FRAMES_ERROR_CODES lista exatamente os códigos que o comando emite", () => {
-  assert.deepEqual([...FRAMES_ERROR_CODES], ["E_FRAMES_INPUT", "E_FRAMES_TIME"]);
+  assert.deepEqual([...FRAMES_ERROR_CODES], ["E_FRAMES_INPUT", "E_FRAMES_TIME", "E_FRAMES_GPU"]);
 });
 
 test("lumaStats: frame chapado tem desvio 0 e o gradiente não", () => {
@@ -70,15 +71,7 @@ test("inspectFrames: preto em 0,5 s é chapado, o padrão de teste em 1,5 s não
     return;
   }
   const dir = await tempDir(t, "ff-frames-");
-  const video = join(dir, "sintetico.webm");
-  // 1 s de preto seguido de 1 s de padrão de teste; só encoder LGPL permitido (libvpx-vp9), nunca libx264.
-  await run(pair.ffmpeg, [
-    "-hide_banner", "-loglevel", "error",
-    "-f", "lavfi", "-i", "color=black:s=320x180:d=1:r=30",
-    "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1:r=30",
-    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]",
-    "-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-y", video,
-  ], { timeout: 60_000 });
+  const { video, route } = await makeFrameFixture(pair.ffmpeg, dir);
 
   const report = await inspectFrames({ ...pair, input: video, at: "0.5,1.5", outDir: join(dir, "frames") });
   assert.equal(report.frames.length, 2);
@@ -92,6 +85,22 @@ test("inspectFrames: preto em 0,5 s é chapado, o padrão de teste em 1,5 s não
   assert.ok(pattern!.stdLuma > 2);
   for (const frame of report.frames) assert.ok(existsSync(frame.png), `PNG ausente: ${frame.png}`);
   assert.match(black!.png, /t-500\.png$/);
+  const statsDir = join(dir, "sem-png");
+  const stats = await inspectFrames({ ...pair, input: video, at: "0.5,1.5", outDir: statsDir, statsOnly: true });
+  assert.equal(existsSync(statsDir), false);
+  assert.deepEqual(stats.frames, report.frames.map(({ png, ...frame }) => frame));
+  if (route === "nvidia") {
+    assert.deepEqual(report.processing, { route: "vulkan", analysisReadbackBytes: 32 });
+    assert.deepEqual(stats.processing, report.processing);
+    assert.ok(Math.abs(pattern!.meanLuma - 127.5) < 1.5);
+    assert.ok(Math.abs(pattern!.stdLuma - 127.5) < 1.5);
+    const still = await readFile(pattern!.png);
+    assert.deepEqual([still.readUInt32BE(16), still.readUInt32BE(20)], [256, 256]);
+    const nearest = await inspectFrames({ ...pair, input: video, at: "0.966,0.967,1", outDir: statsDir, statsOnly: true });
+    assert.deepEqual(nearest.frames.map(frame => frame.uniform), [true, false, false]);
+    assert.equal(nearest.processing?.analysisReadbackBytes, 32);
+    return;
+  }
   for (const frame of report.frames) {
     const reference = join(dir, `reference-${frame.t}.png`);
     await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(frame.t), "-i", video, "-an", "-frames:v", "1", "-y", reference]);

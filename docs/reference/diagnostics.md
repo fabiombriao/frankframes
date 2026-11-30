@@ -78,6 +78,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_FRAME_INTERPOLATION_INVALID` | erro | contrato |
 | `E_FRAME_RANGE` | erro | render |
 | `E_FRAME_RANGE_UNSUPPORTED` | erro | render |
+| `E_FRAMES_GPU` | erro | frames |
 | `E_FRAMES_INPUT` | erro | frames |
 | `E_FRAMES_TIME` | erro | frames |
 | `E_GEN_DURATION_MISMATCH` | erro | geração |

@@ -28,3 +28,26 @@ Variante: inserir `-hwaccel cuda -hwaccel_output_format cuda` antes de `-i` e su
 **Decisão:** não incorporar esta variante: não mostrou ganho nesta amostra e muda pixels. O comportamento padrão permanece intacto. Uma implementação futura deverá automatizar, pela entrada pública de inspeção, a comparação de PNG, luminância e seleção temporal com o caminho existente, testar indisponibilidade de CUDA e assegurar erro explícito ou fallback somente quando solicitado. Deve medir também um e muitos instantes, codecs suportados e transferências reais ao host antes de reivindicar melhoria.
 
 Validação da rota existente: `node --test packages/producer/test/frames.test.ts`, com o `FRANKFRAMES_HOME` acima: 7 testes passaram. O teste compara o PNG e as estatísticas com extrações independentes. Não houve alteração de código nem execução do gate.
+
+## Redução de luminância em Vulkan (30/11/2026)
+
+Na mesma RTX 4060, `frames` agora verifica o decodificador Vulkan e recebe um pacote RGBA de 2×2 com média, desvio padrão e marcadores do shader. Isso reduz de 2304 para 16 os bytes de dados de análise devolvidos pelo FFmpeg por quadro. Na captura de PNG, o quadro RGBA segue para a compressão do arquivo solicitado. Sem PNG, as superfícies de vídeo ficam na placa até a redução.
+
+Medição pontual com `video-teste.mp4`, incluindo sondagem do arquivo e da GPU. Exclui a inicialização do Node. Os cinco instantes são 0,5, 1,5, 3, 5 e 7 segundos. As medições com PNG nesta tabela ocorreram antes da unificação da seleção por PTS.
+
+| Rota medida | Um instante | Cinco instantes | Bytes de análise para cinco |
+|---|---:|---:|---:|
+| Vulkan, PNG por instante | 1,69 s | 6,56 s | 80 |
+| Vulkan, apenas métricas antes do agrupamento | 1,12 s | 3,74 s | 80 |
+| Vulkan, apenas métricas após o agrupamento | 1,10 s | 1,29 s | 80 |
+
+Os cinco conjuntos de média, desvio e classificação coincidiram nessa fonte. O A001 original também passou em H.264, com rotação pela placa, PNG de 1080×1920 e métricas iguais com e sem o PNG nos instantes 0,5, 6 e 13,5. Em outro ensaio no A001, sete pedidos próximos geraram seis extrações e 96 bytes. Cada resultado agrupado coincidiu com a seleção individual após a unificação por PTS. O teste sintético passou com preto uniforme e quadro metade preto, metade branco, além de pontos dos dois lados de uma troca a 30 fps. São ensaios da rota e do tráfego explícito de análise. O tempo histórico em software acima usa metodologia diferente.
+
+```powershell
+$env:FRANKFRAMES_HOME = (Resolve-Path vendor).Path
+$env:FRANKFRAMES_FFMPEG_MODE = 'distribution'
+node --test --test-concurrency=1 packages/producer/test/frames.test.ts packages/cli/test/frames-cli.test.ts packages/cli/test/studio-scene-gpu.test.ts
+node packages/cli/src/cli.ts frames out/a001/assets/a001.mov --at 0.5,1.5,3,5,7 --stats-only --json
+```
+
+Regressões locais na RTX 4060. Treze testes passaram.

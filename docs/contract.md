@@ -895,7 +895,9 @@ análise, a mesma medida do aceite) e a garantia é `true peak ≤ −1 dBTP` ne
   (`loudness: false`, mix cru sem garantia) e o WAV do preview (PCM, sem codec com perdas). O loudness integrado
   segue alvo −14 LUFS; a correção tira no máximo o excesso de pico (o `Z LUFS` do aviso mostra o valor final).
 
-**Inspeção de quadros (`frames`, EDT-112).** Para cada instante solicitado, o FFmpeg decodifica o vídeo uma vez e divide o mesmo quadro entre o PNG e a miniatura cinza de 64 × 36 usada nas estatísticas de luminância. A saída, os limites de tempo e os códigos de erro permanecem os mesmos. Essa rota não solicita aceleração de decodificação por GPU nem comprova redução de transferências ao host.
+**Inspeção de quadros (`frames`, EDT-112).** Com NVIDIA Vulkan, o FFmpeg decodifica o vídeo na placa, aplica rotação compatível e seleciona o primeiro quadro apresentado a partir de cada instante. A redução de luminância amostra 64×36 na placa e retorna média e desvio padrão em 16 bytes por quadro. O PNG solicitado usa a mesma decodificação e transfere o quadro RGBA para a compressão de imagem. Em `--stats-only` não há saída PNG. Até 64 instantes em uma janela de oito segundos usam uma sonda Vulkan, com reutilização das métricas quando dois instantes selecionam o mesmo quadro. Um ponto posterior à janela de leitura do grupo passa pela sonda Vulkan individual.
+
+O resultado JSON indica a rota em `processing.route` e os bytes dos pacotes de luminância em `processing.analysisReadbackBytes`. Esses bytes excluem o PNG, metadados e eventuais cópias internas do driver. A rota sem GPU usa a miniatura cinza de 64×36 em software. Uma GPU detectada com codec, orientação ou driver incompatível produz `E_FRAMES_GPU`. Instantes fora da duração ou sem quadro produzem `E_FRAMES_TIME`.
 
 Ao encerrar o servidor do Studio, as requisições iniciadas e os streams de mídia são concluídos ou fechados antes de o encerramento retornar, mesmo se o cliente se desconectar.
 

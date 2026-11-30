@@ -152,8 +152,10 @@ node packages/cli/src/cli.ts frames out/video.mp4 --at 10%,50%,90% -o out/frames
 
 Extrai um PNG por instante (`--at` aceita segundos e porcentagens da duração; o padrão é `10%,50%,90%`) e marca
 como `uniform: true` o frame **chapado** (cor única), sinal de clip que sumiu ou bloco que não entrou. Abra os PNGs e
-compare com o pedido. Erros: `E_FRAMES_INPUT` (arquivo inexistente ou que não é vídeo) e `E_FRAMES_TIME` (instante
-fora de `[0, duração)`).
+compare com o pedido. Use `--stats-only` quando quiser apenas as medições. Em NVIDIA Vulkan, esse modo agrupa pontos
+próximos e transfere 16 bytes de métricas por quadro analisado. O JSON informa a rota e o total desses bytes.
+`E_FRAMES_GPU` informa incompatibilidade do dispositivo, codec ou rota de inspeção. `E_FRAMES_INPUT` e
+`E_FRAMES_TIME` identificam, respectivamente, problemas da fonte e instantes sem quadro.
 
 ### Lote e variáveis
 
