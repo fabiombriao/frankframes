@@ -11,6 +11,7 @@ import { inspectFrame, LayeredError } from "./layered-capture.ts";
 import type { PageFrame } from "./layered-capture.ts";
 import { writeCefRenderPlan } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
+import type { OutputColorProfile } from "./layered-vram.ts";
 
 function writeTrace(fd: number, text: string): void {
   const data = Buffer.from(text, "utf8");
@@ -163,6 +164,7 @@ interface CefOptions {
   preset: Preset;
   targetVideoBitrate?: number;
   outputSize?: Viewport;
+  outputColorProfile?: OutputColorProfile;
   warnings: string[];
   signal?: AbortSignal;
   onEncode?: () => void;
@@ -299,6 +301,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       ...(options.videoClock === undefined ? {} : { videoClock: options.videoClock }),
       ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
       ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
+      ...(options.outputColorProfile === undefined ? {} : { outputColorProfile: options.outputColorProfile }),
     });
     options.onEncode?.();
     const output = await execute("cef.plan", "na composição e encode Vulkan");

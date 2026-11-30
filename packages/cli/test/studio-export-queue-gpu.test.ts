@@ -1,6 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,7 +22,8 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       "aevalsrc=if(lt(t\\,0.49)\\,0\\,0.25*sin(2*PI*440*t)):s=48000:d=2", join(dir, "tone.wav")]);
     await writeFile(join(dir, "captions.html"), buildCaptionComposition([{ start: 0, end: 2, text: "Teste" }], { width: 256, height: 256, fps: 12 }));
     const html = `<main data-composition-id="test" data-width="256" data-height="256" data-fps="12" data-duration="2" data-audio-normalization="false"><video data-clip-id="video" src="source.mp4" data-start="0" data-duration="2" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div data-clip-id="graphic" data-start="0.49" data-duration="0.025" data-track="1" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#00ff00;z-index:1"></div><div data-clip-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track="2" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#ff00ff;z-index:2"></div><audio data-clip-id="tone" src="tone.wav" data-start="0" data-duration="2" data-track="3"></audio></main>`;
-    await writeFile(entry, html);
+    const withColor = html.replace("</main>", '<div data-clip-id="color" data-start="0" data-duration="2" data-track="4" style="position:absolute;left:20px;top:20px;width:30px;height:30px;background:#df5324;z-index:4"></div></main>');
+    await writeFile(entry, withColor);
     const release = Promise.withResolvers<void>();
     let running = 0;
     const server = await startStudio({ entry, exportOptions: {
@@ -45,6 +46,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       omitCaptions?: boolean;
       outputSize?: { width: number; height: number };
       outputFps?: { num: number; den: number };
+      outputColorProfile?: "rec709";
     } = {}) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
@@ -57,7 +59,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       await start("master.mp4");
       await start("trecho.mp4", { frameRange: { startFrame: 6, endFrame: 10 }, omitCaptions: true, outputSize: { width: 384, height: 256 }, outputFps: { num: 15, den: 1 } });
       await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
-      await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 } });
+      await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 }, outputColorProfile: "rec709" });
       assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued"]);
       release.resolve();
       const deadline = Date.now() + 120_000;
@@ -77,26 +79,36 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(jobs[1]?.result?.hasAudio, true);
       assert.equal(jobs[2]?.error?.code, "E_EXPORT_EXISTS");
       assert.equal(jobs[3]?.result?.videoRoute, "cef-vulkan");
+      assert.equal(jobs[3]?.result?.outputColorProfile, "rec709");
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
-      assert.equal(await readFile(entry, "utf8"), html);
+      assert.equal(await readFile(entry, "utf8"), withColor);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
       const tracks = (name: string): Array<Record<string, number | string>> => JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
-        "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;
+        "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames,color_space,color_transfer,color_primaries,color_range", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;
       const video = tracks("trecho.mp4").find(stream => stream.codec_type === "video")!;
       const audio = tracks("trecho.mp4").find(stream => stream.codec_type === "audio")!;
       const ntsc = tracks("ntsc.mp4").find(stream => stream.codec_type === "video")!;
       assert.deepEqual([video.width, video.height, video.sample_aspect_ratio, video.avg_frame_rate, Number(video.nb_frames)], [384, 256, "1:1", "15/1", 5]);
       assert.ok(Math.abs(Number(audio.duration) - 1 / 3) < 0.002, JSON.stringify(audio));
       assert.deepEqual([ntsc.avg_frame_rate, Number(ntsc.nb_frames)], ["30000/1001", 10]);
+      assert.deepEqual([ntsc.color_space, ntsc.color_transfer, ntsc.color_primaries, ntsc.color_range], ["bt709", "bt709", "bt709", "tv"]);
+      const legacy = tracks("master.mp4").find(stream => stream.codec_type === "video")!;
+      assert.deepEqual([legacy.color_space, legacy.color_transfer], ["smpte170m", "iec61966-2-1"]);
+      const headers = spawnSync(ffmpeg, ["-v", "info", "-nofind_stream_info", "-i", join(dir, "ntsc.mp4"), "-map", "0:v:0",
+        "-c:v", "copy", "-bsf:v", "trace_headers", "-frames:v", "1", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 1 << 20 });
+      assert.equal(headers.status, 0, headers.stderr);
+      for (const field of ["color_primaries", "transfer_characteristics", "matrix_coefficients"]) {
+        assert.match(headers.stderr, new RegExp(`\\b${field}\\b[^\\r\\n]*= 1\\r?$`, "m"));
+      }
       const pcm = execFileSync(ffmpeg, ["-v", "error", "-nofind_stream_info", "-i", join(dir, "trecho.mp4"), "-map", "0:a:0", "-vn",
         "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 20 });
       assert.ok(pcm.length >= 4800 * 4);
       let peak = 0;
       for (let i = 0; i < 4800; i++) peak = Math.max(peak, Math.abs(pcm.readFloatLE(i * 4)));
       assert.ok(peak > 0.1, "o áudio do trecho começa no sinal que toca a partir de 0,49 s");
-      const sample = (name: string, second: string, x: number) => execFileSync(ffmpeg, [
+      const sample = (name: string, second: string, x: number, y = 108, srgb = false) => execFileSync(ffmpeg, [
         "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan",
-        "-ss", second, "-i", join(dir, name), "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=108:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`,
+        "-ss", second, "-i", join(dir, name), "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=${y}:crop_w=2:crop_h=2:format=rgba${srgb ? ":colorspace=gbr:color_trc=iec61966-2-1:color_primaries=bt709:range=pc" : ""},hwdownload,format=rgba`,
         "-frames:v", "1", "-f", "rawvideo", "pipe:1",
       ], { maxBuffer: 1024 });
       const burned = sample("master.mp4", "0.5", 118);
@@ -110,6 +122,12 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.ok(cg! > 60 && Math.max(cr!, cb!) * 4 < cg!, `camada gráfica preservada no trecho sem legenda: ${[...clean]}`);
       assert.equal(border.length, 16);
       assert.ok(border.filter((_, index) => index % 4 !== 3).every(channel => channel < 14), `barras laterais esperadas: ${[...border]}`);
+      const defaultColor = sample("master.mp4", "0.416666", 30, 30, true);
+      const rec709Color = sample("ntsc.mp4", "0", 30, 30, true);
+      assert.equal(defaultColor.length, 16);
+      assert.equal(rec709Color.length, 16);
+      assert.ok(defaultColor[0]! > 100 && rec709Color[0]! > 100);
+      assert.ok(defaultColor.every((channel, i) => Math.abs(channel - rec709Color[i]!) < 22), `cor em sRGB ${[...defaultColor]} × ${[...rec709Color]}`);
     } finally { release.resolve(); await server.close(); }
   });
 });

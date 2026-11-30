@@ -1500,6 +1500,12 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   quando há quadro final parcial. O relatório exibe `result.outputFps` e mantém `durationSeconds` como duração
   da janela. Sem o campo, preserva-se o FPS da composição.
 
+  **Perfil de cor (EDT-146).** Exportação AV1 CEF/Vulkan estrita e sua sondagem aceitam
+  `outputColorProfile: "rec709"`. O filtro final converte matriz, primárias e transferência para Rec.709 SDR
+  em faixa limitada antes do encode Vulkan. O mux atualiza a sinalização do cabeçalho AV1 e a do MP4
+  em cópia de stream. A fila guarda a opção e o relatório exibe o perfil efetivo. O perfil ausente preserva
+  a saída legada. A escolha de saída não muda o tratamento de cor das fontes na timeline.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

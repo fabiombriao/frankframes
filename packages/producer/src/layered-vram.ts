@@ -9,7 +9,7 @@ export const vulkanDecodeArgs = ["-hwaccel", "vulkan", "-hwaccel_device", "ffgpu
 
 export const rgbVulkan = "format=rgba:colorspace=gbr:color_trc=iec61966-2-1:color_primaries=bt709:range=pc:disable_linear=1:dithering=none";
 export const uploadRgba = "format=rgba,setparams=range=pc:colorspace=gbr:color_trc=iec61966-2-1:color_primaries=bt709,hwupload";
-export const encodeVulkan = "libplacebo=format=nv12:colorspace=smpte170m:range=tv:disable_linear=1:dithering=none,format=vulkan";
+export type OutputColorProfile = "rec709";
 
 export const MAX_VULKAN_OUTPUT_EDGE = 8192;
 
@@ -26,10 +26,10 @@ export function validVulkanOutputFps(value: unknown): value is Fps {
   return num >= den && num <= den * 240;
 }
 
-export function vulkanOutputFilter(size?: Viewport): string {
-  return size === undefined
-    ? encodeVulkan
-    : encodeVulkan.replace("libplacebo=", `libplacebo=w=${size.width}:h=${size.height}:normalize_sar=1:fit_mode=contain:`);
+export function vulkanOutputFilter(size?: Viewport, profile?: OutputColorProfile): string {
+  const fit = size === undefined ? "" : `w=${size.width}:h=${size.height}:normalize_sar=1:fit_mode=contain:`;
+  const color = profile === "rec709" ? "colorspace=bt709:color_primaries=bt709:color_trc=bt709" : "colorspace=smpte170m";
+  return `libplacebo=${fit}format=nv12:${color}:range=tv:disable_linear=1:dithering=none,format=vulkan`;
 }
 
 export function vulkanRotation(rotation: number, width: number, height: number): string[] {

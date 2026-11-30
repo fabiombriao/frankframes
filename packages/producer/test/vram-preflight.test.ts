@@ -52,6 +52,12 @@ test("FPS de saída inválido ou sem Vulkan estrito é recusado antes de ler a e
   await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", outputFps: { num: 30000, den: 1001 } }), isFpsError);
 });
 
+test("perfil Rec.709 exige Vulkan estrito e perfis desconhecidos são recusados", async () => {
+  const isProfileError = (error: unknown) => error instanceof RenderError && error.code === "E_OUTPUT_COLOR_PROFILE";
+  await assert.rejects(probeVram({ entry: "inexistente.html", outputColorProfile: "hdr" as "rec709" }), isProfileError);
+  await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", outputColorProfile: "rec709" }), isProfileError);
+});
+
 test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
   const { probeLayeredVram } = await import("../src/layered-encode.ts");
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");

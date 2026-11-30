@@ -23,6 +23,7 @@ export interface ExportJob {
   targetVideoBitrate?: number;
   outputSize?: NonNullable<RenderOptions["outputSize"]>;
   outputFps?: NonNullable<RenderOptions["outputFps"]>;
+  outputColorProfile?: NonNullable<RenderOptions["outputColorProfile"]>;
   published?: boolean;
   status: ExportStatus;
   stage: RenderStage | null;
@@ -41,6 +42,7 @@ export interface ExportJob {
     videoRoute?: RenderResult["videoRoute"];
     outputSize?: NonNullable<RenderResult["outputSize"]>;
     outputFps?: NonNullable<RenderResult["outputFps"]>;
+    outputColorProfile?: NonNullable<RenderResult["outputColorProfile"]>;
   } | null;
 }
 
@@ -72,6 +74,7 @@ export interface ExportRequest {
   targetVideoBitrate?: unknown;
   outputSize?: unknown;
   outputFps?: unknown;
+  outputColorProfile?: unknown;
 }
 
 export interface ExportDefaults {
@@ -182,6 +185,13 @@ export function exportOutputFps(value: unknown, supportsFps: boolean): RenderOpt
   if (!validVulkanOutputFps(value)) fail("E_OUTPUT_FPS", "informe o FPS de saída como razão inteira entre 1 e 240");
   if (!supportsFps) fail("E_OUTPUT_FPS", "FPS de saída exige AV1 com CEF/Vulkan estrito");
   return { num: value.num, den: value.den };
+}
+
+export function exportOutputColorProfile(value: unknown, supportsProfile: boolean): RenderOptions["outputColorProfile"] {
+  if (value === undefined) return undefined;
+  if (value !== "rec709") fail("E_OUTPUT_COLOR_PROFILE", "o perfil de cor de saída suportado é Rec.709 SDR");
+  if (!supportsProfile) fail("E_OUTPUT_COLOR_PROFILE", "perfil de cor personalizado exige AV1 com CEF/Vulkan estrito");
+  return value;
 }
 
 async function outputAvailable(output: string, overwrite: boolean): Promise<void> {
@@ -350,10 +360,12 @@ export function createExporter(options: ExporterOptions): Exporter {
     const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, strictAv1);
     const outputSize = exportOutputSize(request.outputSize, strictAv1);
     const outputFps = exportOutputFps(request.outputFps, strictAv1);
+    const outputColorProfile = exportOutputColorProfile(request.outputColorProfile, strictAv1);
     const delivery = {
       ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }),
       ...(outputSize === undefined ? {} : { outputSize }),
       ...(outputFps === undefined ? {} : { outputFps }),
+      ...(outputColorProfile === undefined ? {} : { outputColorProfile }),
     };
     const omitCaptions = request.omitCaptions === true ? { omitCaptions: true } : {};
     const container = containerFor(codec as VideoCodec);
@@ -450,6 +462,7 @@ export function createExporter(options: ExporterOptions): Exporter {
         result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
           ...(result.outputSize === undefined ? {} : { outputSize: result.outputSize }),
           ...(result.outputFps === undefined ? {} : { outputFps: result.outputFps }),
+          ...(result.outputColorProfile === undefined ? {} : { outputColorProfile: result.outputColorProfile }),
           ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
       });
     });

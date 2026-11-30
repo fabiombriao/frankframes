@@ -12,6 +12,7 @@ import { experimentalVideoTranslationSequenceShader } from "./video-translation-
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
 import { colorShader, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOutputFilter, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
+import type { OutputColorProfile } from "./layered-vram.ts";
 import type { CssVideoFilter } from "./layered-vram.ts";
 
 const run = promisify(execFile);
@@ -172,6 +173,7 @@ interface LayeredEncodeOptions {
   preset: Preset;
   targetVideoBitrate?: number;
   outputSize?: Viewport;
+  outputColorProfile?: OutputColorProfile;
   av1Nvenc?: boolean;
   vram?: boolean;
   signal?: AbortSignal;
@@ -181,17 +183,22 @@ interface LayeredEncodeOptions {
 
 type ProbeRunner = (file: string, args: string[], options: { timeout: number; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal }) => Promise<unknown>;
 
-export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal, execute: ProbeRunner = run, targetVideoBitrate?: number): Promise<string | undefined> {
+export async function probeLayeredVram(
+  ffmpeg: string, sources: LayeredSource[], viewport: Viewport, fps: Fps, preset: Preset, directory: string, signal?: AbortSignal,
+  execute: ProbeRunner = run, delivery: Pick<LayeredEncodeOptions, "targetVideoBitrate" | "outputColorProfile"> = {},
+): Promise<string | undefined> {
   if (sources.some(({ timing }) => timing.orientation.mirrored)) return "a orientação espelhada requer o render por camadas";
   const probe = { timeout: 20_000, maxBuffer: 2 << 20, windowsHide: true, ...(signal === undefined ? {} : { signal }) };
   const common = ["-hide_banner", "-loglevel", "error", "-xerror", ...vulkanDeviceArgs];
   const file = join(directory, "probe-vram.mp4");
   let stage: "codificação" | "decodificação" = "codificação";
   try {
+    const inputFilter = "format=nv12,hwupload,format=vulkan";
+    const filter = delivery.outputColorProfile === undefined ? inputFilter : `${inputFilter},${vulkanOutputFilter(undefined, delivery.outputColorProfile)}`;
     await execute(ffmpeg, [
       ...common, "-f", "lavfi", "-i", `testsrc2=s=${viewport.width}x${viewport.height}:r=${fps.num}/${fps.den}`,
-      "-vf", "format=nv12,hwupload,format=vulkan", "-frames:v", "12",
-      ...vulkanEncoderArgs(viewport, fps, preset, targetVideoBitrate), "-y", file,
+      "-vf", filter, "-frames:v", "12",
+      ...vulkanEncoderArgs(viewport, fps, preset, delivery.targetVideoBitrate), "-y", file,
     ], probe);
     stage = "decodificação";
     await execute(ffmpeg, [...common, ...vulkanDecodeArgs, "-i", file, "-map", "0:v:0", "-c:v", "av1_vulkan", "-bf", "0", "-an", "-f", "null", "-"], probe);
@@ -594,7 +601,7 @@ async function buildLayeredArgs(
     base = "[withbar]";
   }
   // A composição pode propagar duração zero no último quadro; restaura a grade antes do encoder.
-  graph.push(`${base}${blended && cefSources !== undefined ? `fps=fps=${rate}:eof_action=pass,` : ""}${vram ? vulkanOutputFilter(options.outputSize) : "format=yuv420p"}[out]`);
+  graph.push(`${base}${blended && cefSources !== undefined ? `fps=fps=${rate}:eof_action=pass,` : ""}${vram ? vulkanOutputFilter(options.outputSize, options.outputColorProfile) : "format=yuv420p"}[out]`);
   await writeFile(join(directory, "layers.filter"), `${graph.join(";\n")}\n`);
   const videoArgs = vram ? vulkanEncoderArgs(viewport, fps, options.preset) : options.av1Nvenc === true
     ? ["-c:v", "av1_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq",

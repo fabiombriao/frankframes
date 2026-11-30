@@ -42,7 +42,7 @@ test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader"
       hashes: new Map(), rgbFrames: new Set(), background: true },
     sources: [{ input: join(directory, "source.mp4"), timing: { clipId: "source", start: 0, offset: 0,
       playbackRate: 1, duration: 1, orientation: { rotation: 0, mirrored: false, displayWidth: 256, displayHeight: 256 } } }],
-    viewport, fps, directory, startFrame: 6, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", targetVideoBitrate: 900_000, warnings: [],
+    viewport, fps, directory, startFrame: 6, outPath: join(directory, "video.mp4"), codec: "av1", preset: "high", targetVideoBitrate: 900_000, outputColorProfile: "rec709", warnings: [],
   });
   const plan = await readFile(join(directory, "cef.plan"), "utf8");
   assert.equal(plan.split(/\r?\n/)[2], "900000");
@@ -51,6 +51,7 @@ test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader"
   assert.match(plan, /\[cefbackground\]libplacebo/);
   assert.match(plan, /\[cefhtml\]libplacebo/);
   assert.match(plan, /custom_shader_path=progress\.hook/);
+  assert.match(plan, /colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv[^\n]*,format=vulkan\[out\]/);
   assert.doesNotMatch(plan, /hwupload|hwdownload|ffconcat|\.png|rawvideo/);
   assert.deepEqual((await readdir(directory)).sort(), ["cef.plan", "layers.filter", "progress.hook"]);
 });

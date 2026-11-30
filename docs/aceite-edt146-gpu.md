@@ -20,3 +20,5 @@ O trecho redimensionado usa canvas autoral quadrado de 256 × 256 e saída de 38
 
 Na validação de FPS, a seleção `[6, 10)` na timeline de 12 FPS começa em 0,500 s. O MP4 tem cinco quadros a 15 FPS. A camada verde existe só entre 0,490 e 0,515 s, o que detecta deslocamento para qualquer um dos instantes vizinhos da nova grade. O áudio AAC tem duração de aproximadamente 1/3 s e já contém o tom na primeira décima de segundo. A prova inclui outro trecho com dez quadros a 30000/1001 FPS e verifica a fração no arquivo. Ambos seguem `cef-vulkan`.
 
+O trecho a 30000/1001 também exercitou Rec.709 SDR. O grafo de saída contém a conversão Vulkan, o ffprobe sem sondagem confirmou matriz, transferência, primárias e nível de vídeo, e `trace_headers` confirmou os três códigos Rec.709 no AV1 em cópia de stream. A comparação leu duas amostras 2 × 2 decodificadas em Vulkan e normalizadas ao mesmo sRGB. A diferença do gráfico ficou abaixo do limite de 22 níveis por canal. O master manteve a sinalização legada.
+

@@ -21,6 +21,7 @@ import { audioClipsFor } from "./preview-audio.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
 import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate } from "./layered-vram.ts";
+import type { OutputColorProfile } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
@@ -369,6 +370,7 @@ export interface RenderOptions {
   outputSize?: Viewport;
   /** Grade de entrega AV1 CEF/Vulkan. Mantém a seleção na grade autoral. */
   outputFps?: Fps;
+  outputColorProfile?: OutputColorProfile;
   /** `false` entrega o mix sem normalizar para −14 LUFS. */
   loudness?: false;
   ffmpeg?: string;
@@ -408,6 +410,7 @@ export interface RenderResult {
   videoRoute?: "cef-vulkan" | "vulkan-camadas" | "camadas" | "integral";
   outputSize?: Viewport;
   outputFps?: Fps;
+  outputColorProfile?: OutputColorProfile;
 }
 
 /** Resultado preliminar: a captura compartilhada só é comprovada durante o render. */
@@ -418,13 +421,14 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions" | "targetVideoBitrate" | "outputSize" | "outputFps">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions" | "targetVideoBitrate" | "outputSize" | "outputFps" | "outputColorProfile">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
   validateFrameRange(options.frameRange);
   validateVideoBitrate(options.targetVideoBitrate);
   validateOutputSize(options.outputSize);
   validateOutputFps(options.outputFps);
+  validateOutputColorProfile(options.outputColorProfile);
   if (options.frameRange === undefined && ((options.codec ?? "av1") !== "av1" || options.gpu === "software")) {
     return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
   }
@@ -451,7 +455,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
     try {
-      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, options.outputSize ?? prepared.viewport, fps, options.preset ?? "standard", directory, signal, undefined, options.targetVideoBitrate);
+      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, options.outputSize ?? prepared.viewport, fps, options.preset ?? "standard", directory, signal, undefined, options);
       throwIfCanceled(signal, "probe");
       return reason === undefined ? { available: true, cef: true, proof: "pending" } : { available: false, cef: true, proof: "unavailable", reason };
     } finally { await rm(directory, { recursive: true, force: true }); }
@@ -478,6 +482,10 @@ function validateOutputFps(value: Fps | undefined): void {
   if (value !== undefined && !validVulkanOutputFps(value)) {
     throw new RenderError("E_OUTPUT_FPS", "probe", "o FPS de saída precisa de uma razão inteira entre 1 e 240");
   }
+}
+
+function validateOutputColorProfile(value: OutputColorProfile | undefined): void {
+  if (value !== undefined && value !== "rec709") throw new RenderError("E_OUTPUT_COLOR_PROFILE", "probe", "o perfil de cor de saída suportado é Rec.709 SDR");
 }
 
 function validateFrameRange(range: RenderOptions["frameRange"]): void {
@@ -543,12 +551,14 @@ async function renderPipeline(
   validateVideoBitrate(options.targetVideoBitrate);
   validateOutputSize(options.outputSize);
   validateOutputFps(options.outputFps);
+  validateOutputColorProfile(options.outputColorProfile);
   const strictAv1 = options.strictVram === true && options.vram === true && (options.codec ?? "av1") === "av1" && options.gpu !== "software";
   if (options.targetVideoBitrate !== undefined && !strictAv1) {
     throw new RenderError("E_VIDEO_BITRATE", "probe", "taxa alvo exige AV1 com CEF/Vulkan estrito");
   }
   if (options.outputSize !== undefined && !strictAv1) throw new RenderError("E_OUTPUT_SIZE", "probe", "resolução personalizada exige AV1 com CEF/Vulkan estrito");
   if (options.outputFps !== undefined && !strictAv1) throw new RenderError("E_OUTPUT_FPS", "probe", "FPS de saída exige AV1 com CEF/Vulkan estrito");
+  if (options.outputColorProfile !== undefined && !strictAv1) throw new RenderError("E_OUTPUT_COLOR_PROFILE", "probe", "perfil de cor personalizado exige AV1 com CEF/Vulkan estrito");
   if (range !== undefined && options.layered === true && options.vram !== true)
     throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
   if (options.strictVram === true) {
@@ -659,6 +669,7 @@ async function renderPipeline(
           outPath: videoPath, preset, warnings, ...signalOption,
           ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
           ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
+          ...(options.outputColorProfile === undefined ? {} : { outputColorProfile: options.outputColorProfile }),
           ...(videoClock === undefined ? {} : { videoClock }),
           onEncode: () => { cefPercent = 50; progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"); },
           onFrames: (phase, count) => {
@@ -824,10 +835,18 @@ async function renderPipeline(
     progress("assemble", 92);
     await mkdir(dirname(outPath), { recursive: true });
     const mux = buildMuxArgs(codec);
-    const assembleArgs =
-      audioPath === undefined
-        ? ["-hide_banner", "-loglevel", "error", "-i", videoPath, "-c", "copy", ...mux, "-y", partialPath]
-        : ["-hide_banner", "-loglevel", "error", "-i", videoPath, "-i", audioPath, "-c:v", "copy", "-c:a", "copy", ...mux, "-y", partialPath];
+    // O helper antigo sinaliza a cor legada no encoder. Atualiza o cabeçalho AV1 e colr no mux de pacotes,
+    // pois os valores dos pixels já foram convertidos na GPU.
+    const rec709 = options.outputColorProfile === "rec709";
+    const assembleArgs = [
+      "-hide_banner", "-loglevel", "error", ...(rec709 ? ["-nofind_stream_info"] : []), "-i", videoPath,
+      ...(audioPath === undefined ? ["-c", "copy"] : ["-i", audioPath, "-c:v", "copy", "-c:a", "copy"]),
+      ...(rec709 ? [
+        "-bsf:v", "av1_metadata=color_primaries=1:transfer_characteristics=1:matrix_coefficients=1:color_range=tv",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
+      ] : []),
+      ...mux, "-y", partialPath,
+    ];
     try {
       await run(ffmpeg, assembleArgs, { maxBuffer: 64 << 20, ...signalOption });
       // Última chance de cancelar: depois da publicação, o arquivo final existe.
@@ -860,6 +879,7 @@ async function renderPipeline(
       videoRoute,
       outputSize: options.outputSize ?? viewport,
       outputFps: fps,
+      ...(options.outputColorProfile === undefined ? {} : { outputColorProfile: options.outputColorProfile }),
     };
   } finally {
     await encoding?.kill();
