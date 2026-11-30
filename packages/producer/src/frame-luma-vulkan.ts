@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import type { VideoOrientation } from "@frankframes/engine";
 import { rgbVulkan, vulkanDecodeArgs, vulkanDeviceArgs, vulkanRotation } from "./layered-vram.ts";
 
@@ -97,7 +98,7 @@ export async function inspectVulkanLuma(options: VulkanLumaOptions): Promise<Vul
 }
 
 /** Cada PTS que cruza algum instante é medido uma vez, inclusive se atende dois pedidos. */
-export async function inspectVulkanLumaGroup(options: Omit<VulkanLumaOptions, "time" | "png">, times: number[]): Promise<{ frames: Array<VulkanStats | null>; bytes: number }> {
+export async function inspectVulkanLumaGroup(options: Omit<VulkanLumaOptions, "time" | "png"> & { snapshots?: boolean }, times: number[]): Promise<{ frames: Array<(VulkanStats & { png?: string }) | null>; bytes: number }> {
   const { ffmpeg, input, directory, orientation } = options;
   const first = seekAnchor(times[0]!);
   const relative = times.map(time => Number((time - first).toFixed(6)));
@@ -105,11 +106,16 @@ export async function inspectVulkanLumaGroup(options: Omit<VulkanLumaOptions, "t
     const limit = timeLimit(time);
     return `gte(t,${limit})*if(isnan(prev_t),1,lt(prev_t,${limit}))`;
   }).join("+");
-  const graph = ["format=vulkan", `select='${select}'`, "showinfo@ff_luma=checksum=0", ...rotationFilters(orientation), luma].join(",");
+  const source = ["format=vulkan", `select='${select}'`, "showinfo@ff_luma=checksum=0", ...rotationFilters(orientation)].join(",");
+  const prefix = `snapshot-${randomUUID()}-`;
+  const graph = options.snapshots
+    ? `[0:v:0]${source},split[l][s];[l]${luma}[luma];[s]libplacebo=${rgbVulkan},hwdownload,format=rgba[snapshot]`
+    : `[0:v:0]${source},${luma}[luma]`;
   const result = await run(ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "verbose", "-xerror",
     ...vulkanDeviceArgs, ...vulkanDecodeArgs, "-noautorotate", "-ss", String(first), "-t", String(relative.at(-1)! + 1),
-    "-i", input, "-map", "0:v:0", "-vf", graph, "-an", "-frames:v", String(times.length), "-fps_mode", "passthrough",
+    "-i", input, "-filter_complex", graph, "-map", "[luma]", "-an", "-frames:v", String(times.length), "-fps_mode", "passthrough",
     "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1",
+    ...(options.snapshots ? ["-map", "[snapshot]", "-an", "-frames:v", String(times.length), "-fps_mode", "passthrough", "-c:v", "png", "-threads:v", "1", "-start_number", "0", "-y", join(directory, `${prefix}%08d.png`)] : []),
   ], { cwd: directory, encoding: "buffer", maxBuffer: 2 ** 20, timeout: 60_000, windowsHide: true, signal: options.signal });
   const bytes = result.stdout.length;
   if (bytes === 0) return { frames: times.map(() => null), bytes };
@@ -125,7 +131,8 @@ export async function inspectVulkanLumaGroup(options: Omit<VulkanLumaOptions, "t
     const time = Number(match?.[2]) * scale;
     if (Number(match?.[1]) !== index || !Number.isFinite(time)) throw new Error("timestamp de luminância Vulkan inválido");
     const start = index * vulkanLumaReadbackBytes;
-    return { time, stats: readPacket(result.stdout.subarray(start, start + vulkanLumaReadbackBytes)) };
+    return { time, stats: { ...readPacket(result.stdout.subarray(start, start + vulkanLumaReadbackBytes)),
+      ...(options.snapshots ? { png: join(directory, `${prefix}${String(index).padStart(8, "0")}.png`) } : {}) } };
   });
   let at = 0;
   const frames = relative.map(time => {

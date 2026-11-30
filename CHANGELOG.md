@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A inspeção Vulkan agrupa PNG e luminância para instantes próximos, reutilizando imagens do mesmo quadro (EDT-112).
+
 - Exportações e análises locais compartilham uma fila cancelável no Studio, limitando a concorrência por recursos de vídeo e IA (EDT-127).
 
 - Shift+L bloqueia ou desbloqueia a faixa do clipe selecionado, inclusive com foco na prévia (EDT-123).

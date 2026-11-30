@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -172,14 +172,15 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
       const frames: FramesMetricsReport["frames"] = [];
       const analysis = { ffmpeg: options.ffmpeg, input: resolve(options.input), directory, orientation, signal: options.signal };
       let analysisReadbackBytes = 0;
-      const groups = options.statsOnly ? groupTimes(times) : times.map(t => [t]);
+      const groups = groupTimes(times);
       for (const group of groups) {
         options.signal?.throwIfAborted();
-        const measuredGroup = group.length > 1 ? await inspectVulkanLumaGroup(analysis, group) : undefined;
+        const measuredGroup = group.length > 1 ? await inspectVulkanLumaGroup({ ...analysis, snapshots: !options.statsOnly }, group) : undefined;
         analysisReadbackBytes += measuredGroup?.bytes ?? 0;
         for (const [index, t] of group.entries()) {
           const png = options.statsOnly ? undefined : join(options.outDir, `t-${ms(t)}.png`);
           let measured = measuredGroup?.frames[index];
+          if (measured && png !== undefined && measured.png !== undefined) await copyFile(measured.png, png);
           if (!measured) {
             measured = await inspectVulkanLuma({ ...analysis, time: t, png: png === undefined ? undefined : resolve(png) });
             if (measured) analysisReadbackBytes += vulkanLumaReadbackBytes;

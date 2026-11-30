@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTimes } from "../src/frames.ts";
+import type { FramesReport } from "../src/frames.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { makeFrameFixture } from "../../../scripts/test-support/frame-fixture.ts";
@@ -121,6 +122,14 @@ test("inspectFrames: preto em 0,5 s é chapado, o padrão de teste em 1,5 s não
     const nearest = await inspectFrames({ ...pair, input: video, at: "0.966,0.967,1", outDir: statsDir, statsOnly: true });
     assert.deepEqual(nearest.frames.map(frame => frame.uniform), [true, false, false]);
     assert.equal(nearest.processing?.analysisReadbackBytes, 32);
+    const groupedPng = await inspectFrames({ ...pair, input: video, at: "0.966,0.967,1", outDir: join(dir, "png-group") });
+    assert.equal(groupedPng.processing?.analysisReadbackBytes, 32, "instantes no mesmo quadro devem compartilhar a redução");
+    assert.deepEqual(groupedPng.frames.map(({ png, ...frame }) => frame), nearest.frames);
+    assert.deepEqual(await readFile(groupedPng.frames[1]!.png), await readFile(groupedPng.frames[2]!.png));
+    for (const frame of groupedPng.frames) {
+      const single: FramesReport = await inspectFrames({ ...pair, input: video, at: String(frame.t), outDir: join(dir, `single-${frame.t}`) });
+      assert.deepEqual(await readFile(frame.png), await readFile(single.frames[0]!.png));
+    }
     return;
   }
   for (const frame of report.frames) {

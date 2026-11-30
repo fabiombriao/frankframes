@@ -51,3 +51,9 @@ node packages/cli/src/cli.ts frames out/a001/assets/a001.mov --at 0.5,1.5,3,5,7 
 ```
 
 Regressões locais na RTX 4060. Treze testes passaram.
+
+## PNG e luminância agrupados (30/11/2026)
+
+A inspeção com PNG agora compartilha a seleção de até 64 instantes em uma janela de oito segundos. Para cada PTS distinto, um único FFmpeg decodifica em Vulkan, calcula luminância na placa e envia o quadro RGBA para compressão PNG. Pedidos que apontam ao mesmo quadro recebem cópias do mesmo PNG. Os 16 bytes de estatísticas são contados por quadro único, não por pedido. Os PNGs ainda exigem transferência de quadros completos para o host; a métrica de análise não inclui essa transferência nem cópias internas do driver.
+
+Em uma medição pontual no A001, na RTX 4060, os instantes 0,5; 1,5; 1,51 e 1,52 s produziram os mesmos hashes de PNG e os mesmos valores de luminância nas duas rotas. Quatro extrações individuais levaram 6,01 s e o agrupamento levou 2,97 s; os bytes explícitos de análise passaram de 64 para 48 porque houve três quadros distintos. O tempo inclui os processos FFmpeg e não inclui sondagem da mídia, compilação do shader ou inicialização do Node. Foi uma rodada, sem alternância e sem controle de carga: não é garantia de ganho em outros vídeos. Para 1080×1920, o conteúdo RGBA equivale a aproximadamente 8,3 MB por quadro único enviado à compressão, sem medir alinhamento ou tráfego do driver.
