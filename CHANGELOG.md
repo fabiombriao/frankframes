@@ -4,6 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A revisão iPhone aceita masters maiores ou mais rápidos do que permite o H.264 High 4.1 e ajusta a escala e a cadência em superfícies CUDA (EDT-147).
 - O Studio compõe faixas de B-roll com posição, escala, opacidade, máscaras suaves, desfoque regional e modos de mesclagem. Os modelos podem ser salvos no projeto e a rota CEF/Vulkan compõe as texturas em VRAM (EDT-144).
 - O Studio ajusta cor por clipe com presets, exposição, contraste, saturação, balanço, HSL, rodas tonais, curvas RGB e LUT `.cube` com intensidade. A prévia e a exportação CEF/Vulkan usam o mesmo shader, incluindo vídeo com rotação nos metadados (EDT-143).
 - O Studio edita rampas de velocidade em mídias vinculadas com presets e pontos próprios. A curva preserva a fase em cortes e aparos, retima as legendas geradas a partir da fonte e mantém a exportação de imagem em CEF/Vulkan (EDT-142).

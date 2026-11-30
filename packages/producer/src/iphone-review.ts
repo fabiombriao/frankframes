@@ -26,10 +26,36 @@ export async function copyReviewSource(input: string, output: string, signal?: A
 }
 
 type ReviewStream = { codec_type: string; codec_name: string; pix_fmt?: string; profile?: string; level?: number; channels?: number; sample_rate?: string; duration?: string; start_time?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string; bit_rate?: string };
+const H264_MAX_MB_PER_FRAME = 8192;
+const H264_MAX_MB_PER_SECOND = 245760;
+
 function rate(value?: string): number {
   const match = /^(\d+)\/(\d+)$/.exec(value ?? "");
   return match && Number(match[2]) > 0 ? Number(match[1]) / Number(match[2]) : NaN;
 }
+function reviewFilter(video: ReviewStream): string {
+  const sourceWidth = video.width ?? 0, sourceHeight = video.height ?? 0;
+  const sourceFps = Math.max(...[rate(video.avg_frame_rate), rate(video.r_frame_rate)].filter(Number.isFinite));
+  if (!Number.isInteger(sourceWidth) || !Number.isInteger(sourceHeight) || sourceWidth < 2 || sourceHeight < 2 || sourceFps <= 0) {
+    throw new Error("E_REVIEW_SOURCE: resolução ou cadência inválida");
+  }
+  let width = sourceWidth - sourceWidth % 2, height = sourceHeight - sourceHeight % 2;
+  const mbWidth = Math.ceil(width / 16), mbHeight = Math.ceil(height / 16);
+  if (mbWidth * mbHeight > H264_MAX_MB_PER_FRAME || Math.max(mbWidth, mbHeight) ** 2 > H264_MAX_MB_PER_FRAME * 8) {
+    const landscape = width >= height;
+    const scale = Math.min((landscape ? 1920 : 1080) / sourceWidth, (landscape ? 1080 : 1920) / sourceHeight);
+    width = Math.max(2, Math.round(sourceWidth * scale / 2) * 2);
+    height = Math.max(2, Math.round(sourceHeight * scale / 2) * 2);
+  }
+  const mb = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const filters = [];
+  if (sourceFps * mb > H264_MAX_MB_PER_SECOND) {
+    filters.push(`fps=${Math.min(30, Math.floor(H264_MAX_MB_PER_SECOND / mb))}:eof_action=pass`);
+  }
+  filters.push(`scale_cuda=w=${width}:h=${height}:format=nv12`);
+  return filters.join(",");
+}
+
 function timing(stream: ReviewStream): [number, number] {
   return [Number(stream.start_time ?? NaN), Number(stream.duration ?? NaN)];
 }
@@ -50,7 +76,7 @@ export function validateIphoneReview(result: { streams: ReviewStream[] }, durati
     const [svs] = sourceVideo ? timing(sourceVideo) : [NaN];
     audioValid = !!audio && audio.codec_name === "aac" && audio.profile === "LC" && audio.channels === 2 && audio.sample_rate === "48000" && [as, ad, sas, sad, svs].every(Number.isFinite) && ad > 0 && Math.abs(ad - sad) <= 0.15 && Math.abs((as - vs) - (sas - svs)) <= 0.15;
   }
-  if (video.length !== 1 || !v || v.codec_name !== "h264" || v.pix_fmt !== "yuv420p" || v.profile !== "High" || !v.level || v.level > 41 || audios.length !== (hasAudio ? 1 : 0) || !audioValid || result.streams.length !== video.length + audios.length || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width % 2 !== 0 || height % 2 !== 0 || mb > 8192 || mbWidth * mbWidth > 8192 * 8 || mbHeight * mbHeight > 8192 * 8 || !Number.isFinite(fps) || fps <= 0 || !Number.isFinite(peakFps) || peakFps <= 0 || mb * Math.max(fps, peakFps) > 245760 || !Number.isFinite(bitrate) || bitrate <= 0 || bitrate > 62500000 || !Number.isFinite(vs) || !Number.isFinite(vd) || Math.abs(vd - duration) > Math.max(0.25, duration * 0.01)) throw new Error("E_REVIEW_OUTPUT: parâmetros ou sincronização inesperados");
+  if (video.length !== 1 || !v || v.codec_name !== "h264" || v.pix_fmt !== "yuv420p" || v.profile !== "High" || !v.level || v.level > 41 || audios.length !== (hasAudio ? 1 : 0) || !audioValid || result.streams.length !== video.length + audios.length || !Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width % 2 !== 0 || height % 2 !== 0 || mb > H264_MAX_MB_PER_FRAME || Math.max(mbWidth, mbHeight) ** 2 > H264_MAX_MB_PER_FRAME * 8 || !Number.isFinite(fps) || fps <= 0 || !Number.isFinite(peakFps) || peakFps <= 0 || mb * Math.max(fps, peakFps) > H264_MAX_MB_PER_SECOND || !Number.isFinite(bitrate) || bitrate <= 0 || bitrate > 62500000 || !Number.isFinite(vs) || !Number.isFinite(vd) || Math.abs(vd - duration) > Math.max(0.25, duration * 0.01)) throw new Error("E_REVIEW_OUTPUT: parâmetros ou sincronização inesperados");
 }
 
 /** Gera uma cópia de revisão; nunca substitui um arquivo existente. */
@@ -75,19 +101,31 @@ export async function createIphoneReview(options: {
   let published = false;
   let failure: unknown;
   try {
-  if (await copyReviewSource(input, snapshot, signal) !== before) throw new Error("E_REVIEW_SOURCE_CHANGED: origem alterada durante a cópia");
-  const probe = await (dependencies.probe ?? run)(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,duration,start_time", "-of", "json", snapshot], { signal, windowsHide: true, timeout: dependencies.probeTimeout ?? 30000 });
-  const streams = (JSON.parse(probe.stdout) as { streams: ReviewStream[] }).streams;
-  if (streams.find(s => s.codec_type === "video")?.codec_name !== "av1") throw new Error("E_REVIEW_SOURCE: vídeo de entrada deve ser AV1");
-  const duration = Number((JSON.parse(probe.stdout) as { streams: { codec_type: string; duration?: string }[] }).streams.find(s => s.codec_type === "video")?.duration);
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error("E_REVIEW_SOURCE: duração inválida");
-  const audio = streams.find(s => s.codec_type === "audio");
-    await (dependencies.encode ?? run)(ffmpeg, ["-hide_banner", "-loglevel", "error", "-xerror", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", snapshot,
-      "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale_cuda=format=nv12", "-c:v", "h264_nvenc", "-profile:v", "high", "-level:v", "4.1", "-maxrate", "50M", "-bufsize", "50M", "-pix_fmt", "cuda",
+    if (await copyReviewSource(input, snapshot, signal) !== before) throw new Error("E_REVIEW_SOURCE_CHANGED: origem alterada durante a cópia");
+    const probeOptions = { signal, windowsHide: true, timeout: dependencies.probeTimeout ?? 30000 };
+    const probeStreams = dependencies.probe ?? run;
+    const probe = await probeStreams(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries", "stream=codec_type,codec_name,duration,start_time,width,height,avg_frame_rate,r_frame_rate", "-of", "json", snapshot], probeOptions);
+    const streams = (JSON.parse(probe.stdout) as { streams: ReviewStream[] }).streams;
+    const video = streams.find(s => s.codec_type === "video");
+    if (video?.codec_name !== "av1") throw new Error("E_REVIEW_SOURCE: vídeo de entrada deve ser AV1");
+    const duration = Number(video.duration);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error("E_REVIEW_SOURCE: duração inválida");
+    const audio = streams.find(s => s.codec_type === "audio");
+    await (dependencies.encode ?? run)(ffmpeg, ["-hide_banner", "-loglevel", "error", "-xerror", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-nofind_stream_info", "-i", snapshot,
+      "-map", "0:v:0", "-map", "0:a:0?", "-vf", reviewFilter(video), "-c:v", "h264_nvenc", "-profile:v", "high", "-level:v", "4.1", "-maxrate", "50M", "-bufsize", "50M", "-pix_fmt", "cuda",
       ...(audio ? ["-c:a", "aac", "-profile:a", "aac_low", "-ac", "2", "-ar", "48000"] : []), "-movflags", "+faststart", "-n", temporary],
       { signal, windowsHide: true, maxBuffer: 1024 * 1024 });
-    const result = JSON.parse((await (dependencies.probe ?? run)(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt,profile,level,channels,sample_rate,duration,start_time,width,height,avg_frame_rate,r_frame_rate,bit_rate", "-of", "json", temporary], { signal, windowsHide: true, timeout: dependencies.probeTimeout ?? 30000 })).stdout) as { streams: ReviewStream[] };
-    validateIphoneReview(result, duration, Boolean(audio), audio, streams.find(s => s.codec_type === "video"));
+    const result = JSON.parse((await probeStreams(ffprobe, ["-v", "error", "-skip_frame:v", "all", "-show_entries", "stream=codec_type,codec_name,profile,level,channels,sample_rate,duration,start_time,width,height,avg_frame_rate,r_frame_rate,bit_rate", "-of", "json", temporary], probeOptions)).stdout) as { streams: ReviewStream[] };
+    const encoded = result.streams.find(s => s.codec_type === "video");
+    if (encoded?.codec_name === "h264" && encoded.profile === "High") {
+      // A sondagem ignora os frames do vídeo. O SPS confirma o formato sem decodificação.
+      const { stderr } = await run(ffmpeg, ["-hide_banner", "-loglevel", "info", "-xerror", "-nofind_stream_info", "-i", temporary,
+        "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "trace_headers", "-frames:v", "1", "-f", "null", "-"], probeOptions);
+      if (/\bchroma_format_idc\s+\w+\s+= 1\s/m.test(stderr) && /\bbit_depth_luma_minus8\s+\w+\s+= 0\s/m.test(stderr) && /\bbit_depth_chroma_minus8\s+\w+\s+= 0\s/m.test(stderr)) {
+        encoded.pix_fmt = "yuv420p";
+      }
+    }
+    validateIphoneReview(result, duration, Boolean(audio), audio, video);
     if (await digest(input, signal) !== before) throw new Error("E_REVIEW_SOURCE_CHANGED: origem alterada durante a conversão");
     signal?.throwIfAborted();
     await link(temporary, output);
