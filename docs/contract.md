@@ -2036,6 +2036,13 @@ fades ou limites de divisão. O filtro usa preenchimento com zero nas bordas da 
 clipes adjacentes isoladamente pode alterar amostras na emenda. Metadados da fonte não são preservados.
 Esta função não é conectada ao preview, render ou Studio.
 
+`experimentalCudaEqContiguousClips` aceita de 1 a 1024 janelas contíguas em quadros de áudio de uma
+mesma fonte e filtra o intervalo conjunto uma única vez. Só aceita WAV PCM estéreo 48 kHz, início
+zero e duração conhecida; a validação ocorre na cópia, antes do processamento. As janelas são inteiras,
+positivas e dentro da fonte. A saída informa offsets em amostras relativos ao WAV derivado. Janelas
+descontínuas ou fonte incompatível falham antes de publicar; o EQ e seu contexto são compartilhados
+na emenda. A API é experimental e ainda não conecta esse agrupamento à timeline do Studio.
+
 `resolveProvider({ provider: "faster-whisper", fasterWhisper: { python, modelPath, cudaPaths } })` seleciona explicitamente o adaptador. `python` aponta ao Python com faster-whisper e CTranslate2 instalados; `modelPath` é o diretório absoluto de um modelo CTranslate2 já instalado e `cudaPaths` contém diretórios absolutos das bibliotecas CUDA/cuBLAS e cuDNN compatíveis. A entrada pode ser áudio ou vídeo suportado pelo faster-whisper. O processo filho usa CUDA e float16, dois threads de CPU, beam size 1 e timestamps de palavras em segundos relativos à fonte; idioma e cancelamento seguem o contrato `Transcriber`. Não há instalação, download ou fallback para CPU. Erros de inicialização, CUDA ou inferência retornam `E_WHISPER_FAILED`; configuração inválida retorna `E_TRANSCRIBE_UNAVAILABLE` e saída inválida `E_WHISPER_OUTPUT`. A saída JSON do processo é limitada a 16 MiB; exceder o limite encerra o processo e retorna `E_WHISPER_OUTPUT`. Mensagens do processo filho não são repassadas ao usuário, pois podem conter dados sensíveis. No Linux, os diretórios CUDA também são adicionados a `LD_LIBRARY_PATH`.
 
 Quando o modelo retorna palavras com início igual ao fim, o adaptador tenta alocar até 20 ms por palavra no espaço anterior ou no início da palavra seguinte, dentro do segmento. A fronteira da palavra vizinha pode ser ajustada, e o intervalo total é preservado. Os tempos corrigidos são estimativas, não medições adicionais. Se não houver ao menos 1 ms por palavra ou se os tempos estiverem invertidos ou fora de ordem, a resposta é recusada com `E_WHISPER_OUTPUT`.

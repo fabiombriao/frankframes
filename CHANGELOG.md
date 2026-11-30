@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O agrupamento experimental de EQ CUDA compartilha contexto entre cortes contíguos de WAV PCM compatível (EDT-138).
+
 - A preparação experimental do EQ CUDA aceita janela da fonte antes de reconstruir timestamps e preserva a lacuna testada (EDT-138).
 
 - A preparação experimental de áudio para EQ CUDA converte mídia em WAV float validado sem alterar a fonte (EDT-138).

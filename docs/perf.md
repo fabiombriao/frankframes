@@ -78,6 +78,13 @@ reconstruir timestamps, os testes de cortes antes, dentro e depois da lacuna fic
 (diferença média inferior a 10 unidades s16). Três cortes em fonte com início deslocado também passaram.
 Não foram validados todos os tipos de descontinuidade, taxas, fades ou emendas de clips filtrados.
 
+Um agrupador experimental aplica o EQ uma vez a janelas contíguas da mesma fonte WAV PCM estéreo de
+48 kHz e devolve offsets relativos. Em áudio sintético com dois cortes, o PCM filtrado correspondeu à
+janela inteira amostra por amostra; o mixer produziu o mesmo resultado ao usar os offsets compartilhados,
+inclusive nos cenários testados com fades e velocidade 1,5×. Fonte de 44,1 kHz e janelas com lacuna
+foram recusadas. A conclusão vale para esses testes; áudio de vídeo, fontes descontínuas, efeitos de EQ
+diferentes entre clipes e integração automática ainda não foram cobertos pelo agrupador.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,

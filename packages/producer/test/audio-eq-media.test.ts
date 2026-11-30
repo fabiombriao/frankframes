@@ -6,7 +6,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
-import { experimentalCudaEqMedia } from "../src/audio-eq-media.ts";
+import { experimentalCudaEqContiguousClips, experimentalCudaEqMedia } from "../src/audio-eq-media.ts";
 import { mixAudio } from "../src/audio.ts";
 
 function stereoWav(frames: number): Buffer {
@@ -158,4 +158,55 @@ test("janela de EQ acompanha mixer quando a fonte começa com timestamp deslocad
     for (let i = 0; i < before.length; i += 2) sum += Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
     assert.ok(sum / (before.length / 2) < 10, `offset ${offset}: início deslocado alterou a mistura`);
   }
+});
+
+test("EQ CUDA compartilhado preserva o contexto na emenda entre clipes", { timeout: 30000 }, async t => {
+  const helper = process.env.FF_TEST_CUDA_AUDIO_EQ;
+  if (!helper) return t.skip("compile o helper CUDA e defina FF_TEST_CUDA_AUDIO_EQ");
+  const { ffmpeg, ffprobe } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-eq-contiguous-");
+  const input = join(dir, "input.wav"), group = join(dir, "group.wav"), whole = join(dir, "whole.wav");
+  const source = stereoWav(96001);
+  await writeFile(input, source);
+  const common = { input, helper, ffmpeg, ffprobe, gainsDb: [6, 0, -6] as const };
+  const clips = [{ startFrame: 1000, frames: 47001 }, { startFrame: 48001, frames: 48000 }];
+  const result = await experimentalCudaEqContiguousClips({ ...common, output: group, clips });
+  assert.equal(result.frames, 95001);
+  assert.deepEqual(result.offsets, [0, 47001]);
+  await experimentalCudaEqMedia({ ...common, output: whole, sourceFrames: { start: 1000, count: 95001 } });
+  const decode = (file: string) => {
+    const child = spawnSync(ffmpeg, ["-v", "error", "-i", file, "-f", "f32le", "-"], { encoding: "buffer", maxBuffer: 2_000_000, windowsHide: true });
+    assert.equal(child.status, 0, child.stderr.toString());
+    return child.stdout;
+  };
+  assert.deepEqual(decode(group), decode(whole));
+  const joined = join(dir, "joined.wav"), split = join(dir, "split.wav");
+  const duration = 95001 / 48000;
+  await mixAudio({ ffmpeg, clips: [{ clipId: "a", file: whole, start: 0, duration, offset: 0, playbackRate: 1, volume: 1 }], totalSeconds: duration, outPath: joined, format: "wav", loudness: false });
+  await mixAudio({ ffmpeg, clips: clips.map((item, index) => ({ clipId: String(index), file: group, start: result.offsets[index]! / 48000, duration: item.frames / 48000, offset: result.offsets[index]! / 48000, playbackRate: 1, volume: 1 })), totalSeconds: duration, outPath: split, format: "wav", loudness: false });
+  assert.deepEqual(decode(split), decode(joined));
+  for (const rate of [1, 1.5]) {
+    const total = duration / rate;
+    const mix = async (file: string, label: string) => {
+      const output = join(dir, label + ".wav");
+      await mixAudio({ ffmpeg, clips: clips.map((item, index) => ({ clipId: String(index), file, start: result.offsets[index]! / 48000 / rate, duration: item.frames / 48000 / rate, offset: result.offsets[index]! / 48000, playbackRate: rate, volume: 0.6, fadeIn: 0.05, fadeOut: 0.05 })), totalSeconds: total, outPath: output, format: "wav", loudness: false });
+      return decode(output);
+    };
+    assert.deepEqual(await mix(group, `group-${rate}`), await mix(whole, `whole-${rate}`));
+  }
+  await assert.rejects(experimentalCudaEqContiguousClips({ ...common, output: join(dir, "bad.wav"), clips: [clips[0]!, { startFrame: 48002, frames: 100 }] }), /E_AUDIO_EQ_WINDOW/);
+  assert.deepEqual(await readFile(input), source);
+});
+
+test("janela compartilhada recusa fonte fora da grade PCM de 48 kHz", async t => {
+  const pair = await resolveFfmpeg().catch(() => null);
+  if (!pair) return t.skip("FFmpeg indisponível");
+  const dir = await tempDir(t, "ff-eq-grid-");
+  const input = join(dir, "wrong.wav"), output = join(dir, "result.wav");
+  const source = stereoWav(1000);
+  source.writeUInt32LE(44100, 24); source.writeUInt32LE(44100 * 4, 28);
+  await writeFile(input, source);
+  await assert.rejects(experimentalCudaEqContiguousClips({ ...pair, input, output, helper: "não deve rodar", gainsDb: [0, 0, 0], clips: [{ startFrame: 0, frames: 100 }] }), /E_AUDIO_EQ_SOURCE/);
+  assert.deepEqual(await readFile(input), source);
+  assert.deepEqual(await readdir(dir), ["wrong.wav"]);
 });
