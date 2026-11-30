@@ -138,6 +138,36 @@ test("recupera queda real após vínculo exclusivo e preserva cópia", () => {
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test("recupera temporário parcialmente escrito, inclusive UTF-8 interrompido", () => {
+  for (const length of [0, 2, 3]) {
+    const { base, root, journal } = fixture();
+    try {
+      const create = { version: 1, changes: [{ path: "b", before: null, after: "cópia" }] };
+      assert.throws(() => applyTransaction(root, journal, create, name => { if (name === "journal") throw new Error("queda"); }), /queda/);
+      const saved = JSON.parse(readFileSync(join(journal, "journal.json"), "utf8")) as { transactionId: string };
+      const temporary = join(root, `.ff-transaction-${saved.transactionId}-0.tmp`);
+      writeFileSync(temporary, Buffer.from("cópia").subarray(0, length));
+      recoverTransaction(root, journal);
+      assert.equal(readFileSync(join(root, "b"), "utf8"), "cópia");
+      assert.equal(existsSync(temporary), false);
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  }
+});
+
+test("recuperação preserva temporário com conteúdo divergente", () => {
+  const { base, root, journal } = fixture();
+  try {
+    const create = { version: 1, changes: [{ path: "b", before: null, after: "cópia" }] };
+    assert.throws(() => applyTransaction(root, journal, create, name => { if (name === "journal") throw new Error("queda"); }), /queda/);
+    const saved = JSON.parse(readFileSync(join(journal, "journal.json"), "utf8")) as { transactionId: string };
+    const temporary = join(root, `.ff-transaction-${saved.transactionId}-0.tmp`);
+    writeFileSync(temporary, "externo");
+    assert.throws(() => recoverTransaction(root, journal), { code: "E_TRANSACTION_CONFLICT" });
+    assert.equal(readFileSync(temporary, "utf8"), "externo");
+    assert.equal(existsSync(join(root, "b")), false);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("recuperação recusa outro projeto e mantém journal e arquivos", () => {
   const { base, root, journal } = fixture();
   try {

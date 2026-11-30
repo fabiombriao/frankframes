@@ -45,8 +45,13 @@ function cleanupInterruptedTemp(root: string, change: FileChange, id: string, in
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  if (change.after === null || readFileSync(temporary, "utf8") !== change.after) throw new TransactionConflictError();
+  if (change.after === null) throw new TransactionConflictError();
+  const actual = readFileSync(temporary);
+  const expected = Buffer.from(change.after, "utf8");
+  // Uma queda durante writeFile pode deixar inclusive um caractere UTF-8 incompleto.
+  if (actual.length > expected.length || !actual.equals(expected.subarray(0, actual.length))) throw new TransactionConflictError();
   if (tempStat.nlink === 2) {
+    if (actual.length !== expected.length) throw new TransactionConflictError();
     const destination = target(root, change.path, true);
     let destStat;
     try { destStat = lstatSync(destination); } catch { throw new TransactionConflictError(); }
