@@ -4764,7 +4764,10 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const librarySelect = document.getElementById("librarySelect");
   const libraryStatus = document.getElementById("libraryStatus");
   const libraryPreview = document.getElementById("libraryPreview");
+  const libraryProxy = document.getElementById("libraryProxy");
+  const libraryProxyStatus = document.getElementById("libraryProxyStatus");
   let libraryMedia = null, libraryIn = null, libraryOut = null;
+  let proxyRequest = null;
   const libraryRanges = new Map();
   let libraryItems = [];
   let libraryAllItems = [];
@@ -4779,13 +4782,25 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       "Clip: " + clip.id + " · fonte atual: " + (clip.mediaSrc || "não informada") +
       (!item || !item.available ? " · selecione um arquivo disponível." : item.kind !== clip.tag.toLowerCase() ? " · selecione um arquivo do mesmo tipo." : " · nova fonte: " + item.src);
   }
-  function showLibrarySource() {
+  const selectedLibraryItem = () => librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
+  function updateLibraryProxy(item) {
+    const updating = proxyRequest !== null && proxyRequest.src === item?.src;
+    const generating = updating && proxyRequest.enabled;
+    libraryProxy.hidden = item?.kind !== "video" || !item.available;
+    libraryProxy.disabled = proxyRequest !== null && !generating;
+    libraryProxy.textContent = generating ? "Cancelar geração" : item?.proxy ? "Usar original" : "Gerar proxy";
+    libraryProxyStatus.hidden = libraryProxy.hidden;
+    libraryProxyStatus.textContent = updating ? "Preparando a prévia…" :
+      item?.proxy ? "Prévia com proxy " + (item.proxy.route === "nvidia" ? "(CUDA)" : "(CPU)") + ". A exportação usa o original." : "";
+  }
+  function showLibrarySource(position) {
     libraryPreview.replaceChildren();
     const metadata = document.getElementById("libraryMetadata");
     metadata.textContent = "";
     libraryMedia = null; libraryIn = null; libraryOut = null;
     document.getElementById("libraryRange").hidden = true;
-    const item = librarySelect.value === "" ? undefined : libraryItems[Number(librarySelect.value)];
+    const item = selectedLibraryItem();
+    updateLibraryProxy(item);
     document.getElementById("libraryInsert").disabled = !item || !item.available;
     updateLibraryRelink();
     libraryStatus.textContent = !item ? "Nenhuma mídia encontrada." : item.available ? item.src : "Mídia ausente ou indisponível: " + item.src;
@@ -4805,14 +4820,24 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       metadata.textContent = details.length ? details.join(" · ") : "Metadados indisponíveis na prévia.";
     };
     media.addEventListener(item.kind === "img" ? "load" : "loadedmetadata", showMetadata);
-    media.src = "/api/library/preview?src=" + encodeURIComponent(item.src);
+    if (Number.isFinite(position)) media.addEventListener("loadedmetadata", () => {
+      media.currentTime = Math.min(position, media.duration);
+    }, { once: true });
+    const source = new URLSearchParams({ src: item.src });
+    if (item.proxy) source.set("proxy", item.proxy.key);
+    media.src = "/api/library/preview?" + source;
     media.style.maxWidth = "240px"; media.style.maxHeight = "140px";
     if (item.kind !== "img") {
       media.controls = true; libraryMedia = media;
       document.getElementById("libraryRange").hidden = false;
       updateLibraryRange();
     }
-    media.addEventListener("error", () => { if (!libraryPreview.contains(media)) return; metadata.textContent = "Metadados indisponíveis na prévia."; libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src; });
+    media.addEventListener("error", () => {
+      if (!libraryPreview.contains(media)) return;
+      metadata.textContent = "Metadados indisponíveis na prévia.";
+      libraryStatus.textContent = "Não foi possível pré-visualizar " + item.src;
+      if (item.proxy) void refreshLibrary();
+    });
     libraryPreview.append(media);
   }
   function updateLibraryRange() {
@@ -4838,8 +4863,11 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     librarySelect.replaceChildren();
     libraryItems.forEach((item, i) => { const option = document.createElement("option"); option.value = String(i); option.textContent = item.src + (item.available ? "" : " (indisponível)"); librarySelect.append(option); });
     const retained = previous && libraryItems.findIndex(item => item.src === previous.src && item.kind === previous.kind && item.available === previous.available);
-    if (retained !== undefined && retained >= 0) { librarySelect.value = String(retained); updateLibraryRelink(); }
-    else showLibrarySource();
+    if (retained !== undefined && retained >= 0) {
+      librarySelect.value = String(retained);
+      if (previous.proxy?.key !== selectedLibraryItem()?.proxy?.key) showLibrarySource(libraryMedia?.currentTime);
+      else { updateLibraryRelink(); updateLibraryProxy(selectedLibraryItem()); }
+    } else showLibrarySource();
   }
   async function refreshLibrary() {
     try {
@@ -4884,6 +4912,40 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     filterLibrary();
   });
   librarySelect.addEventListener("change", showLibrarySource);
+  libraryProxy.addEventListener("click", async () => {
+    const item = selectedLibraryItem();
+    if (!item?.available || item.kind !== "video") return;
+    if (proxyRequest) {
+      if (proxyRequest.src === item.src) proxyRequest.controller.abort();
+      return;
+    }
+    const controller = new AbortController();
+    const enabled = !item.proxy;
+    proxyRequest = { src: item.src, controller, enabled };
+    updateLibraryProxy(item);
+    let feedback = "";
+    try {
+      const response = await fetch("/api/library/proxy", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ src: item.src, enabled }),
+        signal: controller.signal,
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        feedback = result.diagnostics?.map(d => [d.message, d.hint].filter(Boolean).join(" ")).join(" ") || "Falha ao preparar o proxy.";
+      }
+      await refreshLibrary();
+    } catch (error) {
+      feedback = error.name === "AbortError" ? "Geração de proxy cancelada." : "Falha ao solicitar o proxy.";
+      await refreshLibrary();
+    } finally {
+      proxyRequest = null;
+      const selected = selectedLibraryItem();
+      updateLibraryProxy(selected);
+      if (feedback && selected?.src === item.src) libraryProxyStatus.textContent = feedback;
+    }
+  });
   document.getElementById("libraryRelink").addEventListener("click", () => {
     const clip = findClip(state.selectedId);
     const item = libraryItems[Number(librarySelect.value)];

@@ -10,6 +10,7 @@ import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, m
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { EditError, readCompositionFrameRange } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
+import { runStudioPrimary } from "./studio-proxy.ts";
 
 export const EXPORT_PRESETS: readonly Preset[] = ["draft", "standard", "high"];
 const ALL_CODECS: readonly VideoCodec[] = ["av1", "vp9", "h264"];
@@ -296,7 +297,8 @@ export function createExporter(options: ExporterOptions): Exporter {
     const abort = new AbortController();
     active = { id, abort };
     currentId = id;
-    finished = Promise.resolve().then(() => {
+    finished = runStudioPrimary(async () => {
+      await Promise.resolve();
       abort.signal.throwIfAborted();
       return run(abort.signal);
     }).catch((error: unknown) => {

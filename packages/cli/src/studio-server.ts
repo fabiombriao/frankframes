@@ -1,5 +1,7 @@
 import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
-import { detectVulkanScenes } from "@frankframes/producer";
+import { detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
+import type { ProxyResult } from "@frankframes/producer";
+import { runStudioPrimary, runStudioProxy, StudioProxies } from "./studio-proxy.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -138,6 +140,8 @@ export interface StudioOptions {
   modelCacheDir?: string;
   /** Permite controlar a medição da biblioteca em testes. */
   measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
+  proxyCacheDir?: string;
+  proxyGenerate?: (file: string, signal: AbortSignal) => Promise<ProxyResult>;
   /** Instrumentação para testes da preparação do preview. */
   beforePreviewAudio?: () => Promise<void>;
   /** Instrumentação isolada da detecção de cenas em testes. */
@@ -532,6 +536,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   };
 
   const ffprobePath = (): Promise<string> => ffmpegPair().then((pair) => pair.ffprobe);
+  const proxies = new StudioProxies();
 
   /** Export do arquivo salvo (EDT-46). O progresso chega aos navegadores como `event: export`. */
   const exporter = createExporter({
@@ -1283,7 +1288,7 @@ data: ${JSON.stringify(job)}
       let analysis: Awaited<ReturnType<typeof analyzeFaces>>;
       let tracks: ReturnType<typeof trackFaces>;
       try {
-        analysis = await (options.reframeAnalyze ?? analyzeFaces)(file, offset, end - start, signal);
+        analysis = await runStudioPrimary(() => (options.reframeAnalyze ?? analyzeFaces)(file, offset, end - start, signal));
         signal.throwIfAborted();
         tracks = trackFaces(analysis.samples, analysis.aspect);
       } catch (error) {
@@ -2234,8 +2239,45 @@ data: ${JSON.stringify(job)}
           if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
         }
       }
-      return { src, kind: kind ?? null, available };
+      const proxy = available && kind === "video" && path ? await proxies.get(path) : undefined;
+      return { src, kind: kind ?? null, available, ...(proxy && { proxy: { key: proxy.key, route: proxy.route } }) };
     }));
+  };
+
+  const updateLibraryProxy = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const controller = new AbortController();
+    const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+    res.on("close", disconnected);
+    if (res.destroyed) disconnected();
+    try {
+      const { src, enabled } = objectBody(await bodyJson(req));
+      if (typeof src !== "string" || typeof enabled !== "boolean") throw new ReplyError(400, "E_BODY_INVALID", "Selecione um vídeo da Biblioteca.");
+      const item = (await library()).find(entry => entry.src === src && entry.kind === "video" && entry.available);
+      if (!item) throw new ReplyError(404, "E_MEDIA_MISSING", "Vídeo indisponível na Biblioteca.");
+      const file = subCompositionPath(src)!;
+      await safeProjectFile(file);
+      if (!enabled) {
+        proxies.disable(file);
+        sendJson(res, 200, { active: false });
+        return;
+      }
+      const result = await runStudioProxy(controller.signal, signal => proxies.enable(file, async () => {
+        if (options.proxyGenerate) return options.proxyGenerate(file, signal);
+        const pair = await ffmpegPair();
+        return generateProxy({ ...pair, source: file, cacheDir: options.proxyCacheDir ?? assetPath("cache", "proxies"), signal });
+      }, signal));
+      sendJson(res, 200, { active: true, proxy: { key: result.key, route: result.route }, cached: result.cached });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof ProxyError) {
+        const status = ["E_STUDIO_PROXY_BUSY", "E_STUDIO_PROXY_PREEMPTED", "E_PROXY_CHANGED"].includes(error.code) ? 409 : 422;
+        // Mensagens de FFmpeg e de cache podem trazer caminhos locais; envie o motivo e a ação.
+        const message = error.cause === undefined ? error.message : "Não foi possível gerar o proxy para este vídeo.";
+        const hint = error.code === "E_PROXY_CACHE" ? "Confira o cache de proxies do FrankFrames." : error.hint;
+        throw hintedError(status, error.code, message, hint);
+      }
+      throw error;
+    } finally { res.off("close", disconnected); }
   };
 
   const relinkLibrary = async (req: IncomingMessage, res: ServerResponse) => {
@@ -3085,7 +3127,13 @@ data: ${JSON.stringify(job)}
         const src = url.searchParams.get("src") ?? "";
         const item = (await library()).find((entry) => entry.src === src);
         if (!item?.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
-        const file = subCompositionPath(src)!;
+        const source = subCompositionPath(src)!;
+        const key = url.searchParams.get("proxy");
+        const proxy = key && item.proxy?.key === key ? await proxies.get(source) : undefined;
+        if (key !== null && (!proxy || proxy.key !== key)) {
+          throw new ReplyError(409, "E_PROXY_STALE", "O proxy desta prévia deixou de estar ativo. Atualize a Biblioteca.");
+        }
+        const file = proxy?.file ?? source;
         const size = (await stat(file)).size;
         const range = req.headers.range;
         let start = 0; let end = size - 1;
@@ -3102,6 +3150,7 @@ data: ${JSON.stringify(job)}
         res.writeHead(range ? 206 : 200, {
           "Content-Type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
           "Content-Length": Math.max(0, end - start + 1), "Accept-Ranges": "bytes",
+          ...(item.kind === "video" ? { "Cache-Control": "no-store" } : {}),
           ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),
         });
         if (size === 0) { res.end(); return; }
@@ -3144,7 +3193,7 @@ data: ${JSON.stringify(job)}
         const disconnected = () => { if (!res.writableFinished) controller.abort(); };
         res.on("close", disconnected);
         if (res.destroyed) disconnected();
-        try { await scenes(scenesMatch[1]!, res, controller.signal); }
+        try { await runStudioPrimary(() => scenes(scenesMatch[1]!, res, controller.signal)); }
         finally { res.off("close", disconnected); }
         return;
       }
@@ -3262,6 +3311,10 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      if (pathname === "/api/library/proxy") {
+        await updateLibraryProxy(req, res);
+        return;
+      }
       if (pathname === "/api/color-luts") {
         await serial(async () => {
           const name = url.searchParams.get("name") ?? "";
@@ -3358,7 +3411,8 @@ data: ${JSON.stringify(job)}
             const partOffset = offset + elapsed;
             if (!Number.isFinite(partOffset) || partOffset + length <= partOffset) throw new Error("Intervalo de transcrição inválido.");
             await extract(realFile, partOffset, length, controller.signal, async file => {
-              const part = await transcriber.transcribe(file, { language: language as string | undefined, signal: controller.signal });
+              const transcribe = () => transcriber.transcribe(file, { language: language as string | undefined, signal: controller.signal });
+              const part = await (provider === "faster-whisper" || provider === "local" ? runStudioPrimary(transcribe) : transcribe());
               controller.signal.throwIfAborted();
               for (const item of [...part.segments, ...(part.words ?? [])]) {
                 if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw new Error("Tempos de transcrição inválidos.");

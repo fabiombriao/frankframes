@@ -1,0 +1,91 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { lstat, realpath, stat } from "node:fs/promises";
+import type { ProxyResult } from "@frankframes/producer";
+import { ProxyError } from "@frankframes/producer";
+
+type ActiveProxy = ProxyResult & { stamp: string };
+
+async function stamp(file: string): Promise<string | undefined> {
+  try {
+    const actual = await realpath(file);
+    const info = await stat(actual, { bigint: true });
+    if (info.isFile()) return [actual, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join("|");
+  } catch (error) {
+    if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  }
+  return undefined;
+}
+
+export class StudioProxies {
+  #active = new Map<string, ActiveProxy>();
+  #generating = new Set<string>();
+
+  async get(file: string): Promise<ProxyResult | undefined> {
+    const active = this.#active.get(file);
+    if (!active) return undefined;
+    const cached = await lstat(active.file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const unchanged = active.stamp === await stamp(file);
+    if (this.#active.get(file) !== active) return undefined;
+    if (unchanged && cached?.isFile()) return active;
+    this.#active.delete(file);
+    return undefined;
+  }
+
+  async enable(file: string, generate: () => Promise<ProxyResult>, signal: AbortSignal): Promise<ProxyResult> {
+    this.#generating.add(file);
+    try {
+      const sourceStamp = await stamp(file);
+      if (sourceStamp === undefined) throw new ProxyError("E_PROXY_SOURCE", "Arquivo de vídeo ausente.", "Atualize a Biblioteca.");
+      signal.throwIfAborted();
+      const result = await generate();
+      const current = await stamp(file);
+      signal.throwIfAborted();
+      if (current !== sourceStamp) throw new ProxyError("E_PROXY_CHANGED", "O vídeo foi substituído durante a geração.", "Atualize a Biblioteca e gere de novo.");
+      this.#active.set(file, { ...result, stamp: sourceStamp });
+      return result;
+    } finally { this.#generating.delete(file); }
+  }
+
+  disable(file: string): void {
+    if (this.#generating.has(file)) throw new ProxyError("E_STUDIO_PROXY_BUSY", "Já existe uma geração para este vídeo.", "Aguarde a geração ou cancele no Studio que a solicitou.");
+    this.#active.delete(file);
+  }
+}
+
+// Os projetos abertos no mesmo processo compartilham a capacidade para proxies.
+let activeProxy: { abort: AbortController; done: Promise<void> } | undefined;
+let primaryJobs = 0;
+
+export async function runStudioProxy<T>(signal: AbortSignal, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  if (primaryJobs || activeProxy) throw new ProxyError("E_STUDIO_PROXY_BUSY", "A geração de proxies está ocupada.", "Tente novamente após terminar a geração, exportação ou análise em andamento.");
+  const abort = new AbortController();
+  const combined = AbortSignal.any([signal, abort.signal]);
+  const { promise: done, resolve } = Promise.withResolvers<void>();
+  activeProxy = { abort, done };
+  try {
+    return await task(combined);
+  } catch (error) {
+    if (abort.signal.aborted && !signal.aborted) throw new ProxyError("E_STUDIO_PROXY_PREEMPTED", "A geração de proxy foi interrompida para liberar a GPU.", "Gere o proxy novamente depois da exportação ou análise.");
+    throw error;
+  } finally {
+    activeProxy = undefined;
+    resolve();
+  }
+}
+
+export async function runStudioPrimary<T>(task: () => Promise<T>): Promise<T> {
+  primaryJobs++;
+  try {
+    const proxy = activeProxy;
+    if (proxy) {
+      proxy.abort.abort();
+      await proxy.done;
+    }
+    return await task();
+  } finally {
+    primaryJobs--;
+  }
+}

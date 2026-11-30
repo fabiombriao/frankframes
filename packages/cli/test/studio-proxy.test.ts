@@ -1,0 +1,204 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import puppeteer from "puppeteer-core";
+import { resolveChrome } from "@frankframes/engine";
+import { resolveFfmpeg } from "@frankframes/producer";
+import type { RenderResult } from "@frankframes/producer";
+import { withTempDir } from "../../../scripts/test-support/temp.ts";
+import { startStudio } from "../src/studio-server.ts";
+
+const src = "assets/video.mov";
+const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"></head><body>
+<div data-composition-id="teste" data-width="540" data-height="960" data-fps="30" data-duration="1">
+<video data-clip-id="video" data-start="0" data-duration="1" src="${src}"></video>
+</div></body></html>`;
+
+async function prepareProject(dir: string) {
+  const entry = join(dir, "index.html");
+  await mkdir(join(dir, "assets"));
+  await writeFile(entry, html);
+  return { entry, source: join(dir, src) };
+}
+
+function post(url: string, path: string, body: object) {
+  return fetch(new URL(path, url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+const enable = (url: string, enabled: boolean, file = src) => post(url, "api/library/proxy", { src: file, enabled });
+const library = async (url: string) => (await fetch(new URL("api/library", url))).json() as Promise<Array<{ src: string; proxy?: { key: string; route: string } }>>;
+const previewUrl = (url: string, key?: string) => new URL("api/library/preview?" + new URLSearchParams(key ? { src, proxy: key } : { src }), url);
+
+test("proxy da Biblioteca alterna, invalida fonte substituída e deixa referência original para exportação", { timeout: 15000 }, () =>
+  withTempDir("ff-studio-proxy-", async dir => {
+    const { entry, source } = await prepareProject(dir);
+    const proxy = join(dir, "proxy.mp4");
+    await writeFile(source, "original");
+    await writeFile(proxy, "proxy");
+    const master = Promise.withResolvers<string>();
+    const studio = await startStudio({
+      entry, rememberProject: false,
+      proxyGenerate: async file => {
+        assert.equal(file, source);
+        return { file: proxy, key: "v1", route: "nvidia", cached: false };
+      },
+      exportOptions: {
+        resolveFfmpeg: async () => ({ ffmpeg: "ffmpeg", ffprobe: "ffprobe", warnings: [], source: "path" }),
+        guard: async () => {},
+        render: async options => {
+          try {
+            assert.equal(options.entry, entry);
+            assert.equal(await (options.readSource?.(entry) ?? readFile(entry, "utf8")), html);
+            master.resolve(await readFile(source, "utf8"));
+          } catch (error) { master.reject(error); throw error; }
+          const result: RenderResult = { outPath: options.outPath, frames: 30, durationSeconds: 1, codec: "av1",
+            preset: "draft", hasAudio: false, warnings: [], hashes: new Map(), workDir: dir };
+          return result;
+        },
+      },
+    });
+    try {
+      assert.equal((await enable(studio.url, true, "../video.mov")).status, 404);
+      assert.equal((await enable(studio.url, true)).status, 200);
+      assert.deepEqual((await library(studio.url))[0]?.proxy, { key: "v1", route: "nvidia" });
+      assert.equal(await (await fetch(previewUrl(studio.url))).text(), "original");
+      const range = await fetch(previewUrl(studio.url, "v1"), { headers: { range: "bytes=1-3" } });
+      assert.equal(range.status, 206);
+      assert.equal(await range.text(), "rox");
+      assert.equal((await enable(studio.url, false)).status, 200);
+      assert.equal((await fetch(previewUrl(studio.url, "v1"))).status, 409);
+
+      assert.equal((await enable(studio.url, true)).status, 200);
+      await writeFile(source, "master atualizado");
+      assert.equal((await library(studio.url))[0]?.proxy, undefined);
+      assert.equal((await fetch(previewUrl(studio.url, "v1"))).status, 409);
+      assert.equal(await (await fetch(previewUrl(studio.url))).text(), "master atualizado");
+
+      // Mesmo com um proxy ativo para o novo arquivo, o export usa a referência autoral.
+      assert.equal((await enable(studio.url, true)).status, 200);
+      assert.equal((await post(studio.url, "api/export", { preset: "draft", output: "final.mp4" })).status, 202);
+      assert.equal(await master.promise, "master atualizado");
+      assert.equal(await readFile(entry, "utf8"), html);
+    } finally { await studio.close(); }
+  }));
+
+test("proxy em um projeto libera sua tarefa antes do export de outro projeto", { timeout: 15000 }, () =>
+  withTempDir("ff-studio-proxy-budget-", async dir => {
+    const editorDir = join(dir, "editor");
+    const exportDir = join(dir, "export");
+    await mkdir(editorDir);
+    await mkdir(exportDir);
+    const { entry, source } = await prepareProject(editorDir);
+    await writeFile(source, "original");
+    const started = Promise.withResolvers<void>();
+    const rendering = Promise.withResolvers<boolean>();
+    const finish = Promise.withResolvers<void>();
+    let proxyStopped = false;
+    const editor = await startStudio({ entry, rememberProject: false, proxyGenerate: async (_file, signal) => {
+      const canceled = new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      started.resolve();
+      await canceled;
+      proxyStopped = true;
+      signal.throwIfAborted();
+      assert.fail("proxy deveria ter sido cancelado");
+    } });
+    try {
+      const project = await prepareProject(exportDir);
+      const exporter = await startStudio({ entry: project.entry, rememberProject: false, exportOptions: {
+        resolveFfmpeg: async () => ({ ffmpeg: "ffmpeg", ffprobe: "ffprobe", warnings: [], source: "path" }),
+        guard: async () => {},
+        render: async options => {
+          rendering.resolve(proxyStopped);
+          await finish.promise;
+          return { outPath: options.outPath, frames: 30, durationSeconds: 1, codec: "av1", preset: "draft",
+            hasAudio: false, warnings: [], hashes: new Map(), workDir: dir };
+        },
+      } });
+      try {
+        const pending = enable(editor.url, true);
+        await started.promise;
+        assert.equal((await enable(editor.url, true)).status, 409);
+        assert.equal((await post(exporter.url, "api/export", { preset: "draft", output: "final.mp4" })).status, 202);
+        const interrupted = await pending;
+        assert.equal(interrupted.status, 409);
+        const body = await interrupted.json() as { diagnostics: Array<{ code: string }> };
+        assert.equal(body.diagnostics[0]?.code, "E_STUDIO_PROXY_PREEMPTED");
+        assert.equal(await rendering.promise, true);
+        assert.equal((await enable(editor.url, true)).status, 409);
+        assert.equal((await library(editor.url))[0]?.proxy, undefined);
+      } finally { finish.resolve(); await exporter.close(); }
+    } finally { await editor.close(); }
+  }));
+
+test("interface da Biblioteca alterna o endereço da prévia pelo botão de proxy", { timeout: 30000 }, async t => {
+  let executablePath: string;
+  try { executablePath = (await resolveChrome()).path; }
+  catch { return t.skip("Chrome headless indisponível"); }
+  await withTempDir("ff-studio-proxy-ui-", async dir => {
+    const { entry, source } = await prepareProject(dir);
+    // Exercita somente as interações da Biblioteca. O aceite CUDA qualifica os bytes da mídia.
+    await writeFile(entry, html.replace(/<video.*?<\/video>/, ""));
+    await writeFile(source, "original");
+    const proxy = join(dir, "proxy.mp4");
+    await writeFile(proxy, "proxy");
+    const studio = await startStudio({ entry, rememberProject: false, proxyGenerate: async () => ({
+      file: proxy, key: "v1", route: "nvidia", cached: false,
+    }) });
+    try {
+      const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
+      try {
+        const page = await browser.newPage();
+        await page.goto(studio.url);
+        await page.click("#libraryButton");
+        await page.waitForSelector("#libraryProxy", { visible: true });
+        await page.click("#libraryProxy");
+        await page.waitForFunction(() => document.querySelector("#libraryPreview video")?.getAttribute("src")?.includes("proxy=v1"));
+        assert.equal(await page.$eval("#libraryProxy", button => button.textContent), "Usar original");
+        assert.match(await page.$eval("#libraryProxyStatus", status => status.textContent ?? ""), /CUDA/);
+        await page.click("#libraryProxy");
+        await page.waitForFunction(() => document.querySelector("#libraryProxy")?.textContent === "Gerar proxy");
+        assert.equal(await page.$eval("#libraryPreview video", video => new URL(video.src).searchParams.has("proxy")), false);
+      } finally { await browser.close(); }
+    } finally { await studio.close(); }
+  });
+});
+
+test("aceite CUDA: Biblioteca entrega proxy AV1 de um MOV real", { timeout: 90000 }, async t => {
+  const fixture = process.env.FRANKFRAMES_PROXY_SOURCE_VIDEO;
+  if (!fixture) return t.skip("defina FRANKFRAMES_PROXY_SOURCE_VIDEO");
+  const pair = await resolveFfmpeg();
+  await withTempDir("ff-studio-proxy-nvidia-", async dir => {
+    const { entry, source } = await prepareProject(dir);
+    execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-nofind_stream_info", "-i", fixture, "-map", "0:v:0",
+      "-map", "0:a:0", "-t", "2", "-c", "copy", source], { windowsHide: true });
+    const original = await readFile(source);
+    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), rememberProject: false });
+    try {
+      const response = await enable(studio.url, true);
+      const result = await response.json() as { proxy?: { key: string; route: string }; cached?: boolean };
+      assert.equal(response.status, 200, JSON.stringify(result));
+      assert.equal(result.proxy?.route, "nvidia");
+      const delivered = new Uint8Array(await (await fetch(previewUrl(studio.url, result.proxy!.key))).arrayBuffer());
+      const file = join(dir, "delivered.mp4");
+      await writeFile(file, delivered);
+      const probeTracks = (media: string) => JSON.parse(execFileSync(pair.ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
+        "stream=codec_name,width,height:stream_side_data=rotation", "-of", "json", media], { encoding: "utf8", windowsHide: true })).streams;
+      const tracks = probeTracks(file);
+      const sourceTrack = probeTracks(source)[0];
+      assert.equal(tracks[0]?.codec_name, "av1");
+      assert.equal(Math.max(tracks[0]?.width, tracks[0]?.height), 960);
+      const rotation = (track: typeof sourceTrack) => track.side_data_list?.find((side: { rotation?: number }) => side.rotation !== undefined)?.rotation ?? 0;
+      assert.equal(rotation(tracks[0]), rotation(sourceTrack));
+      assert.ok(Math.abs(tracks[0].width / tracks[0].height - sourceTrack.width / sourceTrack.height) < 0.01);
+      assert.equal(tracks[1]?.codec_name, "aac");
+      assert.deepEqual(await readFile(source), original);
+      assert.equal((await enable(studio.url, false)).status, 200);
+      assert.equal((await (await enable(studio.url, true)).json() as { cached?: boolean }).cached, true);
+    } finally { await studio.close(); }
+  });
+});
