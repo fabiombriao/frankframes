@@ -72,8 +72,11 @@ limitação de saída parcial acima. A API ainda não participa do preview, rend
 `experimentalCudaEqMedia` acrescenta decodificação de mídia para PCM e conversão para WAV float,
 ambas em FFmpeg, ao redor da API de EQ. O teste com helper CUDA real preservou integralmente as amostras
 neutras de uma senoide estéreo de 96.001 quadros e do áudio real de um vídeo de 39,448 s; ganho de
-graves alterou o áudio e preservou o número de amostras. A cópia de entrada não foi alterada. Isso não
-comprova paridade com o mixer para mídia com timestamps descontínuos ou deslocamento inicial.
+graves alterou o áudio e preservou o número de amostras. A cópia de entrada não foi alterada. Uma fonte
+com lacuna de 0,2 s inicialmente perdeu silêncio após a conversão; ao aplicar a janela do clip antes de
+reconstruir timestamps, os testes de cortes antes, dentro e depois da lacuna ficaram próximos do mixer
+(diferença média inferior a 10 unidades s16). Três cortes em fonte com início deslocado também passaram.
+Não foram validados todos os tipos de descontinuidade, taxas, fades ou emendas de clips filtrados.
 
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 

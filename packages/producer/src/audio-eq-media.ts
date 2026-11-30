@@ -20,6 +20,8 @@ async function digest(file: string, signal?: AbortSignal): Promise<string> {
 export async function experimentalCudaEqMedia(options: {
   input: string; output: string; helper: string; ffmpeg: string; ffprobe: string;
   gainsDb: readonly [number, number, number]; signal?: AbortSignal;
+  /** Janela na fonte, aplicada antes de reconstruir a continuidade temporal. */
+  sourceWindow?: { start: number; duration: number };
 }): Promise<{ frames: number; peak: number; exceedsFullScale: boolean }> {
   const { signal } = options;
   signal?.throwIfAborted();
@@ -29,6 +31,9 @@ export async function experimentalCudaEqMedia(options: {
   }
   if (options.gainsDb.length !== 3 || options.gainsDb.some(gain => !Number.isFinite(gain) || gain < -12 || gain > 12)) {
     throw new Error("E_AUDIO_EQ_GAIN: ganhos devem ficar entre -12 e 12 dB.");
+  }
+  if (options.sourceWindow && (!Number.isFinite(options.sourceWindow.start) || options.sourceWindow.start < 0 || !Number.isFinite(options.sourceWindow.duration) || options.sourceWindow.duration <= 0 || !Number.isFinite(options.sourceWindow.start + options.sourceWindow.duration))) {
+    throw new Error("E_AUDIO_EQ_WINDOW: informe início não negativo e duração positiva.");
   }
   const originalReal = await realpath(input);
   const work = await mkdtemp(join(dirname(output), ".ff-eq-media-"));
@@ -40,8 +45,9 @@ export async function experimentalCudaEqMedia(options: {
     const sourceHash = await copyReviewSource(originalReal, snapshot, signal);
     if (await realpath(input) !== originalReal || await digest(originalReal, signal) !== sourceHash) throw new Error("E_AUDIO_EQ_SOURCE_CHANGED: mídia alterada durante a cópia.");
     const commandOptions = { signal, windowsHide: true, maxBuffer: 1024 * 1024 };
+    const trim = options.sourceWindow ? `atrim=start=${options.sourceWindow.start}:duration=${options.sourceWindow.duration},` : "";
     await execute(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-i", snapshot,
-      "-map", "0:a:0", "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "f32le", "-n", raw], commandOptions);
+      "-map", "0:a:0", "-vn", "-af", `${trim}asetpts=PTS-STARTPTS,aresample=48000:async=1:min_hard_comp=0.001`, "-ac", "2", "-ar", "48000", "-c:a", "pcm_f32le", "-f", "f32le", "-n", raw], commandOptions);
     signal?.throwIfAborted();
     result = await experimentalCudaAudioEq({ input: raw, output: filtered, helper: options.helper, gainsDb: options.gainsDb, signal });
     await execute(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-f", "f32le", "-ac", "2", "-ar", "48000", "-i", filtered,

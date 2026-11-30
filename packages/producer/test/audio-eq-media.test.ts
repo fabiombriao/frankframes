@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { experimentalCudaEqMedia } from "../src/audio-eq-media.ts";
+import { mixAudio } from "../src/audio.ts";
 
 function stereoWav(frames: number): Buffer {
   const file = Buffer.alloc(44 + frames * 4);
@@ -61,6 +62,8 @@ test("preparação de EQ recusa destino e ganhos inválidos sem iniciar GPU", as
   await assert.rejects(experimentalCudaEqMedia({ ...opts, output: input }), /E_AUDIO_EQ_DESTINATION/);
   await assert.rejects(experimentalCudaEqMedia({ ...opts, output: join(dir, "output.mp4") }), /E_AUDIO_EQ_DESTINATION/);
   await assert.rejects(experimentalCudaEqMedia({ ...opts, gainsDb: [13, 0, 0] }), /E_AUDIO_EQ_GAIN/);
+  await assert.rejects(experimentalCudaEqMedia({ ...opts, sourceWindow: { start: -1, duration: 1 } }), /E_AUDIO_EQ_WINDOW/);
+  await assert.rejects(experimentalCudaEqMedia({ ...opts, sourceWindow: { start: 1, duration: 0 } }), /E_AUDIO_EQ_WINDOW/);
   assert.deepEqual(await readFile(input), original);
   assert.deepEqual(await readdir(dir), ["input.wav"]);
 });
@@ -93,4 +96,66 @@ test("EQ CUDA prepara áudio de vídeo real com amostras neutras idênticas", { 
   assert.equal(original.length, result.frames * 8);
   assert.deepEqual(processed, original);
   assert.deepEqual(await readdir(dir), ["output.wav"]);
+});
+
+test("EQ neutro preserva lacuna temporal do mixer", { timeout: 30000 }, async t => {
+  const helper = process.env.FF_TEST_CUDA_AUDIO_EQ;
+  if (!helper) return t.skip("compile o helper CUDA e defina FF_TEST_CUDA_AUDIO_EQ");
+  const { ffmpeg, ffprobe } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-eq-gap-");
+  const input = join(dir, "source.mka"), eq = join(dir, "eq.wav");
+  const create = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-af", "asetpts=PTS+if(gte(T\\,1)\\,0.2/TB\\,0)", "-c:a", "pcm_s16le", "-y", input], { encoding: "utf8", windowsHide: true });
+  assert.equal(create.status, 0, create.stderr);
+  await experimentalCudaEqMedia({ input, output: eq, helper, ffmpeg, ffprobe, gainsDb: [0, 0, 0] });
+  const mixed = async (file: string, label: string, offset = 0, duration = 2.2) => {
+    const output = join(dir, label + ".wav");
+    await mixAudio({ ffmpeg, clips: [{ clipId: "a", file, start: 0, duration, offset, playbackRate: 1, volume: 1 }], totalSeconds: duration, outPath: output, format: "wav", loudness: false });
+    const result = spawnSync(ffmpeg, ["-v", "error", "-i", output, "-ac", "1", "-f", "s16le", "-"], { encoding: "buffer", maxBuffer: 1_000_000, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr.toString());
+    return result.stdout;
+  };
+  const expected = await mixed(input, "original"), actual = await mixed(eq, "processed");
+  const energy = (buffer: Buffer, start: number) => { let sum = 0; for (let i = start * 48000; i < (start + 0.05) * 48000; i++) sum += Math.abs(buffer.readInt16LE(Math.round(i) * 2)); return sum; };
+  assert.ok(energy(expected, 1.1) < 1000);
+  assert.ok(energy(actual, 1.1) < 1000, "o áudio processado deve preservar a lacuna");
+  assert.ok(energy(actual, 1.3) > 100000, "a fala deve continuar após a lacuna");
+  for (const offset of [0.3, 1.1, 1.3]) {
+    const window = join(dir, `window-${offset}.wav`);
+    await experimentalCudaEqMedia({ input, output: window, helper, ffmpeg, ffprobe, gainsDb: [0, 0, 0], sourceWindow: { start: offset, duration: 0.8 } });
+    const before = await mixed(input, `original-${offset}`, offset, 0.8);
+    const after = await mixed(window, `processed-${offset}`, 0, 0.8);
+    assert.equal(after.length, before.length);
+    let sum = 0;
+    for (let i = 0; i < before.length; i += 2) sum += Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
+    assert.ok(sum / (before.length / 2) < 10, `offset ${offset}: a conversão alterou o áudio`);
+  }
+});
+
+test("janela de EQ acompanha mixer quando a fonte começa com timestamp deslocado", { timeout: 30000 }, async t => {
+  const helper = process.env.FF_TEST_CUDA_AUDIO_EQ;
+  if (!helper) return t.skip("compile o helper CUDA e defina FF_TEST_CUDA_AUDIO_EQ");
+  const { ffmpeg, ffprobe } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-eq-start-time-");
+  const input = join(dir, "shifted.mka");
+  const create = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-af", "asetpts=PTS+0.35/TB", "-copyts", "-avoid_negative_ts", "disabled", "-c:a", "pcm_s16le", "-y", input], { encoding: "utf8", windowsHide: true });
+  assert.equal(create.status, 0, create.stderr);
+  const probe = spawnSync(ffprobe, ["-v", "error", "-show_entries", "stream=start_time", "-of", "default=nw=1:nk=1", input], { encoding: "utf8", windowsHide: true });
+  assert.equal(probe.status, 0);
+  assert.ok(Number(probe.stdout.trim()) > 0.3, "a fonte de teste deve ter início deslocado");
+  const mixed = async (file: string, label: string, offset: number) => {
+    const output = join(dir, label + ".wav");
+    await mixAudio({ ffmpeg, clips: [{ clipId: "a", file, start: 0, duration: 0.8, offset, playbackRate: 1, volume: 1 }], totalSeconds: 0.8, outPath: output, format: "wav", loudness: false });
+    const result = spawnSync(ffmpeg, ["-v", "error", "-i", output, "-ac", "1", "-f", "s16le", "-"], { encoding: "buffer", maxBuffer: 1_000_000, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr.toString());
+    return result.stdout;
+  };
+  for (const offset of [0, 0.3, 0.6]) {
+    const window = join(dir, `window-${offset}.wav`);
+    await experimentalCudaEqMedia({ input, output: window, helper, ffmpeg, ffprobe, gainsDb: [0, 0, 0], sourceWindow: { start: offset, duration: 0.8 } });
+    const before = await mixed(input, `original-${offset}`, offset), after = await mixed(window, `processed-${offset}`, 0);
+    assert.equal(after.length, before.length);
+    let sum = 0;
+    for (let i = 0; i < before.length; i += 2) sum += Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
+    assert.ok(sum / (before.length / 2) < 10, `offset ${offset}: início deslocado alterou a mistura`);
+  }
 });
