@@ -1,5 +1,21 @@
 # Desempenho de captura (EDT-62)
 
+## Waveform e avaliação inicial de GPU (EDT-138)
+
+Em 2026-11-30, `node scripts/bench-waveform.ts out/video-3/assets/fala.mp4` leu um vídeo local de
+79.492.862 bytes com 39,448 s de áudio. A análise fria levou 795 ms e a consulta com cache 77 ms;
+foram produzidos 3.945 picos. A execução teve checagem de tipos em paralelo e é apenas uma amostra,
+sem controle de cache do sistema nem medição de CPU, RAM ou VRAM do FFmpeg. A medição anterior, antes
+de verificar o hash em todas as chamadas, foi 162 ms fria e 1 ms em cache, em condições de carga não
+controladas; não serve como comparação rigorosa. PCM mono de 8 kHz e 16 bits representa cerca de
+16.000 bytes/s entre FFmpeg e Node. O cache evita repetir a decodificação, mas exige leitura integral
+para identificar mudanças de conteúdo.
+
+O inventário local de filtros FFmpeg apresentou `equalizer` e `afftdn` como filtros de áudio e os
+filtros CUDA/Vulkan disponíveis como filtros de vídeo. Isso não prova que não exista backend externo
+de áudio em GPU. Ainda faltam protótipo GPU, comparação de latência ponta a ponta e uso de memória,
+precisão dos picos e avaliação de transcrição e isolamento de voz; nenhum deles é declarado implementado.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,

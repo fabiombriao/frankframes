@@ -3,7 +3,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileDigest } from "@frankframes/engine";
 import { resolveFfmpeg } from "@frankframes/producer";
@@ -120,6 +121,49 @@ test("waveformFor: a segunda chamada não roda o FFmpeg e pedidos simultâneos d
     const second = await waveformFor(ffmpeg, file, options);
     assert.equal(calls, 1, "do cache, sem FFmpeg");
     assert.deepEqual(second, first);
+  });
+});
+
+test("waveformFor: substituir áudio pelo mesmo tamanho e data não reutiliza picos antigos", async t => {
+  const ffmpeg = await ffmpegOrSkip(t);
+  if (ffmpeg === undefined) return;
+  await withTemp(async dir => {
+    const file = join(dir, "audio.wav");
+    const cacheDir = join(dir, "cache");
+    const original = halfSilentWav(1);
+    await writeFile(file, original);
+    const timestamp = new Date("2025-01-01T00:00:00Z");
+    await utimes(file, timestamp, timestamp);
+    const info = await stat(file);
+    const first = await waveformFor(ffmpeg, file, { cacheDir });
+    const changed = Buffer.from(original);
+    changed.fill(0, 44);
+    await writeFile(file, changed);
+    await utimes(file, info.atime, info.mtime);
+    assert.equal((await stat(file)).mtimeMs, info.mtimeMs);
+    const second = await waveformFor(ffmpeg, file, { cacheDir });
+    assert.notEqual(second.digest, first.digest);
+    assert.equal(second.peaks[90], 0);
+    assert.ok(first.peaks[90]! > 200);
+  });
+});
+
+test("waveformFor: alteração da mídia durante a análise impede publicação de picos", async t => {
+  const ffmpeg = await ffmpegOrSkip(t);
+  if (ffmpeg === undefined) return;
+  await withTemp(async dir => {
+    const file = join(dir, "audio.wav");
+    const cacheDir = join(dir, "cache");
+    await writeFile(file, halfSilentWav(1));
+    let changed = false;
+    const spawnImpl: NonNullable<Parameters<typeof waveformFor>[2]>["spawnImpl"] = (command, args) => {
+      const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+      child.stdout.once("data", () => { changed = true; writeFileSync(file, halfSilentWav(2)); });
+      return child;
+    };
+    await assert.rejects(waveformFor(ffmpeg, file, { cacheDir, spawnImpl }), (error: unknown) => error instanceof WaveformError && /mudou durante/.test(error.message));
+    assert.equal(changed, true);
+    await assert.rejects(readdir(cacheDir), (error: NodeJS.ErrnoException) => error.code === "ENOENT");
   });
 });
 

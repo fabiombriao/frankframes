@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O cache da waveform detecta substituição da mídia mesmo quando tamanho e data são preservados e recusa alterações durante a análise (EDT-138).
+
 - O Studio inspeciona rascunhos gerados em fila com progresso, cancelamento e análise de luminância pela GPU quando disponível (EDT-134).
 
 - A inspeção de quadros aceita cancelamento também durante a sondagem e os subprocessos Vulkan (EDT-134).

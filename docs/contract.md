@@ -1491,7 +1491,10 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   `{digest, peaksPerSecond: 100, duration, peaks}`: `digest` é o sha256 do arquivo de mídia, `duration` os
   segundos de áudio decodificados e `peaks` um inteiro 0–255 por centésimo de segundo (máximo do módulo da
   amostra; áudio mono a 8 kHz extraído pelo FFmpeg). O cache fica em `cache/waveform/<digest>.v1.json` sob o
-  `FRANKFRAMES_HOME` (ou `vendor/`); é gravado de forma atômica (arquivo temporário + rename) e um JSON
+  `FRANKFRAMES_HOME` (ou `vendor/`). O digest é recalculado para cada solicitação, mesmo que tamanho e data sejam iguais. A identidade e os tempos
+  do arquivo são verificados durante o cálculo e a análise; uma mudança interrompe a solicitação antes de usar
+  ou publicar picos incompatíveis. Em cache frio, o conteúdo é conferido novamente após a extração.
+  O cache é gravado de forma atômica (arquivo temporário + rename) e um JSON
   corrompido ou de formato inesperado falha alto com `E_WAVEFORM_FAILED` e a dica de apagar o arquivo, nunca
   vira cache vazio. Erros: `404 E_CLIP_NOT_FOUND`, `400 E_WAVEFORM_UNSUPPORTED` (clip sem mídia de
   vídeo/áudio), `422 E_WAVEFORM_NO_AUDIO` (arquivo sem faixa de áudio) e `500 E_WAVEFORM_FAILED`. No cliente,

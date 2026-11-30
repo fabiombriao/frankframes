@@ -101,16 +101,13 @@ export interface WaveformOptions {
 
 const realSpawn: Spawner = (command, args) => spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
 
-/** Hash do arquivo guardado por (caminho, tamanho, mtime): o mesmo arquivo não é relido a cada pedido. */
-const digests = new Map<string, { size: number; mtimeMs: number; digest: string }>();
+async function sourceStamp(file: string): Promise<string> {
+  const info = await stat(file, { bigint: true });
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+}
 
-async function digestOf(file: string): Promise<string> {
-  const info = await stat(file);
-  const known = digests.get(file);
-  if (known !== undefined && known.size === info.size && known.mtimeMs === info.mtimeMs) return known.digest;
-  const digest = await fileDigest(file);
-  digests.set(file, { size: info.size, mtimeMs: info.mtimeMs, digest });
-  return digest;
+function sourceChanged(): WaveformError {
+  return new WaveformError("E_WAVEFORM_FAILED", "A mídia mudou durante a análise da waveform.", "Aguarde a cópia ou edição terminar e tente novamente.");
 }
 
 const inFlight = new Map<string, Promise<Waveform>>();
@@ -226,16 +223,27 @@ export function waveformFor(ffmpeg: string, file: string, options: WaveformOptio
   const cacheDir = options.cacheDir ?? assetPath("cache", "waveform");
 
   const compute = async (): Promise<Waveform> => {
-    const digest = await digestOf(file);
+    const initial = await sourceStamp(file);
+    const digest = await fileDigest(file);
+    if (await sourceStamp(file) !== initial) throw sourceChanged();
     const path = join(cacheDir, `${digest}.${CACHE_VERSION}.json`);
     const pending = inFlight.get(path);
-    if (pending !== undefined) return pending;
+    if (pending !== undefined) {
+      const result = await pending;
+      if (await sourceStamp(file) !== initial) throw sourceChanged();
+      return result;
+    }
     const promise = (async (): Promise<Waveform> => {
       const cached = await readCache(path, digest);
-      if (cached !== undefined) return cached;
+      if (cached !== undefined) {
+        if (await sourceStamp(file) !== initial) throw sourceChanged();
+        return cached;
+      }
       const { peaks, samples } = await withSlot(() => analyze(ffmpeg, file, spawnImpl));
+      if (await sourceStamp(file) !== initial || await fileDigest(file) !== digest || await sourceStamp(file) !== initial) throw sourceChanged();
       const waveform: Waveform = { digest, peaksPerSecond: PEAKS_PER_SECOND, duration: samples / SAMPLE_RATE, peaks };
       await writeCache(path, waveform);
+      if (await sourceStamp(file) !== initial) throw sourceChanged();
       return waveform;
     })();
     inFlight.set(path, promise);
