@@ -8,6 +8,7 @@ out/
 vendor/browsers/
 vendor/cef/
 vendor/models/face/
+vendor/models/segmentation/
 vendor/ffmpeg/bin/
 
 .env

@@ -10,6 +10,7 @@ import type { Fps, RawClip } from "@frankframes/contract";
 import { planVideoFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
+import { generatePersonMatte, matteCompositeShader } from "./video-person-matte.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
 import { colorShader, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOutputFilter, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
@@ -162,6 +163,7 @@ export interface LayeredSource {
   frameInterpolation?: NonNullable<RawClip["frameInterpolation"]>;
   videoDenoise?: number;
   videoStabilize?: number;
+  videoMatte?: number;
 }
 
 function denoiseFilter(strength: number): string {
@@ -170,6 +172,7 @@ function denoiseFilter(strength: number): string {
 
 interface LayeredEncodeOptions {
   ffmpeg?: string;
+  ffprobe?: string;
   startFrame?: number;
   videoClock?: NonNullable<Parameters<typeof planVideoFrames>[5]>;
   capture: LayeredCapture;
@@ -188,6 +191,7 @@ interface LayeredEncodeOptions {
   signal?: AbortSignal;
   warnings: string[];
   onNvdec?: (sources: number) => void;
+  onMatte?: (clipId: string) => void;
 }
 
 type ProbeRunner = (file: string, args: string[], options: { timeout: number; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal }) => Promise<unknown>;
@@ -415,7 +419,7 @@ async function buildLayeredArgs(
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sources.find(({ timing }) => timing.clipId === current.clipId);
         if (!next || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
-            next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize ||
+            next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
@@ -492,10 +496,11 @@ async function buildLayeredArgs(
       } else {
         filters.push(`fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`);
       }
+      const segmentFrames = count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0);
       filters.push(
         `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
-        `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
+        `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${segmentFrames}`, "setsar=1",
       );
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
       if (source.videoStabilize !== undefined) {
@@ -557,7 +562,48 @@ async function buildLayeredArgs(
       }
       const sourceLabel = cefSources === undefined ? `${slot}:v` : cefInput;
       if (shared && panel === 0) graph.push(`[${sourceLabel}]split=2[camera0][camera1]`);
-      graph.push(`[${shared ? "camera" + panel : sourceLabel}]${filters.join(",")}[${label}]`);
+      const current = shared ? "camera" + panel : sourceLabel;
+      if (source.videoMatte !== undefined) {
+        if (cefSources === undefined || options.ffmpeg === undefined || options.ffprobe === undefined) throw new LayeredError("remoção de fundo exige CEF/Vulkan");
+        options.onMatte?.(initial.clipId);
+        const scale = Math.min(1, 512 / Math.max(panelViewport.width, panelViewport.height));
+        const small = (edge: number) => Math.max(256, Math.round(edge * scale / 2) * 2);
+        const analysisSize = { width: small(panelViewport.width), height: small(panelViewport.height) };
+        const input = join(directory, "matte-source-" + index + ".mp4");
+        const mask = join(directory, "matte-" + index + ".ivf");
+        const prep = "matte-frames-" + index + ".filter";
+        // O framesync exige PTS posterior ao último quadro visível da máscara.
+        const matteFrames = segmentFrames + 1;
+        await writeFile(join(directory, prep), "[0:v:0]" + filters.join(",") + ",tpad=stop=1:stop_mode=clone,settb=1/90000,setpts=N/(" + rate + "*TB)," +
+          vulkanOutputFilter(analysisSize).replace("fit_mode=contain", "fit_mode=fill") + "[out]\n");
+        try {
+          await runLayeredFfmpeg(options.ffmpeg, [
+            "-hide_banner", "-nostdin", "-loglevel", "error", "-xerror", "-nostats", "-progress", "pipe:1",
+            ...vulkanDeviceArgs, ...vulkanDecodeArgs, "-noautorotate", "-display_rotation", "0", "-i", source.input,
+            "-/filter_complex", prep, "-map", "[out]", "-an", "-frames:v", String(matteFrames), "-fps_mode", "passthrough",
+            ...vulkanEncoderArgs(analysisSize, fps, "high", 1_500_000), "-video_track_timescale", "90000", "-y", input,
+          ], directory, options.signal, "preparação Vulkan da máscara", matteFrames, true);
+          await generatePersonMatte(options.ffprobe, input, mask, fps, matteFrames, options.signal);
+        } catch (error) {
+          options.signal?.throwIfAborted();
+          throw new LayeredError("a remoção de fundo falhou em " + initial.clipId + ": " + (error instanceof Error ? error.message : String(error)));
+        } finally { await rm(input, { force: true }); }
+        const maskLabel = "cefm" + index;
+        cefSources.push({ label: maskLabel, path: mask });
+        const shader = "matte-compose-" + index + ".hook";
+        await writeFile(join(directory, shader), matteCompositeShader(source.videoMatte, blended && panel === 1));
+        const { width, height } = panelViewport;
+        graph.push(
+          "[" + current + "]" + filters.join(",") + "[subject" + index + "]",
+          "[" + maskLabel + "]libplacebo=w=" + width + ":h=" + height + ":fit_mode=fill:" + rgbVulkan + ",format=vulkan[matte" + index + "]",
+          "[subject" + index + "][matte" + index + "]libplacebo=inputs=2:w=" + (2 * width) + ":h=" + height +
+            ":pos_x='idx*" + width + "':pos_y=0:pos_w=" + width + ":pos_h=" + height + ":" + rgbVulkan + "[mattepair" + index + "]",
+          "[mattepair" + index + "]libplacebo=w=" + width + ":h=" + height + ":fit_mode=fill:" + rgbVulkan +
+            ":custom_shader_path=" + shader + ",format=vulkan,trim=end_frame=" + segmentFrames + "[" + label + "]",
+        );
+      } else {
+        graph.push("[" + current + "]" + filters.join(",") + "[" + label + "]");
+      }
       segments.push(`[${label}]`);
       paddingFrames.push(end + segments.length - 1);
       first = end;

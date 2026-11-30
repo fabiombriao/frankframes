@@ -559,7 +559,7 @@ textarea {
   font-size: 11px;
 }
 
-#interpolationField[hidden], #denoiseField[hidden], #stabilizeField[hidden] { display: none; }
+#interpolationField[hidden], #denoiseField[hidden], #stabilizeField[hidden], #matteField[hidden] { display: none; }
 
 .field-grid input,
 .field-grid select,

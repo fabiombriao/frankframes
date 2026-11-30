@@ -69,7 +69,7 @@ function codecConfig(stream: Record<string, unknown>): Pick<VideoDecoderConfig, 
 }
 
 /** FFprobe lê contêiner e tabelas de pacotes, sem inicializar um decoder de vídeo. */
-export async function indexFaceVideo(ffprobe: string, input: string, start: number, duration?: number, signal?: AbortSignal): Promise<FaceVideoPackets> {
+export async function indexFaceVideo(ffprobe: string, input: string, start: number, duration?: number, signal?: AbortSignal, allowPortrait = false): Promise<FaceVideoPackets> {
   signal?.throwIfAborted();
   if (!Number.isFinite(start) || start < 0 || (duration !== undefined && (!Number.isFinite(duration) || duration <= 0))) {
     throw new Error("intervalo inválido para rastreio");
@@ -87,7 +87,7 @@ export async function indexFaceVideo(ffprobe: string, input: string, start: numb
   const width = Number(stream.width);
   const height = Number(stream.height);
   const sideData = stream.side_data_list as Array<{ rotation?: unknown }> | undefined;
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || height <= 0 || width <= height ||
+  if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0 || (!allowPortrait && width <= height) ||
       sideData?.some(data => data.rotation !== undefined && Number(data.rotation) !== 0)) {
     throw new Error("rastreio acelerado exige vídeo horizontal sem rotação no contêiner");
   }

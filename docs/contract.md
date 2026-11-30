@@ -74,6 +74,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-frame-interpolation` | Em `<video>` com velocidade de `0.25` até menos de `1`, aceita `fast`, `medium` e `slow`. Ausente desliga a interpolação. |
 | `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
+| `data-video-matte` | Intensidade de remoção do fundo de pessoas de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
@@ -1640,6 +1641,10 @@ No inspetor de vídeo, **Interpolação na exportação** grava a qualidade de c
 **Redução de ruído na exportação** ajusta a intensidade no inspetor do clip de vídeo. A rota AV1 CEF/Vulkan aplica o filtro espacial de redução de ruído na textura do próprio clip, antes da composição com as demais camadas. As opções de recorte, tempo e áudio mantêm a mesma interpretação. A prévia normal não aplica o retoque. Para conferir a intensidade escolhida, exporte um trecho pela rota GPU. A sondagem da rota testa o filtro quando algum clip usa intensidade maior que zero.
 
 **Estabilização na exportação** ajusta a compensação de tremor translacional e o recorte de segurança. A GPU compara pares de imagens reduzidas e envia ao host uma amostra de 16 bytes por par. A trajetória suave preserva panorâmicas lineares e reinicia em cortes ou quando o movimento é inconclusivo. O compositor aplica a correção na superfície Vulkan antes do recorte autoral e preserva a duração e o áudio. Na intensidade máxima, o recorte de segurança remove 4% em cada borda para cobrir a correção. A correção usa deslocamento global em X e Y e é aplicada na exportação AV1 CEF/Vulkan.
+
+**Remoção de fundo na exportação** usa a máscara local de pessoas do MediaPipe Selfie Segmenter. A intensidade define quanto do fundo descoberto fica transparente. Quando o clip está por cima de um segundo vídeo suportado pelo compositor, a transparência revela esse vídeo. Em um clip sem vídeo inferior, o fundo correspondente escurece até preto. A prévia normal mostra a imagem autoral.
+
+A rota AV1 CEF/Vulkan prepara os mesmos quadros do clip sem baixar pixels ao host. O navegador exige prova de decodificação acelerada e codificação D3D12 para a máscara, que o compositor lê como vídeo AV1 temporário na GPU. O modelo é baixado no primeiro uso e conferido por SHA-256 antes de entrar no cache local. Os pacotes comprimidos transitam pelo host. A máscara mantém a sequência, a janela e a cadência da imagem e não altera a mixagem de áudio. A segmentação foi feita para retratos e pode perder contornos finos, oclusões ou pessoas distantes. Use um trecho exportado para conferir o resultado.
 
 O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara preview e quadros renderizados antes, com e após remover marcadores, em uma fixture com transparência e movimento, usando render em software.
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.

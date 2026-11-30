@@ -59,6 +59,7 @@ import { createLayerEditor } from "/layers.js";
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
+  const fieldMatte = document.getElementById("fieldMatte");
   const clipTextFields = document.getElementById("clipTextFields");
   const inspectorPanel = inspector.closest(".inspector-panel");
   const applyButton = document.getElementById("applyButton");
@@ -348,6 +349,7 @@ import { createLayerEditor } from "/layers.js";
       frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
       videoDenoise: asNumber(raw.videoDenoise) ?? 0,
       videoStabilize: asNumber(raw.videoStabilize) ?? 0,
+      videoMatte: asNumber(raw.videoMatte) ?? 0,
       textParts: Array.isArray(raw.textParts) ? raw.textParts : [],
       track: asNumber(raw.track) ?? 0,
       kind: raw.kind === "audio" || raw.kind === "video" ? raw.kind : "text",
@@ -783,10 +785,12 @@ import { createLayerEditor } from "/layers.js";
     document.getElementById("interpolationField").hidden = hideVideoEffects;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
     document.getElementById("stabilizeField").hidden = hideVideoEffects;
+    document.getElementById("matteField").hidden = hideVideoEffects;
     fieldInterpolation.value = clip.frameInterpolation;
     fieldInterpolation.dataset.shown = fieldInterpolation.value;
     showField(fieldDenoise, formatNumber(clip.videoDenoise));
     showField(fieldStabilize, formatNumber(clip.videoStabilize));
+    showField(fieldMatte, formatNumber(clip.videoMatte));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
       const label = document.createElement("label");
       label.className = "text-field";
@@ -2553,6 +2557,8 @@ import { createLayerEditor } from "/layers.js";
         return clip.videoDenoise;
       case "data-video-stabilize":
         return clip.videoStabilize;
+      case "data-video-matte":
+        return clip.videoMatte;
       default:
         return null;
     }
@@ -2573,6 +2579,7 @@ import { createLayerEditor } from "/layers.js";
       [fieldRate, "data-playback-rate"],
       [fieldDenoise, "data-video-denoise"],
       [fieldStabilize, "data-video-stabilize"],
+      [fieldMatte, "data-video-matte"],
     ];
     const changes = numericChanges(
       numericFields.map(([element, key]) => ({

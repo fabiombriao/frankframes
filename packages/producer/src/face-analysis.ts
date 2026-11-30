@@ -44,7 +44,7 @@ async function loadModel(signal?: AbortSignal): Promise<Buffer> {
   return data;
 }
 
-async function serveAnalysis(input: string, model: Buffer) {
+export async function serveVisionAnalysis(input: string, model: Buffer, html: string) {
   const module = createRequire(import.meta.url).resolve("@mediapipe/tasks-vision");
   const base = dirname(module);
   const wasm = join(base, "wasm");
@@ -59,7 +59,7 @@ async function serveAnalysis(input: string, model: Buffer) {
   }] as const)));
   const server = createServer((request, response) => {
     if (request.url === "/") {
-      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(ANALYSIS_HTML);
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
       return;
     }
     if (request.url === "/model") {
@@ -251,11 +251,12 @@ export async function analyzeFaces(input: string, start: number, duration?: numb
   return { ...result, videoDecoder: result.videoDecoder };
 }
 
-function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Promise<void> {
+export function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Promise<void> {
   let closing: Promise<void> | undefined;
   const close = () => closing ??= browser.close();
   const abort = () => { void close().catch(() => undefined); };
   signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   return async () => {
     signal?.removeEventListener("abort", abort);
     if (closing !== undefined) await closing;
@@ -300,7 +301,7 @@ async function analyzeHardwareSnapshot(input: string, start: number, duration?: 
   const bytes = description instanceof Uint8Array ? Array.from(description) : undefined;
   const model = await loadModel(signal);
   signal?.throwIfAborted();
-  const server = await serveAnalysis(input, model);
+  const server = await serveVisionAnalysis(input, model, ANALYSIS_HTML);
   try {
     signal?.throwIfAborted();
     const browser = await puppeteer.launch({

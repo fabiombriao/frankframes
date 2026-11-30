@@ -294,6 +294,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.videoStabilize !== undefined)) {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a estabilização exige exportação AV1 com CEF/Vulkan");
   }
+  if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.videoMatte !== undefined)) {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a remoção de fundo exige exportação AV1 com CEF/Vulkan");
+  }
   const layeredSources: LayeredSource[] = [];
   if (videos.length > 0 && options.layered !== true) {
     progress("extract", 20);
@@ -317,7 +320,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     if (manifest === undefined || mediaDir === undefined) {
       layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
         ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }),
-        ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }) });
+        ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }),
+        ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }) });
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
@@ -681,6 +685,9 @@ async function renderPipeline(
     if (cefExecutable === undefined && layered?.some(source => source.videoStabilize !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "estabilização requer o helper CEF/Vulkan");
     }
+    if (cefExecutable === undefined && layered?.some(source => source.videoMatte !== undefined)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "remoção de fundo requer o helper CEF/Vulkan");
+    }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
@@ -703,6 +710,7 @@ async function renderPipeline(
       try {
         await renderCefLayers({
           ffmpeg,
+          ffprobe: options.ffprobe ?? pair.ffprobe,
           executable: cefExecutable, entry: prepared.entry, entryDir, html: page?.html ?? prepared.compiledHtml, sparse: page?.scripted === false,
           ...(layerManifest === undefined ? {} : { manifest: layerManifest }),
           sources: layered ?? [], viewport, fps, total: totalFrames, startFrame, directory: layersDir,
@@ -711,6 +719,7 @@ async function renderPipeline(
           ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
           ...(options.outputColorProfile === undefined ? {} : { outputColorProfile: options.outputColorProfile }),
           ...(videoClock === undefined ? {} : { videoClock }),
+          onMatte: (clipId) => progress("capture", cefPercent, "Gerando máscara de fundo na GPU para " + clipId),
           onEncode: () => { cefPercent = 50; progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"); },
           onFrames: (phase, count) => {
             const percent = (phase === "scan" ? 25 : 50) + Math.floor(count / totalFrames * 24);

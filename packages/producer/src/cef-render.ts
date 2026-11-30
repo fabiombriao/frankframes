@@ -157,6 +157,7 @@ export async function resolveCefExecutable(): Promise<string | undefined> {
 interface CefOptions {
   executable: string;
   ffmpeg: string;
+  ffprobe: string;
   entry: string;
   entryDir: string;
   html: string;
@@ -177,6 +178,7 @@ interface CefOptions {
   warnings: string[];
   signal?: AbortSignal;
   onEncode?: () => void;
+  onMatte?: (clipId: string) => void;
   onFrames?: (phase: "scan" | "encode", count: number) => void;
   onSummary?: (message: string) => void;
 }
@@ -315,6 +317,8 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
     if (frames.some((frame) => frame.background !== background)) throw new LayeredError("o gradiente de fundo precisa ser estático");
     await writeCefRenderPlan({
       ffmpeg: options.ffmpeg,
+      ffprobe: options.ffprobe,
+      onMatte: options.onMatte,
       capture: { frames, hashes: new Map(), rgbFrames: new Set(), background: background !== undefined },
       sources: options.sources, viewport, fps, directory: options.directory, outPath: options.outPath,
       startFrame: options.startFrame, codec: "av1", preset: options.preset, warnings: options.warnings, ...(signal === undefined ? {} : { signal }),

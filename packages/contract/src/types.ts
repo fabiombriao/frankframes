@@ -53,6 +53,8 @@ export interface RawClip {
   videoDenoise?: number;
   /** Intensidade de estabilização translacional de 0 a 100. Ausente ou zero desliga. */
   videoStabilize?: number;
+  /** Intensidade da remoção de fundo de pessoas, de 0 a 100. Zero desliga. */
+  videoMatte?: number;
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;

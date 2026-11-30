@@ -60,6 +60,9 @@ Versão 1.2.3, Google. A tarefa de detecção facial roda localmente e usa o mod
 MediaPipe BlazeFace Full Range publicado com licença Apache-2.0. [Código e licença do MediaPipe](https://github.com/google-ai-edge/mediapipe).
 [Ficha e licença do modelo](https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range).
 
+A remoção de fundo usa localmente o MediaPipe Selfie Segmenter (Square), também sob Apache-2.0.
+[Ficha, licença e procedência do modelo de segmentação](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square).
+
 ### Transitivas de puppeteer-core e de parse5
 
 Mesmos termos de cada licença abaixo; o texto integral e o aviso de copyright de cada pacote ficam no
