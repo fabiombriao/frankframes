@@ -87,6 +87,48 @@ test("card de classe com filhos e irmão preserva pixels e permite mover fundo",
   } finally { await browser.close(); }
 });
 
+test("cartão com duas classes, borda translúcida e sombra preserva pixels e textos", async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const source = `<!doctype html><style>
+  body{margin:0;background:linear-gradient(120deg,#8496aa,#dfc49f)}
+  .panel{position:absolute;left:30px;top:30px;width:260px;box-sizing:border-box;padding:28px 36px 32px;border:1px solid rgba(242,198,110,.30);border-radius:14px;background:rgba(15,27,45,.92);box-shadow:inset 5px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42);color:white}
+  .cost{box-shadow:inset 8px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42)}
+  .panel small::before{content:"—"}.panel p{margin:12px 0 0}.unused{animation:appear 1s}@keyframes appear{from{opacity:0}to{opacity:1}}
+  </style><main data-composition-id="c"><div class="panel cost" data-clip-id="folha"><small>Folha de pagamento</small><p><em>+</em> custo fixo</p></div></main>`;
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 360, height: 220 } });
+  try {
+    const page = await browser.newPage();
+    const snapshot = async (html: string) => {
+      await page.setContent(html);
+      return { pixels: Buffer.from(await page.screenshot()), boxes: await page.$$eval('.panel small,.panel em,.panel p', elements => elements.map(el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })) };
+    };
+    const before = await snapshot(source);
+    const separated = separateStudioBackground(source, 0);
+    assert.deepEqual(await snapshot(separated), before);
+    const layers = annotateStudioLayers(separated).layers;
+    const bg = layers.find(layer => layer.label === 'Fundo' || layer.style.includes('data-ff-background'));
+    assert.ok(bg, JSON.stringify(layers));
+    const moved = editStudioLayer(separated, bg.ordinal, { style: bg.style + ';transform:translateX(10px)!important' });
+    const after = await snapshot(moved);
+    assert.deepEqual(after.boxes, before.boxes);
+    assert.notDeepEqual(after.pixels, before.pixels);
+  } finally { await browser.close(); }
+});
+
+test("cartão com múltiplas classes recusa cascata que pode mudar após inserir fundo", () => {
+  const base = '<style>.panel{position:absolute;background:#123456}.cost{color:white}REPLACE</style><main data-composition-id="c"><div class="panel cost"><small>Folha</small><p>custo</p></div></main>';
+  for (const rule of [
+    '.panel small:first-child{color:red}',
+    '.panel small{mix-blend-mode:multiply}',
+    '.panel p{filter:blur(2px)}',
+    '.outer .panel{background:red}',
+    'div::before{content:"novo"}',
+    '.panel{background:var(--cor)}',
+    '.panel{animation:fade 1s}',
+    '@media (max-width:500px){.panel{background:red}}',
+  ]) assert.throws(() => separateStudioBackground(base.replace('REPLACE', rule), 0), { code: 'E_BACKGROUND_UNSUPPORTED' }, rule);
+});
+
 test("painel sintético com vidro sobre imagem é recusado sem alterar a entrada", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./fixtures/panel-video-3.html", import.meta.url), "utf8");

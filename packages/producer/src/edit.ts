@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
+import { generate as generateCss, lexer as cssLexer, parse as parseCss } from "css-tree";
 import { migrateVolumeKeyframes } from "./keyframes-edit.ts";
 import { ATTRS, clipSourceTimeAt, clipTimelineTimeAt, findRoot, listPresets, loadComposition, MIN_DURATION_SECONDS, parseMotionValue, parseSpeedCurve } from "@frankframes/contract";
 import type { Composition, ResolvedClip } from "@frankframes/contract";
@@ -375,7 +376,82 @@ export function duplicateStudioLayer(source: string, ordinal: number): string {
   return source.slice(0, loc.endOffset) + source.slice(loc.startOffset, loc.endOffset) + source.slice(loc.endOffset);
 }
 
-/** Separa apenas os subconjuntos verificáveis de estilos inline ou classes simples. Não escreve arquivos. */
+/** Analisa a cascata estática de cartões com múltiplas classes, recusando seletores ambíguos. */
+function separateMultiClassBackground(source: string, node: P5Node, nodes: P5Node[]): string | undefined {
+  const loc = node.sourceCodeLocation;
+  if (!loc?.startTag || !loc.endTag || attr(node, "style")) return undefined;
+  const classes = new Set((attr(node, "class") ?? "").split(/\s+/).filter(Boolean));
+  if (classes.size < 2 || nodes.some(n => n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some(a => a.name.startsWith("on")))) return undefined;
+  const values = new Map<string, { value: string; score: number; order: number }>();
+  let order = 0, unsafe = false;
+  const paints = new Set(["position", "background", "background-color", "border", "border-radius", "box-shadow"]);
+  const relevant = new Set([...paints, "animation", "animation-name", "transition", "filter", "backdrop-filter", "mix-blend-mode", "isolation", "z-index"]);
+  for (const sheet of nodes.filter(n => n.nodeName === "style")) {
+    const css = (sheet.childNodes ?? []).map(n => n.value ?? "").join("");
+    let parsed;
+    try { parsed = parseCss(css, { onParseError: () => { unsafe = true; } }); } catch { return undefined; }
+    if (parsed.type !== "StyleSheet") return undefined;
+    parsed.children.forEach(rule => {
+      if (rule.type === "Atrule") {
+        if (!["font-face", "property", "keyframes"].includes(rule.name.toLowerCase())) unsafe = true;
+        return;
+      }
+      if (rule.type !== "Rule" || rule.prelude.type !== "SelectorList") { unsafe = true; return; }
+      for (const selector of rule.prelude.children) {
+        if (selector.type !== "Selector") { unsafe = true; continue; }
+        const text = generateCss(selector);
+        if (/:(?:has|empty|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type|nth-[\w-]+)\b|[+~]/i.test(text)) { unsafe = true; continue; }
+        const parts = selector.children.toArray();
+        const lastCombinator = parts.findLastIndex(p => p.type === "Combinator");
+        const tail = parts.slice(lastCombinator + 1);
+        const descendants = Array.from(walk(node.childNodes)).filter(child => !child.nodeName.startsWith("#"));
+        const mayMatchChild = descendants.some(child => tail.every(p => p.type === "TypeSelector" ? p.name === child.nodeName || p.name === "*" : p.type === "ClassSelector" ? (attr(child, "class") ?? "").split(/\s+/).includes(p.name) : p.type === "IdSelector" ? attr(child, "id") === p.name : true));
+        if (mayMatchChild) rule.block.children.forEach(decl => {
+          if (decl.type === "Declaration" && /^(?:mix-blend-mode|filter|backdrop-filter|z-index)$/i.test(decl.property)) unsafe = true;
+        });
+        // Pseudo-elementos de outros tipos não podem pertencer ao novo div.
+        const mayMatch = tail.every(p => p.type === "TypeSelector" ? p.name === "div" || p.name === "*" : p.type === "ClassSelector" ? classes.has(p.name) : p.type === "IdSelector" ? attr(node, "id") === p.name : true);
+        if (!mayMatch) continue;
+        if (tail.some(p => p.type === "PseudoElementSelector")) { unsafe = true; continue; }
+        if (lastCombinator !== -1 || tail.some(p => !["TypeSelector", "ClassSelector", "IdSelector"].includes(p.type))) { unsafe = true; continue; }
+        const specificity = tail.reduce((n, p) => n + (p.type === "IdSelector" ? 100 : p.type === "ClassSelector" ? 10 : p.type === "TypeSelector" && p.name !== "*" ? 1 : 0), 0);
+        rule.block.children.forEach(decl => {
+          if (decl.type !== "Declaration") { unsafe = true; return; }
+          const property = decl.property.toLowerCase();
+          if (!relevant.has(property)) { if (/^(?:background|border|box-shadow|animation|transition|filter|mask|clip|mix-blend|isolation)/.test(property)) unsafe = true; return; }
+          const value = generateCss(decl.value);
+          if (!paints.has(property) || /(?:var\(|url\(|currentcolor|inherit|initial|revert|unset)/i.test(value) || cssLexer.matchProperty(property, value).error) { unsafe = true; return; }
+          const score = specificity + (decl.important ? 10000 : 0);
+          const previous = values.get(property);
+          if (!previous || score > previous.score || (score === previous.score && order > previous.order)) values.set(property, { value, score, order });
+          order++;
+        });
+      }
+    });
+  }
+  // A nova caixa não pode alterar pintura de descendentes ou seletores estruturais.
+  for (const child of walk(node.childNodes)) {
+    if (/(?:mix-blend-mode|filter|backdrop-filter|z-index)\s*:/i.test(attr(child, "style") ?? "")) unsafe = true;
+  }
+  const get = (key: string): string | undefined => values.get(key)?.value;
+  const background = get("background") ?? get("background-color");
+  const border = get("border");
+  const radius = get("border-radius");
+  const shadow = get("box-shadow");
+  const borderMatch = border?.match(/^(\d+)px\s+solid\s+(.+)$/i);
+  if (unsafe || (get("background") && get("background-color")) || !background ||
+      !/^(?:#[0-9a-f]{3,8}|rgba?\([\d.,%\s]+\))$/i.test(background) ||
+      !["absolute", "relative", "fixed"].includes(get("position") ?? "") ||
+      (border && !borderMatch) || (radius && !/^\d+px$/i.test(radius)) ||
+      (shadow && /(?:var\(|url\(|currentcolor)/i.test(shadow))) return undefined;
+  const size = borderMatch ? Number(borderMatch[1]) : 0;
+  const style = `all:initial!important;display:block!important;visibility:inherit!important;transform:none!important;opacity:1!important;position:absolute!important;left:-${size}px!important;top:-${size}px!important;width:calc(100% + ${size * 2}px)!important;height:calc(100% + ${size * 2}px)!important;box-sizing:border-box!important;z-index:-1!important;background-color:${background}!important${border ? `;border:${border}!important` : ""}${radius ? `;border-radius:${radius}!important` : ""}${shadow ? `;box-shadow:${shadow}!important` : ""}`;
+  const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background:transparent!important;border-color:transparent!important;box-shadow:none!important;isolation:isolate!important" } });
+  replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" data-ff-label="Fundo" aria-hidden="true" style="${escapeAttribute(style)}"></div>` });
+  return applyReplacements(source, replacements);
+}
+
+/** Separa apenas os subconjuntos verificáveis de estilos inline ou classes. Não escreve arquivos. */
 export function separateStudioBackground(source: string, ordinal: number): string {
   const doc = parseSource(source);
   const nodes = Array.from(walk(doc.childNodes));
@@ -383,6 +459,11 @@ export function separateStudioBackground(source: string, ordinal: number): strin
   const node = root && Array.from(layerNodes(root))[ordinal]?.node;
   const loc = node?.sourceCodeLocation;
   const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use cor e estilos suportados; CSS de classe exige uma classe, regras simples e position com z-index:0"); };
+  if (node?.nodeName === "div" && (attr(node, "class") ?? "").trim().split(/\s+/).length > 1) {
+    const separated = separateMultiClassBackground(source, node, nodes);
+    if (separated) return separated;
+    return fail();
+  }
   if (!node || node.nodeName !== "div" || !loc?.startTag || !loc.endTag ||
       nodes.some((n) => n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some((a) => a.name.startsWith("on")) || attr(n, "style")?.includes("--"))) return fail();
   const sheets = nodes.filter((n) => n.nodeName === "style");

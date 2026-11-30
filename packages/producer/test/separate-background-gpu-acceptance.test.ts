@@ -67,7 +67,7 @@ test('aceite GPU: gradiente animado sobre vídeo, separação e movimento', { ti
 
 
 
-test('aceite GPU: raio uniforme com borda e sombra sobre vídeo', { timeout: 240000 }, async t => {
+for (const variant of ['simples', 'folha']) test(`aceite GPU: raio uniforme com borda e sombra sobre vídeo ${variant}`, { timeout: 240000 }, async t => {
   const video = process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
   if (!video) return t.skip('defina FRANKFRAMES_ACCEPTANCE_VIDEO para um vídeo existente');
   const dir = await mkdtemp(join(tmpdir(), 'ff-background-accept-'));
@@ -77,7 +77,9 @@ test('aceite GPU: raio uniforme com borda e sombra sobre vídeo', { timeout: 240
     await copyFile(video, join(dir, 'source.mp4'));
     const copyHash = await hash(join(dir, 'source.mp4'));
     assert.equal(copyHash, originalHash);
-    const source = `<!doctype html><body style="margin:0"><style>.video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover}.card{position:absolute;z-index:0;left:30px;top:45px;width:180px;height:80px;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:3px 4px 5px #000000;color:white;font-size:24px}@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(20px)}}</style><main data-composition-id="accept" data-width="256" data-height="256" data-fps="6" data-duration="1"><video class="video" src="source.mp4" data-duration="1" data-has-audio="false"></video><div class="card" data-ff-label="card">Texto <strong>teste</strong></div></main>`;
+    const paint = variant === 'folha' ? 'background:rgba(15,27,45,.92);border:1px solid rgba(242,198,110,.30);border-radius:14px;box-shadow:inset 5px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42)' : 'z-index:0;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:3px 4px 5px #000000';
+    const classes = variant === 'folha' ? 'card cost' : 'card';
+    const source = `<!doctype html><body style="margin:0"><style>.video{position:absolute;inset:0;width:100vw;height:100vh;object-fit:cover}.card{position:absolute;left:30px;top:45px;width:180px;height:80px;${paint};color:white;font-size:24px}.cost{box-shadow:inset 8px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42)}@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(20px)}}</style><main data-composition-id="accept" data-width="256" data-height="256" data-fps="6" data-duration="1"><video class="video" src="source.mp4" data-duration="1" data-has-audio="false"></video><div class="${classes}" data-ff-label="card">Texto <strong>teste</strong></div></main>`;
     const ordinal = annotateStudioLayers(source).layers.findIndex(layer => layer.name === "card");
     const separated = separateStudioBackground(source, ordinal);
     const moved = editStudioLayer(separated, ordinal + 1, { style: 'position:absolute;left:15px;top:10px;width:120px;height:50px;z-index:-1;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:3px 4px 5px #000000' });
@@ -90,7 +92,7 @@ test('aceite GPU: raio uniforme com borda e sombra sobre vídeo', { timeout: 240
       assert.deepEqual(await geometry(separated), before);
       assert.deepEqual(await geometry(moved), before);
       const bg = await page.$eval('[data-ff-background]', el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; });
-      assert.deepEqual(bg, [47,57,124,54]);
+      assert.deepEqual(bg, variant === 'folha' ? [46,56,124,54] : [47,57,124,54]);
     } finally { await browser.close(); }
     const pair = await resolveFfmpeg();
     t.diagnostic(`FFmpeg vendor: ${pair.ffmpeg}`);

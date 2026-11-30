@@ -175,10 +175,12 @@ test("Studio separa fundo RGBA simples e permite desfazer", { timeout: 30_000 },
 });
 
 
-test("Studio arrasta fundo de card CSS sem mover filhos ou irmão", { timeout: 30000 }, async (t) => {
+for (const variant of ["simples", "folha"]) test(`Studio arrasta fundo de card CSS ${variant} sem mover filhos ou irmão`, { timeout: 30000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const dir = await tempDir(t, "ff-card-drag-"); const entry = join(dir, "index.html");
-  const source = `<!doctype html><html><head><style>.card{position:absolute;z-index:0;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:2px 3px 4px #000000;color:#ffffff}.sibling{position:absolute;left:250px;top:30px}</style></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div class="card" data-clip-id="card" data-start="0" data-duration="5"><span>Gestão</span></div><div class="sibling">irmão</div></main></body></html>`;
+  const paintCss = variant === "folha" ? 'background:rgba(15,27,45,.92);border:1px solid rgba(242,198,110,.30);border-radius:14px;box-shadow:inset 5px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42)' : 'z-index:0;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:2px 3px 4px #000000';
+  const classes = variant === "folha" ? 'card cost' : 'card';
+  const source = `<!doctype html><html><head><style>.card{position:absolute;left:20px;top:30px;width:150px;height:70px;${paintCss};color:#ffffff}.cost{box-shadow:inset 8px 0 0 #F2C66E,0 16px 42px rgba(15,27,45,.42)}.sibling{position:absolute;left:250px;top:30px}</style></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div class="${classes}" data-clip-id="card" data-start="0" data-duration="5"><span>Gestão</span></div><div class="sibling">irmão</div></main></body></html>`;
   await writeFile(entry, source); const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
   try {
@@ -210,6 +212,21 @@ test("Studio arrasta fundo de card CSS sem mover filhos ou irmão", { timeout: 3
     for (let i = 0; i < 2; i++) { const redo = page.waitForResponse(r => r.url().endsWith('/api/redo')); await page.click('#redoButton'); assert.equal((await redo).status(), 200); }
     await page.reload(); const reopened = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(reopened); await reopened.waitForSelector('[data-ff-background]');
     const reopenedBox = await reopened.$eval('[data-ff-background]', e => { const r = e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; }); assert.deepEqual(reopenedBox, resized[0]);
+    if (variant === 'folha') {
+      await page.click('#layersButton');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(e => e.textContent?.includes('Fundo')));
+      const backgroundId = await page.$$eval('#layerPicker option', es => (es.find(e => e.textContent?.includes('Fundo')) as HTMLOptionElement).value);
+      await page.select('#layerPicker', backgroundId);
+      await page.$eval('[data-layer-property="background-color"]', el => { (el as HTMLInputElement).value = '#cc4455'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      await page.$eval('[data-layer-property="opacity"]', el => { (el as HTMLInputElement).value = '0.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+      await page.click('#layerApply'); assert.equal((await saved).status(), 200);
+      await reopened.waitForFunction(() => { const css = getComputedStyle(document.querySelector('[data-ff-background]')!); return css.backgroundColor === 'rgb(204, 68, 85)' && css.opacity === '0.5'; });
+      assert.deepEqual(await reopened.$$eval('.card span,.sibling', es => es.map(e => { const r=e.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })), before.slice(1));
+      await page.reload(); const again = (await (await page.waitForSelector('#player'))!.contentFrame())!;
+      await again.waitForSelector('[data-ff-background]');
+      assert.deepEqual(await again.$eval('[data-ff-background]', e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).opacity]), ['rgb(204, 68, 85)', '0.5']);
+    }
   } finally { await browser.close(); await studio.close(); }
 });
 
