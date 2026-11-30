@@ -41,6 +41,7 @@ export type { BatchJob, BatchJobReport, BatchRenderChoices, BatchReport, BatchSp
 export { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTimes } from "./frames.ts";
 export type { FrameStat, FramesCode, FramesReport, InspectFramesOptions } from "./frames.ts";
 export { analyzeFaces } from "./face-analysis.ts";
+export { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
 export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";
 export { splitLinkedClips } from "./edit.ts";

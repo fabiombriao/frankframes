@@ -796,6 +796,8 @@ O vídeo é copiado uma vez e referenciado pelos dois painéis. Apenas o painel 
 com áudio. `--start` e `--duration` selecionam o trecho em segundos e `--swap` inverte
 a ordem dos dois participantes. Os keyframes de zoom e foco ficam disponíveis no Studio.
 `analyzeFaces` aceita um `AbortSignal` opcional. Chamadas iguais compartilham o trabalho: cancelar uma delas não interrompe as demais; quando a última cancela, o navegador e o servidor de análise são fechados antes de a chamada terminar, e uma análise cancelada não publica resultado parcial no cache. O delegate e o adaptador de inferência são verificados, mas essa verificação não comprova que o navegador decodificou o vídeo na GPU. A geração pelo Studio ainda precisa de confirmação da rota de decodificação e de integração da aplicação reversível ao projeto.
+
+O produtor oferece `BrowserDecoderEvidence` para interpretar eventos CDP `Media.playerPropertiesChanged` de um player já identificado pelo chamador. Só classifica como hardware quando o indicador de plataforma é verdadeiro e há nome de decoder compatível; valores ausentes, inválidos ou contraditórios são inconclusivos, e uma observação de software permanece registrada mesmo após mudança posterior. O helper não identifica o player, não está conectado à análise facial e não impede decodificação inicial em software: esses passos precisam ser implementados e validados antes de usar o resultado como política de execução. O significado do indicador é definido no [código do Chromium](https://chromium.googlesource.com/chromium/src/+/master/media/base/media_log_properties.h).
 No caminho integral, a extração preserva a sequência produzida pelo filtro `fps` sem duplicar
 um quadro na saída JPEG quando o início cai entre dois quadros.
 
