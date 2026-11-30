@@ -35,3 +35,41 @@ test("vídeo acelerado dividido preserva amostras CEF/Vulkan", { timeout: 180_00
     }
   });
 });
+
+test("emenda descontínua preserva quadros CEF/Vulkan", { timeout: 240_000 }, async t => {
+  const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (!media || !process.env.FRANKFRAMES_GPU_ACCEPTANCE) return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
+  await withTempDir("ff-discontinuous-gpu-", async dir => {
+    await copyFile(media, join(dir, "video.mov"));
+    const entry = join(dir, "index.html");
+    const style = 'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"';
+    await writeFile(entry, `<main data-composition-id="test" data-width="256" data-height="256" data-fps="30" data-duration="2"><video data-clip-id="a" src="video.mov" data-start="0" data-duration="1" data-has-audio="false" ${style}></video><video data-clip-id="b" src="video.mov" data-start="1" data-duration="1" data-offset="3" data-has-audio="false" ${style}></video></main>`);
+    const render = async (name: string, startFrame: number, endFrame: number) => {
+      const outPath = join(dir, `${name}.mp4`);
+      const result = await renderComposition({ entry, outPath, frameRange: { startFrame, endFrame }, gpu: "hardware", vram: true, strictVram: true, codec: "av1", workers: 1, preset: "high", loudness: false });
+      assert.equal(result.videoRoute, "cef-vulkan"); assert.equal(result.frames, endFrame - startFrame);
+      return outPath;
+    };
+    const whole = await render("whole", 29, 32);
+    await writeFile(entry, `<main data-composition-id="test" data-width="256" data-height="256" data-fps="30" data-duration="2"><video data-clip-id="a" src="video.mov" data-start="0" data-duration="2" data-has-audio="false" ${style}></video></main>`);
+    const first = await render("reference-a", 29, 32);
+    await writeFile(entry, `<main data-composition-id="test" data-width="256" data-height="256" data-fps="30" data-duration="2"><video data-clip-id="b" src="video.mov" data-start="0" data-duration="2" data-offset="2" data-has-audio="false" ${style}></video></main>`);
+    const second = await render("reference-b", 29, 32);
+    const { ffmpeg } = await resolveFfmpeg();
+    const sample = (file: string, x: number, y: number, count: number) => execFileSync(ffmpeg, ["-hide_banner", "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-i", file, "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=${y}:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`, "-frames:v", String(count), "-f", "rawvideo", "pipe:1"], { maxBuffer: 1024 });
+    const differences: number[] = [];
+    for (const [x, y] of [[120, 100], [50, 150], [200, 80]]) {
+      const combined = sample(whole, x!, y!, 3); assert.equal(combined.length, 48);
+      const firstSamples = sample(first, x!, y!, 3), secondSamples = sample(second, x!, y!, 3);
+      assert.equal(firstSamples.length, 48); assert.equal(secondSamples.length, 48);
+      for (let frame = 0; frame < 3; frame++) {
+        const expected = frame === 0 ? firstSamples : secondSamples;
+        let difference = 0;
+        for (let pixel = 0; pixel < 4; pixel++) for (let channel = 0; channel < 3; channel++) difference += Math.abs(combined[frame * 16 + pixel * 4 + channel]! - expected[frame * 16 + pixel * 4 + channel]!);
+        differences.push(difference / 12);
+        t.diagnostic(`quadro ${frame + 29}, ponto ${x},${y}: diferença média ${difference / 12}`);
+      }
+    }
+    assert.ok(differences.every(value => value < 6), `diferenças das amostras: ${differences.join(", ")}`);
+  });
+});

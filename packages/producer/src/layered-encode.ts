@@ -360,6 +360,8 @@ async function buildLayeredArgs(
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
     const paddingFrames: number[] = [];
+    const multiSegment = sequence.some((frame, index) => index > 0 && frame.clipId !== sequence[index - 1]!.clipId);
+    const needsConcatPadding = blended || multiSegment;
     for (let first = 0; first < sequence.length;) {
       options.signal?.throwIfAborted();
       const initial = sequence[first]!;
@@ -435,7 +437,7 @@ async function buildLayeredArgs(
         `fps=${rate}`,
         `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
-        `tpad=stop=${count + (blended ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (blended && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
+        `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
       ];
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
       if (vram) {
@@ -462,7 +464,8 @@ async function buildLayeredArgs(
     else {
       const label = `[video${panel}]`;
       // Remove os auxiliares e recompõe a grade de PTS do intervalo.
-      const pts = blended ? `,select='${paddingFrames.map((frame) => `not(eq(n,${frame}))`).join("*")}',setpts=N/(${rate}*TB)` : "";
+      const select = `select='${paddingFrames.map((frame) => `not(eq(n,${frame}))`).join("*")}'`;
+      const pts = blended ? `,${select},setpts=N/(${rate}*TB)` : multiSegment ? `,${select},settb=${fps.den}/${fps.num},setpts=N` : "";
       graph.push(`${segments.join("")}concat=n=${segments.length}:v=1:a=0${pts}${label}`);
       videoLabels.push(label);
     }

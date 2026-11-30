@@ -385,14 +385,14 @@ test("CEF compõe duas fontes com opacidade variável e tempos independentes", a
 
 });
 
-test("CEF preserva PTS anterior em cortes sem blend", async (t) => {
+test("CEF recompõe PTS e remove auxiliares em cortes sem blend", async (t) => {
   const directory = await tempDir(t, "ff-cef-single-pts-");
   const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
   const timing = { start: 0, offset: 0, duration: 2, playbackRate: 1, orientation: { rotation: 0 as const, mirrored: false, displayWidth: 256, displayHeight: 256 } };
   await writeCefRenderPlan({ capture: { frames: [video, video, {...video, clipId: "b"}, {...video, clipId: "b"}].map(video => ({video, glass: []})), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: ["a", "b"].map(clipId => ({input: `${clipId}.mp4`, timing: {...timing, clipId}})), viewport: {width: 256, height: 256}, fps: {num: 4, den: 1}, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
   const plan = await readFile(join(directory, "cef.plan"), "utf8");
-  assert.match(plan, /concat=n=2:v=1:a=0\[video0\]/);
-  assert.doesNotMatch(plan, /select='not\(eq\(n/);
+  assert.match(plan, /concat=n=2:v=1:a=0,select='not\(eq\(n,2\)\)\*not\(eq\(n,5\)\)',settb=1\/4,setpts=N\[video0\]/);
+  assert.doesNotMatch(plan, /hwdownload|hwupload/);
 });
 
 test("CEF reúne somente metades contínuas com os mesmos quadros da fonte", async t => {
