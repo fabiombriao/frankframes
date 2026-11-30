@@ -21,7 +21,7 @@ test("duplicação independente e histórico preservam bloco original", () => {
     const copy = join(project, "parts", "copy.html");
     assert.equal(readFileSync(copy, "utf8"), block);
     const edited = block.replace("original", "alterado");
-    writeFileSync(copy, edited); history.record("editar cópia", "parts/copy.html", block, edited);
+    writeFileSync(copy, edited); history.record("editar cópia", copy, block, edited);
     writeFileSync(copy, history.undo(edited)!);
     assert.equal(multi.travel("undo"), true);
     assert.equal(readFileSync(join(project, "index.html"), "utf8"), entry);
