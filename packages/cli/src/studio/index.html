@@ -513,6 +513,13 @@
             <input id="fieldGainDb" type="number" step="any" inputmode="decimal" placeholder="silêncio ou padrão">
           </label>
           <button id="silenceClip" type="button" hidden>Preparar silêncio do clip</button>
+          <fieldset id="audioEqFields" hidden>
+            <legend>Equalização de áudio · CUDA</legend>
+            <label><span>Graves (dB)</span><input id="audioEqLow" type="number" min="-12" max="12" step="any" inputmode="decimal"></label>
+            <label><span>Médios (dB)</span><input id="audioEqMid" type="number" min="-12" max="12" step="any" inputmode="decimal"></label>
+            <label><span>Agudos (dB)</span><input id="audioEqHigh" type="number" min="-12" max="12" step="any" inputmode="decimal"></label>
+            <p>Experimental: exige helper NVIDIA CUDA em FRANKFRAMES_AUDIO_EQ_CUDA. Cortes contíguos exigem WAV PCM estéreo de 48 kHz; curva de velocidade e reversão ainda não são suportadas. Ajuste o ganho se houver saturação.</p>
+          </fieldset>
           <label>
             <span>Fade de entrada do áudio (s)</span>
             <input id="fieldFadeIn" name="data-fade-in" data-field="data-fade-in" type="number" step="any" min="0" inputmode="decimal" placeholder="vazio">

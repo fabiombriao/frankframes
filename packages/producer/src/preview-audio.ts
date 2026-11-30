@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, open, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { link, lstat, mkdir, open, realpath, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { removeOrWarn } from "@frankframes/engine";
 import { DEFAULT_DUCK, DELIVERY_LOUDNESS, mixAudio } from "./audio.ts";
@@ -46,6 +47,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       ...(clip.preservePitch === false ? { preservePitch: false } : {}),
       ...(clip.reversePlayback ? { reversePlayback: true } : {}),
       volume: (clip.volume ?? 1) * (track?.mute || (anySolo && !track?.solo) ? 0 : (track?.gain ?? 1)),
+      ...(clip.audioEq !== undefined ? { audioEq: clip.audioEq } : {}),
       ...(track !== undefined ? { mixerTrack: { gain: track.gain, mute: track.mute } } : {}),
       ...(clip.audioRole !== undefined ? { role: clip.audioRole } : {}),
       ...(clip.keyframes !== undefined ? { keyframes: clip.keyframes } : {}),
@@ -67,10 +69,36 @@ export interface FileStat {
 }
 
 /** Chave do mix: só o que entra no grafo. Editar texto ou layout não a muda. */
-export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>, normalization = true): string {
+export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>, normalization = true, eqHelperDigest?: string): string {
   return createHash("sha256")
-    .update(JSON.stringify({ v: 6, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false }))
+    .update(JSON.stringify({ v: 6, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false, ...(eqHelperDigest ? { eqHelperDigest } : {}) }))
     .digest("hex");
+}
+
+async function helperDigest(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+// Pedidos da mesma chave esperam o primeiro publicar; cancelamento não libera os demais antes dele.
+const cacheTurns = new Map<string, Promise<void>>();
+async function audioCacheTurn(file: string, signal?: AbortSignal): Promise<() => void> {
+  const previous = cacheTurns.get(file) ?? Promise.resolve();
+  const gate = Promise.withResolvers<void>();
+  const tail = previous.then(() => gate.promise);
+  cacheTurns.set(file, tail);
+  void tail.then(() => { if (cacheTurns.get(file) === tail) cacheTurns.delete(file); });
+  try {
+    await new Promise<void>((done, reject) => {
+      const abort = () => { signal?.removeEventListener("abort", abort); reject(signal?.reason); };
+      signal?.addEventListener("abort", abort, { once: true });
+      previous.then(() => { signal?.removeEventListener("abort", abort); done(); });
+      if (signal?.aborted) abort();
+    });
+    signal?.throwIfAborted();
+    return () => gate.resolve();
+  } catch (error) { gate.resolve(); throw error; }
 }
 
 export interface PreviewAudioOptions {
@@ -79,6 +107,8 @@ export interface PreviewAudioOptions {
   /** Normalmente `assetPath("cache", "preview-audio")`. */
   cacheDir: string;
   signal?: AbortSignal;
+  /** Substitui o mixer em testes de concorrência. */
+  mixImpl?: typeof mixAudio;
 }
 
 export interface PreviewAudioMix {
@@ -155,45 +185,78 @@ export async function renderPreviewAudio(
     stats[clip.file] = info;
   }
 
-  const key = previewAudioKey(clips, options.prepared.seconds, stats, options.prepared.composition.audioNormalization !== false);
+  let eqHelper: string | undefined, eqHash: string | undefined;
+  if (clips.some(clip => clip.audioEq?.some(value => value !== 0))) {
+    try {
+      const configured = process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
+      if (!configured) throw new Error("helper CUDA não configurado");
+      eqHelper = await realpath(resolve(configured));
+      eqHash = await helperDigest(eqHelper, options.signal);
+    } catch (error) {
+      if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
+      throw new PreviewAudioError(`EQ CUDA indisponível: ${(error as Error).message}`, "configure FRANKFRAMES_AUDIO_EQ_CUDA com o helper CUDA instalado");
+    }
+  }
+  const key = previewAudioKey(clips, options.prepared.seconds, stats, options.prepared.composition.audioNormalization !== false, eqHash);
   const file = join(options.cacheDir, `${key}.wav`);
   await mkdir(options.cacheDir, { recursive: true });
   if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
-  if (await validCache(file)) return { key, file, cached: true, warnings: [] };
-
-  // Arquivo temporário por chamada: dois carregamentos simultâneos não se pisam.
-  const partial = join(options.cacheDir, `${key}.tmp-${process.pid}-${randomUUID().slice(0, 8)}.wav`);
-  try {
-    const mixed = await mixAudio({
-      ffmpeg: options.ffmpeg,
-      clips,
-      totalSeconds: options.prepared.seconds,
-      outPath: partial,
-      format: "wav",
-      ...(options.prepared.composition.audioNormalization === false ? { loudness: false as const } : {}),
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    if (options.signal?.aborted) throw new Error("mix cancelado");
-    await validCache(partial);
-    try {
-      // Link no mesmo volume publica integralmente sem substituir um WAV aberto.
-      await link(partial, file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await validCache(file))) throw error;
-    }
-    await removeOrWarn(partial, { recursive: false, missingOk: true });
-    return { key, file, cached: false, warnings: mixed.warnings };
-  } catch (error) {
-    // missingOk: o mix pode ter falhado antes de criar o arquivo (ENOENT esperado). Outra falha de remoção vai ao
-    // stderr e não troca o erro do mix.
-    await removeOrWarn(partial, { recursive: false, missingOk: true });
-    if (error instanceof PreviewAudioError) throw error;
-    const cancelled = options.signal?.aborted === true;
-    const stderr = String((error as { stderr?: string }).stderr ?? "").trim();
-    const reason = cancelled ? "mix cancelado" : (stderr.split("\n").at(-1) || (error as Error).message);
-    throw new PreviewAudioError(
-      `falha ao mixar o áudio do preview: ${reason}`,
-      cancelled ? "o preview foi recarregado antes do mix terminar" : "rode `frankframes doctor` e confira se os arquivos de áudio abrem num player",
-    );
+  let release: () => void;
+  try { release = await audioCacheTurn(file, options.signal); }
+  catch (error) {
+    if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
+    throw error;
   }
+  try {
+    try {
+      if (eqHelper && await helperDigest(eqHelper, options.signal) !== eqHash) throw new PreviewAudioError("helper CUDA mudou durante o mix", "atualize o preview");
+    } catch (error) {
+      if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
+      throw error;
+    }
+    for (const [path, before] of Object.entries(stats)) {
+      const after = await statOrNull(path);
+      if (!after || after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw new PreviewAudioError("mídia mudou durante o mix", "atualize o preview");
+    }
+    const cached = await validCache(file);
+    if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
+    if (cached) return { key, file, cached: true, warnings: [] };
+
+    // Arquivo temporário por chamada: processos distintos não se pisam.
+    const partial = join(options.cacheDir, `${key}.tmp-${process.pid}-${randomUUID().slice(0, 8)}.wav`);
+    try {
+      const mixed = await (options.mixImpl ?? mixAudio)({
+        ffmpeg: options.ffmpeg,
+        clips,
+        totalSeconds: options.prepared.seconds,
+        outPath: partial,
+        format: "wav",
+        ...(eqHelper ? { cudaEqHelper: eqHelper } : {}),
+        ...(options.prepared.composition.audioNormalization === false ? { loudness: false as const } : {}),
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      });
+      if (options.signal?.aborted) throw new Error("mix cancelado");
+      if (eqHelper && await helperDigest(eqHelper, options.signal) !== eqHash) throw new Error("helper CUDA mudou durante o mix");
+      await validCache(partial);
+      try {
+        // Link no mesmo volume publica integralmente sem substituir um WAV aberto.
+        await link(partial, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await validCache(file))) throw error;
+      }
+      await removeOrWarn(partial, { recursive: false, missingOk: true });
+      return { key, file, cached: false, warnings: mixed.warnings };
+    } catch (error) {
+      // missingOk: o mix pode ter falhado antes de criar o arquivo (ENOENT esperado).
+      await removeOrWarn(partial, { recursive: false, missingOk: true });
+      if (error instanceof PreviewAudioError) throw error;
+      const cancelled = options.signal?.aborted === true;
+      const stderr = String((error as { stderr?: string }).stderr ?? "").trim();
+      const reason = cancelled ? "mix cancelado" : (stderr.split("\n").at(-1) || (error as Error).message);
+      throw new PreviewAudioError(
+        `falha ao mixar o áudio do preview: ${reason}`,
+        cancelled ? "o preview foi recarregado antes do mix terminar" : "rode `frankframes doctor` e confira se os arquivos de áudio abrem num player",
+      );
+    }
+  } finally { release(); }
 }

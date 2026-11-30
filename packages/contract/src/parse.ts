@@ -317,6 +317,16 @@ function buildClip(
     depth,
     children,
   };
+  const audioEq = attr(node, "data-audio-eq");
+  if (audioEq !== undefined) {
+    let values: unknown;
+    try { values = JSON.parse(audioEq); } catch { values = undefined; }
+    if ((tag === "video" || tag === "audio") && attr(node, "src")?.trim() && Array.isArray(values) && values.length === 3 && values.every(value => typeof value === "number" && Number.isFinite(value) && value >= -12 && value <= 12)) {
+      clip.audioEq = [values[0], values[1], values[2]];
+    } else {
+      diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `EQ de áudio inválido em "${id}"`, { clipId: id, hint: "use três ganhos em dB entre -12 e 12 em áudio ou vídeo com src" }));
+    }
+  }
   const interpolation = attr(node, "data-frame-interpolation");
   if (interpolation !== undefined) {
     if (tag === "video" && attr(node, "src")?.trim() && rate >= 0.25 && rate < 1 && (interpolation === "fast" || interpolation === "medium" || interpolation === "slow")) {

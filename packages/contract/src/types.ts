@@ -69,6 +69,8 @@ export interface RawClip {
   videoGrade?: VideoGrade;
   videoOverlay?: VideoOverlay;
   volume?: number;
+  /** EQ de áudio em dB: graves, médios e agudos. */
+  audioEq?: [number, number, number];
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;
   volumeWindowStart?: number;

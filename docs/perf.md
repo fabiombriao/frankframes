@@ -46,10 +46,9 @@ idêntica ao PCM de entrada. Uma única rodada não caracteriza desempenho suste
 ou pico de VRAM; o áudio é decodificado e os arquivos trafegam pela memória do host.
 
 Com graves +6 dB e agudos −6 dB, o pico absoluto do exemplo subiu de 1,008 para 1,464. O protótipo
-não limita picos nem faz loudness, não implementa redução de ruído e não é usado no Studio. Antes de
-integrá-lo faltam aplicação não destrutiva por clip,
-preview e exportação equivalentes, tratamento de pico, cancelamento, distribuição do helper e testes
-de sincronismo com cortes, palavras e automação. A resposta de frequência é aproximada e não equivale
+não limita picos nem faz loudness e não implementa redução de ruído. A integração posterior ao Studio
+é experimental; ainda faltam tratamento de pico, distribuição do helper e cobertura ampliada de
+sincronismo com cortes, palavras e automação. A resposta de frequência é aproximada e não equivale
 a um equalizador paramétrico. A compilação exige CUDA Toolkit, MSVC e NumPy para o teste; depois de
 compilar o helper, rode `FF_TEST_CUDA_AUDIO_EQ=<executável> node --test packages/cli/test/cuda-audio-eq-experiment.test.ts`.
 
@@ -67,7 +66,7 @@ Uma API interna experimental posterior envolve o helper com cópia temporária, 
 saída nova publicada sem sobrescrita e cancelamento com espera pelo encerramento. A API valida tamanho,
 valores finitos e pico; não limita o sinal. Os testes cobrem origem alterada, destino existente, saída
 inválida, limpeza, cancelamento e helper CUDA real. A execução direta do binário continua sujeita à
-limitação de saída parcial acima. A API ainda não participa do preview, render, CLI ou interface.
+limitação de saída parcial acima. O mixer usa a API indiretamente no preview e no render.
 
 `experimentalCudaEqMedia` acrescenta decodificação de mídia para PCM e conversão para WAV float,
 ambas em FFmpeg, ao redor da API de EQ. O teste com helper CUDA real preservou integralmente as amostras
@@ -82,8 +81,16 @@ Um agrupador experimental aplica o EQ uma vez a janelas contíguas da mesma font
 48 kHz e devolve offsets relativos. Em áudio sintético com dois cortes, o PCM filtrado correspondeu à
 janela inteira amostra por amostra; o mixer produziu o mesmo resultado ao usar os offsets compartilhados,
 inclusive nos cenários testados com fades e velocidade 1,5×. Fonte de 44,1 kHz e janelas com lacuna
-foram recusadas. A conclusão vale para esses testes; áudio de vídeo, fontes descontínuas, efeitos de EQ
-diferentes entre clipes e integração automática ainda não foram cobertos pelo agrupador.
+foram recusadas. A conclusão vale para esses testes; áudio de vídeo, fontes descontínuas e efeitos de EQ
+diferentes entre clipes ainda não foram cobertos pelo agrupador. O mixer agrupa automaticamente os
+cortes contíguos elegíveis e recusa fontes incompatíveis para essa operação.
+
+O contrato e o inspetor passaram a enviar o EQ ao mesmo mixer usado por preview e render. Em aceite
+opt-in, uma senoide com +6 dB nos graves alterou o preview; o áudio AAC do MP4 CEF/Vulkan teve
+correlação superior a 0,98 e nível a menos de 10% do preview. Outro teste aplicou e desfez o ajuste
+pelo Studio e confirmou que o áudio de origem permaneceu intacto. Pedidos simultâneos para a mesma
+chave de preview passaram a aguardar um único mix no mesmo processo. A fonte de EQ é um helper externo
+configurado explicitamente; os limites de fonte, emendas, picos e efeitos ainda se aplicam.
 
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 

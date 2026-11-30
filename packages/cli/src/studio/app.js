@@ -62,6 +62,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const fieldOffset = document.getElementById("fieldOffset");
   const fieldVolume = document.getElementById("fieldVolume");
   const fieldGainDb = document.getElementById("fieldGainDb");
+  const audioEqFields = [document.getElementById("audioEqLow"), document.getElementById("audioEqMid"), document.getElementById("audioEqHigh")];
   const fieldFadeIn = document.getElementById("fieldFadeIn");
   const fieldFadeOut = document.getElementById("fieldFadeOut");
   const fieldRole = document.getElementById("fieldRole");
@@ -576,6 +577,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       end: end !== null ? end : start !== null && duration !== null ? start + duration : null,
       offset: asNumber(raw.offset) ?? 0,
       volume: asNumber(raw.volume),
+      audioEq: Array.isArray(raw.audioEq) && raw.audioEq.length === 3 ? raw.audioEq : null,
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
       speedCurve: raw.speedCurve ?? null,
@@ -1071,6 +1073,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     showField(fieldOffset, formatNumber(clip.offset));
     showField(fieldVolume, formatNumber(clip.volume));
     showField(fieldGainDb, clip.volume === 0 ? "" : formatNumber(20 * Math.log10(clip.volume ?? 1)));
+    document.getElementById("audioEqFields").hidden = !clip.editable || !clip.hasAudio || !clip.mediaSrc;
+    audioEqFields.forEach((field, index) => showField(field, formatNumber(clip.audioEq?.[index] ?? 0)));
     showField(fieldFadeIn, formatNumber(clip.fadeIn));
     showField(fieldFadeOut, formatNumber(clip.fadeOut));
     updateFadeWarning();
@@ -3166,6 +3170,11 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     }
     if (fieldInterpolation.value !== fieldInterpolation.dataset.shown) attributes["data-frame-interpolation"] = fieldInterpolation.value || null;
     if (fieldLabel.value !== fieldLabel.defaultValue) attributes["data-ff-label"] = fieldLabel.value || null;
+    if (!document.getElementById("audioEqFields").hidden && audioEqFields.some(field => field.value !== field.dataset.shown)) {
+      const values = audioEqFields.map(field => field.value.trim() === "" ? NaN : Number(field.value));
+      if (values.some(value => !Number.isFinite(value) || value < -12 || value > 12)) changes.errors.push("Informe ganhos de EQ entre -12 e 12 dB.");
+      else attributes["data-audio-eq"] = values.every(value => value === 0) ? null : JSON.stringify(values);
+    }
     if (fieldGainDb.value !== fieldGainDb.dataset.shown) {
       const db = Number(fieldGainDb.value);
       const gain = 10 ** (db / 20);

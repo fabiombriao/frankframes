@@ -70,6 +70,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-clip-id` | identidade estável, alvo de `data-start`; padrão `<tag>#<n>` |
 | `data-animation-elapsed` / `data-animation-duration` | Segundos finitos não negativos: tempo decorrido no início visível e duração original do motion. Decorrido positivo exige duração explícita; o intervalo visível deve caber nela, inclusive após probe. Valores inválidos geram `E_ANIMATION_ANCHOR_INVALID`. O motion usa a duração original e sua origem antecede o início visível pelo tempo decorrido. |
 | `data-offset` | instante dentro da fonte, segundos ≥ 0. **Nome único** para esse conceito |
+| `data-audio-eq` | Em áudio ou vídeo com `src`, JSON `[graves,médios,agudos]` em dB, três números finitos de −12 a 12. EQ ativo exige helper NVIDIA CUDA configurado em `FRANKFRAMES_AUDIO_EQ_CUDA`. Valores inválidos impedem o render. |
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
 | `data-preserve-pitch` | Áudio ou vídeo. `true` (padrão) conserva o tom ao mudar velocidade. `false` deixa a frequência acompanhar a taxa. |
 | `data-freeze-frame` | Vídeo com duração explícita e interpolação desligada. `true` mantém o quadro da fonte em `data-offset` e silencia o clip. |
@@ -2012,7 +2013,7 @@ O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e 
 
 **Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. Cortes dentro de qualquer fade, extensão que deslocaria um fade de entrada e alteração de fade de saída maior que a duração original são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico. Keyframes de volume continuam sujeitos às restrições anteriores.
 
-### Faster Whisper local CUDA (API backend)
+### Equalização CUDA experimental
 
 **Experimento de EQ CUDA (EDT-138).** `experimentalCudaAudioEq` é uma API interna opt-in para PCM
 estéreo float32 little-endian a 48 kHz; recebe helper já instalado, três ganhos de −12 a +12 dB e
@@ -2022,8 +2023,8 @@ confere tamanho e amostras finitas, mede pico absoluto e informa `exceedsFullSca
 limitação nem altera o áudio de entrada. A saída é publicada com link sem sobrescrever arquivo existente;
 cancelamento antes da publicação encerra a tarefa e limpa temporários. Se o cancelamento coincidir com
 a publicação, um link concluído prevalece. Falha de limpeza após publicação informa `published: true`.
-Não há fallback para CPU nem integração com preview, render ou interface; a confiança no helper é
-responsabilidade do chamador e as transferências de PCM atravessam o host.
+Não há fallback para CPU; a confiança no helper é responsabilidade do chamador e as transferências de
+PCM atravessam o host. O mixer usa esta API indiretamente, conforme os limites abaixo.
 
 `experimentalCudaEqMedia` prepara uma cópia da primeira faixa de áudio de uma mídia como WAV float
 estéreo a 48 kHz com o EQ CUDA experimental. A cópia da origem é verificada por SHA-256, e o WAV é
@@ -2034,24 +2035,30 @@ reconstruir lacunas com o mesmo `aresample` do mixer; o chamador usa offset zero
 com uma lacuna e início deslocado cobrem cortes específicos, não todas as descontinuidades, velocidades,
 fades ou limites de divisão. O filtro usa preenchimento com zero nas bordas da janela, portanto tratar
 clipes adjacentes isoladamente pode alterar amostras na emenda. Metadados da fonte não são preservados.
-Esta função não é conectada ao preview, render ou Studio.
+O mixer usa esta função indiretamente no preview e no render quando o EQ está ativo.
 
 `experimentalCudaEqContiguousClips` aceita de 1 a 1024 janelas contíguas em quadros de áudio de uma
 mesma fonte e filtra o intervalo conjunto uma única vez. Só aceita WAV PCM estéreo 48 kHz, início
 zero e duração conhecida; a validação ocorre na cópia, antes do processamento. As janelas são inteiras,
 positivas e dentro da fonte. A saída informa offsets em amostras relativos ao WAV derivado. Janelas
 descontínuas ou fonte incompatível falham antes de publicar; o EQ e seu contexto são compartilhados
-na emenda. A API é experimental e ainda não conecta esse agrupamento à timeline do Studio.
+na emenda. O mixer aplica esse agrupamento automaticamente aos clipes contíguos elegíveis.
 
-O `mixAudio` aceita internamente `audioEq: [graves, médios, agudos]` em dB e `cudaEqHelper`, com
+O `mixAudio` aceita `audioEq: [graves, médios, agudos]` em dB e `cudaEqHelper`, com
 configuração alternativa por `FRANKFRAMES_AUDIO_EQ_CUDA`; não há fallback de processamento para CPU.
 Valores neutros mantêm o caminho existente. Com EQ ativo, prepara a janela autoral na GPU antes de
 velocidade constante, volume e fades; clips contíguos elegíveis com a mesma fonte e ganhos compartilham
 o filtro. A emenda compartilhada exige WAV PCM estéreo de 48 kHz e alinhamento de amostras; fontes fora
 desse subconjunto retornam erro. Curva de velocidade, reversão, preenchimento de fonte e mix em outra
 taxa ainda são recusados com EQ ativo. Um pico de EQ acima de 1 gera aviso, mas ainda pode saturar no
-mix PCM; não é um limitador. Apenas chamadas internas explícitas usam esse caminho: os atributos de
-composição, preview e controles do Studio ainda não o ativam.
+mix PCM; não é um limitador. O atributo `data-audio-eq` ativa o mesmo caminho no preview e no render,
+e o inspetor do Studio permite editar cada ganho. A chave do cache de preview inclui o hash do helper,
+e a ausência ou troca do executável não reaproveita silenciosamente um mix antigo. Pedidos concorrentes
+da mesma chave são serializados no mesmo processo; cancelamento enquanto espera não libera outro mix
+antes do ativo terminar. A instalação e distribuição do helper, suporte aos casos recusados e redução
+de ruído de voz ainda não estão concluídos.
+
+### Faster Whisper local CUDA (API backend)
 
 `resolveProvider({ provider: "faster-whisper", fasterWhisper: { python, modelPath, cudaPaths } })` seleciona explicitamente o adaptador. `python` aponta ao Python com faster-whisper e CTranslate2 instalados; `modelPath` é o diretório absoluto de um modelo CTranslate2 já instalado e `cudaPaths` contém diretórios absolutos das bibliotecas CUDA/cuBLAS e cuDNN compatíveis. A entrada pode ser áudio ou vídeo suportado pelo faster-whisper. O processo filho usa CUDA e float16, dois threads de CPU, beam size 1 e timestamps de palavras em segundos relativos à fonte; idioma e cancelamento seguem o contrato `Transcriber`. Não há instalação, download ou fallback para CPU. Erros de inicialização, CUDA ou inferência retornam `E_WHISPER_FAILED`; configuração inválida retorna `E_TRANSCRIBE_UNAVAILABLE` e saída inválida `E_WHISPER_OUTPUT`. A saída JSON do processo é limitada a 16 MiB; exceder o limite encerra o processo e retorna `E_WHISPER_OUTPUT`. Mensagens do processo filho não são repassadas ao usuário, pois podem conter dados sensíveis. No Linux, os diretórios CUDA também são adicionados a `LD_LIBRARY_PATH`.
 

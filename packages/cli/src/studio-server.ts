@@ -1498,6 +1498,7 @@ data: ${JSON.stringify(job)}
         end: clip.end ?? null,
         offset: clip.offset,
         playbackRate: clip.playbackRate,
+        audioEq: clip.audioEq ?? null,
         speedCurve: clip.speedCurve ?? null,
         videoGrade: clip.videoGrade ?? null,
         videoOverlay: clip.videoOverlay ?? null,

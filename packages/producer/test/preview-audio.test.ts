@@ -552,6 +552,51 @@ test("renderPreviewAudio gera o WAV com a duração da composição e reaproveit
   assert.notEqual(third.key, first.key, "arquivo de mídia mudou");
 });
 
+test("pedidos simultâneos do mesmo preview compartilham o mix publicado", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-preview-audio-concurrent-");
+  await writeFile(join(dir, "tom.wav"), tone(2));
+  const composition = compositionOf(`<audio data-clip-id="m" src="tom.wav" data-start="0" data-duration="2"></audio>`, 2);
+  const options = { prepared: { composition, entryDir: dir, seconds: 2 }, ffmpeg: pair.ffmpeg, cacheDir: join(dir, "cache") };
+  const [first, second] = await Promise.all([renderPreviewAudio(options), renderPreviewAudio(options)]);
+  assert.ok(first && second && "file" in first && "file" in second);
+  assert.equal(first.file, second.file);
+  assert.deepEqual([first.cached, second.cached].sort(), [false, true]);
+  assert.deepEqual(await readdir(options.cacheDir), [`${first.key}.wav`]);
+});
+
+test("cancelar preview na fila não libera o próximo antes da publicação ativa", async t => {
+  const dir = await tempDir(t, "ff-preview-audio-queue-");
+  await writeFile(join(dir, "tom.wav"), tone(1));
+  const composition = compositionOf(`<audio data-clip-id="m" src="tom.wav" data-start="0" data-duration="1"></audio>`, 1);
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let calls = 0;
+  const mixImpl: typeof mixAudio = async options => {
+    calls++;
+    started.resolve();
+    await release.promise;
+    await writeFile(options.outPath, tone(1));
+    return { outPath: options.outPath, warnings: [] };
+  };
+  const options = { prepared: { composition, entryDir: dir, seconds: 1 }, ffmpeg: "não utilizado", cacheDir: join(dir, "cache"), mixImpl };
+  const first = renderPreviewAudio(options);
+  await started.promise;
+  const controller = new AbortController();
+  const second = renderPreviewAudio({ ...options, signal: controller.signal });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const third = renderPreviewAudio(options);
+  controller.abort();
+  await assert.rejects(second, /mix cancelado/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(calls, 1);
+  release.resolve();
+  const [published, cached] = await Promise.all([first, third]);
+  assert.ok(published && cached && "file" in published && "file" in cached);
+  assert.equal(published.cached, false);
+  assert.equal(cached.cached, true);
+  assert.equal(calls, 1);
+});
+
 test("renderPreviewAudio com sinal já cancelado falha com E_PREVIEW_AUDIO e não deixa arquivo no cache", async (t) => {
   const pair = await ffmpegPair(t);
   if (pair === null) return;
@@ -568,6 +613,19 @@ test("renderPreviewAudio com sinal já cancelado falha com E_PREVIEW_AUDIO e nã
     (error: unknown) => error instanceof PreviewAudioError && error.code === "E_PREVIEW_AUDIO",
   );
   assert.deepEqual(await readdir(join(dir, "cache")), [], "cache sem arquivo parcial");
+});
+
+test("preview de EQ já cancelado informa cancelamento em vez de falha CUDA", async t => {
+  const dir = await tempDir(t, "ff-preview-eq-cancel-");
+  const media = join(dir, "tom.wav"), helper = join(dir, "helper.bin");
+  await writeFile(media, tone(1)); await writeFile(helper, "helper");
+  const composition = compositionOf(`<audio data-clip-id="m" src="tom.wav" data-start="0" data-duration="1" data-audio-eq='[6,0,0]'></audio>`, 1);
+  const old = process.env.FRANKFRAMES_AUDIO_EQ_CUDA;
+  process.env.FRANKFRAMES_AUDIO_EQ_CUDA = helper;
+  try {
+    const controller = new AbortController(); controller.abort();
+    await assert.rejects(renderPreviewAudio({ prepared: { composition, entryDir: dir, seconds: 1 }, ffmpeg: "não usado", cacheDir: join(dir, "cache"), signal: controller.signal }), /mix cancelado/);
+  } finally { if (old === undefined) delete process.env.FRANKFRAMES_AUDIO_EQ_CUDA; else process.env.FRANKFRAMES_AUDIO_EQ_CUDA = old; }
 });
 
 test("mixAudio com format wav entrega pcm_s16le; o padrão continua aac", async (t) => {
