@@ -133,3 +133,8 @@ Execução local em 2026-11-29 no HEAD `35f5206`, modelo small em cache, Python 
 Investigação dos artefatos de 2026-11-29: com seek e paint aguardados, a barra de controles sobreposta reduziu o PSNR dos quadros 2, 12 e 16 a 20,94, 20,40 e 20,17 dB. Ocultando-a, os valores foram 37,04, 37,08 e 36,76 dB. O teste original também não aguardava o seek. Essas medições não demonstram equivalência dos demais quadros.
 
 Reteste local no commit-base `f65fb57`, em 2026-11-29: aceite completo aprovado com CUDA, rota `cef-vulkan` estrita e áudio de 3 s; os mesmos três valores passaram no piso de 35 dB. Com a barra mantida visível, o teste falhou no quadro 2 (20,94 dB). Os diretórios temporários privados desta investigação (`ff-edt130-private-j2IzP3`, `ff-edt130-private-pd1qM7` e `ff-psnr-private-*`) permanecem no diretório temporário para inspeção e devem ser removidos pelo operador quando não forem mais necessários. A fonte original foi preservada.
+## Revisão de cortes no Studio
+
+Selecione um clipe com áudio, escolha o provedor e clique em **Transcrever**. Se houver tempos por palavra, abra **Revisar cortes**. As sugestões começam desmarcadas. Marque as palavras manualmente ou use **Marcar sugestões** para selecionar interjeições curtas.
+
+Use **Ouvir original** e **Ouvir com os cortes** para comparar o mesmo trecho. O Studio propõe cortes na grade de quadros, preserva palavras vizinhas e pede nova transcrição quando a mídia ou a composição muda. **Cancelar revisão** devolve o player ao tempo e ao estado de reprodução anteriores. A prévia dispensa gravação de mídia ou da timeline.

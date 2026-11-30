@@ -89,7 +89,7 @@ import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, br
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
 import { readTransactionFile, recoverTransaction } from "./studio-transaction.ts";
-import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
+import { planTranscriptCuts, resolveProvider, TranscribeError, transcriptReviewWords, wordsToTimeline } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
@@ -152,6 +152,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/brand.js": "brand.js",
   "/projects.js": "projects.js",
   "/text-format.js": "text-format.js",
+  "/transcript-review.js": "transcript-review.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -3083,6 +3084,40 @@ data: ${JSON.stringify(job)}
         }
         return;
         } finally { res.off("close", disconnected); }
+      }
+      if (pathname === "/api/transcribe/review") {
+        const { token, clipId, revision, selected } = objectBody(await bodyJson(req));
+        const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
+        if (!item || item.expires <= Date.now()) throw new ReplyError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou. Transcreva o clipe novamente.");
+        const pending = JSON.parse(item.json) as Pending;
+        if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "A seleção mudou. Reabra a transcrição.");
+        const source = await readLocked(entryPath, "utf8");
+        if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file) {
+          throw new ReplyError(409, "E_SOURCE_STALE", "A composição ou a mídia mudou. Transcreva o clipe novamente.");
+        }
+        const composition = loadComposition(source);
+        const clip = composition.clips.find(item => item.id === clipId);
+        if (!composition.ok || !clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clipe não está resolvido.");
+        if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Escolha uma transcrição com tempos por palavra para revisar cortes.");
+        if (selected !== undefined && (!Array.isArray(selected) || selected.some(value => !Number.isSafeInteger(value)))) {
+          throw new ReplyError(400, "E_TRANSCRIPT_CUT", "Seleção de palavras inválida.");
+        }
+        if (selected?.length && await hashMedia(pending.file) !== pending.mediaHash) {
+          throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Transcreva o clipe novamente.");
+        }
+        const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
+        try {
+          const words = transcriptReviewWords(pending.words, window);
+          const cuts = planTranscriptCuts(words, selected ?? [], window, composition.fps);
+          if (sourceRevision(await readLocked(entryPath, "utf8")) !== pending.revision) {
+            throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a revisão.");
+          }
+          sendJson(res, 200, { words, cuts, start: clip.start, end: clip.end, fps: composition.fps });
+        } catch (error) {
+          if (error instanceof TranscribeError) throw new ReplyError(400, error.code, error.message);
+          throw error;
+        }
+        return;
       }
       if (pathname === "/api/transcribe/apply") {
         await serial(async () => {

@@ -171,6 +171,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_TRANSCRIBE_TOO_LARGE` | erro | studio |
 | `E_TRANSCRIBE_UNAVAILABLE` | erro | transcrição |
 | `E_TRANSCRIBE_WORDS` | erro | studio |
+| `E_TRANSCRIPT_CUT` | erro | transcrição |
 | `E_TRANSITION_GAP` | erro | edição |
 | `E_TRANSITION_PARTNER` | erro | contrato |
 | `E_TRIM_OUT_OF_RANGE` | erro | edição |

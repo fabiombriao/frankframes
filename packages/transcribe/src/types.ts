@@ -37,6 +37,7 @@ export interface ProviderConfig {
 
 export const TRANSCRIBE_ERROR_CODES = [
   "E_WORD_TIMELINE",
+  "E_TRANSCRIPT_CUT",
   "E_TRANSCRIBE_UNAVAILABLE",
   "E_WHISPER_MISSING",
   "E_WHISPER_FAILED",

@@ -10,6 +10,78 @@ import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { TranscribeError } from "@frankframes/transcribe";
 
+test("EDT-131 revisão salta palavras no player e cancela sem gravar alterações", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-transcript-review-");
+  const entry = join(dir, "index.html");
+  const audio = join(dir, "a.wav");
+  const html = '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" data-start="1" data-duration="3" src="a.wav"></audio><div data-clip-id="cue" data-start="1" data-duration="2">Legenda original</div></div>';
+  const samples = 48_000;
+  const wave = Buffer.alloc(44 + samples * 2);
+  wave.write("RIFF", 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write("WAVEfmt ", 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(16_000, 24); wave.writeUInt32LE(32_000, 28); wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34); wave.write("data", 36); wave.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) wave.writeInt16LE(Math.round(1000 * Math.sin(i * Math.PI / 20)), 44 + i * 2);
+  await writeFile(entry, html);
+  await writeFile(audio, wave);
+  const words = [
+    { word: "vamos", start: 0.35, end: 0.6 },
+    { word: "hã", start: 0.9, end: 1.4 },
+    { word: "editar", start: 1.65, end: 2.1 },
+  ];
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({
+    name: "fake", transcribe: async () => ({ provider: "fake", text: "vamos hã editar", segments: [], words }),
+  }) });
+  t.after(() => studio.close());
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox"] });
+  t.after(() => browser.close());
+  const post = (route: string, body: object) => fetch(studio.url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const session = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as object;
+  const historyBefore = await (await fetch(studio.url + "api/history")).text();
+  const projected = await post("api/transcribe/review", { ...session, selected: [1] });
+  assert.equal(projected.status, 200, await projected.clone().text());
+  assert.deepEqual((await projected.json() as { cuts: unknown }).cuts, [{ startFrame: 57, endFrame: 72 }]);
+  assert.equal((await post("api/transcribe/review", { ...session, selected: [1, 1] })).status, 400);
+
+  const page = await browser.newPage();
+  await page.goto(studio.url);
+  const clip = '.clip-bar[data-clip-id="a"]';
+  await page.waitForSelector(clip);
+  await page.$eval(clip, elem => elem.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await page.select("#transcribeProvider", "local");
+  await page.click("#transcribeButton");
+  await page.waitForSelector("#transcriptReviewButton", { visible: true });
+  await page.click("#transcriptReviewButton");
+  await page.waitForSelector('[data-word-index="1"]');
+  assert.equal(await page.$$eval("#transcriptWords input:checked", items => items.length), 0);
+  await page.click("#transcriptMarkSuggested");
+  assert.deepEqual(await page.$$eval("#transcriptWords input:checked", items => items.map(item => (item as HTMLElement).dataset.wordIndex)), ["1"]);
+  const player = await (await page.waitForSelector("#player"))?.contentFrame();
+  assert.ok(player);
+  await player.waitForFunction("typeof window.__ff?.startLive === 'function'");
+  await player.evaluate(`window.__ff.stopLive(); window.__ff.seek(350);
+    window.reviewTransport = [];
+    window.__ff.transportHooks.push(event => window.reviewTransport.push(event));`);
+  await page.click("#transcriptPlayCuts");
+  await page.waitForFunction(() => document.querySelector("#transcriptReviewStatus")?.textContent?.includes("Tocando a prévia"));
+  try {
+    await player.waitForFunction("window.reviewTransport.some(event => event.type === 'start' && Math.abs(event.ms - 2400) < 1)", { timeout: 4000 });
+  } catch (error) {
+    const transport = await player.evaluate("({ events: window.reviewTransport, now: window.__ff.now(), errors: window.__ff.liveErrors })");
+    assert.fail(JSON.stringify(transport) + "\n" + error);
+  }
+  await page.click("#transcriptCancelReview");
+  assert.equal(await player.evaluate("window.__ff.now()"), 350);
+  assert.equal(await player.evaluate("window.__ff.playing()"), false);
+  assert.equal(await readFile(entry, "utf8"), html);
+  assert.deepEqual(await readFile(audio), wave);
+  assert.equal(await (await fetch(studio.url + "api/history")).text(), historyBefore);
+  await writeFile(audio, Buffer.concat([wave, Buffer.from([0])]));
+  assert.equal((await post("api/transcribe/review", { ...session, selected: [1] })).status, 409);
+});
+
 test("Studio entrega a chave configurada ao provedor sem retorná-la ao navegador", async t => {
   const dir = await tempDir(t, "ff-transcribe-env-");
   const entry = join(dir, "index.html");

@@ -7,6 +7,7 @@ import { createLayerEditor } from "/layers.js";
 import { setupBrandPanel } from "/brand.js";
 import { setupProjectsPanel } from "/projects.js";
 import { textFormatControls } from "/text-format.js";
+import { setupTranscriptReview } from "/transcript-review.js";
 
 (() => {
   "use strict";
@@ -657,7 +658,7 @@ import { textFormatControls } from "/text-format.js";
     state.inspectorDirty = false;
     transcribeSection.hidden = true;
     transcribeSelection = null;
-    transcribeController?.abort();
+    resetTranscription();
     cancelTranscription.hidden = true;
     document.getElementById("generateCaptionsButton").disabled = false;
     ++transcribeRequest;
@@ -676,6 +677,7 @@ import { textFormatControls } from "/text-format.js";
 
   const transcribeSection = document.getElementById("transcribeSection");
   const transcribeResult = document.getElementById("transcribeResult");
+  const transcriptReview = setupTranscriptReview(player);
   let transcribeSelection = null;
   let transcribeRequest = 0;
   let transcription = null;
@@ -688,6 +690,12 @@ import { textFormatControls } from "/text-format.js";
   const modelStatus = document.getElementById("transcribeModelsStatus");
   let modelsProvider = providerSelect.value;
   let modelsRequest = 0;
+  function resetTranscription() {
+    transcribeController?.abort();
+    transcription = null;
+    transcribeApply.hidden = true;
+    transcriptReview.setTranscription(null);
+  }
   providerSelect.addEventListener("change", async () => {
     const provider = providerSelect.value;
     modelsProvider = provider;
@@ -711,14 +719,14 @@ import { textFormatControls } from "/text-format.js";
     }
   });
   const preset = () => document.querySelector('input[name="captionPreset"]:checked').value;
-  cancelTranscription.addEventListener("click", () => { ++transcribeRequest; transcribeController?.abort(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Transcrição cancelada. O provedor remoto pode continuar processando."; });
+  cancelTranscription.addEventListener("click", () => { ++transcribeRequest; resetTranscription(); transcribeController = null; cancelTranscription.hidden = true; document.getElementById("transcribeButton").disabled = false; document.getElementById("generateCaptionsButton").disabled = false; transcribeResult.textContent = "Transcrição cancelada. O provedor remoto pode continuar processando."; });
   async function runTranscription(generate) {
     const clipId = state.selectedId;
     const provider = document.getElementById("transcribeProvider").value;
     if (!clipId) return;
     if (provider !== modelsProvider) { transcribeResult.textContent = "Aguarde a seleção do provedor."; return; }
     if (!provider) { transcribeResult.textContent = "Escolha um provedor para transcrever."; return; }
-    transcription = null; transcribeApply.hidden = true;
+    resetTranscription();
     const request = ++transcribeRequest;
     const button = document.getElementById("transcribeButton");
     const generateButton = document.getElementById("generateCaptionsButton");
@@ -733,7 +741,17 @@ import { textFormatControls } from "/text-format.js";
       const result = await response.json();
       if (request === transcribeRequest && state.selectedId === clipId) {
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.") + (result.diagnostics?.some(d => d.hint) ? "\n" + result.diagnostics.filter(d => d.hint).map(d => d.hint).join(" ") : "");
-        if (response.ok) { transcription = { token: result.token, revision: result.revision, clipId, segmentOnly: !result.words?.length && result.segments?.length > 0 }; if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra."; transcribeApply.hidden = false; if (generate) { cancelTranscription.hidden = true; await applyTranscription(style); } }
+        if (response.ok) {
+          const { token, revision, words, segments } = result;
+          transcription = { token, revision, clipId, segmentOnly: !words?.length && segments?.length > 0 };
+          if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra.";
+          transcribeApply.hidden = false;
+          if (!generate && words?.length) transcriptReview.setTranscription({ token, revision, clipId });
+          if (generate) {
+            cancelTranscription.hidden = true;
+            await applyTranscription(style);
+          }
+        }
       }
     } catch (error) {
       if (request === transcribeRequest && state.selectedId === clipId) transcribeResult.textContent = "Falha ao solicitar transcrição.";
@@ -750,7 +768,8 @@ import { textFormatControls } from "/text-format.js";
     try {
       const result = await mutate("POST", "/api/transcribe/apply", { ...transcription, style });
       if (!result.ok) { transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido"); return; }
-      applyHistory(result.payload.history); transcription = null; transcribeApply.hidden = true;
+      applyHistory(result.payload.history);
+      resetTranscription();
       await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas." + (segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "");
     } catch (error) { transcribeResult.textContent = "Falha ao aplicar: " + error.message; }
     finally { transcribeApply.disabled = false; }
@@ -764,7 +783,15 @@ import { textFormatControls } from "/text-format.js";
       return;
     }
     transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio;
-    if (transcribeSelection !== clip.id) { transcribeController?.abort(); cancelTranscription.hidden = true; document.getElementById("generateCaptionsButton").disabled = false; transcription = null; transcribeApply.hidden = true; ++transcribeRequest; document.getElementById("transcribeButton").disabled = false; transcribeResult.textContent = ""; transcribeSelection = clip.id; }
+    if (transcribeSelection !== clip.id) {
+      resetTranscription();
+      cancelTranscription.hidden = true;
+      document.getElementById("generateCaptionsButton").disabled = false;
+      ++transcribeRequest;
+      document.getElementById("transcribeButton").disabled = false;
+      transcribeResult.textContent = "";
+      transcribeSelection = clip.id;
+    }
     inspector.hidden = false;
     inspectorEmpty.hidden = true;
     compositionForm.hidden = true;

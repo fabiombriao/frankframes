@@ -393,6 +393,25 @@
         <button id="cancelTranscription" type="button" hidden>Cancelar transcrição</button>
         <button id="transcribeButton" type="button">Transcrever fonte selecionada</button>
         <button id="transcribeApply" type="button" hidden>Aplicar legendas</button><p>Provedores remotos recebem o arquivo de mídia. Para revisar antes de aplicar, use “Transcrever fonte selecionada”.</p><p id="transcribeResult" aria-live="polite" style="white-space: pre-wrap"></p>
+        <button id="transcriptReviewButton" type="button" hidden>Revisar cortes</button>
+        <section id="transcriptReview" aria-label="Revisão de cortes" hidden>
+          <div class="export-actions">
+            <button id="transcriptMarkSuggested" type="button">Marcar sugestões</button>
+            <button id="transcriptClear" type="button">Limpar seleção</button>
+          </div>
+          <label>Buscar palavra <input id="transcriptFilter" type="search"></label>
+          <ol id="transcriptWords" class="transcript-words"></ol>
+          <div class="export-actions">
+            <button id="transcriptPrevPage" type="button">Página anterior</button>
+            <button id="transcriptNextPage" type="button">Próxima página</button>
+          </div>
+          <div class="export-actions">
+            <button id="transcriptPlayOriginal" type="button">Ouvir original</button>
+            <button id="transcriptPlayCuts" type="button">Ouvir com os cortes</button>
+            <button id="transcriptCancelReview" type="button">Cancelar revisão</button>
+          </div>
+          <p id="transcriptReviewStatus" role="status" aria-live="polite"></p>
+        </section>
       </section>
       <form id="inspector" hidden novalidate>
         <div class="clip-heading">

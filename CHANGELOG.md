@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio oferece revisão de cortes por palavra na transcrição. É possível ouvir a fala original e os saltos sugeridos, e cancelar voltando ao ponto inicial do player (EDT-131).
+
 - Studio formata trechos de texto com fontes locais, cores de marca, contorno e sombra. A compilação preserva as unidades e os tempos da tipografia cinética.
 - Geração atribui nomes a camadas reconhecíveis. As duas caixas de destaque do catálogo separam fundo, borda e detalhe gráfico para edição independente.
 

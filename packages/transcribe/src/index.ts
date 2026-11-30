@@ -17,3 +17,5 @@ export type {
 } from "./types.ts";
 export { wordsToTimeline } from "./timeline.ts";
 export type { TimelineClip } from "./timeline.ts";
+export { planTranscriptCuts, transcriptReviewWords } from "./cuts.ts";
+export type { ReviewWord, TranscriptCut } from "./cuts.ts";
