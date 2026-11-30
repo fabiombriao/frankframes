@@ -41,6 +41,24 @@ test("aceite CUDA: proxy preserva a orientação de um MOV e reutiliza o AV1", {
   });
 });
 
+test("aceite CUDA: proxy limita o lado maior sem ampliar fontes menores", { timeout: 90000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("ative FRANKFRAMES_GPU_ACCEPTANCE=1");
+  const pair = await resolveFfmpeg();
+  await withTempDir("ff-proxy-bounds-", async dir => {
+    for (const [input, expected] of [["1080x1920", [540, 960]], ["256x448", [256, 448]]] as const) {
+      const source = join(dir, input + ".mp4");
+      execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-init_hw_device", "cuda=ffgpu", "-filter_hw_device", "ffgpu",
+        "-f", "lavfi", "-i", `color=c=blue:s=${input}:r=12:d=0.25`, "-vf", "format=nv12,hwupload",
+        "-c:v", "av1_nvenc", source], { windowsHide: true });
+      const proxy = await generateProxy({ ...pair, source, cacheDir: join(dir, "cache") });
+      assert.equal(proxy.route, "nvidia");
+      const { streams: [track] } = JSON.parse(execFileSync(pair.ffprobe, ["-v", "error", "-nofind_stream_info",
+        "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", proxy.file], { encoding: "utf8", windowsHide: true }));
+      assert.deepEqual([track.width, track.height], expected);
+    }
+  });
+});
+
 test("limite temporário rejeita geração sem apagar temporário alheio", async () => {
   const dir = await mkdtemp(join(tmpdir(), "proxy-temp-limit-"));
   try {
@@ -288,7 +306,7 @@ try { await generateProxy(JSON.parse(process.argv[1])); console.log('SUCCESS'); 
           const initial = JSON.stringify({ real, metadata: [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String), hash: createHash("sha256").update(await readFile(real)).digest("hex") });
           // A rota é conhecida pelo resultado do inventário físico nesta execução.
           const route = process.platform === "win32" && execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).PNPDeviceID"], { encoding: "utf8" }).includes("VEN_10DE") ? "nvidia" : "cpu";
-          const key = createHash("sha256").update(JSON.stringify({ version: 4, initial, selected: route })).digest("hex");
+          const key = createHash("sha256").update(JSON.stringify({ version: 5, initial, selected: route })).digest("hex");
           await mkdir(join(cacheDir, key));
           await copyFile(join(cacheDir, partial, "proxy.mp4"), join(cacheDir, key, "proxy.mp4"));
           await copyFile(join(cacheDir, partial, "sha256"), join(cacheDir, key, "sha256"));

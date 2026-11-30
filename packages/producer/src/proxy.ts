@@ -11,6 +11,8 @@ import { physicalVideoGpuPolicy, VideoGpuPolicyError } from "./video-gpu-policy.
 
 const run = promisify(execFile);
 const cudaInput = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-nofind_stream_info"];
+const proxyMaxEdge = 960;
+const proxyScale = `w='min(${proxyMaxEdge},iw)':h='min(${proxyMaxEdge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
 async function runFfmpeg(file: string, args: string[], signal?: AbortSignal): Promise<void> {
   canceled(signal);
   await new Promise<void>((resolve, reject) => {
@@ -120,7 +122,7 @@ async function validate(file: string, ffprobe: string, ffmpeg: string, duration:
   const { stdout } = await run(ffprobe, ["-v", "error", "-nofind_stream_info", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height,duration:format=duration", "-of", "json", file], { signal, windowsHide: true });
   const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_name?: string; width?: number; height?: number; duration?: string }>; format?: { duration?: string } };
   const actual = Number(parsed.format?.duration ?? parsed.streams?.[0]?.duration);
-  if (parsed.streams?.[0]?.codec_name !== "av1" || !parsed.streams[0].width || !parsed.streams[0].height || !Number.isFinite(actual) || Math.abs(actual - duration) > Math.max(0.25, duration * 0.02)) throw new Error("codec ou duração do proxy inválido");
+  if (parsed.streams?.[0]?.codec_name !== "av1" || !parsed.streams[0].width || !parsed.streams[0].height || Math.max(parsed.streams[0].width, parsed.streams[0].height) > proxyMaxEdge || !Number.isFinite(actual) || Math.abs(actual - duration) > Math.max(0.25, duration * 0.02)) throw new Error("codec ou duração do proxy inválido");
   await runFfmpeg(ffmpeg, ["-v", "error", "-xerror", ...(selected === "nvidia" ? cudaInput : []), "-i", file,
     "-map", "0:v:0", ...(selected === "nvidia" ? ["-vf", "format=cuda"] : []), "-c:v", "wrapped_avframe", "-f", "null", "-"], signal);
 }
@@ -165,7 +167,7 @@ export async function generateProxy(options: ProxyOptions): Promise<ProxyResult>
     if (!facts.encoders.includes(selected === "nvidia" ? "av1_nvenc" : "libsvtav1")) throw new ProxyError("E_PROXY_ENCODER", "encoder AV1 indisponível", "Instale o FFmpeg permitido com o encoder necessário.");
     const real = JSON.parse(initial) as { real: string };
     const codec = await sourceCodec(real.real, ffprobe, signal);
-    const key = createHash("sha256").update(JSON.stringify({ version: 4, initial, selected })).digest("hex");
+    const key = createHash("sha256").update(JSON.stringify({ version: 5, initial, selected })).digest("hex");
     await mkdir(cacheDir, { recursive: true });
     const entry = join(cacheDir, key);
     const file = join(entry, "proxy.mp4");
@@ -184,7 +186,7 @@ export async function generateProxy(options: ProxyOptions): Promise<ProxyResult>
     temp = join(cacheDir, `.${randomUUID()}.partial`);
     await mkdir(temp);
     const output = join(temp, "proxy.mp4");
-    const args = ["-hide_banner", "-loglevel", "verbose", "-xerror", ...(selected === "nvidia" ? cudaInput : []), "-i", real.real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", selected === "nvidia" ? "scale_cuda=w='min(960,iw)':h=-2" : "scale='min(960,iw)':-2", "-c:v", selected === "nvidia" ? "av1_nvenc" : "libsvtav1", ...(selected === "nvidia" ? ["-pix_fmt", "cuda", "-preset", "p4", "-cq", "28"] : ["-preset", "10", "-crf", "42"]), "-c:a", "aac", "-fs", String(maxTemporaryBytes), "-n", output];
+    const args = ["-hide_banner", "-loglevel", "verbose", "-xerror", ...(selected === "nvidia" ? cudaInput : []), "-i", real.real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", (selected === "nvidia" ? "scale_cuda=" : "scale=") + proxyScale, "-c:v", selected === "nvidia" ? "av1_nvenc" : "libsvtav1", ...(selected === "nvidia" ? ["-pix_fmt", "cuda", "-preset", "p4", "-cq", "28"] : ["-preset", "10", "-crf", "42"]), "-c:a", "aac", "-fs", String(maxTemporaryBytes), "-n", output];
     try { await runFfmpeg(ffmpeg, args, signal); }
     catch (error) { throw diagnoseProxyFailure(error, selected, codec.description, signal); }
     if ((await stat(output)).size >= maxTemporaryBytes)

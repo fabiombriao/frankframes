@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Proxies de vídeo limitam o lado maior a 960 px com proporção preservada, inclusive na orientação vertical (EDT-127).
+
 - A geração de proxies AV1 usa CUDA/NVENC quando a NVIDIA é exposta pelo WSL. A inspeção de quadros e cenas informa quando o ambiente expõe DXG e a rota exige Vulkan (EDT-113, EDT-127).
 
 - O helper CEF ganha perfil opt-in de seek, inspeção, paint, transferência e encode. O perfil informa também os bytes de marcadores lidos pela aplicação (EDT-111).
