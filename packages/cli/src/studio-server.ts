@@ -1226,6 +1226,7 @@ data: ${JSON.stringify(job)}
         playbackRate: clip.playbackRate,
         frameInterpolation: clip.frameInterpolation ?? null,
         videoDenoise: clip.videoDenoise ?? 0,
+        videoStabilize: clip.videoStabilize ?? 0,
         volume: clip.volume ?? 1,
         role: clip.audioRole ?? null,
         text: authoredText.get(clip.id)?.text ?? null,

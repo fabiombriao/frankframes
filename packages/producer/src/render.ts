@@ -291,6 +291,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.videoDenoise !== undefined)) {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a redução de ruído exige exportação AV1 com CEF/Vulkan");
   }
+  if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.videoStabilize !== undefined)) {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a estabilização exige exportação AV1 com CEF/Vulkan");
+  }
   const layeredSources: LayeredSource[] = [];
   if (videos.length > 0 && options.layered !== true) {
     progress("extract", 20);
@@ -313,7 +316,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     const input = resolve(entryDir, clip.mediaSrc!);
     if (manifest === undefined || mediaDir === undefined) {
       layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
-        ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }) });
+        ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }),
+        ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }) });
       continue;
     }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
@@ -674,6 +678,9 @@ async function renderPipeline(
     if (cefExecutable === undefined && layered?.some(source => source.videoDenoise !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "redução de ruído requer o helper CEF/Vulkan");
     }
+    if (cefExecutable === undefined && layered?.some(source => source.videoStabilize !== undefined)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "estabilização requer o helper CEF/Vulkan");
+    }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
     if (options.vram === true && layerManifest !== undefined && cefExecutable === undefined) {
@@ -695,6 +702,7 @@ async function renderPipeline(
       let cefPercent = 25;
       try {
         await renderCefLayers({
+          ffmpeg,
           executable: cefExecutable, entry: prepared.entry, entryDir, html: page?.html ?? prepared.compiledHtml, sparse: page?.scripted === false,
           ...(layerManifest === undefined ? {} : { manifest: layerManifest }),
           sources: layered ?? [], viewport, fps, total: totalFrames, startFrame, directory: layersDir,

@@ -73,6 +73,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
 | `data-frame-interpolation` | Em `<video>` com velocidade de `0.25` até menos de `1`, aceita `fast`, `medium` e `slow`. Ausente desliga a interpolação. |
 | `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
+| `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
@@ -1637,6 +1638,8 @@ Escolha a câmera inicial e adicione trocas nos quadros do playhead. **Aplicar t
 No inspetor de vídeo, **Interpolação na exportação** grava a qualidade de câmera lenta no clip. Rápida, equilibrada e alta correspondem a `fast`, `medium` e `slow`. O efeito exige AV1 com CEF/Vulkan e suporte do driver ao fluxo óptico NVIDIA. Decodificação, interpolação, composição e codificação de vídeo usam a GPU. O filtro recebe somente o intervalo da fonte daquele clip, com uma cadência de amostragem derivada da velocidade e do FPS de saída. A grade e o intervalo de áudio da exportação continuam sendo os da timeline. A prévia normal do Studio mantém a velocidade e o tempo do clip com amostragem comum. Movimento com oclusões pode criar artefatos, que podem ser conferidos exportando um trecho.
 
 **Redução de ruído na exportação** ajusta a intensidade no inspetor do clip de vídeo. A rota AV1 CEF/Vulkan aplica o filtro espacial de redução de ruído na textura do próprio clip, antes da composição com as demais camadas. As opções de recorte, tempo e áudio mantêm a mesma interpretação. A prévia normal não aplica o retoque. Para conferir a intensidade escolhida, exporte um trecho pela rota GPU. A sondagem da rota testa o filtro quando algum clip usa intensidade maior que zero.
+
+**Estabilização na exportação** ajusta a compensação de tremor translacional e o recorte de segurança. A GPU compara pares de imagens reduzidas e envia ao host uma amostra de 16 bytes por par. A trajetória suave preserva panorâmicas lineares e reinicia em cortes ou quando o movimento é inconclusivo. O compositor aplica a correção na superfície Vulkan antes do recorte autoral e preserva a duração e o áudio. Na intensidade máxima, o recorte de segurança remove 4% em cada borda para cobrir a correção. A correção usa deslocamento global em X e Y e é aplicada na exportação AV1 CEF/Vulkan.
 
 O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara preview e quadros renderizados antes, com e após remover marcadores, em uma fixture com transparência e movimento, usando render em software.
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.

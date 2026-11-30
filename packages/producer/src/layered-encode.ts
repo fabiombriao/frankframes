@@ -9,6 +9,7 @@ import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps, RawClip } from "@frankframes/contract";
 import { planVideoFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
+import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
 import { colorShader, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOutputFilter, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
@@ -160,6 +161,7 @@ export interface LayeredSource {
   input: string;
   frameInterpolation?: NonNullable<RawClip["frameInterpolation"]>;
   videoDenoise?: number;
+  videoStabilize?: number;
 }
 
 function denoiseFilter(strength: number): string {
@@ -167,6 +169,7 @@ function denoiseFilter(strength: number): string {
 }
 
 interface LayeredEncodeOptions {
+  ffmpeg?: string;
   startFrame?: number;
   videoClock?: NonNullable<Parameters<typeof planVideoFrames>[5]>;
   capture: LayeredCapture;
@@ -393,6 +396,7 @@ async function buildLayeredArgs(
   let stream = 0;
   let segment = 0;
   const videoLabels: string[] = [];
+  const cameraMotion = new Map<string, Awaited<ReturnType<typeof measureCameraMotion>>>();
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
     const paddingFrames: number[] = [];
@@ -411,7 +415,7 @@ async function buildLayeredArgs(
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sources.find(({ timing }) => timing.clipId === current.clipId);
         if (!next || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
-            next.videoDenoise !== source.videoDenoise ||
+            next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
@@ -494,6 +498,46 @@ async function buildLayeredArgs(
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
       );
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
+      if (source.videoStabilize !== undefined) {
+        if (cefSources === undefined || options.ffmpeg === undefined) throw new LayeredError("estabilização exige CEF/Vulkan");
+        const inputFps = options.videoClock?.fps ?? fps;
+        const perSecond = inputFps.num / inputFps.den;
+        const radius = Math.max(1, Math.round(perSecond / 4));
+        const intensity = source.videoStabilize / 100;
+        let at = 0;
+        const positions = Array.from({ length: count }, (_, frame) => {
+          while (requested[at + 1] !== undefined && requested[at + 1]!.output <= frame) at++;
+          const raw = seekFrame + requested[at]!.raw;
+          return sampleFps === undefined ? raw : (source.timing.offset + raw * sampleFps.den / sampleFps.num) * perSecond;
+        });
+        const clipStart = Math.round(source.timing.offset * perSecond);
+        const clipEnd = clipStart + Math.max(1, Math.ceil(source.timing.duration * source.timing.playbackRate * perSecond - 1e-9));
+        const start = Math.max(clipStart, Math.floor(positions[0]!) - radius);
+        const stop = Math.max(start + 1, Math.min(clipEnd, Math.ceil(positions.at(-1)!) + radius + 1));
+        const key = JSON.stringify([source.input, inputFps.num, inputFps.den, start, stop]);
+        let measured = cameraMotion.get(key);
+        if (measured === undefined) {
+          try { measured = await measureCameraMotion(options.ffmpeg, source.input, inputFps, start, stop - start, directory, options.signal); }
+          catch (error) {
+            options.signal?.throwIfAborted();
+            const reason = String(error).trim().split(/\r?\n/).at(-1);
+            throw new LayeredError("a análise de estabilização em Vulkan falhou em " + initial.clipId + ": " + reason);
+          }
+          cameraMotion.set(key, measured);
+        }
+        const correction = stabilizeTrajectory(measured, radius, intensity);
+        const shifts = positions.map(position => {
+          const before = Math.max(0, Math.min(correction.length - 1, Math.floor(position - start)));
+          const after = Math.min(before + 1, correction.length - 1);
+          if (before === after || measured[after] === null) return correction[before]!;
+          const phase = Math.max(0, Math.min(1, position - start - before));
+          const [x0, y0] = correction[before]!, [x1, y1] = correction[after]!;
+          return [x0 + (x1 - x0) * phase, y0 + (y1 - y0) * phase] as const;
+        });
+        const shader = "stabilize-" + index + ".hook";
+        await writeFile(join(directory, shader), stabilizationShader(shifts, intensity));
+        filters.push("libplacebo=" + rgbVulkan + ":custom_shader_path=" + shader, "format=vulkan");
+      }
       if (source.videoDenoise !== undefined) {
         if (cefSources === undefined) throw new LayeredError("redução de ruído exige CEF/Vulkan");
         filters.push(denoiseFilter(source.videoDenoise));

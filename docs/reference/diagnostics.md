@@ -177,6 +177,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_VIDEO_CUDA` | erro | render |
 | `E_VIDEO_DENOISE_INVALID` | erro | contrato |
 | `E_VIDEO_OPACITY` | erro | render |
+| `E_VIDEO_STABILIZE_INVALID` | erro | contrato |
 | `E_VOLUME_INVALID` | erro | contrato |
 | `E_WAVEFORM_FAILED` | erro | studio |
 | `E_WAVEFORM_NO_AUDIO` | erro | studio |

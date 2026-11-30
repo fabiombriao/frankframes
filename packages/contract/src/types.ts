@@ -51,6 +51,8 @@ export interface RawClip {
   frameInterpolation?: "fast" | "medium" | "slow";
   /** Intensidade da redução de ruído de imagem em Vulkan. Ausente ou zero desliga. */
   videoDenoise?: number;
+  /** Intensidade de estabilização translacional de 0 a 100. Ausente ou zero desliga. */
+  videoStabilize?: number;
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;
