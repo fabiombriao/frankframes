@@ -28,15 +28,26 @@ export async function expandCssImports(css: string, source: string, target: stri
       if (item.type !== "Atrule" || !item.loc || item.block || item.prelude?.type !== "AtrulePrelude") throw new Error("@import inválido");
       const components = item.prelude.children.toArray();
       const url = components[0];
-      if (!url || (url.type !== "String" && url.type !== "Url") || components.length > 2 || (components[1] && components[1].type !== "MediaQueryList")) throw new Error("opções de @import não suportadas");
+      const options = components.slice(1);
+      const support = options.find(part => part.type === "Function" && part.name.toLowerCase() === "supports");
+      const media = options.find(part => part.type === "MediaQueryList");
+      if (!url || (url.type !== "String" && url.type !== "Url") || options.length > 2 || options.some(part => part !== support && part !== media) || (support && options.indexOf(support) !== 0) || (media && options.indexOf(media) !== options.length - 1)) throw new Error("opções de @import não suportadas");
+      let condition: string | undefined;
+      if (support?.type === "Function") {
+        const parts = support.children.toArray();
+        if (parts.length !== 1 || !["Declaration", "Condition", "Function"].includes(parts[0]!.type)) throw new Error("condição supports não suportada");
+        condition = parts[0]!.type === "Declaration" ? `(${generate(parts[0]!)})` : generate(parts[0]!);
+      }
       const href = url.value;
       if (!href || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(href) || /[?#\\]/.test(href)) throw new Error("@import deve apontar para folha local");
       const resolved = posix.normalize(posix.join(posix.dirname(file), href));
       if (!resolved || resolved === ".." || resolved.startsWith("../") || resolved.startsWith("/")) throw new Error("@import fora da composição");
       if (stack.includes(resolved)) throw new Error("ciclo de @import");
       output += relocateStylesheetUrls(text.slice(cursor, item.loc.start.offset), file, target);
-      const imported = await expand(await read(resolved), resolved, [...stack, resolved]);
-      output += components[1] ? `@media ${generate(components[1])}{${imported}}` : imported;
+      let imported = await expand(await read(resolved), resolved, [...stack, resolved]);
+      if (media) imported = `@media ${generate(media)}{${imported}}`;
+      if (condition) imported = `@supports ${condition}{${imported}}`;
+      output += imported;
       cursor = item.loc.end.offset;
     }
     return output + relocateStylesheetUrls(text.slice(cursor), file, target);
