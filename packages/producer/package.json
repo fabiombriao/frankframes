@@ -12,6 +12,7 @@
     "@frankframes/encode": "*",
     "@frankframes/engine": "*",
     "@mediapipe/tasks-vision": "1.2.3",
+    "css-tree": "3.2.1",
     "puppeteer-core": "25.18.1"
   },
   "files": [
@@ -22,5 +23,8 @@
   },
   "scripts": {
     "prepack": "node ../../scripts/prepack.mjs"
+  },
+  "devDependencies": {
+    "@types/css-tree": "2.3.11"
   }
 }
