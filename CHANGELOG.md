@@ -86,7 +86,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 - Gerador interno de proxies usa CUDA e AV1 NVENC na rota NVIDIA, com cache, cancelamento e diagnóstico de incompatibilidades; integração ao Studio ainda pendente.
 
-- Divisão de áudio e vídeo preserva janelas de fade e automação com velocidade constante; o áudio foi comparado em 0,5×, 1,25×, 1,5× e 2×, inclusive com ducking. Corrigido vazamento de áudio acelerado após o fim do clip. A imagem acelerada ainda precisa de aceite GPU.
+- Divisão de áudio e vídeo preserva janelas de fade e automação com velocidade constante; o áudio foi comparado em 0,5×, 1,25×, 1,5× e 2×, inclusive com ducking. Corrigido vazamento de áudio acelerado após o fim do clip. A imagem em 1,5× foi verificada por amostras em três quadros na rota CEF/Vulkan; outras velocidades e emendas seguem pendentes.
 
 - Studio identifica instâncias de subcomposições no preview e no render e permite editar sua cor de texto, com histórico e detecção de conflitos de fontes.
 

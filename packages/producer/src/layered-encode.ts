@@ -363,10 +363,34 @@ async function buildLayeredArgs(
     for (let first = 0; first < sequence.length;) {
       options.signal?.throwIfAborted();
       const initial = sequence[first]!;
-      const source = sources.find(({ timing }) => timing.clipId === initial.clipId);
-      if (source === undefined) throw new LayeredError(`vídeo sem fonte: ${initial.clipId}`);
+      const found = sources.find(({ timing }) => timing.clipId === initial.clipId);
+      if (found === undefined) throw new LayeredError(`vídeo sem fonte: ${initial.clipId}`);
+      let source: LayeredSource = found;
       let end = first + 1;
-      while (end < sequence.length && sequence[end]!.clipId === initial.clipId) end += 1;
+      let tail = source;
+      while (end < sequence.length) {
+        const current = sequence[end]!;
+        if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
+        const next = sources.find(({ timing }) => timing.clipId === current.clipId);
+        if (!next || next.input !== source.input || current.filter !== initial.filter ||
+            next.timing.playbackRate !== source.timing.playbackRate ||
+            JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
+            Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
+            Math.abs(next.timing.offset - (tail.timing.offset + tail.timing.duration * tail.timing.playbackRate)) > 1e-6) break;
+        let nextEnd = end + 1;
+        while (nextEnd < sequence.length && sequence[nextEnd]!.clipId === current.clipId && sequence[nextEnd]!.filter === initial.filter) nextEnd++;
+        const combined: LayeredSource = { ...source, timing: { ...source.timing, duration: next.timing.start + next.timing.duration - source.timing.start } };
+        const absoluteFrame = (item: LayeredSource, frame: number) => {
+          const plan = planVideoFrames(item.timing, fps, frame, frame + 1, options.startFrame ?? 0);
+          return plan.seekFrame + plan.requested[0]!.raw;
+        };
+        // Aumentar a duração da primeira fonte não pode remover um clamp que
+        // afetava seu último quadro; a seleção é monotônica antes da borda.
+        let sameFrames = absoluteFrame(source, end - 1) === absoluteFrame(combined, end - 1);
+        for (let frame = end; frame < nextEnd; frame++) if (absoluteFrame(next, frame) !== absoluteFrame(combined, frame)) { sameFrames = false; break; }
+        if (!sameFrames) break;
+        source = combined; tail = next; end = nextEnd;
+      }
       const index = segment++;
       const { displayWidth, displayHeight } = source.timing.orientation;
       const crops: string[][] = [];

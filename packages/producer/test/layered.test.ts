@@ -395,6 +395,27 @@ test("CEF preserva PTS anterior em cortes sem blend", async (t) => {
   assert.doesNotMatch(plan, /select='not\(eq\(n/);
 });
 
+test("CEF reúne somente metades contínuas com os mesmos quadros da fonte", async t => {
+  const directory = await tempDir(t, "ff-cef-continuous-");
+  const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
+  const orientation = { rotation: 0 as const, mirrored: false, displayWidth: 256, displayHeight: 256 };
+  const first = { clipId: "a", start: 0, offset: 0, duration: 1, playbackRate: 1.5, orientation };
+  const second = { clipId: "b", start: 1, offset: 1.5, duration: 1, playbackRate: 1.5, orientation };
+  const build = async (input: string, offset: number) => {
+    await writeCefRenderPlan({ capture: { frames: [video, { ...video, clipId: "b" }, { ...video, clipId: "b" }].map(item => ({ video: item, glass: [] })), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "same.mp4", timing: first }, { input, timing: { ...second, offset } }], viewport: { width: 256, height: 256 }, fps: { num: 30, den: 1 }, startFrame: 29, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "draft", warnings: [] });
+    return (await readFile(join(directory, "cef.plan"), "utf8")).replaceAll("\r\n", "\n");
+  };
+  const merged = await build("same.mp4", 1.5);
+  assert.equal(merged.split("\n")[4], "1"); assert.doesNotMatch(merged, /concat=n=2/);
+  const discontinuous = await build("same.mp4", 1.6);
+  assert.equal(discontinuous.split("\n")[4], "2"); assert.match(discontinuous, /concat=n=2/);
+  const other = await build("other.mp4", 1.5);
+  assert.equal(other.split("\n")[4], "2"); assert.match(other, /concat=n=2/);
+  await writeCefRenderPlan({ capture: { frames: [video, { ...video, clipId: "b" }, { ...video, clipId: "b" }, { ...video, clipId: "b" }].map(item => ({ video: item, glass: [] })), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "same.mp4", timing: { ...first, duration: 0.333333, playbackRate: 1.25 } }, { input: "same.mp4", timing: { ...second, start: 0.333333, offset: 0.416666, duration: 1, playbackRate: 1.25 } }], viewport: { width: 256, height: 256 }, fps: { num: 30, den: 1 }, startFrame: 9, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "draft", warnings: [] });
+  const phaseMismatch = (await readFile(join(directory, "cef.plan"), "utf8")).replaceAll("\r\n", "\n");
+  assert.equal(phaseMismatch.split("\n")[4], "2"); assert.match(phaseMismatch, /concat=n=2/);
+});
+
 test("CEF prolonga o último PTS selecionado antes de reamostrar", async t => {
   const directory = await tempDir(t, "ff-cef-last-pts-");
   const video = { clipId: "a", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
