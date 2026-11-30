@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Trilhas de volume existentes podem ser editadas independentemente em metades de voz ou música ancoradas sem fade real.
+
 - Dividir voz e música preserva o contexto de mixagem e ducking, inclusive em faixas vinculadas, para velocidade normal.
 
 - A divisão de clipes preserva também presets de ênfase e câmera na raiz.

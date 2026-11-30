@@ -7,6 +7,29 @@ import { join } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import type { StudioServer } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
+import { loadComposition } from "@frankframes/contract";
+
+test("Studio edita keyframe em metade de música ancorada e preserva histórico", async () => {
+  await withTempDir("ff-studio-split-volume-", async dir => {
+    const entry = join(dir, "index.html");
+    const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+    await writeFile(entry, source); let studio = await startStudio({ entry });
+    try {
+      const send = (path: string, body: object) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const split = await send("/api/clips/a/split", { at: 2 }); assert.equal(split.status, 200, await split.clone().text());
+      const id = (await split.json() as { id: string }).id, afterSplit = await readFile(entry, "utf8");
+      const changed = await send(`/api/clips/${id}/keyframes`, { op: "add", time: 1, prop: "volume", value: 0.3 });
+      assert.equal(changed.status, 200, await changed.clone().text());
+      const edited = await readFile(entry, "utf8"), parsed = loadComposition(edited);
+      assert.equal(parsed.ok, true, JSON.stringify(parsed.diagnostics));
+      assert.deepEqual(parsed.clips.find(c => c.id === "a")!.keyframes, [{ time: 0, volume: 0.2 }, { time: 4, volume: 1 }]);
+      assert.deepEqual(parsed.clips.find(c => c.id === id)!.keyframes, [{ time: 0, volume: 0.2 }, { time: 3, volume: 0.3 }, { time: 4, volume: 1 }]);
+      assert.equal((await send("/api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), afterSplit);
+      assert.equal((await send("/api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), edited);
+      await studio.close(); studio = await startStudio({ entry }); assert.equal(await readFile(entry, "utf8"), edited);
+    } finally { await studio.close(); }
+  });
+});
 
 const HTML = `<!doctype html>
 <html lang="pt-BR">

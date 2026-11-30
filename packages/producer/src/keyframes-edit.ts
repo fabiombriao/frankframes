@@ -192,7 +192,10 @@ export function migrateVolumeKeyframes(source: string, clipId: string, direction
 export function editKeyframes(source: string, request: KeyframeRequest, volumeAnchor?: number): string {
   const { clipId } = request;
   const initialNode = locateClip(source, clipId).node;
-  if (attributeOf(initialNode, "data-fade-duration") !== undefined && request.op === "add" && request.prop === "volume")
+  const unsupportedAnchoredVolume = attributeOf(initialNode, "data-fade-duration") !== undefined &&
+    (Number(attributeOf(initialNode, "data-fade-in") ?? 0) > 0 || Number(attributeOf(initialNode, "data-fade-out") ?? 0) > 0 ||
+      ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration"].some(name => attributeOf(initialNode, name) === undefined));
+  if (unsupportedAnchoredVolume && request.op === "add" && request.prop === "volume")
     throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
   const inferLegacy = attributeOf(initialNode, "data-volume-keyframes") === undefined && attributeOf(initialNode, "data-volume-window-start") !== undefined && request.op === "move" && request.track === undefined;
   const legacyClip = inferLegacy ? loadComposition(source).clips.find(clip => clip.id === clipId) : undefined;
@@ -223,7 +226,7 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
       track = hasAudio ? "volume" : "visual";
     }
     if (track === "volume") {
-      if (attributeOf(node, "data-fade-duration") !== undefined)
+      if (unsupportedAnchoredVolume)
         throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
       const parsed = JSON.parse(audioRaw) as RawPoint[];
       if (parsed.length !== audio.length || parsed.some((p, i) => i > 0 && Number(p.time) <= Number(parsed[i - 1]!.time) + SAME_TIME)) throw new EditError("E_ATTRIBUTE_INVALID", "edição de volumes fora de ordem ou com tempos duplicados não é suportada");
@@ -312,7 +315,7 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
   const points = readRaw(raw, clipId);
   const time = inClip(request.time, "time");
 
-  if (clip.fadeDuration !== undefined) {
+  if (unsupportedAnchoredVolume) {
     const point = findAt(points, time);
     const affectsVolume = ("prop" in request && request.prop === "volume") ||
       ("track" in request && request.track === "volume") ||

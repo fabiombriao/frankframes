@@ -1080,3 +1080,27 @@ test("divisão de voz ou música com velocidade alterada é recusada sem modific
     assert.throws(() => splitClip(source, { clipId: "a", at: 2, newId: "b" }), (error: unknown) => error instanceof EditError && error.code === "E_SPLIT_UNSUPPORTED" && /velocidade/.test(error.message));
   }
 });
+
+test("edição de volume na metade de música preserva a outra metade e sua janela", () => {
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="a" src="a.wav" data-duration="4" data-audio-role="music" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+  const split = splitClip(source, { clipId: "a", at: 2, newId: "b" });
+  const before = loadComposition(split);
+  const result = editKeyframes(split, { clipId: "b", op: "add", time: 1, prop: "volume", value: 0.3 });
+  const after = loadComposition(result); assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  const aBefore = before.clips.find(c => c.id === "a")!, aAfter = after.clips.find(c => c.id === "a")!;
+  const b = after.clips.find(c => c.id === "b")!;
+  assert.deepEqual(aAfter.keyframes, aBefore.keyframes);
+  assert.deepEqual(b.keyframes, [{ time: 0, volume: 0.2 }, { time: 3, volume: 0.3 }, { time: 4, volume: 1 }]);
+  assert.equal(b.fadeElapsed, 2); assert.equal(b.fadeDuration, 4);
+  for (const request of [
+    { clipId: "b", op: "edit", time: 2, prop: "volume", value: 0.6 },
+    { clipId: "b", op: "move", time: 2, to: 1.5, track: "volume" },
+    { clipId: "b", op: "remove", time: 2, prop: "volume" },
+  ] as KeyframeRequest[]) {
+    const changed = loadComposition(editKeyframes(split, request));
+    assert.equal(changed.ok, true, JSON.stringify(changed.diagnostics));
+    assert.deepEqual(changed.clips.find(c => c.id === "a")!.keyframes, aBefore.keyframes);
+  }
+  const noTrack = splitClip(source.replace(` data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'`, ""), { clipId: "a", at: 2, newId: "b" });
+  assert.throws(() => editKeyframes(noTrack, { clipId: "b", op: "add", time: 1, prop: "volume", value: 0.3 }), { code: "E_KEYFRAME_PROP" });
+});

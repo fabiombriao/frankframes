@@ -19,8 +19,31 @@ import {
 } from "../src/preview-audio.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { fadeAudioTrack, trimClipStart, splitClip, splitLinkedClips } from "../src/edit.ts";
+import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
+
+test("edição de keyframe em música dividida altera apenas a segunda metade", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-split-music-keyframe-"); await writeFile(join(dir, "tone.wav"), tone(4));
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.3"></audio></main>`;
+  const split = splitClip(source, { clipId: "m", at: 2, newId: "m2" });
+  const edited = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume", value: 0.1 });
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 4 }), totalSeconds: 4, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  const before = await pcm(split, "before.wav"), after = await pcm(edited, "after.wav"); assert.equal(after.length, before.length);
+  let changed = false;
+  for (let i = 0; i < before.length; i += 2) {
+    const diff = Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
+    if (i < 2 * 48000 * 2) assert.ok(diff <= 2, `primeira metade, amostra ${i / 2}`);
+    else if (diff > 10) changed = true;
+  }
+  assert.ok(changed, "o novo ponto não alterou a segunda metade");
+});
 
 test("divisão de música sem fade preserva PCM com ducking de voz", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
