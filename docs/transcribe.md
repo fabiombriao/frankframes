@@ -148,3 +148,5 @@ Configure um modelo de texto com suporte a JSON Object Mode para o provedor sele
 Após transcrever, preencha o idioma de destino (por exemplo, `en`, `es` ou `en-US`) e clique em **Aplicar legendas bilíngues**. O Studio envia os textos dos cues ao modelo de tradução, recebe uma resposta por cue e coloca cada frase original junto da versão traduzida, nos mesmos tempos. Essa modalidade exibe as duas linhas por frase. **Aplicar legendas** continua disponível para usar apenas o idioma original e o destaque por palavra. Em caso de resposta incompleta ou de alteração da composição durante a tradução, a legenda não é inserida.
 
 A regressão de posição e visibilidade roda no navegador. Com `FRANKFRAMES_GPU_ACCEPTANCE=1`, ela também compara a amostra do preview ao quadro exportado por CEF/Vulkan, em 16:9 e 9:16.
+
+Na RTX 4060, a repetição offline com o modelo Faster Whisper `base` e uma cópia do vídeo local de teste produziu 25 palavras e oito cues em 3,33 s para um trecho de oito segundos. A aplicação, a leitura de palavras e o Desfazer passaram. A tradução foi testada com respostas simuladas no Studio e no adaptador HTTP.

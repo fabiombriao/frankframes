@@ -1725,6 +1725,19 @@ O clique explícito em **Gerar legendas** transcreve e aplica no mesmo fluxo; al
 
 A amostra visual de karaokê mostra uma palavra destacada; a opção tem nome acessível que descreve esse efeito.
 
+`POST /api/transcribe/review` usa `{token, clipId, revision, selected?}`. As palavras retornam com índices de sessão,
+tempos absolutos e sugestão opcional; `selected` é a lista de índices escolhidos. Os intervalos retornam em quadros com
+fim exclusivo e respeitam os limites da fala preservada. O Studio ouve os saltos apenas no player e restaura seu
+transporte ao cancelar. `POST /api/transcribe/cuts`, com o mesmo corpo e seleção não vazia, fecha os intervalos em
+todas as faixas na ordem inversa. Grava uma entrada de histórico para o HTML e os arquivos de legenda afetados.
+Cada mídia aponta para o mesmo arquivo-fonte, com offsets correspondentes às janelas sobreviventes. Conflitos de
+revisão, transição ativa ou estrutura incompatível retornam erro antes de gravar.
+
+Quando a resposta da transcrição contém `canTranslate: true`, o corpo de `POST /api/transcribe/apply` aceita
+`translateTo` com código BCP 47. A solicitação opcional envia só o texto ao provedor e corre fora da fila de
+mutações. A inserção exige resposta para todos os cues e nova verificação da origem e do token na fila de gravação.
+Cada cue conserva seus tempos e contém duas linhas editáveis. A legenda bilíngue usa tempos por frase.
+
 Resultados pendentes permanecem por até 30 minutos, limitados a 32 resultados e 8 MiB de JSON UTF-16 por Studio; os mais antigos são descartados quando necessário. Um resultado maior que o limite é recusado com orientação para dividir a mídia. Resultado indisponível ou expirado exige nova transcrição; aplicação já iniciada continua serializada e sujeita às verificações de origem e revisão.
 
 A transcrição confere o hash SHA-256 da mídia em fluxo antes e depois do provedor e novamente ao aplicar. Mudança na mídia invalida a operação. As palavras são agrupadas em legendas de até 7 palavras, 42 caracteres e 4 segundos, com quebra em pontuação final quando possível; uma palavra isolada pode exceder os limites. Caminhos de legendas e histórico devem permanecer dentro da pasta real da composição e não podem apontar para arquivos por link simbólico.
