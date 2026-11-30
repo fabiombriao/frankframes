@@ -413,6 +413,25 @@ test("E_CANCELED do render sobe sem virar reparo", async (t) => {
   assert.equal(fake.seen.length, 1);
 });
 
+test("cancelamento durante inspeção do rascunho usa o sinal da geração", async t => {
+  const dir = await temp(t);
+  const fake = fakeAgent(() => reply(VALID));
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const inspect: GenerateOptions["inspectImpl"] = async (_input, _out, _at, signal) => {
+    assert.equal(signal, controller.signal);
+    started.resolve();
+    await new Promise<void>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+    throw new Error("não deveria concluir");
+  };
+  const pending = runGenerate(base(dir, fake.agent, { render: true, renderImpl: draftRender, inspectImpl: inspect, signal: controller.signal }));
+  await started.promise;
+  const reason = new Error("cancelado na inspeção");
+  controller.abort(reason);
+  await assert.rejects(pending, error => error === reason);
+  assert.equal(fake.seen.length, 1);
+});
+
 test("buildContextDir é só texto: nenhum arquivo binário e nenhuma miniatura", async (t) => {
   const dir = await temp(t);
   const context = await buildContextDir({ dir });

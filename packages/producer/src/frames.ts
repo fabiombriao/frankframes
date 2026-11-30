@@ -99,15 +99,17 @@ function tail(text: string): string {
   return text.trim().split("\n").slice(-3).join(" | ");
 }
 
-async function ffmpeg(binary: string, args: string[]): Promise<Buffer> {
+async function ffmpeg(binary: string, args: string[], signal?: AbortSignal): Promise<Buffer> {
   try {
     const { stdout } = await run(binary, ["-hide_banner", "-loglevel", "error", "-nostdin", ...args], {
       encoding: "buffer",
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
+      signal,
     });
     return stdout;
   } catch (error) {
+    signal?.throwIfAborted();
     const failure = error as NodeJS.ErrnoException & { stderr?: Buffer };
     const detail = failure.stderr !== undefined && failure.stderr.length > 0 ? tail(failure.stderr.toString("utf8")) : failure.message;
     throw new FramesError("E_FRAMES_INPUT", `o FFmpeg não conseguiu ler o vídeo: ${detail}`, "renderize antes: `frankframes render … --preset draft`");
@@ -132,6 +134,7 @@ export interface InspectFramesOptions {
   at: string;
   outDir: string;
   statsOnly?: boolean;
+  signal?: AbortSignal;
 }
 
 /**
@@ -141,19 +144,21 @@ export interface InspectFramesOptions {
 export function inspectFrames(options: InspectFramesOptions & { statsOnly?: false }): Promise<FramesReport>;
 export function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport>;
 export async function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport> {
+  options.signal?.throwIfAborted();
   if (!existsSync(options.input)) {
     throw new FramesError("E_FRAMES_INPUT", `arquivo ausente: ${options.input}`, "renderize antes: `frankframes render … --preset draft`");
   }
   let durationSeconds: number;
   try {
-    durationSeconds = await probeDuration(options.ffprobe, options.input);
+    durationSeconds = await probeDuration(options.ffprobe, options.input, options.signal);
   } catch (error) {
+    options.signal?.throwIfAborted();
     throw new FramesError("E_FRAMES_INPUT", `não consegui medir a duração de ${options.input}: ${(error as Error).message}`, "renderize antes: `frankframes render … --preset draft`");
   }
   const times = parseFrameTimes(options.at, durationSeconds);
   let route: "nvidia" | "cpu";
-  try { route = await physicalVideoGpuPolicy("FRAMES"); }
-  catch (error) { throw new FramesError("E_FRAMES_GPU", (error as Error).message, "Confira o adaptador e o driver de vídeo."); }
+  try { route = await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, options.signal); }
+  catch (error) { options.signal?.throwIfAborted(); throw new FramesError("E_FRAMES_GPU", (error as Error).message, "Confira o adaptador e o driver de vídeo."); }
   const file = options.input;
   const duration = Math.round(durationSeconds * 1000) / 1000;
   const frameStats = (t: number, png: string | undefined, meanLuma: number, stdLuma: number) =>
@@ -161,14 +166,15 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
   if (route === "nvidia") {
     const directory = await mkdtemp(join(tmpdir(), "ff-luma-vulkan-"));
     try {
-      const orientation = await probeVideo(options.ffprobe, options.input);
+      const orientation = await probeVideo(options.ffprobe, options.input, options.signal);
       if (!options.statsOnly) await mkdir(options.outDir, { recursive: true });
       await writeFrameLumaShader(directory);
       const frames: FramesMetricsReport["frames"] = [];
-      const analysis = { ffmpeg: options.ffmpeg, input: resolve(options.input), directory, orientation };
+      const analysis = { ffmpeg: options.ffmpeg, input: resolve(options.input), directory, orientation, signal: options.signal };
       let analysisReadbackBytes = 0;
       const groups = options.statsOnly ? groupTimes(times) : times.map(t => [t]);
       for (const group of groups) {
+        options.signal?.throwIfAborted();
         const measuredGroup = group.length > 1 ? await inspectVulkanLumaGroup(analysis, group) : undefined;
         analysisReadbackBytes += measuredGroup?.bytes ?? 0;
         for (const [index, t] of group.entries()) {
@@ -184,8 +190,10 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
           frames.push(frameStats(t, png, measured.meanLuma, measured.stdLuma));
         }
       }
+      options.signal?.throwIfAborted();
       return { file, durationSeconds: duration, frames, processing: { route: "vulkan", analysisReadbackBytes } };
     } catch (error) {
+      options.signal?.throwIfAborted();
       if (error instanceof FramesError) throw error;
       const stderr = (error as { stderr?: Buffer }).stderr;
       throw new FramesError("E_FRAMES_GPU", stderr?.length ? tail(stderr.toString()) : (error as Error).message,
@@ -196,6 +204,7 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
 
   const frames: FramesMetricsReport["frames"] = [];
   for (const t of times) {
+    options.signal?.throwIfAborted();
     const png = options.statsOnly ? undefined : join(options.outDir, `t-${ms(t)}.png`);
     const grayFilter = `scale=${THUMB_WIDTH}:${THUMB_HEIGHT},format=gray`;
     const gray = await ffmpeg(options.ffmpeg, [
@@ -203,7 +212,7 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
       ...(png === undefined ? ["-filter_complex", `[0:v]${grayFilter}[gray]`] :
         ["-filter_complex", `[0:v]split=2[png][thumb];[thumb]${grayFilter}[gray]`, "-map", "[png]", "-frames:v", "1", "-y", png]),
       "-map", "[gray]", "-frames:v", "1", "-f", "rawvideo", "pipe:1",
-    ]);
+    ], options.signal);
     if (png !== undefined && !existsSync(png)) {
       throw new FramesError("E_FRAMES_TIME", `o vídeo não tem frame em t=${t} s`, "use um instante um pouco antes do fim, ex. `--at 90%`");
     }
@@ -213,5 +222,6 @@ export async function inspectFrames(options: InspectFramesOptions): Promise<Fram
     const { meanLuma, stdLuma } = lumaStats(gray);
     frames.push(frameStats(t, png, meanLuma, stdLuma));
   }
+  options.signal?.throwIfAborted();
   return { file, durationSeconds: duration, frames, processing: { route: "cpu", analysisReadbackBytes: 0 } };
 }

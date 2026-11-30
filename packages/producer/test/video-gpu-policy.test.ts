@@ -6,6 +6,20 @@ import { dirname, join } from "node:path";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import { linuxVideoDevices, physicalVideoGpuPolicy } from "../src/video-gpu-policy.ts";
 
+test("cancelamento durante a sondagem da GPU não vira erro de inventário", async () => {
+  const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const pending = physicalVideoGpuPolicy("FRAMES", async signal => {
+    started.resolve();
+    await new Promise<void>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+    return "[]";
+  }, "win32", controller.signal);
+  await started.promise;
+  const reason = new Error("inspeção cancelada");
+  controller.abort(reason);
+  await assert.rejects(pending, error => error === reason);
+});
+
 test("inventário Linux escolhe CUDA para proxy WSL e mantém a exigência de Vulkan nas análises", async () => {
   await withTempDir("ff-inventory-wsl-", async root => {
     await mkdir(join(root, "dev"));

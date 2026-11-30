@@ -10,8 +10,22 @@ import { FRAMES_ERROR_CODES, FramesError, inspectFrames, lumaStats, parseFrameTi
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { makeFrameFixture } from "../../../scripts/test-support/frame-fixture.ts";
+import { inspectVulkanLuma, writeFrameLumaShader } from "../src/frame-luma-vulkan.ts";
 
 const run = promisify(execFile);
+
+test("inspeção cancelada antes da sondagem não cria arquivos nem mascara o cancelamento", async t => {
+  const dir = await tempDir(t, "ff-frames-canceled-");
+  const source = join(dir, "input.mp4");
+  await writeFile(source, "fonte preservada");
+  const controller = new AbortController();
+  const reason = new Error("cancelamento solicitado");
+  controller.abort(reason);
+  const outDir = join(dir, "frames");
+  await assert.rejects(inspectFrames({ ffmpeg: "não executado", ffprobe: "não executado", input: source, at: "50%", outDir, signal: controller.signal }), error => error === reason);
+  assert.equal(existsSync(outDir), false);
+  assert.equal(await readFile(source, "utf8"), "fonte preservada");
+});
 
 function timeError(spec: string, duration: number): FramesError {
   try {
@@ -72,6 +86,14 @@ test("inspectFrames: preto em 0,5 s é chapado, o padrão de teste em 1,5 s não
   }
   const dir = await tempDir(t, "ff-frames-");
   const { video, route } = await makeFrameFixture(pair.ffmpeg, dir);
+
+  if (route === "nvidia") {
+    await writeFrameLumaShader(dir);
+    const controller = new AbortController();
+    const pending = inspectVulkanLuma({ ffmpeg: pair.ffmpeg, input: video, directory: dir, time: 0.5, signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, (error: Error) => error.name === "AbortError");
+  }
 
   const report = await inspectFrames({ ...pair, input: video, at: "0.5,1.5", outDir: join(dir, "frames") });
   assert.equal(report.frames.length, 2);

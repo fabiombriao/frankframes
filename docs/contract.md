@@ -935,6 +935,8 @@ análise, a mesma medida do aceite) e a garantia é `true peak ≤ −1 dBTP` ne
 
 **Inspeção de quadros (`frames`, EDT-112).** Com NVIDIA Vulkan, o FFmpeg decodifica o vídeo na placa, aplica rotação compatível e seleciona o primeiro quadro apresentado a partir de cada instante. A redução de luminância amostra 64×36 na placa e retorna média e desvio padrão em 16 bytes por quadro. O PNG solicitado usa a mesma decodificação e transfere o quadro RGBA para a compressão de imagem. Em `--stats-only` não há saída PNG. Até 64 instantes em uma janela de oito segundos usam uma sonda Vulkan, com reutilização das métricas quando dois instantes selecionam o mesmo quadro. Um ponto posterior à janela de leitura do grupo passa pela sonda Vulkan individual.
 
+A API de inspeção aceita `AbortSignal` e o propaga à sondagem da mídia, inventário de GPU e subprocessos de análise; cancelamento não é convertido em erro de inventário ou vídeo. Temporários internos são removidos após a interrupção; PNGs já escritos no diretório solicitado permanecem sob responsabilidade do chamador.
+
 O resultado JSON indica a rota em `processing.route` e os bytes dos pacotes de luminância em `processing.analysisReadbackBytes`. Esses bytes excluem o PNG, metadados e eventuais cópias internas do driver. A rota sem GPU usa a miniatura cinza de 64×36 em software. Uma GPU detectada com codec, orientação ou driver incompatível produz `E_FRAMES_GPU`. Instantes fora da duração ou sem quadro produzem `E_FRAMES_TIME`.
 
 Ao encerrar o servidor do Studio, as requisições iniciadas e os streams de mídia são concluídos ou fechados antes de o encerramento retornar, mesmo se o cliente se desconectar.

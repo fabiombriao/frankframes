@@ -93,6 +93,7 @@ export async function physicalVideoGpuPolicy(operation: Operation, runner?: Runn
     signal?.throwIfAborted();
     devices = JSON.parse(result);
   } catch {
+    signal?.throwIfAborted();
     throw inconclusive("não foi possível identificar as placas físicas; confira os drivers e a sondagem do sistema.");
   }
   if (!Array.isArray(devices) || devices.some(id => typeof id !== "string"))

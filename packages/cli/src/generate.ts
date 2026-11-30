@@ -56,7 +56,7 @@ export interface GenerateOptions {
   agent: GenerationAgent;
   renderImpl?: (options: RenderOptions) => Promise<RenderResult>;
   /** Confere os frames do rascunho; o padrão usa o FFmpeg resolvido (`inspectFrames`). */
-  inspectImpl?: (input: string, outDir: string, at: string) => Promise<FramesReport>;
+  inspectImpl?: (input: string, outDir: string, at: string, signal?: AbortSignal) => Promise<FramesReport>;
   onEvent?: (event: GenerateEvent) => void;
   signal?: AbortSignal;
 }
@@ -124,9 +124,10 @@ export async function runGenerate(options: GenerateOptions): Promise<GenerateRep
   const renderImpl = options.renderImpl ?? renderComposition;
   const inspectImpl =
     options.inspectImpl ??
-    (async (input: string, outDir: string, at: string): Promise<FramesReport> => {
+    (async (input: string, outDir: string, at: string, signal?: AbortSignal): Promise<FramesReport> => {
       const pair = await resolveFfmpeg();
-      return inspectFrames({ ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, input, at, outDir });
+      signal?.throwIfAborted();
+      return inspectFrames({ ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, input, at, outDir, signal });
     });
 
   // Falha cedo e sem escrever nada: Codex ausente ou fora da conta ChatGPT.
@@ -220,7 +221,8 @@ export async function runGenerate(options: GenerateOptions): Promise<GenerateRep
             emit({ kind: "render", n });
             try {
               const result = await renderImpl({ entry, outPath: draft, preset: "draft", ...(options.signal !== undefined ? { signal: options.signal } : {}) });
-              const report = await inspectImpl(result.outPath, join(workDir, `frames-${n}`), FRAME_INSTANTS);
+              const report = await inspectImpl(result.outPath, join(workDir, `frames-${n}`), FRAME_INSTANTS, options.signal);
+              options.signal?.throwIfAborted();
               rendered = { result, report };
             } catch (error) {
               if (!(error instanceof RenderError) || error.code === "E_CANCELED") throw error;

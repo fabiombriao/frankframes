@@ -49,6 +49,7 @@ interface VulkanLumaOptions {
   time: number;
   orientation?: VideoOrientation;
   png?: string;
+  signal?: AbortSignal;
 }
 
 type VulkanStats = { meanLuma: number; stdLuma: number };
@@ -89,7 +90,7 @@ export async function inspectVulkanLuma(options: VulkanLumaOptions): Promise<Vul
     ...vulkanDeviceArgs, ...vulkanDecodeArgs, "-noautorotate", "-ss", String(first), "-i", input, "-filter_complex", graph,
     "-map", "[luma]", "-an", "-frames:v", "1", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1",
     ...(png === undefined ? [] : ["-map", "[snapshot]", "-an", "-frames:v", "1", "-c:v", "png", "-threads:v", "1", "-update", "1", "-y", png]),
-  ], { cwd: directory, encoding: "buffer", maxBuffer: 2 ** 20, timeout: 60_000, windowsHide: true });
+  ], { cwd: directory, encoding: "buffer", maxBuffer: 2 ** 20, timeout: 60_000, windowsHide: true, signal: options.signal });
   if (result.stdout.length === 0) return null;
   verifyRoute(result.stderr.toString());
   return readPacket(result.stdout);
@@ -109,7 +110,7 @@ export async function inspectVulkanLumaGroup(options: Omit<VulkanLumaOptions, "t
     ...vulkanDeviceArgs, ...vulkanDecodeArgs, "-noautorotate", "-ss", String(first), "-t", String(relative.at(-1)! + 1),
     "-i", input, "-map", "0:v:0", "-vf", graph, "-an", "-frames:v", String(times.length), "-fps_mode", "passthrough",
     "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1",
-  ], { cwd: directory, encoding: "buffer", maxBuffer: 2 ** 20, timeout: 60_000, windowsHide: true });
+  ], { cwd: directory, encoding: "buffer", maxBuffer: 2 ** 20, timeout: 60_000, windowsHide: true, signal: options.signal });
   const bytes = result.stdout.length;
   if (bytes === 0) return { frames: times.map(() => null), bytes };
   const stderr = result.stderr.toString();
