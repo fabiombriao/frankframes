@@ -672,6 +672,8 @@ fabricante virtual 1414. O dispositivo DXG é o canal de acesso à GPU do Window
 | Linux nativo · CEF | CEF/DMA-BUF → AV1 | Qualificação pendente em instalação Linux com compositor e helper próprios. |
 | AMD e Intel | Decodificação, composição e encode | Qualificação pendente em hardware de cada fabricante. |
 
+O aceite `packages/cli/test/studio-export-button-gpu.test.ts` abre o Studio e aciona o botão de exportação com GPU estrita e uma cópia local de vídeo com áudio. Na RTX 4060, em 2026-11-30, gerou 12 quadros com áudio, rota `cef-vulkan`, mensagem de rota no diálogo e zero callbacks CEF em software. Para repetir, defina `FRANKFRAMES_GPU_ACCEPTANCE=1` e `FRANKFRAMES_GPU_TEST_VIDEO` para um arquivo local compatível com áudio, então execute `node --test packages/cli/test/studio-export-button-gpu.test.ts`. Sem essas opções, o teste informa que foi pulado. A contagem de callbacks não mede todas as cópias internas de driver nem substitui a comparação de fidelidade do A001.
+
 No Ubuntu, use o FFmpeg binário Linux do mesmo build LGPL `N-129308-g17de9f8597` para
 repetir a sonda, substituindo o caminho de entrada pelo master local:
 
