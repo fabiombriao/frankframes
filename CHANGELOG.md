@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A galeria de transições do Studio mostra previews e aceita arrastar um preset para o clipe que entra, com validação da composição e Desfazer (EDT-141).
+
 - Studio oferece revisão de cortes por palavra na transcrição. É possível ouvir a fala original e os saltos sugeridos, e cancelar voltando ao ponto inicial do player (EDT-131).
 - Studio aplica cortes confirmados na transcrição em uma operação reversível, incluindo mídia vinculada, legendas geradas e seus destaques por palavra (EDT-131).
 - Studio gera legendas bilíngues por frase quando o provedor tem tradução configurada. O texto original, a tradução e os tempos dos cues permanecem editáveis (EDT-131).

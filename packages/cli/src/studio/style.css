@@ -1298,6 +1298,29 @@ textarea {
   font-weight: 700;
 }
 
+#transitionGalleryList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .4rem;
+}
+.transition-gallery-preset {
+  width: 100%;
+  text-align: start;
+  cursor: grab;
+}
+.transition-gallery-preset img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  margin-bottom: .25rem;
+  pointer-events: none;
+}
+.clip-bar.is-transition-drop, .ff-transition.is-transition-drop {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .clip-bar.is-unresolved {
   border-style: dashed;
   opacity: 0.55;

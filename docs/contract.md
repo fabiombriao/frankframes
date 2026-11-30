@@ -1263,6 +1263,10 @@ Qualquer outra falha de medição continua falhando alto.
   `dur` (a sobreposição: o deslocamento negativo de `data-start`, `null` se não for uma referência com
   deslocamento negativo) e `partner` (o id de A referenciado em `data-start`, ou `null`); ambos são só leitura
   e a escrita é `POST /api/clips/<id>/transition`.
+  No painel **Blocos → Transições**, arraste um preset para o clip de entrada na timeline ou selecione o clip e
+  ative o preset pelo teclado. Um clip adjacente recebe a duração padrão limitada à metade do menor parceiro.
+  Se a transição já existe, a troca mantém a duração e os parâmetros compatíveis. A requisição da galeria
+  inclui `revision` e recebe `409 E_SOURCE_STALE` se a composição mudou.
 - **Presets** (`GET /api/motion/presets`). Devolve `{enter, exit, emphasis, camera, transition}`, cada lista
   com `{name, label, dur, curve, keys}`; `keys` descreve os parâmetros aceitos (`type`, `default`, `min`,
   `max`, `values`, `doc`). `transition` não tem `dur` nem `at` (a duração é a sobreposição). A miniatura de

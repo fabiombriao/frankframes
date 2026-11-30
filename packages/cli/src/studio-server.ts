@@ -2738,6 +2738,9 @@ data: ${JSON.stringify(job)}
     }
     const request = preset === null ? { clipId, preset } : { clipId, preset, dur: numeric(body, "dur"), params };
     const source = await readLocked(entryPath, "utf8");
+    if (body.revision !== undefined && body.revision !== sourceRevision(source)) {
+      throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue antes de aplicar a transição.");
+    }
     let next: string;
     try {
       refuseLinkedTiming(source, [clipId]);

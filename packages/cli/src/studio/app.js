@@ -1,5 +1,5 @@
 import { MAX_PX_PER_FRAME, chooseStep, clampZoom, lastFrameTime, isFrameLevel, nextTrack, peakSlice, pxSpan, roundToFrame, snap as snapTarget, snapMove, snapToFrame, tickLabel, trackGroup, trackRows, zoomAround } from "/timeline-math.js";
-import { keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection } from "/motion.js";
+import { initialTransitionDuration, keyframeMarks, keyframePropsFor, renderKeyframeSection, renderMotionSection, renderTransitionSection, transitionParams, transitionPartner } from "/motion.js";
 import { compositionFields, compositionPatch, pastEndNotice } from "/composition.js";
 import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges, quickAudioFades } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
@@ -20,6 +20,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   /* Passo do zoom da timeline. */
   const ZOOM_STEP = 1.15;
   const FRAME_POLL_MS = 100;
+  const TRANSITION_DRAG_TYPE = "application/x-frankframes-transition";
 
   const fileNameEl = document.getElementById("fileName");
   const totalDurationEl = document.getElementById("totalDuration");
@@ -1711,6 +1712,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.message || "HTTP " + response.status);
       state.motionPresets = payload;
+      populateTransitionGallery(payload.transition ?? []);
       if (state.selectedId !== null && !state.inspectorDirty) fillInspector();
     } catch (error) {
       renderDiagnostics(toolDiagnostics, [
@@ -1718,6 +1720,90 @@ import { setupTranscriptReview } from "/transcript-review.js";
       ]);
     }
   }
+
+  const transitionGalleryStatus = document.getElementById("transitionGalleryStatus");
+  function galleryPartner(clip) {
+    if (!clip || !clip.editable || clip.parentId !== null || clip.linkGroup || clip.tag === "audio") return null;
+    const partner = transitionPartner(state.clips, clip);
+    return partner?.tag === "audio" ? null : partner;
+  }
+
+  function useGalleryTransition(clip, preset) {
+    const choices = state.motionPresets?.transition ?? [];
+    const partner = galleryPartner(clip);
+    if (!partner || !choices.some(choice => choice.name === preset)) {
+      transitionGalleryStatus.textContent = "Escolha um clipe visual encostado no anterior.";
+      return;
+    }
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      transitionGalleryStatus.textContent = "Aplique ou descarte a edição em curso primeiro.";
+      return;
+    }
+    const entry = clip.motion?.transition;
+    const dur = entry?.dur ?? initialTransitionDuration(partner, clip);
+    selectClip(clip.id);
+    transitionGalleryStatus.textContent = "";
+    void queueTransition(clip.id, {
+      preset, dur, params: transitionParams(preset, entry?.params ?? {}, choices), revision: state.markerRevision,
+    });
+  }
+
+  function populateTransitionGallery(choices) {
+    const list = document.getElementById("transitionGalleryList");
+    list.replaceChildren(...choices.map(preset => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tool-button transition-gallery-preset";
+      button.dataset.transitionPreset = preset.name;
+      button.draggable = true;
+      const preview = document.createElement("img");
+      preview.alt = "";
+      preview.loading = "lazy";
+      preview.src = "/__ff_motion/" + encodeURIComponent(preset.name) + ".gif";
+      button.append(preview, document.createTextNode(preset.label));
+      button.addEventListener("click", () => useGalleryTransition(findClip(state.selectedId), preset.name));
+      button.addEventListener("dragstart", event => {
+        if (!event.dataTransfer) return;
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData(TRANSITION_DRAG_TYPE, preset.name);
+      });
+      item.append(button);
+      return item;
+    }));
+  }
+
+  let transitionDrop;
+  function markTransitionDrop(target) {
+    if (transitionDrop === target) return;
+    transitionDrop?.classList.remove("is-transition-drop");
+    transitionDrop = target;
+    transitionDrop?.classList.add("is-transition-drop");
+  }
+  function transitionDropTarget(event) {
+    const item = event.target instanceof Element && event.target.closest(".clip-bar, .ff-transition");
+    return item || null;
+  }
+  timelineRows.addEventListener("dragover", event => {
+    if (!event.dataTransfer?.types.includes(TRANSITION_DRAG_TYPE)) return;
+    const target = transitionDropTarget(event);
+    const clip = target && findClip(target.dataset.clipId);
+    if (!galleryPartner(clip)) { markTransitionDrop(null); return; }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    markTransitionDrop(target);
+  });
+  timelineRows.addEventListener("dragleave", event => {
+    if (!transitionDrop?.contains(event.relatedTarget)) markTransitionDrop(null);
+  });
+  timelineRows.addEventListener("drop", event => {
+    if (!event.dataTransfer?.types.includes(TRANSITION_DRAG_TYPE)) return;
+    event.preventDefault();
+    const target = transitionDropTarget(event);
+    markTransitionDrop(null);
+    if (target) useGalleryTransition(findClip(target.dataset.clipId), event.dataTransfer.getData(TRANSITION_DRAG_TYPE));
+  });
+  document.addEventListener("dragend", () => markTransitionDrop(null));
 
   function selectClip(id, toggle = false) {
     if (!findClip(id)) return;
