@@ -8,7 +8,7 @@ export class JournalError extends Error {
   readonly code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
-export interface Journal { version: 1; manifest: ChangeManifest; completed: number; project: string }
+export interface Journal { version: 1; manifest: ChangeManifest; completed: number; project: string; transactionId?: string }
 
 /** Exclusão cooperativa. Um bloqueio abandonado exige intervenção com processos parados. */
 export function withJournalLock<T>(directory: string, action: () => T): T {
@@ -33,7 +33,9 @@ function validate(value: unknown): Journal {
   const manifest = parseChangeManifest(data.manifest);
   if (data.version !== 1 || typeof data.project !== "string" || !isAbsolute(data.project) || !Number.isInteger(data.completed) || (data.completed as number) < 0 || (data.completed as number) > manifest.changes.length)
     throw new JournalError("E_JOURNAL_INVALID", "etapa do journal inválida");
-  return { version: 1, manifest, completed: data.completed as number, project: data.project as string };
+  if (data.transactionId !== undefined && (typeof data.transactionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(data.transactionId)))
+    throw new JournalError("E_JOURNAL_INVALID", "identificador de transação inválido");
+  return { version: 1, manifest, completed: data.completed as number, project: data.project as string, ...(data.transactionId ? { transactionId: data.transactionId as string } : {}) };
 }
 
 /** Deve ser chamado apenas dentro de withJournalLock. */
@@ -53,7 +55,7 @@ export function readJournal(directory: string): Journal | null {
 export function writeJournal(directory: string, value: Journal): void {
   const next = validate(value);
   const current = readJournal(directory);
-  if (current && (current.project !== next.project || JSON.stringify(current.manifest) !== JSON.stringify(next.manifest) || next.completed !== current.completed + 1))
+  if (current && (current.project !== next.project || current.transactionId !== next.transactionId || JSON.stringify(current.manifest) !== JSON.stringify(next.manifest) || next.completed !== current.completed + 1))
     throw new JournalError("E_JOURNAL_CONFLICT", "journal já existe ou etapa não é sequencial");
   if (!current && next.completed !== 0) throw new JournalError("E_JOURNAL_CONFLICT", "journal deve iniciar na etapa zero");
   const temporary = join(directory, `journal-${randomUUID()}.tmp`);

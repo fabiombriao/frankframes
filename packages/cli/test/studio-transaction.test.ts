@@ -122,6 +122,22 @@ test("criação concorrente na publicação nunca é sobrescrita", () => {
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test("recupera queda real após vínculo exclusivo e preserva cópia", () => {
+  const { base, root, journal } = fixture();
+  try {
+    const url = new URL("../src/studio-transaction.ts", import.meta.url).href;
+    const create = { version: 1, changes: [{ path: "b", before: null, after: "cópia" }] };
+    const code = `import { applyTransaction } from ${JSON.stringify(url)}; applyTransaction(process.argv[1], process.argv[2], ${JSON.stringify(create)}, name => { if (name === 'linked') process.exit(23); });`;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", code, root, journal]);
+    assert.equal(child.status, 23, child.stderr.toString());
+    assert.equal(readFileSync(join(root, "b"), "utf8"), "cópia");
+    rmSync(join(journal, "lock"), { recursive: true });
+    recoverTransaction(root, journal);
+    assert.equal(readFileSync(join(root, "b"), "utf8"), "cópia");
+    assert.equal(existsSync(join(journal, "journal.json")), false);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("recuperação recusa outro projeto e mantém journal e arquivos", () => {
   const { base, root, journal } = fixture();
   try {
