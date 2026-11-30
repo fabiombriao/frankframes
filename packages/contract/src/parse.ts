@@ -610,5 +610,6 @@ export function parseComposition(html: string, options: { trustedCompiled?: bool
   if (width !== undefined) composition.width = width;
   if (height !== undefined) composition.height = height;
   if (authoredDuration !== undefined && authoredDuration > 0) composition.authoredDuration = authoredDuration;
+  if (attr(root, "data-ff-empty-preview") === "true") composition.emptyPreview = true;
   return composition;
 }

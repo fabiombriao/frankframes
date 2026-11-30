@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O painel Projetos do Studio cria composições em 16:9, 9:16 ou 1:1, abre um HTML pelo caminho e mostra projetos recentes.
+
 - Studio conserva até 200 passos de desfazer e refazer ao reabrir ou mover um projeto, inclusive operações que alteram subcomposições.
 
 - Studio recupera transações interrompidas depois que o processo encerra, com bloqueio liberado automaticamente pelo sistema operacional.

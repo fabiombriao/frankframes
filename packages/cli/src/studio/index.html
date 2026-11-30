@@ -13,6 +13,7 @@
       <h1 id="fileName" class="file-name">index.html</h1>
     </div>
     <div class="toolbar" role="toolbar" aria-label="Edição">
+      <button id="projectsButton" type="button" class="tool-button" aria-haspopup="dialog">Projetos</button>
       <button id="importButton" type="button" class="tool-button" title="Importar mídia ou sub-composição no playhead; SRT usa os tempos do arquivo">Importar</button>
       <input id="importInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.mov,.mkv,.m4a,.opus,.flac,.html,.htm,.srt,text/html">
       <button id="libraryButton" type="button" class="tool-button">Biblioteca</button>
@@ -101,6 +102,28 @@
       <button id="multicamClose" class="tool-button" type="button">Fechar</button>
       <button id="multicamApply" class="primary-button" type="button" disabled>Aplicar trocas</button>
     </div>
+  </dialog>
+  <dialog id="projectsDialog" class="export-dialog scene-review-dialog projects-dialog" aria-labelledby="projectsTitle">
+    <div class="brand-dialog-header"><h2 id="projectsTitle">Projetos</h2><button id="projectsClose" type="button" class="tool-button">Fechar</button></div>
+    <form id="projectCreateForm">
+      <h3>Novo projeto</h3>
+      <label>Pasta nova <input id="projectCreatePath" type="text" placeholder="Caminho completo" required></label>
+      <div class="brand-control-row">
+        <label>Formato <select id="projectFormat"><option value="16:9">Horizontal · 16:9</option><option value="9:16">Vertical · 9:16</option><option value="1:1">Quadrado · 1:1</option></select></label>
+        <button id="projectCreate" type="submit" class="tool-button">Criar projeto</button>
+      </div>
+    </form>
+    <form id="projectOpenForm">
+      <h3>Abrir projeto</h3>
+      <div class="brand-control-row">
+        <label>Pasta ou arquivo HTML <input id="projectOpenPath" type="text" placeholder="Caminho completo" required></label>
+        <button id="projectOpen" type="submit" class="tool-button">Abrir</button>
+      </div>
+    </form>
+    <a id="projectSessionLink" target="_blank" rel="noopener" hidden>Abrir no Studio em outra aba</a>
+    <p id="projectsStatus" role="status" aria-live="polite"></p>
+    <h3>Recentes</h3>
+    <ul id="projectRecentList" class="project-recent-list"></ul>
   </dialog>
   <dialog id="brandDialog" class="export-dialog scene-review-dialog brand-dialog" aria-labelledby="brandTitle">
     <div class="brand-dialog-header"><h2 id="brandTitle">Identidade de marca</h2><button id="brandClose" type="button" class="tool-button">Fechar</button></div>

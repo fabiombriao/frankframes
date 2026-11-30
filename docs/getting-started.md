@@ -97,6 +97,10 @@ e gravada no HTML preservando formatação e comentários; erro de contrato não
 
 Na barra do topo:
 
+- **Projetos** cria uma pasta de edição em 16:9, 9:16 ou 1:1 e abre composições recentes.
+  Informe o caminho completo do HTML ou da pasta que contém `index.html`. Se a pasta mudou, informe
+  o caminho atual. O botão de sessão abre em outra aba, onde o histórico salvo acompanha o projeto.
+
 - **Importar** (ou arraste o arquivo para a janela): vídeo, áudio ou imagem vai para `assets/` e entra
   como clip no playhead, com a duração medida. Vários arquivos de uma vez entram em sequência. Um `.html`
   (por exemplo `legendas.html`) entra como sub-composição, com a duração da raiz do arquivo.

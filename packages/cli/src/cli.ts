@@ -657,7 +657,7 @@ async function main(): Promise<void> {
       process.stderr.write("uso: frankframes studio <arquivo.html> [--port N]\n");
       process.exit(2);
     }
-    const server = await startStudio({ entry: resolve(cli.file), ...(cli.port !== undefined ? { port: cli.port } : {}) });
+    const server = await startStudio({ entry: resolve(cli.file), rememberProject: true, ...(cli.port !== undefined ? { port: cli.port } : {}) });
     process.stdout.write(`studio ${server.url}\n`);
     const stopped = Promise.withResolvers<void>();
     const stop = (): void => {

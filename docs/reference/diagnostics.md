@@ -135,6 +135,12 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_PATH_UNSAFE` | erro | studio |
 | `E_PREPARE` | erro | cli |
 | `E_PREVIEW_AUDIO` | erro | preview |
+| `E_PROJECT_CLOSING` | erro | studio |
+| `E_PROJECT_EXISTS` | erro | studio |
+| `E_PROJECT_INVALID` | erro | studio |
+| `E_PROJECT_MISSING` | erro | studio |
+| `E_PROJECT_ORIGIN` | erro | studio |
+| `E_PROJECT_PATH` | erro | studio |
 | `E_PROTOCOL` | erro | render |
 | `E_REF_CYCLE` | erro | contrato |
 | `E_REF_UNKNOWN` | erro | contrato |

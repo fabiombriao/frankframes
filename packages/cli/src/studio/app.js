@@ -5,6 +5,7 @@ import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSr
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
 import { setupBrandPanel } from "/brand.js";
+import { setupProjectsPanel } from "/projects.js";
 
 (() => {
   "use strict";
@@ -4508,6 +4509,7 @@ import { setupBrandPanel } from "/brand.js";
     } catch (error) { libraryStatus.textContent = "Falha ao carregar biblioteca: " + error.message; }
   }
   document.getElementById("libraryButton").addEventListener("click", () => { libraryPanel.hidden = !libraryPanel.hidden; if (!libraryPanel.hidden) refreshLibrary(); });
+  setupProjectsPanel();
   setupBrandPanel({
     diagnostics: renderDiagnostics, mutate, run: runTool,
     insertionContext() {

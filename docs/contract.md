@@ -153,6 +153,10 @@ com uma Display Matrix de rotação (`-90`), e aparece em 1080x1920. A regra é 
 3. senão, se algum clip não tem duração → `unresolved` (`pending-clips`) com a lista.
 4. senão → `derived` = maior `start + duration`, com piso de `1/60` s.
 
+Um projeto criado vazio pelo Studio declara `data-ff-empty-preview="true"` na raiz. Se essa raiz
+está sem clips e sem duração autoral, a duração derivada é um quadro no FPS da composição. A inserção
+de clips volta a usar o maior fim conforme a regra acima. Uma duração explícita continua com precedência.
+
 **`data-duration` da raiz manda e corta (EDT-84).** Em `authored` o fim da composição é o valor escrito, mesmo que
 um clip termine depois: o preview, o playhead e o render param ali. Para o corte nunca ser silencioso, todo clip de
 topo cujo fim (`start + duration`) passa do fim autoral gera o aviso **`W_CLIP_PAST_END`** (`warning`, não bloqueia o
@@ -1666,6 +1670,12 @@ Na transcrição com provedor compatível com OpenAI, tempos ausentes, vazios, n
 ### Studio: nomes de clips (EDT-117)
 
 Clips de topo com ID explícito podem receber `data-ff-label`, texto autoral opcional exibido na timeline e editado no inspetor. Vazio remove o atributo; sem nome, a timeline usa o ID. A edição exige a revisão exibida, preserva IDs e tempos, escapa o valor no HTML e integra undo/redo. Revisão vencida recusa a alteração.
+
+### Criação e reabertura de projetos (EDT-125)
+
+O painel **Projetos** usa caminhos absolutos nesta máquina. **Novo projeto** cria uma pasta exclusiva, `assets/` e `index.html` com 30 fps e proporção 1920×1080, 1080×1920 ou 1080×1080. Uma pasta preexistente é recusada. **Abrir projeto** aceita HTML válido ou uma pasta com `index.html`. O servidor local reutiliza sessões da mesma composição e retorna o endereço para outra aba. Encerrar a instância que iniciou o Studio encerra suas sessões abertas pelo painel.
+
+`GET /api/projects` retorna o projeto atual e os até 20 recentes guardados em `studio-projects` no `FRANKFRAMES_HOME`, incluindo disponibilidade. `POST /api/projects/create` recebe `{path, format}` e `POST /api/projects/open` recebe `{path}`. Ambos retornam `{entry, url}` após abrir a sessão. A API recebe JSON no Studio local. Quando um arquivo foi movido, o caminho anterior é sinalizado como ausente. Abrir o caminho atual registra a nova localização e lê o histórico da pasta.
 
 ### Biblioteca de identidade do Studio (EDT-154)
 

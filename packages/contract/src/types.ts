@@ -186,6 +186,7 @@ export interface MotionTarget {
 export interface AudioMixerTrack { group: "visual" | "audio"; track: number; gain: number; mute: boolean; solo?: boolean }
 
 export interface RawComposition {
+  emptyPreview?: true;
   audioMixer?: AudioMixerTrack[];
   audioNormalization?: boolean;
   id: string;

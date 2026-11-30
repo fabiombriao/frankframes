@@ -81,6 +81,7 @@ import { ExportError, createExporter, exportFrameRange, exportOutputColorProfile
 import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError } from "./studio-history.ts";
 import { StudioProjectHistory } from "./studio-project-history.ts";
+import { createStudioProject, resolveStudioProject, StudioProjectError, StudioProjects } from "./studio-projects.ts";
 import { TransactionConflictError } from "./studio-change-manifest.ts";
 import { JournalError, readJournal, withJournalLock } from "./studio-transaction-journal.ts";
 import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, brandStickerRef, listBrandKits, maxStickerBytes, parseBrandAsset, readBrandKit, readBrandSticker, saveBrandKit, storeBrandSticker } from "./studio-brand.ts";
@@ -121,6 +122,8 @@ export interface StudioOptions {
   waveformCacheDir?: string;
   /** Biblioteca de identidade compartilhada, isolável nos testes. */
   brandKitDir?: string;
+  projectStoreDir?: string;
+  rememberProject?: boolean;
   transcribeProvider?: typeof resolveProvider;
   reframeAnalyze?: typeof analyzeFaces;
   transcribeMeasure?: (source: string, signal: AbortSignal) => Promise<number>;
@@ -146,6 +149,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/inspector.js": "inspector.js",
   "/layers.js": "layers.js",
   "/brand.js": "brand.js",
+  "/projects.js": "projects.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -416,7 +420,7 @@ function numeric(record: Record<string, unknown>, field: string): number {
   return value;
 }
 
-export async function startStudio(options: StudioOptions): Promise<StudioServer> {
+export async function startStudio(options: StudioOptions, sharedProjects?: StudioProjects): Promise<StudioServer> {
   const entryPath = resolve(options.entry);
   const entryDir = dirname(entryPath);
   const entryName = basename(entryPath);
@@ -431,6 +435,9 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
     throw new Error(`entrada inacessível: ${entryPath} (${error.code ?? error.message})`, { cause: error });
   });
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
+  const canonicalEntry = await realpath(entryPath);
+  const projects = sharedProjects ?? new StudioProjects(resolve(options.projectStoreDir ?? assetPath("studio-projects")));
+  let projectRemembered = sharedProjects !== undefined;
   const transactionDir = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(entryDir)).digest("hex"));
   await mkdir(transactionDir, { recursive: true });
   recoverTransaction(entryDir, transactionDir, undefined, { allowAbsent: true });
@@ -2703,6 +2710,35 @@ data: ${JSON.stringify(job)}
       send(res, 400, "caminho inválido\n", "text/plain; charset=utf-8");
       return;
     }
+    if (pathname === "/api/projects" || pathname === "/api/projects/create" || pathname === "/api/projects/open") {
+      const port = req.socket.localPort;
+      const host = req.headers.host;
+      const origin = req.headers.origin;
+      if ((host !== "127.0.0.1:" + port && host !== "localhost:" + port) ||
+          (origin !== undefined && origin !== "http://" + host) || req.headers["sec-fetch-site"] === "cross-site") {
+        throw new StudioProjectError(403, "E_PROJECT_ORIGIN", "Abra os projetos pelo Studio local.");
+      }
+      if (method === "GET" && pathname === "/api/projects") {
+        if (!projectRemembered) {
+          await projects.remember(canonicalEntry);
+          projectRemembered = true;
+        }
+        sendJson(res, 200, { current: canonicalEntry, recent: await projects.recent() });
+        return;
+      }
+      if (method !== "POST" || !["/api/projects/create", "/api/projects/open"].includes(pathname) ||
+          req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+        throw new StudioProjectError(405, "E_PROJECT_INVALID", "Ação de projeto inválida.");
+      }
+      await serial(async () => {
+        const body = objectBody(await bodyJson(req));
+        const create = pathname === "/api/projects/create";
+        const entry = create ? await createStudioProject(body.path, body.format) : await resolveStudioProject(body.path);
+        const studio = await projects.open(entry, () => startStudio({ ...options, port: 0, entry, rememberProject: false }, projects));
+        sendJson(res, create ? 201 : 200, { entry, url: studio.url });
+      });
+      return;
+    }
     if (pathname === "/api/brand/kits" || pathname.startsWith("/api/brand/kits/")) {
       if (method === "POST") await serial(() => brandCatalog(method, pathname, req, res));
       else await brandCatalog(method, pathname, req, res);
@@ -3371,7 +3407,7 @@ data: ${JSON.stringify(job)}
         res.destroy();
         return;
       }
-      if (error instanceof BrandKitError) {
+      if (error instanceof BrandKitError || error instanceof StudioProjectError) {
         sendJson(res, error.status, { code: error.code, message: error.message });
         return;
       }
@@ -3408,7 +3444,7 @@ data: ${JSON.stringify(job)}
   const address = server.address() as AddressInfo;
 
   let closing: Promise<void> | undefined;
-  return {
+  const studio: StudioServer = {
     url: `http://127.0.0.1:${address.port}/`,
     close: () => closing ??= (async () => {
       if (debounce !== undefined) clearTimeout(debounce);
@@ -3426,6 +3462,17 @@ data: ${JSON.stringify(job)}
       await Promise.all(requests);
       for (const token of pendingTranscriptions.keys()) removePending(token);
       await Promise.all(streams);
+      if (!sharedProjects) await projects.close(canonicalEntry);
     })(),
   };
+  if (!sharedProjects) projects.attach(canonicalEntry, studio);
+  if (options.rememberProject) {
+    try {
+      await projects.remember(canonicalEntry);
+      projectRemembered = true;
+    } catch (error) {
+      process.emitWarning("O Studio abriu, mas os projetos recentes ficaram indisponíveis. " + (error as Error).message);
+    }
+  }
+  return studio;
 }

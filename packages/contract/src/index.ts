@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import type { Composition, Diagnostic } from "./types.ts";
+import type { Composition, Diagnostic, DurationResolution } from "./types.ts";
 import { parseComposition } from "./parse.ts";
 import { resolveClips, resolveDuration, withMediaDurations } from "./resolve.ts";
 import { CODES, diag } from "./errors.ts";
@@ -50,7 +50,10 @@ export function loadComposition(html: string, options: LoadOptions = {}): Compos
 
   const clipsWithMedia = options.mediaDurations ? withMediaDurations(raw.clips, options.mediaDurations) : raw.clips;
   const clips = resolveClips(clipsWithMedia, diagnostics);
-  const duration = resolveDuration(clips, raw.authoredDuration);
+  const resolved = resolveDuration(clips, raw.authoredDuration);
+  const duration: DurationResolution = raw.emptyPreview && resolved.kind === "unresolved" && resolved.reason === "empty"
+    ? { kind: "derived", seconds: raw.fps.den / raw.fps.num }
+    : resolved;
   const motion = resolveMotion(raw.motion, clips, duration, diagnostics);
 
   // §7: `data-duration` da raiz vence e corta; clip de topo que termina depois dele é cortado em silêncio sem este aviso.

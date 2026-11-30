@@ -354,3 +354,12 @@ test("âncora também valida duração de mídia conhecida após probe", () => {
   assert.equal(result.ok, false);
   assert.ok(result.diagnostics.some(d => d.code === CODES.ANIMATION_ANCHOR_INVALID));
 });
+test("projeto com prévia vazia dura um quadro e volta a derivar a duração quando recebe um clipe", () => {
+  const empty = '<main data-composition-id="p" data-width="1920" data-height="1080" data-fps="24"></main>';
+  assert.equal(loadComposition(empty).ok, false);
+  const prepared = empty.replace('data-fps="24"', 'data-fps="24" data-ff-empty-preview="true"');
+  assert.deepEqual(loadComposition(prepared).duration, { kind: "derived", seconds: 1 / 24 });
+  const clip = '<div data-start="1" data-duration="3"></div>';
+  assert.deepEqual(loadComposition(prepared.replace("</main>", clip + "</main>")).duration, { kind: "derived", seconds: 4 });
+  assert.deepEqual(loadComposition(prepared.replace('data-fps="24"', 'data-fps="24" data-duration="5"')).duration, { kind: "authored", seconds: 5 });
+});

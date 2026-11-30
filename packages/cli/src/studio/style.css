@@ -237,6 +237,19 @@ textarea {
 .brand-control-row label { flex: 1; min-width: 0; }
 .brand-dialog .brand-wide { grid-column: 1 / -1; }
 .brand-dialog textarea { width: 100%; resize: vertical; }
+.projects-dialog form { display: grid; gap: 8px; }
+.projects-dialog .brand-control-row > label { flex: 1; }
+.projects-dialog h3 { margin: 12px 0 0; font-size: 0.9rem; }
+.projects-dialog p, .project-recent-list { overflow-wrap: anywhere; }
+.projects-dialog a { color: #8fcfff; }
+.project-recent-list { list-style: none; margin: 0; padding: 0; }
+.project-recent-list li {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+}
 .brand-dialog .export-actions { flex-wrap: wrap; }
 .brand-dialog [data-brand-kind][hidden] { display: none; }
 #brandSaveKit { margin-top: 8px; }
