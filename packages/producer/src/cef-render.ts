@@ -161,6 +161,7 @@ interface CefOptions {
   outPath: string;
   preset: Preset;
   targetVideoBitrate?: number;
+  outputSize?: Viewport;
   warnings: string[];
   signal?: AbortSignal;
   onEncode?: () => void;
@@ -275,6 +276,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       sources: options.sources, viewport, fps, directory: options.directory, outPath: options.outPath,
       startFrame: options.startFrame, codec: "av1", preset: options.preset, warnings: options.warnings, ...(signal === undefined ? {} : { signal }),
       ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
+      ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
     });
     options.onEncode?.();
     const output = await execute("cef.plan", "na composição e encode Vulkan");

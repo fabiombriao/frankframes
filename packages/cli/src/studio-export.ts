@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:
 import { loadComposition } from "@frankframes/contract";
 import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE } from "@frankframes/producer";
+import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
 
@@ -21,6 +21,7 @@ export interface ExportJob {
   kind?: "review";
   omitCaptions?: boolean;
   targetVideoBitrate?: number;
+  outputSize?: NonNullable<RenderOptions["outputSize"]>;
   published?: boolean;
   status: ExportStatus;
   stage: RenderStage | null;
@@ -34,7 +35,7 @@ export interface ExportJob {
   /** Só em `failed`: o mesmo payload de `render --json` (caminhos já sanitizados). */
   error: (Omit<ErrorPayload, "code"> & { code: string }) | null;
   /** Só em `done`. */
-  result: { frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null; videoRoute?: RenderResult["videoRoute"] } | null;
+  result: { frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null; videoRoute?: RenderResult["videoRoute"]; outputSize?: NonNullable<RenderResult["outputSize"]> } | null;
 }
 
 /** Erro com status HTTP e código estável; o servidor o converte em resposta. */
@@ -63,6 +64,7 @@ export interface ExportRequest {
   enqueue?: unknown;
   omitCaptions?: unknown;
   targetVideoBitrate?: unknown;
+  outputSize?: unknown;
 }
 
 export interface ExportDefaults {
@@ -71,6 +73,7 @@ export interface ExportDefaults {
   codecs: VideoCodec[];
   presets: Preset[];
   maxTargetVideoBitrate: number;
+  maxOutputEdge: number;
 }
 
 export interface ExporterOptions {
@@ -158,6 +161,13 @@ export function exportTargetVideoBitrate(value: unknown, supportsTarget: boolean
   if (!validVulkanVideoBitrate(value)) fail("E_VIDEO_BITRATE", `informe a taxa alvo em bits/s inteiros de 1 a ${MAX_VULKAN_VIDEO_BITRATE}`);
   if (!supportsTarget) fail("E_VIDEO_BITRATE", "taxa alvo exige AV1 com CEF/Vulkan estrito");
   return value;
+}
+
+export function exportOutputSize(value: unknown, supportsSize: boolean): RenderOptions["outputSize"] {
+  if (value === undefined) return undefined;
+  if (!validVulkanOutputSize(value)) fail("E_OUTPUT_SIZE", `informe largura e altura pares de 2 a ${MAX_VULKAN_OUTPUT_EDGE} pixels`);
+  if (!supportsSize) fail("E_OUTPUT_SIZE", "resolução personalizada exige AV1 com CEF/Vulkan estrito");
+  return { width: value.width, height: value.height };
 }
 
 async function outputAvailable(output: string, overwrite: boolean): Promise<void> {
@@ -288,6 +298,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       codecs: codecs(),
       presets: [...EXPORT_PRESETS],
       maxTargetVideoBitrate: MAX_VULKAN_VIDEO_BITRATE,
+      maxOutputEdge: MAX_VULKAN_OUTPUT_EDGE,
     };
   };
 
@@ -321,8 +332,13 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (request.omitCaptions !== undefined && typeof request.omitCaptions !== "boolean") fail("E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
     const frameRange = exportFrameRange(request.frameRange);
-    const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, codec === "av1" && request.strictVram === true && request.vram === true);
-    const videoRate = targetVideoBitrate === undefined ? {} : { targetVideoBitrate };
+    const strictAv1 = codec === "av1" && request.strictVram === true && request.vram === true;
+    const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, strictAv1);
+    const outputSize = exportOutputSize(request.outputSize, strictAv1);
+    const delivery = {
+      ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }),
+      ...(outputSize === undefined ? {} : { outputSize }),
+    };
     const omitCaptions = request.omitCaptions === true ? { omitCaptions: true } : {};
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
@@ -369,7 +385,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     const queued: ExportJob = {
       id,
       ...omitCaptions,
-      ...videoRate,
+      ...delivery,
       status: "queued",
       stage: null,
       percent: 0,
@@ -388,7 +404,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       const result = await render({
         entry,
         ...omitCaptions,
-        ...videoRate,
+        ...delivery,
         outPath: output,
         ffmpeg: pair.ffmpeg,
         ffprobe: pair.ffprobe,
@@ -416,6 +432,7 @@ export function createExporter(options: ExporterOptions): Exporter {
         message: null,
         warnings: [...startWarnings, ...result.warnings, ...sizeWarnings],
         result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
+          ...(result.outputSize === undefined ? {} : { outputSize: result.outputSize }),
           ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
       });
     });

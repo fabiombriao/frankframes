@@ -88,12 +88,17 @@ test("exportação inicia com GPU estrita selecionada", { timeout: 60000 }, asyn
       assert.equal(await page.$eval('#exportAcceleration', el => (el as HTMLSelectElement).value), 'strict');
       await page.type("#exportBitrate", "2");
       assert.match((await page.$eval("#exportSizeEstimate", el => el.textContent)) ?? "", /1,37 MB/);
+      await page.click("#exportResize");
+      assert.equal(await page.$eval("#exportWidth", el => (el as HTMLInputElement).valueAsNumber), 640);
+      await page.$eval("#exportWidth", el => { (el as HTMLInputElement).value = "320"; });
+      await page.$eval("#exportHeight", el => { (el as HTMLInputElement).value = "180"; });
       await page.$eval('#exportOutput', el => { (el as HTMLInputElement).value = 'teste.mp4'; });
       const response = page.waitForResponse(r => r.url().endsWith('/api/export') && r.request().method() === 'POST');
       await page.click('#exportStart'); await response;
       assert.equal(body?.vram, true);
       assert.equal(body?.strictVram, true);
       assert.equal(body?.targetVideoBitrate, 2_000_000);
+      assert.deepEqual(body?.outputSize, { width: 320, height: 180 });
     } finally { await browser.close(); await studio.close(); }
   });
 });

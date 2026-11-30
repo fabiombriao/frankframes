@@ -1484,6 +1484,13 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   da duração escolhida, da taxa alvo e de AAC a 192 kbit/s. A presença de áudio, o VBR e o contêiner podem alterar
   o resultado. Deixar o campo vazio preserva a taxa automática do preset.
 
+  **Resolução do arquivo (EDT-146).** Exportação AV1 com CEF/Vulkan estrito e sua sondagem aceitam `outputSize`
+  com `width` e `height` pares de 2 a 8.192 pixels por eixo, sujeito à resolução do encoder instalado.
+  CEF e o compositor mantêm o canvas e as coordenadas autorais. O último filtro Vulkan encaixa a imagem inteira
+  na resolução pedida, com pixels quadrados e barras quando a proporção difere. O preset automático calcula a
+  taxa a partir da resolução codificada. O relatório concluído mostra `result.outputSize`. O tamanho escolhido
+  fica com o item da fila. Sem `outputSize`, o render usa a resolução da composição.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

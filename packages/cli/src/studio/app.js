@@ -170,6 +170,11 @@ import { createLayerEditor } from "/layers.js";
   const exportCaptionTrack = document.getElementById("exportCaptionTrack");
   const exportCaptionDownload = document.getElementById("exportCaptionDownload");
   const exportBurnCaptions = document.getElementById("exportBurnCaptions");
+  const exportResolution = document.getElementById("exportResolution");
+  const exportResize = document.getElementById("exportResize");
+  const exportResolutionFields = document.getElementById("exportResolutionFields");
+  const exportWidth = document.getElementById("exportWidth");
+  const exportHeight = document.getElementById("exportHeight");
   const exportBitrateFields = document.getElementById("exportBitrateFields");
   const exportBitrate = document.getElementById("exportBitrate");
   const exportSizeEstimate = document.getElementById("exportSizeEstimate");
@@ -1762,6 +1767,7 @@ import { createLayerEditor } from "/layers.js";
     }
     if (exportOutput.value === "") exportOutput.value = defaults.output;
     if (Number.isSafeInteger(defaults.maxTargetVideoBitrate)) exportBitrate.max = String(defaults.maxTargetVideoBitrate / 1_000_000);
+    if (Number.isSafeInteger(defaults.maxOutputEdge)) exportWidth.max = exportHeight.max = String(defaults.maxOutputEdge);
   }
 
   /* Trocar o codec troca a extensão do destino (vp9 = .webm; av1 e h264 = .mp4). */
@@ -1822,18 +1828,18 @@ import { createLayerEditor } from "/layers.js";
     exportCaptionDownload.disabled = exportCaptionPending;
   }
 
-  function supportsExportBitrate() {
+  function supportsVulkanDelivery() {
     return exportCodec.value === "av1" && exportAcceleration.value === "strict";
   }
 
   function exportTargetRate() {
-    return supportsExportBitrate() && exportBitrate.value !== "" && exportBitrate.validity.valid
+    return supportsVulkanDelivery() && exportBitrate.value !== "" && exportBitrate.validity.valid
       ? Math.round(exportBitrate.valueAsNumber * 1_000_000)
       : undefined;
   }
 
   function renderExportBitrate(review) {
-    exportBitrateFields.hidden = review || !supportsExportBitrate();
+    exportBitrateFields.hidden = review || !supportsVulkanDelivery();
     if (exportBitrateFields.hidden) return;
     const rate = exportTargetRate();
     const selection = document.getElementById("exportRange").value === "selection";
@@ -1842,6 +1848,11 @@ import { createLayerEditor } from "/layers.js";
       : state.total;
     const estimate = rate === undefined || seconds <= 0 ? undefined : ((rate + 192_000) * seconds) / 8_000_000;
     exportSizeEstimate.textContent = estimate === undefined ? "" : "Tamanho aproximado de " + estimate.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB com áudio AAC. A taxa variável muda o tamanho real.";
+  }
+
+  function exportOutputSize() {
+    if (!supportsVulkanDelivery() || !exportResize.checked || !exportWidth.validity.valid || !exportHeight.validity.valid) return undefined;
+    return { width: exportWidth.valueAsNumber, height: exportHeight.valueAsNumber };
   }
 
   function renderExport() {
@@ -1855,6 +1866,8 @@ import { createLayerEditor } from "/layers.js";
     if (!showJob) {
       renderExportCaptions(review);
       renderExportBitrate(review);
+      exportResolution.hidden = review || !supportsVulkanDelivery();
+      exportResolutionFields.hidden = !exportResize.checked;
     }
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
@@ -1898,7 +1911,8 @@ import { createLayerEditor } from "/layers.js";
       const duration = Number.isFinite(result.durationSeconds) && result.durationSeconds >= 0 ? " · " + result.durationSeconds.toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " s" : "";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
       const rate = job.targetVideoBitrate ? " · Alvo de " + (job.targetVideoBitrate / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 6 }) + " Mbit/s" : "";
-      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
+      const resolution = result.outputSize ? " · " + result.outputSize.width + " × " + result.outputSize.height : "";
+      exportMessage.textContent = "Exportado: " + job.output + resolution + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
@@ -1930,7 +1944,13 @@ import { createLayerEditor } from "/layers.js";
     exportCapability.textContent = "Verificando GPU, fontes e CEF…";
     try {
       const targetVideoBitrate = exportTargetRate();
-      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}), ...(exportBurnCaptions.checked ? {} : { omitCaptions: true }), ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }) }), signal: controller.signal });
+      const outputSize = exportOutputSize();
+      const body = { codec: exportCodec.value, preset: exportPreset.value };
+      if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
+      if (!exportBurnCaptions.checked) body.omitCaptions = true;
+      if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
+      if (outputSize !== undefined) body.outputSize = outputSize;
+      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
       exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
@@ -2003,7 +2023,10 @@ import { createLayerEditor } from "/layers.js";
         document.getElementById("reviewConsent").checked = false;
         state.exportShownId = result.payload.id; state.exportView = "job"; await loadExport(); return;
       }
-      if (supportsExportBitrate() && !exportBitrate.reportValidity()) return;
+      if (supportsVulkanDelivery()) {
+        if (!exportBitrate.reportValidity()) return;
+        if (exportResize.checked && (!exportWidth.reportValidity() || !exportHeight.reportValidity())) return;
+      }
       const selectedRange = document.getElementById("exportRange").value === "selection";
       if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de exportar a seleção." }]);
@@ -2012,6 +2035,8 @@ import { createLayerEditor } from "/layers.js";
       const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
       const targetVideoBitrate = exportTargetRate();
       if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
+      const outputSize = exportOutputSize();
+      if (outputSize !== undefined) body.outputSize = outputSize;
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
@@ -4617,6 +4642,13 @@ import { createLayerEditor } from "/layers.js";
   exportPreset.addEventListener("change", updateExportCapability);
   exportAcceleration.addEventListener("change", updateExportCapability);
   exportBurnCaptions.addEventListener("change", updateExportCapability);
+  exportResize.addEventListener("change", () => {
+    if (exportResize.checked) {
+      if (exportWidth.value === "" && Number.isSafeInteger(state.composition?.width)) exportWidth.value = String(state.composition.width);
+      if (exportHeight.value === "" && Number.isSafeInteger(state.composition?.height)) exportHeight.value = String(state.composition.height);
+    }
+    renderExport();
+  });
   exportBitrate.addEventListener("input", () => renderExportBitrate(false));
   document.getElementById("exportRange").addEventListener("change", updateExportCapability);
   exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });

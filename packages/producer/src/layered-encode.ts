@@ -11,7 +11,7 @@ import { planVideoFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { LayeredError, layerName } from "./layered-capture.ts";
 import type { GlassRegion, LayeredCapture, ProgressFrame, VideoFrame } from "./layered-capture.ts";
-import { colorShader, encodeVulkan, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
+import { colorShader, glassShader, progressShader, rgbVulkan, uploadRgba, vulkanBitrate, vulkanDecodeArgs, vulkanDeviceArgs, vulkanEncoderArgs, vulkanOutputFilter, vulkanOverlay, vulkanRotation } from "./layered-vram.ts";
 import type { CssVideoFilter } from "./layered-vram.ts";
 
 const run = promisify(execFile);
@@ -170,6 +170,7 @@ interface LayeredEncodeOptions {
   codec: VideoCodec;
   preset: Preset;
   targetVideoBitrate?: number;
+  outputSize?: Viewport;
   av1Nvenc?: boolean;
   vram?: boolean;
   signal?: AbortSignal;
@@ -197,7 +198,7 @@ export async function probeLayeredVram(ffmpeg: string, sources: LayeredSource[],
     signal?.throwIfAborted();
     const stderr = typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
     if (stage === "codificação" && /(?:invalid|unsupported|not supported|too (?:small|large)).{0,80}(?:dimension|resolution|width|height)|(?:dimension|resolution|width|height).{0,80}(?:invalid|unsupported|not supported|too (?:small|large))|input of \d+x\d+ too (?:small|large) for encoder limits/i.test(stderr)) {
-      return `falha na codificação AV1 Vulkan em ${viewport.width}x${viewport.height}: resolução rejeitada pelo encoder; ajuste as dimensões da composição`;
+      return `falha na codificação AV1 Vulkan em ${viewport.width}x${viewport.height}: resolução rejeitada pelo encoder; ajuste a resolução de saída`;
     }
     if (stage === "decodificação") return "falha na decodificação AV1 Vulkan ou na reencodificação do arquivo gerado pela sonda; confira o suporte da GPU e do driver";
     return `falha na codificação AV1 da sonda Vulkan; confira o suporte da GPU e do driver à resolução ${viewport.width}x${viewport.height}`;
@@ -314,7 +315,7 @@ export async function writeCefRenderPlan(options: LayeredEncodeOptions): Promise
   const graph = await readFile(join(options.directory, "layers.filter"), "utf8");
   const fields = [
     "frankframes-cef-v1", options.outPath,
-    String(options.targetVideoBitrate ?? vulkanBitrate(options.viewport, options.fps, options.preset)), options.capture.background ? "1" : "0",
+    String(options.targetVideoBitrate ?? vulkanBitrate(options.outputSize ?? options.viewport, options.fps, options.preset)), options.capture.background ? "1" : "0",
     String(sources.length), ...sources.flatMap(({ label, path }) => [label, path]),
   ];
   if (fields.some((field) => /[\x00\r\n]/.test(field))) throw new LayeredError("caminho inválido no plano CEF");
@@ -590,7 +591,7 @@ async function buildLayeredArgs(
     base = "[withbar]";
   }
   // A composição pode propagar duração zero no último quadro; restaura a grade antes do encoder.
-  graph.push(`${base}${blended && cefSources !== undefined ? `fps=fps=${rate}:eof_action=pass,` : ""}${vram ? encodeVulkan : "format=yuv420p"}[out]`);
+  graph.push(`${base}${blended && cefSources !== undefined ? `fps=fps=${rate}:eof_action=pass,` : ""}${vram ? vulkanOutputFilter(options.outputSize) : "format=yuv420p"}[out]`);
   await writeFile(join(directory, "layers.filter"), `${graph.join(";\n")}\n`);
   const videoArgs = vram ? vulkanEncoderArgs(viewport, fps, options.preset) : options.av1Nvenc === true
     ? ["-c:v", "av1_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq",

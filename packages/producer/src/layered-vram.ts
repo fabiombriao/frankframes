@@ -11,6 +11,20 @@ export const rgbVulkan = "format=rgba:colorspace=gbr:color_trc=iec61966-2-1:colo
 export const uploadRgba = "format=rgba,setparams=range=pc:colorspace=gbr:color_trc=iec61966-2-1:color_primaries=bt709,hwupload";
 export const encodeVulkan = "libplacebo=format=nv12:colorspace=smpte170m:range=tv:disable_linear=1:dithering=none,format=vulkan";
 
+export const MAX_VULKAN_OUTPUT_EDGE = 8192;
+
+export function validVulkanOutputSize(value: unknown): value is Viewport {
+  if (typeof value !== "object" || value === null) return false;
+  const { width, height } = value as Partial<Viewport>;
+  return [width, height].every(edge => typeof edge === "number" && Number.isInteger(edge) && edge >= 2 && edge <= MAX_VULKAN_OUTPUT_EDGE && edge % 2 === 0);
+}
+
+export function vulkanOutputFilter(size?: Viewport): string {
+  return size === undefined
+    ? encodeVulkan
+    : encodeVulkan.replace("libplacebo=", `libplacebo=w=${size.width}:h=${size.height}:normalize_sar=1:fit_mode=contain:`);
+}
+
 export function vulkanRotation(rotation: number, width: number, height: number): string[] {
   // O libplacebo respeita o recorte da superfície decodificada, inclusive quando a imagem foi alinhada a macroblocos.
   if (rotation === 0) return [];

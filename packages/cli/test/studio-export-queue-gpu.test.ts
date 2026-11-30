@@ -40,7 +40,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
     const start = async (output: string, frameRange?: { startFrame: number; endFrame: number }, omitCaptions = false) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, omitCaptions, ...(frameRange ? { enqueue: true, frameRange, targetVideoBitrate: 900_000 } : {}) }),
+        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, omitCaptions, ...(frameRange ? { enqueue: true, frameRange, targetVideoBitrate: 900_000 } : {}), ...(omitCaptions ? { outputSize: { width: 384, height: 256 } } : {}) }),
       });
       const body = await response.json();
       assert.equal(response.status, 202, JSON.stringify(body));
@@ -62,24 +62,31 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 4]]);
       assert.equal(jobs[1]?.omitCaptions, true);
       assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
+      assert.deepEqual(jobs[1]?.result?.outputSize, { width: 384, height: 256 });
       assert.equal(jobs[2]?.error?.code, "E_EXPORT_EXISTS");
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), html);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
-      const { ffmpeg } = await resolveFfmpeg();
-      const sample = (name: string, second: string) => execFileSync(ffmpeg, [
+      const { ffmpeg, ffprobe } = await resolveFfmpeg();
+      const dimensions = (name: string) => execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-select_streams", "v:0", "-show_entries",
+        "stream=width,height,sample_aspect_ratio", "-of", "json", join(dir, name)], { encoding: "utf8" });
+      assert.deepEqual(JSON.parse(dimensions("trecho.mp4")).streams[0], { width: 384, height: 256, sample_aspect_ratio: "1:1" });
+      const sample = (name: string, second: string, x: number) => execFileSync(ffmpeg, [
         "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan",
-        "-ss", second, "-i", join(dir, name), "-vf", "libplacebo=w=2:h=2:crop_x=118:crop_y=108:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba",
+        "-ss", second, "-i", join(dir, name), "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=108:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`,
         "-frames:v", "1", "-f", "rawvideo", "pipe:1",
       ], { maxBuffer: 1024 });
-      const burned = sample("master.mp4", "0.5");
-      const clean = sample("trecho.mp4", "0");
+      const burned = sample("master.mp4", "0.5", 118);
+      const clean = sample("trecho.mp4", "0", 182);
+      const border = sample("trecho.mp4", "0", 8);
       assert.equal(burned.length, 16);
       assert.equal(clean.length, 16);
       const [r, g, b] = burned;
       const [cr, cg, cb] = clean;
       assert.ok(Math.min(r!, b!) > 60 && g! * 4 < Math.min(r!, b!), `camada de legenda esperada no master: ${[...burned]}`);
       assert.ok(cg! > 60 && Math.max(cr!, cb!) * 4 < cg!, `camada gráfica preservada no trecho sem legenda: ${[...clean]}`);
+      assert.equal(border.length, 16);
+      assert.ok(border.filter((_, index) => index % 4 !== 3).every(channel => channel < 14), `barras laterais esperadas: ${[...border]}`);
     } finally { release.resolve(); await server.close(); }
   });
 });

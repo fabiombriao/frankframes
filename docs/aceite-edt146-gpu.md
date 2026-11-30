@@ -16,3 +16,5 @@ Com a opção de legendas, o mesmo teste exporta o master com a faixa visível e
 
 O trecho também usou a taxa alvo configurada de 900.000 bits/s em AV1 CEF/Vulkan. O teste do plano CEF verifica o valor exato enviado ao helper. O arquivo final tem taxa variável.
 
+O trecho redimensionado usa canvas autoral quadrado de 256 × 256 e saída de 384 × 256. O ffprobe sem sondagem de stream confirmou dimensões e SAR 1:1. O teste amostrou 2 × 2 pixels em duas regiões com decodificação Vulkan, confirmando a barra lateral preta e o gráfico na posição transladada em 64 px. O relatório preservou a contagem de quadros, a resolução e a rota `cef-vulkan`.
+

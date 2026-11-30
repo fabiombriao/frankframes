@@ -456,6 +456,16 @@
         </label>
         <p class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
+        <div id="exportResolution" hidden>
+          <label class="text-field"><span><input id="exportResize" type="checkbox"> Usar outra resolução no arquivo</span></label>
+          <div id="exportResolutionFields" hidden>
+            <div class="field-grid">
+              <label><span>Largura (px)</span><input id="exportWidth" type="number" min="2" step="2" required></label>
+              <label><span>Altura (px)</span><input id="exportHeight" type="number" min="2" step="2" required></label>
+            </div>
+            <p class="field-note">Se o formato for diferente, o vídeo recebe barras para preservar o enquadramento.</p>
+          </div>
+        </div>
         <div id="exportBitrateFields" hidden>
           <label class="text-field"><span>Taxa alvo de vídeo (Mbit/s)</span><input id="exportBitrate" type="number" min="0.000001" step="0.000001" placeholder="Automática pelo preset"></label>
           <p id="exportSizeEstimate" class="field-note"></p>

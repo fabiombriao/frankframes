@@ -76,7 +76,7 @@ import {
 } from "@frankframes/producer";
 import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRequest, PreparedComposition } from "@frankframes/producer";
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
-import { ExportError, createExporter, exportFrameRange, exportTargetVideoBitrate } from "./studio-export.ts";
+import { ExportError, createExporter, exportFrameRange, exportOutputSize, exportTargetVideoBitrate } from "./studio-export.ts";
 import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { StudioMultiHistory } from "./studio-multi-history.ts";
@@ -3011,12 +3011,22 @@ data: ${JSON.stringify(job)}
         }
         const frameRange = exportFrameRange(body.frameRange);
         const targetVideoBitrate = exportTargetVideoBitrate(body.targetVideoBitrate, body.codec === "av1");
+        const outputSize = exportOutputSize(body.outputSize, body.codec === "av1");
         if (body.omitCaptions !== undefined && typeof body.omitCaptions !== "boolean") throw new ExportError(400, "E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });
         let result;
         try {
-          result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal, ...(frameRange === undefined ? {} : { frameRange }), ...(body.omitCaptions === true ? { omitCaptions: true } : {}), ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }) });
+          result = await probeVram({
+            entry: entryPath,
+            codec: body.codec as "av1" | "vp9" | "h264",
+            preset: body.preset as "draft" | "standard" | "high",
+            signal: abort.signal,
+            ...(frameRange === undefined ? {} : { frameRange }),
+            ...(body.omitCaptions === true ? { omitCaptions: true } : {}),
+            ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }),
+            ...(outputSize === undefined ? {} : { outputSize }),
+          });
         } catch (error) {
           if (errorCode(error) === "E_FRAME_RANGE") throw new ExportError(400, "E_FRAME_RANGE", (error as Error).message);
           throw error;

@@ -34,6 +34,16 @@ test("taxa manual é validada e exige CEF/Vulkan estrito antes de ler a edição
   await assert.rejects(renderComposition({ ...options, strictVram: true, vram: true, gpu: "software" }), isBitrateError);
 });
 
+test("resolução de saída inválida ou sem Vulkan estrito é recusada antes de ler a edição", async () => {
+  const isSizeError = (error: unknown) => error instanceof RenderError && error.code === "E_OUTPUT_SIZE";
+  for (const outputSize of [{ width: 125, height: 64 }, { width: 0, height: 64 }, { width: 8194, height: 1080 }]) {
+    await assert.rejects(probeVram({ entry: "inexistente.html", outputSize }), isSizeError);
+  }
+  const options = { entry: "inexistente.html", outPath: "out.mp4", outputSize: { width: 1280, height: 720 } };
+  await assert.rejects(renderComposition(options), isSizeError);
+  await assert.rejects(renderComposition({ ...options, strictVram: true, vram: true, gpu: "software" }), isSizeError);
+});
+
 test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
   const { probeLayeredVram } = await import("../src/layered-encode.ts");
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");

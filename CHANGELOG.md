@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio exporta AV1 CEF/Vulkan em resolução personalizada, com ajuste proporcional no último filtro Vulkan.
+
 - A exportação AV1 CEF/Vulkan estrita permite ajustar a taxa alvo e estima o tamanho para a composição inteira ou para a seleção.
 
 - Studio permite exportar um vídeo sem gravar as faixas de legenda geradas na imagem. A opção funciona na fila e na rota estrita de GPU.
