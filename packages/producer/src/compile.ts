@@ -8,6 +8,7 @@ import type { Composition, ResolvedClip } from "@frankframes/contract";
 import { annotateMotion } from "./motion.ts";
 import { STUDIO_LAYER_ATTR } from "./edit.ts";
 import { validateReservedVariableTargets } from "./variables.ts";
+import { isolateBlockCssBundle } from "./isolated-css.ts";
 
 interface P5Node {
   nodeName: string;
@@ -89,6 +90,7 @@ interface MergeContext {
   annotateSource?: SourceAnnotation;
   readSource: (file: string) => Promise<string>;
   prepareSources: boolean;
+  cssScopes: { next: number };
 }
 
 export type SourceAnnotation = (html: string, file: string, host?: string) => string;
@@ -128,6 +130,7 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
 
   const html = ctx.files.get(absolute) ?? (await ctx.readSource(absolute));
   const document = parse(ctx.prepareSources ? materializeSourceIds(ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html, absolute) : (ctx.annotateSource?.(html, absolute, attr(node, STUDIO_LAYER_ATTR)) ?? html)) as unknown as P5Node;
+  for (const sourceNode of walk(document.childNodes)) removeAttr(sourceNode, "data-ff-css-scope");
   const root = [...walk(document.childNodes)].find((candidate) => candidate.nodeName !== "#text" && attr(candidate, "data-composition-id") !== undefined);
   setAttr(node, "data-ff-subcomposition", "true");
   if (root && attr(root, "data-audio-mixer") !== undefined) setAttr(node, "data-audio-mixer", attr(root, "data-audio-mixer")!);
@@ -150,18 +153,32 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
     styleText!.value = css.replace(family[0], "");
   }
 
+  const innerDuration = root ? attr(root, "data-duration") : undefined;
+  if (innerDuration !== undefined && attr(node, "data-duration") === undefined) setAttr(node, "data-duration", innerDuration);
+  const innerStyle = root ? attr(root, "style") : undefined;
+  if (innerStyle !== undefined && attr(node, "style") === undefined) setAttr(node, "style", innerStyle);
+
   const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
   rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);
+
+  if (attr(node, "data-ff-isolate-css") === "true") {
+    const descendants = [...walk(inlined)];
+    if (descendants.some(child => child.nodeName === "script" || child.nodeName === "link" || attr(child, "data-composition-src") !== undefined)) throw new Error("isolamento CSS não suporta scripts, folhas externas ou subcomposições aninhadas");
+    const styleNodes = descendants.filter(child => child.nodeName === "style");
+    const sheets = styleNodes.map(style => (style.childNodes ?? []).map(child => child.value ?? "").join(""));
+    const styledNodes = [node, ...descendants].filter(child => attr(child, "style") !== undefined);
+    const scopeId = `instance-${ctx.cssScopes.next++}`;
+    const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId);
+    styleNodes.forEach((style, index) => { if (style.childNodes?.[0]) style.childNodes[0].value = isolated.sheets[index]; });
+    styledNodes.forEach((child, index) => setAttr(child, "style", isolated.inlineStyles[index]!));
+    setAttr(node, "data-ff-css-scope", scopeId);
+  }
 
   await inlineAll(inlined, { ...ctx, depth: ctx.depth + 1, ancestors: [...ctx.ancestors, absolute] });
 
   node.childNodes = [...(node.childNodes ?? []).filter((child) => child.nodeName !== "template"), ...inlined];
   removeAttr(node, "data-composition-src");
 
-  const innerDuration = root ? attr(root, "data-duration") : undefined;
-  if (innerDuration !== undefined && attr(node, "data-duration") === undefined) setAttr(node, "data-duration", innerDuration);
-  const innerStyle = root ? attr(root, "style") : undefined;
-  if (innerStyle !== undefined && attr(node, "style") === undefined) setAttr(node, "style", innerStyle);
 }
 
 async function inlineAll(nodes: P5Node[] | undefined, ctx: MergeContext): Promise<void> {
@@ -201,7 +218,8 @@ export async function mergeSubCompositions(
 ): Promise<MergeResult> {
   const entry = resolve(entryPath ?? resolve(entryDir, "index.html"));
   const document = parse(prepareSources ? materializeSourceIds(annotateSource?.(entryHtml, entry) ?? entryHtml, entry) : (annotateSource?.(entryHtml, entry) ?? entryHtml)) as unknown as P5Node;
-  const ctx: MergeContext = { files, readSource, prepareSources, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [],
+  for (const sourceNode of walk(document.childNodes)) removeAttr(sourceNode, "data-ff-css-scope");
+  const ctx: MergeContext = { files, readSource, prepareSources, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [], cssScopes: { next: 0 },
     ...(annotateSource ? { annotateSource } : {}),
   };
   await inlineAll(document.childNodes, ctx);

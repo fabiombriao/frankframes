@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { isolateBlockCss, isolateBlockCssBundle } from "../src/isolated-css.ts";
+import { compileComposition } from "../src/compile.ts";
+import { tempDir } from "../../../scripts/test-support/temp.ts";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 test("CSS isolado renomeia keyframes e recusa dependências globais ambíguas", () => {
   const out = isolateBlockCss('.card{animation:spin 2s linear}@keyframes spin{from{opacity:0}to{opacity:1}}', 'copy-1');
@@ -12,6 +16,25 @@ test("CSS isolado renomeia keyframes e recusa dependências globais ambíguas", 
   for (const css of ['@import "a.css";', ':root{color:red}', 'body .card{color:red}', '.card{animation:var(--motion)}', '@font-face{font-family:x;src:url(x)}']) {
     assert.throws(() => isolateBlockCss(css, 'copy-1'));
   }
+});
+
+test("compilador isola CSS e animações de subcomposições marcadas", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-isolated-css-compile-");
+  const block = (color: string, from: number, to: number) => `<html><head><style>.card{color:${color}}@keyframes pulse{from{opacity:${from}}to{opacity:${to}}}</style></head><body><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="item" data-start="0" data-duration="3" style="animation:pulse 5s linear">texto</div></main></body></html>`;
+  await writeFile(join(dir, "a.html"), block("red", 0.1, 0.2));
+  await writeFile(join(dir, "b.html"), block("blue", 0.8, 0.9));
+  const entry = '<main data-composition-id="root" data-duration="8"><div data-clip-id="a" data-composition-src="a.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div><div data-clip-id="b" data-composition-src="b.html" data-ff-isolate-css="true" data-ff-independent-scope="true" data-start="3" data-duration="3"></div></main>';
+  const compiled = await compileComposition({ entryDir: dir, entryHtml: entry });
+  assert.equal(compiled.composition.ok, true, JSON.stringify(compiled.composition.diagnostics));
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage(); await page.setContent(compiled.html);
+    const values = await page.$$eval('.card', nodes => nodes.map(node => ({ color: getComputedStyle(node).color, frames: (node.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().map(frame => frame.opacity) })));
+    assert.deepEqual(values, [{ color: 'rgb(255, 0, 0)', frames: ['0.1', '0.2'] }, { color: 'rgb(0, 0, 255)', frames: ['0.8', '0.9'] }]);
+  } finally { await browser.close(); }
+  await writeFile(join(dir, "b.html"), '<link rel="stylesheet" href="other.css"><main data-composition-id="sub" data-duration="3"></main>');
+  await assert.rejects(() => compileComposition({ entryDir: dir, entryHtml: entry }), /folhas externas/);
 });
 
 test("CSS em várias folhas e estilos inline compartilham as animações da instância", () => {
