@@ -1,6 +1,9 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import puppeteer from "puppeteer-core";
@@ -18,6 +21,107 @@ function post(url: string, route: string, body: unknown, origin?: string): Promi
 type Project = { entry: string; url: string };
 type Catalog = { current: string; recent: Array<{ entry: string; available: boolean }> };
 const catalog = async (url: string) => await (await fetch(new URL("/api/projects", url))).json() as Catalog;
+
+test("EDT-125: Projetos reabre um salvamento interrompido com mídia e histórico íntegros", { timeout: 30000 }, async () => {
+  await withTempDir("ff-studio-restart-", async dir => {
+    const project = join(dir, "Edição");
+    const assets = join(project, "assets");
+    await mkdir(assets, { recursive: true });
+    const entry = join(project, "index.html");
+    const home = join(dir, "home.html");
+    const projectStoreDir = join(dir, "registry");
+    const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+i0foAAAAASUVORK5CYII=", "base64");
+    const media = join(assets, "quadro.png");
+    await writeFile(media, image);
+    const before = original.replace("</main>", '<img data-clip-id="foto" data-start="0" data-duration="1" src="assets/quadro.png"></main>');
+    await writeFile(entry, before);
+    await writeFile(home, original);
+    const started = await startStudio({ entry, projectStoreDir, rememberProject: true });
+    try {
+      const edited = await post(started.url, "/api/clips/foto", { attributes: { "data-duration": "2" } });
+      assert.equal(edited.status, 200, await edited.text());
+    } finally { await started.close(); }
+    const previous = await readFile(entry, "utf8");
+    assert.match(previous, /data-duration="2"/);
+
+    const histories = join(project, ".ff-studio-history");
+    const [slot] = await readdir(histories);
+    const history = join(histories, slot!, "index.json");
+    const previousIndex = await readFile(history, "utf8");
+    const canonical = await realpath(project);
+    const journal = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(canonical).digest("hex"), "journal.json");
+    const module = new URL("../src/studio-server.ts", import.meta.url).href;
+    const code = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      import { basename } from "node:path";
+      const [entry, projectStoreDir] = process.argv.slice(1);
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if (to === entry && basename(from).startsWith(".ff-transaction-")) process.exit(23);
+      };
+      syncBuiltinESMExports();
+      const { startStudio } = await import(${JSON.stringify(module)});
+      const studio = await startStudio({ entry, projectStoreDir });
+      try {
+        const reply = await fetch(new URL("/api/clips/foto", studio.url), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ attributes: { "data-duration": "3" } }),
+        });
+        console.error(reply.status, await reply.text());
+      } finally { await studio.close(); }
+    `;
+    const crashed = spawnSync(process.execPath, ["--input-type=module", "-e", code, entry, projectStoreDir], {
+      encoding: "utf8", windowsHide: true, timeout: 10000,
+    });
+    assert.equal(crashed.status, 23, crashed.stderr || String(crashed.error ?? ""));
+    const recovered = await readFile(entry, "utf8");
+    assert.match(recovered, /data-duration="3"/);
+    assert.equal(await readFile(history, "utf8"), previousIndex);
+    assert.equal((JSON.parse(await readFile(journal, "utf8")) as { completed: number }).completed, 0);
+
+    const parent = await startStudio({ entry: home, projectStoreDir, rememberProject: false });
+    const assertMedia = async (url: string) => {
+      const list = await (await fetch(new URL("/api/library", url))).json();
+      assert.deepEqual(list, [{ src: "assets/quadro.png", kind: "img", available: true }]);
+      const layer = await fetch(new URL("/__ff_site/assets/quadro.png", url));
+      assert.equal(layer.status, 200);
+      assert.deepEqual(Buffer.from(await layer.arrayBuffer()), image);
+      assert.equal((await fetch(new URL("/preview", url))).status, 200);
+    };
+    try {
+      const reply = await post(parent.url, "/api/projects/open", { path: project });
+      assert.equal(reply.status, 200, await reply.clone().text());
+      const reopened = await reply.json() as Project;
+      await assert.rejects(stat(journal), { code: "ENOENT" });
+      assert.notEqual(await readFile(history, "utf8"), previousIndex);
+      await assertMedia(reopened.url);
+      const undo = await post(reopened.url, "/api/undo", {});
+      assert.equal(undo.status, 200, await undo.text());
+      assert.equal(await readFile(entry, "utf8"), previous);
+      const redo = await post(reopened.url, "/api/redo", {});
+      assert.equal(redo.status, 200, await redo.text());
+      assert.equal(await readFile(entry, "utf8"), recovered);
+    } finally { await parent.close(); }
+
+    const moved = join(dir, "Edição movida");
+    await rename(project, moved);
+    const launcher = await startStudio({ entry: home, projectStoreDir, rememberProject: false });
+    try {
+      assert.ok((await catalog(launcher.url)).recent.some(item => item.entry === entry && !item.available));
+      const response = await post(launcher.url, "/api/projects/open", { path: moved });
+      assert.equal(response.status, 200, await response.clone().text());
+      const reopened = await response.json() as Project;
+      assert.equal(await readFile(reopened.entry, "utf8"), recovered);
+      await assertMedia(reopened.url);
+      const undo = await post(reopened.url, "/api/undo", {});
+      assert.equal(undo.status, 200, await undo.text());
+      assert.equal(await readFile(reopened.entry, "utf8"), previous);
+      assert.deepEqual(await readFile(join(moved, "assets", "quadro.png")), image);
+    } finally { await launcher.close(); }
+  });
+});
 
 test("EDT-125: Projetos cria três proporções, abre sessões existentes e reencontra edição movida", { timeout: 55_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
