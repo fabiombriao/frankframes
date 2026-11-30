@@ -90,6 +90,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   const apply = panel.querySelector("#layerApply");
   const separate = panel.querySelector("#layerSeparateBackground");
   const duplicate = panel.querySelector("#layerDuplicate");
+  const front = panel.querySelector("#layerBringFront"), back = panel.querySelector("#layerSendBack");
   const positionLock = panel.querySelector("#layerPositionLock");
   const inputs = new Map();
   let active = false;
@@ -132,6 +133,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     panel.querySelector("#layerReset").disabled = !dirty || saving;
     separate.disabled = selected === null || dirty || saving;
     duplicate.disabled = selected === null || dirty || saving;
+    front.disabled = back.disabled = selected === null || dirty || saving || previewPending;
     dirtyChanged();
   }
 
@@ -234,6 +236,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
       layers = next;
       previewPending = false;
       positionLock.disabled = selected === null;
+      front.disabled = back.disabled = selected === null || dirty || saving;
       if (changed || picker.options.length === 0) {
         const options = layers.map((layer) => new Option("— ".repeat(layer.depth) + layer.label, layer.id));
         picker.replaceChildren(new Option("Selecione uma camada", ""), ...options);
@@ -332,6 +335,43 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     await refresh();
     return true;
   }
+
+  async function orderLayer(direction) {
+    if (!selected || dirty || saving || previewPending) return;
+    const element = elementFor(selected), view = player.contentWindow;
+    const parent = element?.parentElement;
+    if (!element?.style || !parent || !view) return;
+    const css = view.getComputedStyle(element), parentDisplay = view.getComputedStyle(parent).display;
+    if (css.position === "static" && !["flex", "inline-flex", "grid", "inline-grid"].includes(parentDisplay)) {
+      showDiagnostics([{ severity: "error", message: "Esta camada não aceita ordem de sobreposição na posição atual. Ajuste sua posição antes de reordenar." }]); return;
+    }
+    if (element.getAnimations().some(animation => animation.effect?.getKeyframes?.().some(frame => Object.hasOwn(frame, "zIndex") || Object.hasOwn(frame, "z-index")))) {
+      showDiagnostics([{ severity: "error", message: "A ordem desta camada está animada. Ajuste a animação antes de reordenar." }]); return;
+    }
+    const indices = [...parent.children].map(sibling => {
+      const value = view.getComputedStyle(sibling).zIndex;
+      return value === "auto" ? 0 : Number(value);
+    });
+    if (indices.some(value => !Number.isSafeInteger(value))) {
+      showDiagnostics([{ severity: "error", message: "Não foi possível determinar a ordem das camadas irmãs." }]); return;
+    }
+    const extreme = indices.reduce((value, index) => direction > 0 ? Math.max(value, index) : Math.min(value, index), direction > 0 ? -Infinity : Infinity);
+    const next = extreme + direction;
+    if (!Number.isSafeInteger(next) || Math.abs(next) > 2147483646) {
+      showDiagnostics([{ severity: "error", message: "A ordem das camadas atingiu o limite. Ajuste os valores existentes." }]); return;
+    }
+    const prior = element.style.getPropertyValue("z-index"), priority = element.style.getPropertyPriority("z-index");
+    element.style.setProperty("z-index", String(next), priority);
+    const effective = view.getComputedStyle(element).zIndex;
+    if (prior) element.style.setProperty("z-index", prior, priority); else element.style.removeProperty("z-index");
+    if (effective !== String(next)) {
+      showDiagnostics([{ severity: "error", message: "A ordem não pode ser alterada porque outro estilo ou animação prevalece." }]); return;
+    }
+    showDiagnostics([]);
+    await persist(patchDeclaration(selected.style, "z-index", String(next), priority));
+  }
+  front.addEventListener("click", () => orderLayer(1));
+  back.addEventListener("click", () => orderLayer(-1));
 
   function submit(event, textFormat) {
     event?.preventDefault();
@@ -628,6 +668,7 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
   player.addEventListener("load", () => {
     previewPending = true;
     positionLock.disabled = true;
+    front.disabled = back.disabled = true;
     refresh();
   });
   async function select(layer) {

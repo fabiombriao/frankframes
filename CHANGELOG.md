@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O editor de camadas oferece comandos para trazer à frente ou enviar para trás entre irmãos, com histórico e validação de CSS (EDT-117).
+
 - Instâncias permitem restaurar cor, tamanho e opacidade da composição compartilhada sem afetar as demais (EDT-115).
 
 - Os atalhos de mute e solo também funcionam com foco na prévia, preservando campos editáveis (EDT-123).

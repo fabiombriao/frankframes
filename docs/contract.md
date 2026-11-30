@@ -2116,6 +2116,8 @@ O HTML compilado de preview e render atribui a cada clip `data-ff-public-instanc
 
 O inspetor permite remover individualmente os ajustes de cor de texto, tamanho, fundo e opacidade da instância, retomando a cascata da composição compartilhada. Restaurar uma propriedade que já não tem ajuste não grava o arquivo nem cria histórico. Campos de tamanho e opacidade sem ajuste ficam vazios, sem apresentar um valor presumido como se fosse o estilo original.
 
+No editor de camadas, **Trazer à frente** e **Enviar para trás** calculam um `z-index` acima ou abaixo dos elementos com o mesmo pai, usando a ordem calculada no quadro atual. A alteração preserva o restante do estilo inline e participa de revisão e histórico. O comando recusa elementos estáticos fora de flex/grid, `z-index` animado, limites numéricos e estilos prioritários que impeçam a alteração. Contextos de empilhamento de ancestrais, fundos do pai e animações dos irmãos podem afetar a ordem visível; não é uma reordenação global do documento. Um aceite opt-in compara a região sobreposta em três quadros exportados por CEF/Vulkan; não cobre todos os contextos CSS.
+
 O aceite opt-in `studio-instance-gpu.test.ts` exporta um quadro sintético por CEF/Vulkan antes e depois de restaurar opacidade e fundo, compara pequenas regiões das duas instâncias e confere que a fonte compartilhada não mudou. Não valida todos os estilos nem sequências animadas.
 
 A edição de cor de uma instância exige as revisões da composição e da árvore de fontes lida na seleção. Se qualquer fonte percorrida mudar, a gravação retorna conflito e exige nova seleção; a verificação é repetida após a validação, imediatamente antes de gravar. O Studio informa falhas de rede e conflitos sem anunciar sucesso.
