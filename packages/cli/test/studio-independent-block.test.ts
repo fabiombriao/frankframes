@@ -164,7 +164,7 @@ test("duplicação incorpora importações locais e preserva mídia e URLs", asy
   const root = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
   const block = '<link rel="stylesheet" href="css/base.css"><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="item" data-start="0" data-duration="3">Olá</div></main>';
   const css = '@import "nested/theme.css" layer(theme) supports(display:grid) screen; .card{color:red}';
-  const imported = '.card{background:url(img/fundo.png)}';
+  const imported = '@layer detail{.card{background:url(img/fundo.png)}}';
   await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(sheet, css); await writeFile(nested, imported);
   const studio = await startStudio({ entry });
   try {
@@ -173,7 +173,7 @@ test("duplicação incorpora importações locais e preserva mídia e URLs", asy
     const { id } = await response.json() as { id: string };
     const copySrc = loadComposition(await readFile(entry, 'utf8')).clips.find(clip => clip.id === id)?.src; assert.ok(copySrc);
     const copied = await readFile(join(dir, copySrc), 'utf8');
-    assert.match(copied, /@supports \(display:grid\)/); assert.match(copied, /@media screen/); assert.match(copied, /@layer theme/); assert.match(copied, /url\(css\/nested\/img\/fundo.png\)/);
+    assert.match(copied, /@supports \(display:grid\)/); assert.match(copied, /@media screen/); assert.match(copied, /@layer theme/); assert.match(copied, /@layer detail/); assert.match(copied, /url\(css\/nested\/img\/fundo.png\)/);
     assert.doesNotMatch(copied, /@import/);
     assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(sheet, 'utf8'), css); assert.equal(await readFile(nested, 'utf8'), imported);
   } finally { await studio.close(); }

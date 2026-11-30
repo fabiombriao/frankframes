@@ -77,11 +77,12 @@ export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], 
     walk(ast, {
       enter(node: CssNode) {
         if (node.type === "Atrule" && node.name.toLowerCase() === "layer") {
-          if (layerDepth > 0) throw new Error("camadas CSS aninhadas ainda não suportadas");
           layerDepth++;
         }
         const layer = node as unknown as { type: string; name: string };
-        if (layer.type === "Layer") layer.name = `ff-${scopeId}-${layer.name}`;
+        // Apenas a camada externa recebe prefixo; nomes internos continuam relativos
+        // a ela, inclusive quando outra regra usa a forma pontuada `externa.interna`.
+        if (layer.type === "Layer" && layerDepth === 1) layer.name = `ff-${scopeId}-${layer.name}`;
       },
       leave(node: CssNode) { if (node.type === "Atrule" && node.name.toLowerCase() === "layer") layerDepth--; },
     });
