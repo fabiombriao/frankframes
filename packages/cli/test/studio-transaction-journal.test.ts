@@ -19,9 +19,6 @@ test("journal recupera última etapa integral após crash entre gravações", ()
     const code = `j.withJournalLock(process.argv[1], () => { j.writeJournal(process.argv[1], ${JSON.stringify({ version: 1, manifest, project, completed: 0 })}); process.exit(23); });`;
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", code.replace("j.withJournalLock", `j.withJournalLock`).replace(/^/, `import * as j from ${JSON.stringify(moduleUrl)}; `), dir]);
     assert.equal(result.status, 23);
-    assert.throws(() => withJournalLock(dir, () => {}), { code: "E_JOURNAL_LOCKED" });
-    // O processo terminou; a remoção exige que todos os participantes estejam parados.
-    rmSync(join(dir, "lock"), { recursive: true });
     withJournalLock(dir, () => {
       assert.deepEqual(readJournal(dir), { version: 1, manifest, project, completed: 0 });
       assert.throws(() => writeJournal(dir, { version: 1, manifest, project, completed: 2 }), { code: "E_JOURNAL_CONFLICT" });
@@ -33,12 +30,18 @@ test("journal recupera última etapa integral após crash entre gravações", ()
 
 test("dois processos não possuem o bloqueio simultaneamente", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ff-journal-"));
-  const first = child(`j.withJournalLock(process.argv[1], () => { process.stdout.write('locked'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000); });`, dir);
+  const first = child(`j.withJournalLock(process.argv[1], () => { process.stdout.write('locked'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000); });`, dir);
+  const finished = once(first, "exit");
   try {
     await once(first.stdout!, "data");
     const second = spawnSync(process.execPath, ["--input-type=module", "-e", `import * as j from ${JSON.stringify(moduleUrl)}; try { j.withJournalLock(process.argv[1], () => {}); process.exit(1); } catch (e) { if (e.code !== 'E_JOURNAL_LOCKED') throw e; }`, dir]);
     assert.equal(second.status, 0, second.stderr.toString());
-    await once(first, "exit");
+    assert.ok(first.kill());
+    await finished;
     withJournalLock(dir, () => {});
-  } finally { first.kill(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    if (first.exitCode === null && first.signalCode === null) first.kill();
+    await finished;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

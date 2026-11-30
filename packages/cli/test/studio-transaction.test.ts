@@ -46,9 +46,6 @@ test("leitor cooperativo recusa transação interrompida e lê depois da recuper
     const code = `import { applyTransaction } from ${JSON.stringify(url)}; applyTransaction(process.argv[1], process.argv[2], ${JSON.stringify(manifest)}, (name) => { if (name === 'published') process.exit(23); });`;
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", code, root, journal]);
     assert.equal(child.status, 23, child.stderr.toString());
-    assert.throws(() => withConsistentRead(root, journal, () => "inacessível"), { code: "E_JOURNAL_LOCKED" });
-    // Somente após confirmar o término do processo é seguro remover o bloqueio abandonado.
-    rmSync(join(journal, "lock"), { recursive: true });
     assert.throws(() => withConsistentRead(root, journal, () => "inacessível"), { code: "E_JOURNAL_PENDING" });
     recoverTransaction(root, journal);
     assert.deepEqual(withConsistentRead(root, journal, () => [readFileSync(join(root, "a"), "utf8"), readFileSync(join(root, "b"), "utf8"), existsSync(join(root, "c"))]), ["new", "created", false]);
@@ -131,7 +128,6 @@ test("recupera queda real após vínculo exclusivo e preserva cópia", () => {
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", code, root, journal]);
     assert.equal(child.status, 23, child.stderr.toString());
     assert.equal(readFileSync(join(root, "b"), "utf8"), "cópia");
-    rmSync(join(journal, "lock"), { recursive: true });
     recoverTransaction(root, journal);
     assert.equal(readFileSync(join(root, "b"), "utf8"), "cópia");
     assert.equal(existsSync(join(journal, "journal.json")), false);

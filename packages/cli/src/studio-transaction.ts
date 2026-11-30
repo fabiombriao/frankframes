@@ -108,11 +108,16 @@ export function applyTransaction(project: string, directory: string, value: unkn
   });
 }
 /** Retoma uma transação interrompida; não sobrescreve conteúdo externo detectado. */
-export function recoverTransaction(project: string, directory: string, step?: (name: string, index: number) => void): void {
+export function recoverTransaction(
+  project: string, directory: string, step?: (name: string, index: number) => void, { allowAbsent = false } = {},
+): void {
   withJournalLock(directory, () => {
     const root = roots(project, directory);
     const journal = readJournal(directory);
-    if (!journal) throw new JournalError("E_JOURNAL_MISSING", "não há transação para recuperar");
+    if (!journal) {
+      if (allowAbsent) return;
+      throw new JournalError("E_JOURNAL_MISSING", "não há transação para recuperar");
+    }
     if (journal.project !== root) throw new JournalError("E_JOURNAL_PROJECT", "journal pertence a outro projeto");
     finish(root, directory, journal.manifest, journal.completed, true, journal.transactionId, step);
   });

@@ -1,7 +1,10 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { startStudio } from "../src/studio-server.ts";
@@ -36,6 +39,39 @@ interface CompositionPayload {
   }>;
   diagnostics: unknown[];
 }
+
+test("EDT-125: o Studio recupera uma edição interrompida antes de servir a composição", async t => {
+  const dir = await tempDir(t, "ff-studio-recovery-");
+  const entry = join(dir, "index.html");
+  const block = join(dir, "card.html");
+  const journal = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(dir)).digest("hex"));
+  await mkdir(journal, { recursive: true });
+  t.after(() => rm(journal, { recursive: true, force: true }));
+  await writeFile(entry, HTML);
+  const saved = HTML.replace('<div data-clip-id="a" data-start="0" data-duration="1" class="clip">Primeiro</div>',
+    '<div data-clip-id="a" data-start="0" data-duration="1" data-composition-src="card.html"></div>');
+  const child = '<main data-composition-id="card" data-width="640" data-height="360" data-fps="30" data-duration="1"><div data-clip-id="text" data-start="0" data-duration="1">Recuperado</div></main>';
+  const manifest = { version: 1, changes: [{ path: "index.html", before: HTML, after: saved }, { path: "card.html", before: null, after: child }] };
+  const moduleUrl = new URL("../src/studio-transaction.ts", import.meta.url).href;
+  const crash = `import { applyTransaction } from ${JSON.stringify(moduleUrl)};
+    applyTransaction(process.argv[1], process.argv[2], ${JSON.stringify(manifest)}, (step, index) => {
+      if (step === "published" && index === 0) process.exit(23);
+    });`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", crash, dir, journal], { encoding: "utf8" });
+  assert.equal(result.status, 23, result.stderr);
+  assert.equal(await readFile(entry, "utf8"), saved);
+  await assert.rejects(readFile(block), { code: "ENOENT" });
+
+  const studio = await startStudio({ entry });
+  try {
+    assert.equal(await readFile(block, "utf8"), child);
+    const response = await fetch(new URL("/api/composition", studio.url));
+    assert.equal(response.status, 200);
+    const data = await response.json() as { instances: Array<{ id: string; origin: string }> };
+    assert.ok(data.instances.some(instance => instance.id === "text" && instance.origin === "card.html"));
+    await assert.rejects(readFile(join(journal, "journal.json")), { code: "ENOENT" });
+  } finally { await studio.close(); }
+});
 
 test("estúdio lê, edita, insere clips e serve a prévia", async (t) => {
   const dir = await tempDir(t, "ff-studio-test-");

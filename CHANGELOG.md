@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio recupera transações interrompidas depois que o processo encerra, com bloqueio liberado automaticamente pelo sistema operacional.
+
 - Studio guarda kits de identidade locais com cores, fontes, formas, adesivos e modelos de título. A inserção registra a procedência e cria camadas de fundo e texto editáveis separadamente.
 
 - Studio remove fundo de retratos com intensidade por clip na exportação CEF/Vulkan, preservando o áudio e usando a transparência sobre um vídeo inferior compatível.

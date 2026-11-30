@@ -84,7 +84,6 @@ import { StudioMultiHistory } from "./studio-multi-history.ts";
 import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, brandStickerRef, listBrandKits, maxStickerBytes, parseBrandAsset, readBrandKit, readBrandSticker, saveBrandKit, storeBrandSticker } from "./studio-brand.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
-import { readJournal, withJournalLock } from "./studio-transaction-journal.ts";
 import { recoverTransaction } from "./studio-transaction.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
@@ -432,7 +431,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   if (!info.isFile()) throw new Error(`entrada não é arquivo: ${entryPath}`);
   const transactionDir = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(entryDir)).digest("hex"));
   await mkdir(transactionDir, { recursive: true });
-  if (withJournalLock(transactionDir, () => readJournal(transactionDir) !== null)) recoverTransaction(entryDir, transactionDir);
+  recoverTransaction(entryDir, transactionDir, undefined, { allowAbsent: true });
 
   type Pending = { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> };
   // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.

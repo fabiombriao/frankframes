@@ -1,7 +1,8 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, parse, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { parseChangeManifest, type ChangeManifest } from "./studio-change-manifest.ts";
 
 export class JournalError extends Error {
@@ -10,7 +11,7 @@ export class JournalError extends Error {
 }
 export interface Journal { version: 1; manifest: ChangeManifest; completed: number; project: string; transactionId?: string }
 
-/** Exclusão cooperativa. Um bloqueio abandonado exige intervenção com processos parados. */
+/** Exclusão cooperativa liberada pelo sistema operacional ao encerrar o processo. */
 export function withJournalLock<T>(directory: string, action: () => T): T {
   const absolute = resolve(directory);
   let current = parse(absolute).root;
@@ -19,12 +20,36 @@ export function withJournalLock<T>(directory: string, action: () => T): T {
     const stat = lstatSync(current);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new JournalError("E_TRANSACTION_PATH", "diretório do journal contém link ou não é diretório");
   }
-  const lock = join(directory, "lock");
-  try { mkdirSync(lock); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new JournalError("E_JOURNAL_LOCKED", "journal bloqueado; encerre os processos antes de remover um bloqueio abandonado");
-    throw error;
+  try {
+    lstatSync(join(absolute, "lock"));
+    throw new JournalError("E_JOURNAL_LOCKED", "bloqueio de uma versão anterior do Studio; encerre os processos antes de removê-lo");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  try { return action(); } finally { rmdirSync(lock); }
+  const lock = join(absolute, ".studio-lock.sqlite");
+  try { closeSync(openSync(lock, "wx", 0o600)); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const stat = lstatSync(lock);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1) {
+    throw new JournalError("E_TRANSACTION_PATH", "bloqueio do journal não é arquivo regular exclusivo");
+  }
+  const database = new DatabaseSync(lock);
+  try {
+    try { database.exec("BEGIN IMMEDIATE"); }
+    catch (error) {
+      // SQLITE_BUSY / SQLITE_LOCKED (inclui códigos estendidos).
+      const code = (error as { errcode?: number }).errcode;
+      if (code !== undefined && ((code & 0xff) === 5 || (code & 0xff) === 6)) {
+        throw new JournalError("E_JOURNAL_LOCKED", "outra sessão está usando o journal; aguarde o salvamento");
+      }
+      throw error;
+    }
+    return action();
+  } finally {
+    database.close();
+  }
 }
 
 function validate(value: unknown): Journal {
