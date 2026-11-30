@@ -3192,6 +3192,44 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     }
   }
 
+  const thumbnailUrl = (src, time) => "/api/library/thumbnail?" + new URLSearchParams({ src, t: time.toFixed(3) });
+  const visibleThumbs = new Set();
+  let thumbnailRequest = null;
+  const timelineThumbs = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.target.isConnected) visibleThumbs.add(entry.target);
+      else visibleThumbs.delete(entry.target);
+    }
+    void loadVisibleThumb();
+  }, { root: timelineScroll });
+
+  async function loadVisibleThumb() {
+    if (thumbnailRequest !== null) return;
+    const image = visibleThumbs.values().next().value;
+    if (!image) return;
+    visibleThumbs.delete(image);
+    timelineThumbs.unobserve(image);
+    const controller = new AbortController();
+    thumbnailRequest = controller;
+    let objectUrl;
+    try {
+      const response = await fetch(image.dataset.url, { signal: controller.signal });
+      if (!response.ok) throw new Error("Miniatura indisponível");
+      const body = await response.blob();
+      if (!image.isConnected) return;
+      objectUrl = URL.createObjectURL(body);
+      image.src = objectUrl;
+      await image.decode();
+      image.classList.add("is-ready");
+    } catch {
+      image.remove();
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      thumbnailRequest = null;
+      void loadVisibleThumb();
+    }
+  }
+
   /* Waveform (EDT-45) */
 
   /** Clips que mostram forma de onda: mídia com som e posição resolvida. */
@@ -3342,6 +3380,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   function renderTimeline() {
     const scrollTop = timelineScroll.scrollTop;
     const scrollLeft = timelineScroll.scrollLeft;
+    timelineThumbs.disconnect();
+    visibleThumbs.clear();
+    thumbnailRequest?.abort();
     timelineRows.replaceChildren();
     applyScale();
     paintRuler();
@@ -3568,6 +3609,16 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       }
     });
 
+    if (clip.kind === "video" && clip.parentId === null && clip.mediaSrc && clip.start !== null && clip.duration > 0) {
+      const image = document.createElement("img");
+      image.className = "clip-thumb";
+      image.alt = "";
+      const local = clip.reversePlayback && !clip.freezeFrame ? Math.max(0, clip.duration - 1 / state.fps) : 0;
+      const time = (clip.offset ?? 0) + clipSourceTimeAt(local, clip.playbackRate ?? 1, clip.speedCurve);
+      image.dataset.url = thumbnailUrl(clip.mediaSrc, time);
+      bar.append(image);
+      timelineThumbs.observe(image);
+    }
     if (hasWave(clip)) {
       ensureWaveform(clip);
       const canvas = document.createElement("canvas");
@@ -4825,6 +4876,10 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     }, { once: true });
     const source = new URLSearchParams({ src: item.src });
     if (item.proxy) source.set("proxy", item.proxy.key);
+    if (item.kind === "video") {
+      media.poster = thumbnailUrl(item.src, 0);
+      media.preload = "metadata";
+    }
     media.src = "/api/library/preview?" + source;
     media.style.maxWidth = "240px"; media.style.maxHeight = "140px";
     if (item.kind !== "img") {

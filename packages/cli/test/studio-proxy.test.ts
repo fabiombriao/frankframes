@@ -36,6 +36,7 @@ function post(url: string, path: string, body: object) {
 const enable = (url: string, enabled: boolean, file = src) => post(url, "api/library/proxy", { src: file, enabled });
 const library = async (url: string) => (await fetch(new URL("api/library", url))).json() as Promise<Array<{ src: string; proxy?: { key: string; route: string } }>>;
 const previewUrl = (url: string, key?: string) => new URL("api/library/preview?" + new URLSearchParams(key ? { src, proxy: key } : { src }), url);
+const thumbnailUrl = (url: string, t = "0", source = src) => new URL("api/library/thumbnail?" + new URLSearchParams({ src: source, t }), url);
 
 test("proxy da Biblioteca alterna, invalida fonte substituída e deixa referência original para exportação", { timeout: 15000 }, () =>
   withTempDir("ff-studio-proxy-", async dir => {
@@ -67,6 +68,8 @@ test("proxy da Biblioteca alterna, invalida fonte substituída e deixa referênc
     });
     try {
       assert.equal((await enable(studio.url, true, "../video.mov")).status, 404);
+      assert.equal((await fetch(thumbnailUrl(studio.url, "0", "../video.mov"))).status, 404);
+      assert.equal((await fetch(thumbnailUrl(studio.url, "-1"))).status, 400);
       assert.equal((await enable(studio.url, true)).status, 200);
       assert.deepEqual((await library(studio.url))[0]?.proxy, { key: "v1", route: "nvidia" });
       assert.equal(await (await fetch(previewUrl(studio.url))).text(), "original");
@@ -220,8 +223,18 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
     execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-nofind_stream_info", "-i", fixture, "-map", "0:v:0",
       "-map", "0:a:0", "-t", "2", "-c", "copy", source], { windowsHide: true });
     const original = await readFile(source);
-    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), rememberProject: false });
+    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), thumbnailCacheDir: join(dir, "thumbs"), rememberProject: false });
     try {
+      const firstThumb = await fetch(thumbnailUrl(studio.url, "0.325"));
+      assert.equal(firstThumb.status, 200, firstThumb.ok ? "" : await firstThumb.text());
+      assert.equal(firstThumb.headers.get("x-frankframes-video-route"), "nvidia");
+      assert.equal(firstThumb.headers.get("content-type"), "image/jpeg");
+      const firstSize = jpegSize(Buffer.from(await firstThumb.arrayBuffer()));
+      assert.equal(Math.max(firstSize.width, firstSize.height), 256);
+      const tag = firstThumb.headers.get("etag");
+      assert.ok(tag);
+      const cached = await fetch(thumbnailUrl(studio.url, "0.325"), { headers: { "If-None-Match": tag } });
+      assert.equal(cached.status, 304);
       const response = await enable(studio.url, true);
       const result = await response.json() as { proxy?: { key: string; route: string }; cached?: boolean };
       assert.equal(response.status, 200, JSON.stringify(result));
@@ -239,6 +252,12 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
       assert.equal(rotation(tracks[0]), rotation(sourceTrack));
       assert.ok(Math.abs(tracks[0].width / tracks[0].height - sourceTrack.width / sourceTrack.height) < 0.01);
       assert.equal(tracks[1]?.codec_name, "aac");
+      const proxyThumb = await fetch(thumbnailUrl(studio.url, "0.325"), { headers: { "If-None-Match": tag } });
+      assert.equal(proxyThumb.status, 200);
+      assert.notEqual(proxyThumb.headers.get("etag"), tag);
+      assert.deepEqual(jpegSize(Buffer.from(await proxyThumb.arrayBuffer())), firstSize);
+      assert.equal(firstSize.height > firstSize.width, (rotation(sourceTrack) % 180 !== 0
+        ? sourceTrack.width > sourceTrack.height : sourceTrack.height > sourceTrack.width));
       const timeline = await fetch(new URL("preview", studio.url));
       const markup = await timeline.text();
       assert.equal(timeline.status, 200, markup.slice(0, 500));
@@ -252,6 +271,25 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
       const size = jpegSize(Buffer.from(await jpeg.arrayBuffer()));
       assert.equal(Math.max(size.width, size.height), 960);
       assert.equal(Math.max(clip.orientation.displayWidth, clip.orientation.displayHeight), Math.max(sourceTrack.width, sourceTrack.height));
+      const chrome = await resolveChrome();
+      const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"],
+        defaultViewport: { width: 1400, height: 900 } });
+      try {
+        const page = await browser.newPage();
+        const diagnostics: string[] = [];
+        page.on("pageerror", error => diagnostics.push(String(error)));
+        page.on("response", response => {
+          if (response.url().includes("/thumbnail?")) diagnostics.push(response.status() + " " + response.url());
+        });
+        await page.goto(studio.url);
+        await page.waitForSelector('[data-clip-id="video"] .clip-thumb.is-ready', { timeout: 10000 }).catch(async error => {
+          const timeline = await page.$eval("#timelineScroll", element => element.textContent?.trim());
+          throw new Error(JSON.stringify({ diagnostics, timeline }), { cause: error });
+        });
+        assert.equal(await page.$eval("img.clip-thumb.is-ready", image => Math.max(image.naturalWidth, image.naturalHeight)), 256);
+        await page.click("#libraryButton");
+        await page.waitForFunction(() => document.querySelector<HTMLVideoElement>("#libraryPreview video")?.poster.includes("/api/library/thumbnail?"));
+      } finally { await browser.close(); }
       assert.deepEqual(await readFile(source), original);
       assert.equal((await enable(studio.url, false)).status, 200);
       assert.equal((await (await enable(studio.url, true)).json() as { cached?: boolean }).cached, true);
@@ -272,8 +310,13 @@ test("aceite GPU: master CEF/Vulkan usa o novo original após trocar a mídia pe
       "-vf", "format=nv12,hwupload", "-c:v", "av1_nvenc", "-f", "mp4", file], { windowsHide: true });
     fixture("red", source);
     fixture("blue", replacement);
-    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), rememberProject: false });
+    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), thumbnailCacheDir: join(dir, "thumbs"), rememberProject: false });
     try {
+      const redThumbnail = await fetch(thumbnailUrl(studio.url));
+      assert.equal(redThumbnail.status, 200);
+      const redEtag = redThumbnail.headers.get("etag");
+      assert.ok(redEtag);
+      const redImage = Buffer.from(await redThumbnail.arrayBuffer());
       const initial = await enable(studio.url, true);
       const before = (await initial.json() as { proxy?: { key: string } }).proxy?.key;
       assert.equal(initial.status, 200);
@@ -281,6 +324,10 @@ test("aceite GPU: master CEF/Vulkan usa o novo original após trocar a mídia pe
       await rename(replacement, source);
       assert.equal((await fetch(previewUrl(studio.url, before))).status, 409);
       assert.equal((await library(studio.url))[0]?.proxy, undefined);
+      const blueThumbnail = await fetch(thumbnailUrl(studio.url), { headers: { "If-None-Match": redEtag } });
+      assert.equal(blueThumbnail.status, 200);
+      assert.notEqual(blueThumbnail.headers.get("etag"), redEtag);
+      assert.notDeepEqual(Buffer.from(await blueThumbnail.arrayBuffer()), redImage);
 
       const generated = await enable(studio.url, true);
       assert.equal(generated.status, 200);

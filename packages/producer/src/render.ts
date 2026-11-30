@@ -10,7 +10,7 @@ import { loadComposition, videoGradeActive } from "@frankframes/contract";
 import type { Composition, Diagnostic, Fps, RawClip, ResolvedClip } from "@frankframes/contract";
 import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
+import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, cudaOrientationFilters, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
 import type { ClassifiedFailure, LayeredMediaManifest, MediaManifest, VideoProbe, Viewport } from "@frankframes/engine";
 import { annotateCompiled, layeredPage, materializeClipIds, mergeSubCompositions, validateAuthoredIds } from "./compile.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
@@ -382,7 +382,6 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       const media = proxy ? (await probeVideoWithAudio(ffprobe, proxy.file, signal, true)).video : info;
       const vk = proxy === undefined && previewGpu;
       if (vk && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
-      const direction = media.rotation === -90 ? "clock" : media.rotation === 90 ? "cclock" : media.rotation === -180 ? "reversal" : undefined;
       extracted = await extractFramesCached({
         ffmpeg,
         input: proxy?.file ?? input,
@@ -397,7 +396,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
           ...(grade ? ["setparams=colorspace=smpte170m:color_trc=iec61966-2-1", `libplacebo=${rgbVulkan}`,
             `libplacebo=${rgbVulkan}:custom_shader_path=preview-grade.hook`] : []),
         ] } : {}),
-        ...(proxy?.route === "nvidia" ? { cudaFilters: direction ? [`transpose_cuda=dir=${direction}`] : [] } : {}),
+        ...(proxy?.route === "nvidia" ? { cudaFilters: cudaOrientationFilters(media.rotation) } : {}),
         ...(proxy ? { scheduleExtraction: options.schedulePreviewProxyExtraction } : {}),
         ...(grade === undefined ? {} : { colorGrade: { ...grade, mode: cpuGrade ? "cpu" : "vulkan" } }),
         expectDisplay: { width: media.displayWidth, height: media.displayHeight },

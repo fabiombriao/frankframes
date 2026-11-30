@@ -72,6 +72,8 @@ export interface ExtractOptions {
   vulkanFilters?: string[];
   /** Decodificação CUDA e filtros antes da leitura da superfície para o preview. */
   cudaFilters?: string[];
+  /** Saída de um único quadro com seek no contêiner e redução antes da leitura. */
+  thumbnailMaxEdge?: number;
   /** Shader Vulkan ou tabela da rota sem GPU, com chave baseada no conteúdo. */
   colorGrade?: { mode: "vulkan" | "cpu"; text: string; key: string };
   /** Limite explícito para frames congelados. */
@@ -94,6 +96,11 @@ export interface VideoOrientation {
   /** Largura/altura como aparecem: as gravadas, trocadas quando a rotação é ±90. */
   displayWidth: number;
   displayHeight: number;
+}
+
+export function cudaOrientationFilters(rotation: number): string[] {
+  const direction = rotation === -90 ? "clock" : rotation === 90 ? "cclock" : rotation === -180 ? "reversal" : undefined;
+  return direction ? [`transpose_cuda=dir=${direction}`] : [];
 }
 
 export interface VideoProbe extends VideoOrientation {
@@ -283,6 +290,10 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
   const vulkan = options.vulkanFilters !== undefined;
   const cuda = options.cudaFilters !== undefined;
   const grade = options.colorGrade;
+  const edge = options.thumbnailMaxEdge;
+  if (edge !== undefined && (!Number.isSafeInteger(edge) || edge < 2 || edge > 512 || grade || vulkan)) {
+    throw new Error("Configuração da miniatura inválida.");
+  }
   if (cuda && (vulkan || grade)) throw new Error("O preview CUDA não combina os filtros de outra rota.");
   const offsetFrame = Math.round((options.offset ?? 0) * options.fps.num / options.fps.den);
   const cudaWindow = options.offset ?? 0;
@@ -290,7 +301,11 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
   // O filtro fps deixa o timebase em uma unidade por quadro. Os limites reproduzem a seleção por PTS.
   const cudaTrim = `trim=start_pts=${firstPtsAt(cudaWindow)}` +
     (options.duration === undefined ? "" : `:end_pts=${firstPtsAt(cudaWindow + options.duration)}`);
-  const filters = vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
+  const thumbnailScale = `w='min(${edge},iw)':h='min(${edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
+  const filters = edge !== undefined
+    ? cuda ? ["format=cuda", ...options.cudaFilters!, `scale_cuda=${thumbnailScale}:format=nv12`, "hwdownload", "format=nv12"]
+      : [`scale=${thumbnailScale}`]
+    : vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
     ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"]
     : cuda ? [`fps=${rate}`, cudaTrim, "setpts=PTS-STARTPTS", "format=cuda",
       ...options.cudaFilters!, "scale_cuda=format=nv12", "hwdownload", "format=nv12"] : [`fps=${rate}`,
@@ -303,10 +318,11 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
       "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-noautorotate"]
       : cuda ? ["-xerror", "-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-nofind_stream_info", "-noautorotate"]
       : ["-autorotate"]),
+    ...(edge !== undefined ? ["-ss", (options.offset ?? 0).toFixed(6)] : []),
     "-i",
     grade ? absolute(options.input) : options.input,
-    ...(!vulkan && !cuda && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
-    ...(!cuda && options.duration !== undefined ? ["-t", String(options.duration)] : []),
+    ...(edge === undefined && !vulkan && !cuda && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
+    ...(edge === undefined && !cuda && options.duration !== undefined ? ["-t", String(options.duration)] : []),
     "-vf",
     filters.join(","),
     // O filtro já amostra na grade desejada. No image2, a sincronização CFR
@@ -314,7 +330,7 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
     "-fps_mode",
     "passthrough",
     "-an",
-    ...(options.frames === undefined ? [] : ["-frames:v", String(options.frames)]),
+    ...(edge !== undefined ? ["-frames:v", "1"] : options.frames === undefined ? [] : ["-frames:v", String(options.frames)]),
     "-q:v",
     "2",
     "-start_number",

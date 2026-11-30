@@ -1280,6 +1280,19 @@ textarea {
   pointer-events: none;
 }
 
+.clip-bar .clip-thumb {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(76px, 100%);
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  mask-image: linear-gradient(90deg, #000 12%, transparent);
+  pointer-events: none;
+}
+
+.clip-bar .clip-thumb.is-ready { opacity: .55; }
+
 .clip-bar .bar-warn {
   position: relative;
   margin-left: 6px;

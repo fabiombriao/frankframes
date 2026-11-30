@@ -5,7 +5,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 type Runner = (signal?: AbortSignal) => Promise<string>;
-type Operation = "FRAMES" | "SCENES" | "PROXY";
+type Operation = "FRAMES" | "SCENES" | "PROXY" | "THUMBNAIL";
 const run = promisify(execFile);
 
 export class VideoGpuPolicyError extends Error {
@@ -76,7 +76,7 @@ export async function linuxVideoDevices(options: {
 async function probe(operation: Operation, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   if (process.platform === "linux") {
-    return JSON.stringify(await linuxVideoDevices({ inspectCuda: operation === "PROXY", signal }));
+    return JSON.stringify(await linuxVideoDevices({ inspectCuda: operation === "PROXY" || operation === "THUMBNAIL", signal }));
   }
   if (process.platform !== "win32") throw new Error("sonda física indisponível nesta plataforma");
   // Envolve a lista para preservar também o resultado vazio.
@@ -98,10 +98,12 @@ export async function physicalVideoGpuPolicy(operation: Operation, runner?: Runn
   if (!Array.isArray(devices) || devices.some(id => typeof id !== "string"))
     throw inconclusive("resposta inválida da sondagem de placas físicas.");
   const directNvidia = devices.some(id => /^PCI\\.*VEN_10DE(?:&|$)/i.test(id));
-  if (directNvidia || (platform === "linux" && operation === "PROXY" && devices.includes("DXG\\NVIDIA"))) return "nvidia";
+  const cuda = operation === "PROXY" || operation === "THUMBNAIL";
+  const cudaFeatures = operation === "PROXY" ? "CUDA/NVENC" : "CUDA";
+  if (directNvidia || (platform === "linux" && cuda && devices.includes("DXG\\NVIDIA"))) return "nvidia";
   if (platform === "linux" && devices.some(id => id === "DXG\\VISIBLE" || id === "DXG\\NVIDIA")) {
-    throw unsupported(operation === "PROXY"
-      ? "GPU por DXG no WSL sem NVIDIA identificada para CUDA/NVENC."
+    throw unsupported(cuda
+      ? `GPU por DXG no WSL sem NVIDIA identificada para ${cudaFeatures}.`
       : "GPU por DXG no WSL; esta operação exige um dispositivo NVIDIA Vulkan.");
   }
   if (devices.some(id => !/^PCI\\/i.test(id))) throw inconclusive("adaptador sem rota identificada; confira os drivers e o acesso à GPU.");
@@ -109,7 +111,7 @@ export async function physicalVideoGpuPolicy(operation: Operation, runner?: Runn
     if (platform !== "linux") throw inconclusive("inventário vazio não comprova ausência de GPU nesta plataforma.");
     return "cpu";
   }
-  throw unsupported(operation === "PROXY"
-    ? "GPU física sem rota suportada; a geração de proxy exige NVIDIA CUDA/NVENC."
+  throw unsupported(cuda
+    ? `GPU física sem rota suportada; ${operation === "PROXY" ? "a geração de proxy" : "a geração de miniatura"} exige NVIDIA ${cudaFeatures}.`
     : "GPU física detectada (AMD, Intel ou outro fabricante); a análise exige NVIDIA Vulkan compatível.");
 }

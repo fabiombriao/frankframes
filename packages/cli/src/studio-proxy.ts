@@ -5,7 +5,7 @@ import { ProxyError } from "@frankframes/producer";
 
 type ActiveProxy = ProxyResult & { stamp: string };
 
-async function stamp(file: string): Promise<string | undefined> {
+export async function studioVideoStamp(file: string): Promise<string | undefined> {
   try {
     const actual = await realpath(file);
     const info = await stat(actual, { bigint: true });
@@ -26,7 +26,7 @@ export class StudioProxies {
     const cached = await lstat(active.file).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
-    const unchanged = active.stamp === await stamp(file);
+    const unchanged = active.stamp === await studioVideoStamp(file);
     if (this.#active.get(file) !== active) return undefined;
     if (unchanged && cached?.isFile()) return active;
     this.#active.delete(file);
@@ -45,11 +45,11 @@ export class StudioProxies {
   async enable(file: string, generate: () => Promise<ProxyResult>, signal: AbortSignal): Promise<ProxyResult> {
     this.#generating.add(file);
     try {
-      const sourceStamp = await stamp(file);
+      const sourceStamp = await studioVideoStamp(file);
       if (sourceStamp === undefined) throw new ProxyError("E_PROXY_SOURCE", "Arquivo de vídeo ausente.", "Atualize a Biblioteca.");
       signal.throwIfAborted();
       const result = await generate();
-      const current = await stamp(file);
+      const current = await studioVideoStamp(file);
       signal.throwIfAborted();
       if (current !== sourceStamp) throw new ProxyError("E_PROXY_CHANGED", "O vídeo foi substituído durante a geração.", "Atualize a Biblioteca e gere de novo.");
       this.#active.set(file, { ...result, stamp: sourceStamp });

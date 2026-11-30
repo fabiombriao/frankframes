@@ -1,7 +1,7 @@
 import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
-import { detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
+import { createVideoThumbnailer, detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
 import type { ProxyResult } from "@frankframes/producer";
-import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies } from "./studio-proxy.ts";
+import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies, studioVideoStamp } from "./studio-proxy.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -141,6 +141,7 @@ export interface StudioOptions {
   /** Permite controlar a medição da biblioteca em testes. */
   measureLibraryMedia?: (file: string, kind: "audio" | "video") => Promise<number>;
   proxyCacheDir?: string;
+  thumbnailCacheDir?: string;
   proxyGenerate?: (file: string, signal: AbortSignal) => Promise<ProxyResult>;
   /** Instrumentação para testes da preparação do preview. */
   beforePreviewAudio?: () => Promise<void>;
@@ -538,6 +539,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
 
   const ffprobePath = (): Promise<string> => ffmpegPair().then((pair) => pair.ffprobe);
   const proxies = new StudioProxies();
+  const makeThumbnail = createVideoThumbnailer();
 
   /** Export do arquivo salvo (EDT-46). O progresso chega aos navegadores como `event: export`. */
   const exporter = createExporter({
@@ -2288,6 +2290,53 @@ data: ${JSON.stringify(job)}
     } finally { res.off("close", disconnected); }
   };
 
+  const sendThumbnail = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const src = url.searchParams.get("src") ?? "";
+    const time = url.searchParams.get("t") ?? "0";
+    if (!/^\d{1,6}(?:\.\d{1,3})?$/.test(time)) throw new ReplyError(400, "E_THUMBNAIL_TIME", "O instante da miniatura deve ser expresso em segundos.");
+    const file = subCompositionPath(src);
+    if (!file || mediaKind(src) !== "video") throw new ReplyError(404, "E_MEDIA_MISSING", "Vídeo indisponível para miniatura.");
+    if (!inside(join(entryDir, "assets"), relative(join(entryDir, "assets"), file))) {
+      const declared = flattenClips(loadComposition(await readLocked(entryPath, "utf8")).clips);
+      if (!declared.some(({ clip }) => clip.tag === "video" && clip.mediaSrc === src)) {
+        throw new ReplyError(404, "E_MEDIA_MISSING", "Vídeo indisponível para miniatura.");
+      }
+    }
+    await safeProjectFile(file);
+    const before = await studioVideoStamp(file);
+    if (!before) throw new ReplyError(404, "E_MEDIA_MISSING", "Vídeo indisponível para miniatura.");
+    const proxy = await proxies.get(file);
+    const input = proxy?.file ?? file;
+    const proxyStamp = proxy && await studioVideoStamp(input);
+    if (proxy && !proxyStamp) throw new ReplyError(409, "E_THUMBNAIL_CHANGED", "O proxy mudou. Atualize a miniatura.");
+    const cancel = new AbortController();
+    const close = () => { if (!res.writableFinished) cancel.abort(); };
+    res.on("close", close);
+    if (res.destroyed) close();
+    const signal = AbortSignal.any([previewLifetime.signal, cancel.signal]);
+    try {
+      const pair = await ffmpegPair();
+      const thumbnail = await makeThumbnail({ ...pair, input, inputIdentity: JSON.stringify([before, proxyStamp]),
+        second: Number(time), signal, root: options.thumbnailCacheDir ?? assetPath("cache", "thumbnails"),
+        scheduleExtraction: runStudioPreviewExtraction });
+      if (before !== await studioVideoStamp(file) || proxy && proxyStamp !== await studioVideoStamp(input)) {
+        throw new ReplyError(409, "E_THUMBNAIL_CHANGED", "A mídia mudou. Atualize a miniatura.");
+      }
+      signal.throwIfAborted();
+      const etag = '"' + thumbnail.key + '"';
+      const headers = { "Cache-Control": "private, no-cache", ETag: etag, "X-FrankFrames-Video-Route": thumbnail.route };
+      if (req.headers["if-none-match"] === etag) { res.writeHead(304, headers); res.end(); return; }
+      res.writeHead(200, { ...headers, "Content-Type": "image/jpeg", "Content-Length": thumbnail.jpeg.length });
+      res.end(thumbnail.jpeg);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof ReplyError) throw error;
+      const code = errorCode(error);
+      if (code.startsWith("E_THUMBNAIL_GPU_") && error instanceof Error) throw new ReplyError(422, code, error.message);
+      throw new ReplyError(422, "E_THUMBNAIL_FAILED", "O Studio não conseguiu gerar a miniatura para este vídeo.");
+    } finally { res.off("close", close); }
+  };
+
   const relinkLibrary = async (req: IncomingMessage, res: ServerResponse) => {
     const { clipId, src, revision: expected } = objectBody(await bodyJson(req));
     if (typeof clipId !== "string" || !clipId || typeof src !== "string" || !src || typeof expected !== "string")
@@ -3129,6 +3178,10 @@ data: ${JSON.stringify(job)}
     if (method === "GET") {
       if (pathname === "/api/library") {
         sendJson(res, 200, await library());
+        return;
+      }
+      if (pathname === "/api/library/thumbnail") {
+        await sendThumbnail(url, req, res);
         return;
       }
       if (pathname === "/api/library/preview") {

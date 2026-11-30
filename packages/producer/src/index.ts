@@ -59,4 +59,5 @@ export type { VulkanSceneOptions, VulkanSceneCut } from "./video-scdet-vulkan.ts
 
 export { generateProxy, ProxyError } from "./proxy.ts";
 export type { ProxyOptions, ProxyResult, ProxyRoute } from "./proxy.ts";
+export { createVideoThumbnailer } from "./thumbnail.ts";
 export { createIphoneReview } from "./iphone-review.ts";

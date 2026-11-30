@@ -28,7 +28,7 @@ export { probeRenderer, resolveGpuMode } from "./probe.ts";
 export type { RendererInfo } from "./probe.ts";
 export { startServer } from "./server.ts";
 export type { ServerFailure, ServerOptions, StaticServer } from "./server.ts";
-export { MediaRotationError, extractFrames, jpegSize, parseDisplayMatrix, parseVideoProbe, probeDuration, probeVideo, probeVideoWithAudio } from "./media.ts";
+export { MediaRotationError, cudaOrientationFilters, extractFrames, jpegSize, parseDisplayMatrix, parseVideoProbe, probeDuration, probeVideo, probeVideoWithAudio } from "./media.ts";
 export { DEFAULT_FRAME_CACHE_BYTES, evictCache, extractFramesCached, fileDigest, frameCacheKey } from "./cache.ts";
 export type { CachedExtraction, FrameCacheOptions } from "./cache.ts";
 export type { ExtractOptions, LayeredMediaManifest, MediaManifest, MediaManifestEntry, MediaRotationCode, VideoOrientation, VideoProbe } from "./media.ts";

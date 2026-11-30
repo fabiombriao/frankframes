@@ -14,6 +14,8 @@ export interface FrameCacheOptions {
   scheduleExtraction?: (extract: (signal: AbortSignal | undefined) => Promise<CachedExtraction>, signal?: AbortSignal) => Promise<CachedExtraction>;
   /** Raiz do cache. Padrão: `<assetHome>/cache/frames`. */
   root?: string;
+  /** Identidade de uma fonte local verificada pelo chamador antes e depois do uso. */
+  inputIdentity?: string;
   /** Teto de disco; o mais antigo sai primeiro. Padrão: 2 GiB. */
   maxBytes?: number;
 }
@@ -34,10 +36,13 @@ export function frameCacheKey(input: {
   duration: number;
   vulkan?: boolean;
   cudaFilters?: string[];
+  thumbnailMaxEdge?: number;
   frames?: number;
   gradeKey?: string;
 }): string {
-  const window = input.cudaFilters !== undefined
+  const window = input.thumbnailMaxEdge !== undefined
+    ? `thumbnail:v1:${input.thumbnailMaxEdge}:${input.offset}:${JSON.stringify(input.cudaFilters ?? null)}`
+    : input.cudaFilters !== undefined
     ? `v4:cuda:${input.fps.num}/${input.fps.den}@${input.offset}-${input.duration}:${input.frames ?? ""}:${JSON.stringify(input.cudaFilters)}`
     : input.vulkan || input.frames !== undefined
     ? `v3:${input.vulkan ? "vulkan-nvidia" : "legacy"}:${input.fps.num}/${input.fps.den}@${input.offset.toFixed(9)}-${input.duration.toFixed(9)}:${input.frames ?? ""}`
@@ -195,7 +200,8 @@ export async function extractFramesCached(
   const root = options.root ?? join(assetHome(), "cache", "frames");
   await mkdir(root, { recursive: true });
 
-  const digest = await fileDigest(options.input);
+  const digest = options.inputIdentity === undefined ? await fileDigest(options.input)
+    : createHash("sha256").update(options.inputIdentity).digest("hex");
   const key = frameCacheKey({
     digest,
     fps: options.fps,
@@ -203,6 +209,7 @@ export async function extractFramesCached(
     duration: options.duration ?? 0,
     vulkan: options.vulkanFilters !== undefined,
     cudaFilters: options.cudaFilters,
+    thumbnailMaxEdge: options.thumbnailMaxEdge,
     frames: options.frames,
     gradeKey: options.colorGrade?.key,
   });
