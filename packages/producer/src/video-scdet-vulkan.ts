@@ -90,9 +90,9 @@ export async function detectVulkanScenes(ffmpeg: string, options: VulkanSceneOpt
     const offset = options.offset ?? 0;
     for (const [i, event] of events.entries()) {
       const next = events[i + 1];
-      const before = event.time - flashWindow;
+      const before = Math.max(0, event.time - flashWindow);
       if (!event.cut || !next || next.time <= event.time || next.time - event.time > flashWindow ||
-        before < 0 || (events[i - 1]?.time ?? -1) >= before) continue;
+        event.time <= 0 || (events[i - 1]?.time ?? -1) >= before) continue;
       const pair = { index: i, before: offset + before, after: offset + next.time - 0.0001 };
       const group = groups.at(-1);
       if (group && group.length < 64 && pair.after - group[0]!.before <= 60 && pair.before - group.at(-1)!.after <= 10) group.push(pair);

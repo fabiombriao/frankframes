@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A detecção Vulkan identifica prováveis flashes logo no início do trecho quando há quadro anterior disponível (EDT-151).
+
 - O aparo dentro de fades preserva a janela e o som original no trecho restante também com velocidade constante, automação e música sob ducking, com histórico no Studio (EDT-121, parcial).
 
 - A inspeção Vulkan agrupa PNG e luminância para instantes próximos, reutilizando imagens do mesmo quadro (EDT-112).

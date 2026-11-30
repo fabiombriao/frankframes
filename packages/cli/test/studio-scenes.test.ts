@@ -67,6 +67,26 @@ test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à r
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 
+test("Studio identifica flash no início do trecho sem sugeri-lo como corte", async t => {
+  const {ffmpeg}=await resolveFfmpeg();
+  const device=["-init_hw_device","vulkan=vk:NVIDIA","-filter_hw_device","vk"];
+  if(spawnSync(ffmpeg,["-v","error",...device,"-f","lavfi","-i","color=s=64x64","-frames:v","1","-f","null","-"]).status!==0) return t.skip("GPU NVIDIA Vulkan indisponível");
+  await withTempDir("ff-scenes-early-flash-",async dir=>{
+    const video=join(dir,"source.mp4"),entry=join(dir,"index.html");
+    const generated=spawnSync(ffmpeg,["-v","error",...device,"-f","lavfi","-i","color=s=256x256:r=24:d=3,geq=lum='if(eq(N,25),225,if(lt(N,48),32,210))':cb=128:cr=128","-vf","format=nv12,hwupload","-c:v","av1_vulkan",video]);
+    assert.equal(generated.status,0,generated.stderr.toString());
+    await writeFile(entry,'<main data-composition-id="c" data-width="640" data-height="360" data-fps="24" data-duration="3"><video data-clip-id="v" data-start="1" data-offset="1" data-duration="1.9" src="source.mp4"></video></main>');
+    const studio=await startStudio({entry});
+    try {
+      const response=await fetch(new URL("/api/scenes/v",studio.url));
+      const result=await response.json() as {times:number[];flashTimes:number[];route:string;message?:string};
+      assert.equal(response.status,200,result.message ?? "falha na detecção"); assert.match(result.route,/NVIDIA Vulkan/);
+      assert.equal(result.flashTimes.length,1,JSON.stringify(result)); assert.ok(Math.abs(result.flashTimes[0]!-(1+1/24))<.01,JSON.stringify(result));
+      assert.equal(result.times.length,1,JSON.stringify(result)); assert.ok(Math.abs(result.times[0]!-2)<.01,JSON.stringify(result));
+    } finally {await studio.close();}
+  });
+});
+
 test("revisão de cenas posiciona a prévia, cancela sem gravar e aplica só os pontos marcados", async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");

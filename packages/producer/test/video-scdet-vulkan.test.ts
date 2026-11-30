@@ -67,3 +67,20 @@ test("Vulkan distingue flash isolado, dissolução gradual e cortes rápidos inc
       Array.from({ length: 10 }, (_, i) => [...(i ? [0] : []), 96, 116, 117].map(frame => i * 144 + frame)).flat());
   });
 });
+
+test("Vulkan identifica flash no início da janela sem confundir corte real", async t => {
+  const {ffmpeg}=await resolveFfmpeg();
+  const device=["-init_hw_device","vulkan=vk:NVIDIA","-filter_hw_device","vk"];
+  try {execFileSync(ffmpeg,["-v","error",...device,"-f","lavfi","-i","color=s=64x64","-frames:v","1","-f","null","-"],{stdio:"pipe"});}
+  catch{return t.skip("GPU NVIDIA Vulkan indisponível");}
+  await withTempDir("ff-scdet-early-flash-",async dir=>{
+    const path=join(dir,"flash.mp4");
+    const luma="if(eq(N,1)+eq(N,25),225,if(lt(N,48),32,210))";
+    execFileSync(ffmpeg,["-v","error",...device,"-f","lavfi","-i",`color=s=256x256:r=24:d=3,geq=lum='${luma}':cb=128:cr=128`,"-vf","format=nv12,hwupload","-c:v","av1_vulkan","-y",path],{stdio:"pipe"});
+    for(const [offset,expected,flags] of [[0,[1,25,48],[true,true,false]],[1,[1,24],[true,false]]] as const){
+      const cuts=await detectVulkanScenes(ffmpeg,{path,offset,duration:1.9+Number(offset===0)});
+      assert.deepEqual(cuts.map(cut=>Math.round(cut.time*24)),expected,JSON.stringify(cuts));
+      assert.deepEqual(cuts.map(cut=>!!cut.likelyFlash),flags,JSON.stringify(cuts));
+    }
+  });
+});
