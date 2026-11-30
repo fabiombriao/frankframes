@@ -5,6 +5,67 @@ import { join } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
+import { clipLinkGroups } from "@frankframes/producer";
+
+test("duplicar grupo conserva transição e movimento com uma única entrada de histórico", async t => {
+  const dir = await tempDir(t, "ff-duplicate-group-");
+  const entry = join(dir, "index.html");
+  const source = `<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="9">
+    <div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2" data-track="1">
+      <div data-clip-id="fundo" class="box"></div>
+    </div>
+    <div data-clip-id="b" data-ff-link-group="g" data-start="a - 0.25" data-duration="2" data-track="1" data-transition="empurrar" data-enter="subir dur=0.4"></div>
+    <div data-clip-id="outro" data-start="b + 0.5" data-duration="1" data-track="2"></div>
+  </main>`;
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry });
+  const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  try {
+    const revision = (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+    assert.equal((await post("/api/clips/b/duplicate", { revision: "stale" })).status, 409);
+    assert.equal((await post("/api/clips/b/paste", { at: 6 })).status, 400);
+    assert.equal(await readFile(entry, "utf8"), source);
+
+    const response = await post("/api/clips/b/duplicate", { revision });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { id, ids, history } = await response.json() as { id: string; ids: string[]; history: { undo: string } };
+    const [a, b] = ids;
+    assert.equal(id, b);
+    assert.equal(history.undo, "duplicar grupo g");
+    const result = await readFile(entry, "utf8");
+    assert.match(result, new RegExp(`data-clip-id="${a}-fundo"`));
+    const groups = clipLinkGroups(result);
+    assert.equal(groups.get("a"), "g");
+    assert.equal(groups.get("b"), "g");
+    assert.notEqual(groups.get(a!), "g");
+    assert.ok(groups.get(a!));
+    assert.equal(groups.get(a!), groups.get(b!));
+    const original = loadComposition(source);
+    const copied = loadComposition(result);
+    assert.equal(copied.ok, true, JSON.stringify(copied.diagnostics));
+    assert.deepEqual(copied.clips.filter(clip => !ids.includes(clip.id)), original.clips);
+    assert.deepEqual(copied.clips.filter(clip => ids.includes(clip.id)).map(clip => [clip.id, clip.start, clip.end, clip.track]), [
+      [a, 3.75, 5.75, 1],
+      [b, 5.5, 7.5, 1],
+    ]);
+    assert.deepEqual(copied.clips.find(clip => clip.id === b)?.startExpr, { kind: "reference", refId: a, offset: -0.25 });
+    assert.deepEqual(copied.motion[b!], original.motion.b);
+    assert.equal((await post("/api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post("/api/redo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), result);
+    await writeFile(entry, source.replace('data-clip-id="a" data-ff-link-group="g"', 'data-clip-id="a"')
+      .replace('data-clip-id="outro" data-start=', 'data-clip-id="outro" data-ff-link-group="g" data-start='));
+    const external = await readFile(entry, "utf8");
+    const externalRevision = (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+    const refusal = await post("/api/clips/b/duplicate", { revision: externalRevision });
+    assert.equal(refusal.status, 400);
+    assert.match(await refusal.text(), /parceiro fora do grupo/);
+    assert.equal(await readFile(entry, "utf8"), external);
+  } finally { await studio.close(); }
+});
 
 test("corte vinculado de voz e música preserva janela de mixagem e histórico", async t => {
   const dir = await tempDir(t, "ff-links-voice-music-"); const entry = join(dir, "index.html");
@@ -203,7 +264,7 @@ test("EDT-120 vínculos persistem, recusam edição temporal e respeitam revisã
 });
 
 
-test("EDT-120 impede mutações assimétricas e cópias vinculadas", async t => {
+test("EDT-120 impede mutações assimétricas e colagem de um só membro", async t => {
   const dir = await tempDir(t, "ff-links-guard-");
   const entry = join(dir, "index.html");
   const source = '<!doctype html><main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><video data-clip-id="a" data-ff-link-group="g" src="video.mp4" data-start="1" data-duration="2" data-has-audio="true"></video><div data-clip-id="b" data-ff-link-group="g" data-start="4" data-duration="2"></div></main>';
@@ -211,10 +272,16 @@ test("EDT-120 impede mutações assimétricas e cópias vinculadas", async t => 
   const studio = await startStudio({ entry });
   try {
     const info = await (await fetch(studio.url + "api/composition")).json() as { revision: string };
+    const duplicate = await fetch(studio.url + "api/clips/a/duplicate", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: info.revision }),
+    });
+    assert.equal(duplicate.status, 400);
+    assert.match(await duplicate.text(), /ultrapassaria a duração fixa/);
+    assert.equal(await readFile(entry, "utf8"), source);
     for (const [path, body] of [
       ["api/clips/a", { attributes: { "data-playback-rate": "2" } }],
       ["api/clips/a/delete", {}], ["api/clips/delete-batch", { ids: ["a"], revision: info.revision }],
-      ["api/clips/a/duplicate", {}], ["api/clips/a/paste", { at: 7 }],
+      ["api/clips/a/paste", { at: 7 }],
       ["api/clips/a/extract-audio", { revision: info.revision }],
     ] as const) {
       const response = await fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

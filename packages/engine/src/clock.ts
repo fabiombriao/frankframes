@@ -162,12 +162,25 @@ export const CLOCK_SOURCE = `(() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", settle, { once: true });
   else settle();
 
+  const hiddenByClock = new WeakMap();
   const syncVisibility = () => {
     for (const element of document.querySelectorAll("[data-ff-start]")) {
       const start = Number(element.getAttribute("data-ff-start"));
       const rawEnd = element.getAttribute("data-ff-end");
       const end = rawEnd === null ? Infinity : Number(rawEnd);
-      element.style.visibility = nowMs >= start && nowMs < end ? "" : "hidden";
+      const prior = hiddenByClock.get(element);
+      if (nowMs >= start && nowMs < end) {
+        if (prior) {
+          element.style.setProperty("visibility", prior.value, prior.priority);
+          hiddenByClock.delete(element);
+        }
+      } else if (!prior) {
+        hiddenByClock.set(element, {
+          value: element.style.getPropertyValue("visibility"),
+          priority: element.style.getPropertyPriority("visibility"),
+        });
+        element.style.setProperty("visibility", "hidden", "important");
+      }
     }
   };
 

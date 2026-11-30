@@ -177,6 +177,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const splitButton = document.getElementById("splitButton");
   const linkButton = document.getElementById("linkButton");
   const unlinkButton = document.getElementById("unlinkButton");
+  const duplicateButton = document.getElementById("duplicateButton");
   const closeGapButton = document.getElementById("closeGapButton");
   const deleteButton = document.getElementById("deleteButton");
   const undoButton = document.getElementById("undoButton");
@@ -1971,6 +1972,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     document.getElementById("moveToPlayhead").disabled = state.busy || !state.markerRevision || selectedClips.length !== 1 || selectedClips.some(clip => !clip || !clip.editable || clip.parentId !== null || clip.start === null);
     linkButton.disabled = state.busy || selectedClips.length < 2 || selectedClips.some((clip) => !clip || !clip.editable || clip.isSubComposition);
     unlinkButton.disabled = state.busy || !selectedClips.some((clip) => clip && clip.linkGroup);
+    duplicateButton.disabled = state.busy || deletable() === null;
+    duplicateButton.textContent = selected?.linkGroup ? "Duplicar grupo" : "Duplicar";
     importButton.disabled = state.busy;
     insertTextButton.disabled = state.busy;
     insertRectangleButton.disabled = state.busy;
@@ -2687,7 +2690,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   function copyClip(mode, id, clipboard = null) {
     return runTool(async () => {
       if (mode === "paste" && clipboard && clipboard.mode === "failed") return;
-      const body = mode === "paste" ? { at: toFrame(Math.max(0, state.playhead)), token: clipboard && clipboard.token } : {};
+      const body = mode === "paste" ? { at: toFrame(Math.max(0, state.playhead)), token: clipboard && clipboard.token } : { revision: state.markerRevision };
       const result = await mutate("POST", mode === "paste" && clipboard && clipboard.mode === "snapshot" ? "/api/clipboard/paste" : "/api/clips/" + encodeURIComponent(id) + "/" + mode, body);
       if (result.payload && result.payload.history) applyHistory(result.payload.history);
       if (!result.ok) {
@@ -2699,7 +2702,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (typeof result.payload.id === "string" && findClip(result.payload.id)) selectClip(result.payload.id);
       const warnings = Array.isArray(result.payload.warnings) ? result.payload.warnings : [];
       renderDiagnostics(toolDiagnostics, [
-        { severity: "info", message: (mode === "paste" ? "colado" : "duplicado") + " " + id + " como " + result.payload.id + "." },
+        { severity: "info", message: Array.isArray(result.payload.ids)
+          ? "Grupo duplicado com " + result.payload.ids.length + " clips."
+          : (mode === "paste" ? "colado" : "duplicado") + " " + id + " como " + result.payload.id + "." },
         ...warnings.map((message) => ({ severity: "warning", message: String(message) })),
       ]);
     });
@@ -5373,6 +5378,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   }
   linkButton.addEventListener("click", () => changeLinks("link"));
   unlinkButton.addEventListener("click", () => changeLinks("unlink"));
+  duplicateButton.addEventListener("click", duplicateSelected);
   function moveSelection(delta, message) {
     return runTool(async () => {
       const selected = [...state.selectedIds].map(findClip);

@@ -50,7 +50,7 @@ export { MAX_CUBE_BYTES, parseCubeLut, readProjectCube } from "./video-grade.ts"
 export { analyzeFaces, identifyFaceSource } from "./face-analysis.ts";
 export { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
-export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";
+export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups, duplicateLinkedClips } from "./edit.ts";
 export { splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve } from "./edit.ts";
 
 export { resolveCefExecutable, CefInstallationError } from "./cef-render.ts";

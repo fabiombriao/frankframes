@@ -1093,6 +1093,12 @@ export interface DuplicateResult {
  * `data-transition` da raiz não é copiado (a cópia deixa de encostar no parceiro): vira aviso.
  */
 export function duplicateClip(source: string, request: DuplicateRequest): DuplicateResult {
+  return copyClipMarkup(source, request);
+}
+
+function copyClipMarkup(source: string, request: DuplicateRequest, group?: {
+  starts: ReadonlyMap<string, string>;
+}): DuplicateResult {
   const { clipId, at, newId } = request;
   if (!Number.isFinite(at) || at < 0) throw new EditError("E_COPY_OUT_OF_RANGE", "início da cópia precisa ser um número ≥ 0");
   if (!/^[A-Za-z0-9_.:-]+$/.test(newId)) throw new EditError("E_ATTRIBUTE_INVALID", `id inválido: ${newId}`);
@@ -1106,6 +1112,11 @@ export function duplicateClip(source: string, request: DuplicateRequest): Duplic
   const inside = flatten([clip]);
   // Ids que a cópia cria: o da raiz vira `newId`; os dos descendentes, `<newId>-<id>`.
   const renamed = new Map<string, string>(inside.map((item) => [item.id, item.id === clipId ? newId : `${newId}-${item.id}`]));
+  if (group) {
+    for (const id of explicitClipIds(source.slice(location.start, location.end))) {
+      if (!renamed.has(id)) renamed.set(id, `${newId}-${id}`);
+    }
+  }
   for (const created of renamed.values()) {
     if (all.some((item) => item.id === created) || explicitClipIds(source).has(created)) {
       throw new EditError("E_AMBIGUOUS_CLIP", `id "${created}" já existe`);
@@ -1144,6 +1155,12 @@ export function duplicateClip(source: string, request: DuplicateRequest): Duplic
     if (created === undefined) continue;
     replaceAttribute(node, idAttribute, created);
 
+    if (group) {
+      const start = group.starts.get(oldId);
+      if (start !== undefined) replaceAttribute(node, "data-start", start);
+      continue;
+    }
+
     if (oldId === clipId) {
       replaceAttribute(node, "data-start", seconds(at));
       if (attr(node, "data-transition") !== undefined) {
@@ -1155,8 +1172,9 @@ export function duplicateClip(source: string, request: DuplicateRequest): Duplic
       continue;
     }
     const expr = byId.get(oldId)?.startExpr;
-    if (expr?.kind === "reference" && renamed.has(expr.refId)) {
-      replaceAttribute(node, "data-start", `${renamed.get(expr.refId)}${refSuffix(expr.offset)}`);
+    if (expr?.kind === "reference") {
+      const target = renamed.get(expr.refId);
+      if (target !== undefined) replaceAttribute(node, "data-start", `${target}${refSuffix(expr.offset)}`);
     }
   }
   const copy = applyReplacements(text, replacements);
@@ -1531,6 +1549,84 @@ export function unlinkClips(source: string, ids: string[]): string {
     if (range) replacements.push({ start: range.startOffset, end: range.endOffset, text: "" });
   }
   return applyReplacements(source, replacements);
+}
+
+function copyTime(value: number): string {
+  return value.toFixed(12).replace(/\.?0+$/, "");
+}
+
+function copyTimeReference(id: string, offset: number): string {
+  if (offset === 0) return id;
+  return `${id}${offset > 0 ? " + " : " - "}${copyTime(Math.abs(offset))}`;
+}
+
+/** Duplica o grupo a partir do último fim, em ordem de documento e com vínculos próprios. */
+export function duplicateLinkedClips(source: string, request: {
+  groupId: string;
+  newGroupId: string;
+  newIds: ReadonlyMap<string, string>;
+}): DuplicateResult {
+  const fail = (message: string): never => { throw new EditError("E_COPY_UNSUPPORTED", message); };
+  const members = linkedClipMembers(source, request.groupId);
+  if (members.length < 2) return fail("grupo precisa ter ao menos dois membros");
+  if (request.newGroupId === request.groupId || linkedClipMembers(source, request.newGroupId).length) return fail("novo grupo já existente");
+  if (request.newIds.size !== members.length || members.some(id => !request.newIds.has(id))) return fail("informe um novo ID para cada membro");
+  const ids = members.map(id => request.newIds.get(id)!);
+  if (new Set(ids).size !== ids.length) return fail("novos IDs duplicados");
+
+  const composition = loadComposition(source);
+  const roots = members.map(id => topLevelClip(composition, id, "E_COPY_UNSUPPORTED"));
+  const all = flatten(composition.clips);
+  const renamed = new Map<string, string>();
+  for (const root of roots) {
+    const id = request.newIds.get(root.id)!;
+    for (const clip of flatten([root])) renamed.set(clip.id, clip === root ? id : `${id}-${clip.id}`);
+  }
+  if (roots.some(clip => clip.start === undefined || clip.end === undefined)) return fail("todos os membros precisam de início e fim resolvidos");
+  const start = Math.min(...roots.map(clip => clip.start!));
+  const end = Math.max(...roots.map(clip => clip.end!));
+  const delta = end - start;
+  if (composition.duration.kind === "authored" && end + delta - composition.duration.seconds > 1e-12) {
+    return fail("a cópia ultrapassaria a duração fixa. Aumente a duração no painel Composição ou escolha duração derivada.");
+  }
+
+  const starts = new Map<string, string>();
+  const transitions = new Set([...walk(parseSource(source).childNodes)]
+    .filter(node => attr(node, "data-transition") !== undefined)
+    .map(node => attr(node, "data-clip-id") ?? attr(node, "data-composition-id")));
+  for (const clip of all) {
+    if (!renamed.has(clip.id)) continue;
+    if (clip.start === undefined) return fail(`o clip "${clip.id}" precisa de início resolvido`);
+    const ref = clip.startExpr;
+    const target = ref.kind === "reference" ? renamed.get(ref.refId) : undefined;
+    if (transitions.has(clip.id) && target === undefined) return fail(`a transição de "${clip.id}" tem parceiro fora do grupo`);
+    starts.set(clip.id, target !== undefined && ref.kind === "reference" ? copyTimeReference(target, ref.offset) : copyTime(clip.start + delta));
+  }
+
+  let next = source;
+  const warnings: string[] = [];
+  for (const clip of roots) {
+    const copy = copyClipMarkup(next, { clipId: clip.id, at: clip.start! + delta, newId: request.newIds.get(clip.id)! }, { starts });
+    next = copy.source;
+    warnings.push(...copy.warnings);
+  }
+  next = applyPatches(next, ids.map(clipId => ({ clipId, attributes: { [LINK_GROUP_ATTR]: request.newGroupId } })));
+  const copied = loadComposition(next);
+  if (!copied.ok) return fail("a cópia deixaria o contrato inválido");
+  const after = new Map(flatten(copied.clips).map(clip => [clip.id, clip]));
+  const shifted = (before: number | undefined, after: number | undefined) =>
+    before !== undefined && after !== undefined && Math.abs(after - (before + delta)) <= 1e-12 + Number.EPSILON * Math.abs(after) * 4;
+  for (const clip of all) {
+    const same = after.get(clip.id);
+    if (!same || same.start !== clip.start || same.end !== clip.end) return fail(`a cópia alteraria o tempo de "${clip.id}"`);
+    const id = renamed.get(clip.id);
+    if (id === undefined) continue;
+    const clone = after.get(id);
+    if (!clone || !shifted(clip.start, clone.start) || !shifted(clip.end, clone.end)) {
+      return fail(`não foi possível preservar o intervalo de "${clip.id}" na cópia`);
+    }
+  }
+  return { source: next, warnings: [...new Set(warnings)] };
 }
 
 /** Divide todos os membros de um grupo no mesmo instante absoluto. */

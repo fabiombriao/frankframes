@@ -23,7 +23,7 @@ import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
-  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, duplicateLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve,
   MAX_CUBE_BYTES, parseCubeLut, readProjectCube,
   buildCaptionComposition,
   changeCaptionPreset,
@@ -2650,6 +2650,33 @@ data: ${JSON.stringify(job)}
   const copy = async (clipId: string, mode: "duplicate" | "paste", req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = objectBody(await bodyJson(req));
     const source = await readLocked(entryPath, "utf8");
+    const groupId = clipLinkGroups(source).get(clipId);
+    if (mode === "duplicate" && (groupId || body.revision !== undefined) && body.revision !== sourceRevision(source)) {
+      throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    }
+    if (mode === "duplicate" && groupId) {
+      const newIds = new Map<string, string>();
+      let reserved = source;
+      for (const member of linkedClipMembers(source, groupId)) {
+        const id = nextClipId(reserved);
+        newIds.set(member, id);
+        reserved += ` data-clip-id="${id}"`;
+      }
+      let result: ReturnType<typeof duplicateLinkedClips>;
+      try {
+        result = duplicateLinkedClips(source, { groupId, newGroupId: `group-${crypto.randomUUID()}`, newIds });
+      } catch (error) {
+        if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+        throw error;
+      }
+      const composition = validated(result.source, "duplicar o grupo deixaria o contrato inválido");
+      await commit(`duplicar grupo ${groupId}`, source, result.source, entryPath, true);
+      sendJson(res, 200, {
+        ok: true, id: newIds.get(clipId), ids: [...newIds.values()], duration: durationOf(composition),
+        warnings: result.warnings, history: history.state(),
+      });
+      return;
+    }
     let at = 0;
     if (mode === "paste") at = numeric(body, "at");
     else {

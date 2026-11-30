@@ -11,6 +11,7 @@ const PROPERTIES = [
   ["background-color", "Cor de fundo"],
   ["opacity", "Opacidade (0 a 1)"],
   ["visibility", "Visibilidade"],
+  ["z-index", "Ordem de sobreposição"],
   ["width", "Largura", "px"],
   ["height", "Altura", "px"],
   ["transform", "Transformação (CSS)"],

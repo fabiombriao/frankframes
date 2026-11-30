@@ -71,6 +71,34 @@ test("preview roda em tempo real e respeita a janela dos clips", { timeout: 120_
   }
 });
 
+test("seek preserva visibilidade inline e prioridade nas duas direções", { timeout: 30000 }, async t => {
+  if (!await resolveChrome().catch(() => null)) return t.skip("Chrome não encontrado");
+  const dir = await tempDir(t, "ff-clock-visibility-");
+  const html = COMPOSITION.replace("tarde</div>", `tarde</div>
+    <div id="oculta" data-ff-start="1000" data-ff-end="3000" style="visibility:hidden">Oculta</div>
+    <div id="visivel" data-ff-start="1000" data-ff-end="3000" style="visibility:visible!important">Visível</div>`);
+  await writeFile(join(dir, "index.html"), html);
+  const server = await startServer(dir);
+  const session = await openSessionFor(server, { url: server.url, viewport: { width: 640, height: 360 }, gpu: "auto" });
+  try {
+    const states = await session.evaluate<string[][][]>(`(async () => {
+      const clips = [document.querySelector("#oculta"), document.querySelector("#visivel")];
+      const states = [];
+      for (const time of [1500, 3000, 2500, 0, 1000]) {
+        await window.__ff.seek(time);
+        states.push(clips.map(element => [getComputedStyle(element).visibility, element.style.getPropertyPriority("visibility")]));
+      }
+      return states;
+    })()`);
+    const active = [["hidden", ""], ["visible", "important"]];
+    const trimmed = [["hidden", "important"], ["hidden", "important"]];
+    assert.deepEqual(states, [active, trimmed, active, trimmed, active]);
+  } finally {
+    await session.close();
+    await server.close();
+  }
+});
+
 test("falha ao gravar o instante em sessionStorage vai para liveErrors, uma vez só", { timeout: 120_000 }, async (t) => {
   try {
     await resolveChrome();

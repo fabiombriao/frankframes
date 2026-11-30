@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio duplica grupos vinculados com intervalos, faixas e transições internas, em um passo de Desfazer. O inspetor controla a ordem de sobreposição e a visibilidade de cada camada no preview e no master (EDT-117).
+
 - A timeline volta a listar componentes sem tempo próprio com IDs legados. O fundo do cartão “Folha de pagamento” pode ser movido e redimensionado sob a escala animada do cartão (EDT-116).
 - O relink de mídia aceita cortes que terminam no último quadro da fonte, considerando a precisão da duração reportada pelo FFmpeg (EDT-126).
 - A Biblioteca e os clipes visíveis na timeline carregam miniaturas de vídeo sob demanda, com redução em CUDA e cache por versão da fonte (EDT-127).
