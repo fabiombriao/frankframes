@@ -13,8 +13,18 @@ para identificar mudanças de conteúdo.
 
 O inventário local de filtros FFmpeg apresentou `equalizer` e `afftdn` como filtros de áudio e os
 filtros CUDA/Vulkan disponíveis como filtros de vídeo. Isso não prova que não exista backend externo
-de áudio em GPU. Ainda faltam protótipo GPU, comparação de latência ponta a ponta e uso de memória,
-precisão dos picos e avaliação de transcrição e isolamento de voz; nenhum deles é declarado implementado.
+de áudio em GPU. Ainda faltam integração de GPU, comparação controlada de latência ponta a ponta e uso
+de memória e avaliação de isolamento de voz; nenhum deles é declarado implementado.
+
+Protótipo isolado em `scripts/bench-waveform-webgpu.ts`: em origem local segura, Chrome do sistema
+158 e WebGPU identificaram `nvidia lovelace`. No mesmo áudio, 3.945 picos corresponderam exatamente
+à referência; decodificação FFmpeg levou 91 ms, referência JS 8 ms, abertura do navegador 877 ms e
+upload/cálculo/leitura GPU 6 ms; tempo total 1.227 ms. O total inclui também a referência e a
+serialização, portanto não é comparação justa entre rotas de produto. Um teste opt-in cobre extremos
+e janela final parcial. O áudio ainda é decodificado na CPU e enviado ao navegador; não foram medidos
+CPU/RAM do FFmpeg, VRAM ou transferências internas do driver. O Chrome headless pinado identificou a
+NVIDIA mas falhou ao criar o dispositivo com erro de carregamento de `dxcompiler.dll`. Não houve
+alteração da rota de produção, e desempenho ou compatibilidade em outras máquinas não foram provados.
 
 Na mesma máquina, o Faster Whisper `base` local e offline, com CTranslate2 CUDA/float16, transcreveu o
 áudio real de 39,45 s em teste do adaptador. O modelo retornou uma palavra de 116 com duração zero;
