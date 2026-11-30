@@ -1491,6 +1491,15 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   taxa a partir da resolução codificada. O relatório concluído mostra `result.outputSize`. O tamanho escolhido
   fica com o item da fila. Sem `outputSize`, o render usa a resolução da composição.
 
+  **FPS do arquivo (EDT-146).** Exportação AV1 com CEF/Vulkan estrito e sua sondagem aceitam `outputFps`
+  como razão `{num, den}` entre 1 e 240 FPS, com inteiros positivos de 32 bits. Por exemplo, 29,97 usa
+  `{num: 30000, den: 1001}`. A seleção continua na grade original da timeline. Com outro FPS, a captura
+  avalia as camadas a partir do tempo de entrada exato, sem arredondá-lo à grade de saída. O vídeo de
+  origem mantém as amostras da grade autoral, selecionadas ou repetidas pelo grafo conforme a nova cadência.
+  O áudio conserva a janela de tempo original. A contagem do MP4 cobre toda a janela, arredondando para cima
+  quando há quadro final parcial. O relatório exibe `result.outputFps` e mantém `durationSeconds` como duração
+  da janela. Sem o campo, preserva-se o FPS da composição.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

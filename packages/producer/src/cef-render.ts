@@ -157,6 +157,7 @@ interface CefOptions {
   fps: Fps;
   total: number;
   startFrame: number;
+  videoClock?: { fps: Fps; sourceStartSeconds: number };
   directory: string;
   outPath: string;
   preset: Preset;
@@ -228,6 +229,25 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
   const { viewport, fps, total, signal } = options;
   const entryName = basename(options.entry);
   const inspect = `<script>window.__ffCefProbeInspect = () => (${inspectFrame.toString()})(${options.sparse}, true);</script>`;
+  // O helper usa o FPS do MP4. O adaptador aplica a fase da seleção só aos seeks
+  // do helper, sem alterar __ff na página ou a API dos scripts autorais.
+  const sourceStartSeconds = options.videoClock?.sourceStartSeconds ?? 0;
+  const clockAdapter = sourceStartSeconds === 0 ? "" : `<script>
+    let composition;
+    Object.defineProperty(window, "__ffProbeComposition", {
+      set(page) { composition = page; },
+      get() {
+        return {
+          __ff: {
+            get ready() { return composition.__ff.ready; },
+            seek(ms) { return composition.__ff.seek(ms + ${sourceStartSeconds * 1000}); },
+            settle() { return composition.__ff.settle(); }
+          },
+          __ffCefProbeInspect() { return composition.__ffCefProbeInspect(); }
+        };
+      }
+    });
+  </script>`;
   const html = options.html.replace("</head>", () => inspect + "</head>");
   const virtualPath = resolve(options.entryDir, wrapperName);
   let background: string | undefined;
@@ -239,6 +259,7 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
       const style = background?.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
       return Promise.resolve(Buffer.from(`<!doctype html><meta charset="utf-8">
 <style>html,body{margin:0;overflow:hidden;background:transparent}iframe{display:block;border:0}</style>
+${clockAdapter}
 ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;${style}"></div>`}
 <iframe id="composition" src="/${encodeURIComponent(entryName)}" width="${viewport.width}" height="${viewport.height}"${style === undefined ? "" : ' style="visibility:hidden"'}></iframe>`));
     },
@@ -275,6 +296,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       capture: { frames, hashes: new Map(), rgbFrames: new Set(), background: background !== undefined },
       sources: options.sources, viewport, fps, directory: options.directory, outPath: options.outPath,
       startFrame: options.startFrame, codec: "av1", preset: options.preset, warnings: options.warnings, ...(signal === undefined ? {} : { signal }),
+      ...(options.videoClock === undefined ? {} : { videoClock: options.videoClock }),
       ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
       ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
     });

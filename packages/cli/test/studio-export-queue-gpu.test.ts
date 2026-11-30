@@ -17,8 +17,11 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
   await withTempDir("ff-queue-gpu-", async dir => {
     const entry = join(dir, "index.html");
     await copyFile(media, join(dir, "source.mp4"));
+    const { ffmpeg, ffprobe } = await resolveFfmpeg();
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+      "aevalsrc=if(lt(t\\,0.49)\\,0\\,0.25*sin(2*PI*440*t)):s=48000:d=2", join(dir, "tone.wav")]);
     await writeFile(join(dir, "captions.html"), buildCaptionComposition([{ start: 0, end: 2, text: "Teste" }], { width: 256, height: 256, fps: 12 }));
-    const html = `<main data-composition-id="test" data-width="256" data-height="256" data-fps="12" data-duration="2"><video data-clip-id="video" src="source.mp4" data-start="0" data-duration="2" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div data-clip-id="graphic" data-start="0" data-duration="2" data-track="1" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#00ff00;z-index:1"></div><div data-clip-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track="2" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#ff00ff;z-index:2"></div></main>`;
+    const html = `<main data-composition-id="test" data-width="256" data-height="256" data-fps="12" data-duration="2" data-audio-normalization="false"><video data-clip-id="video" src="source.mp4" data-start="0" data-duration="2" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div data-clip-id="graphic" data-start="0.49" data-duration="0.025" data-track="1" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#00ff00;z-index:1"></div><div data-clip-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track="2" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#ff00ff;z-index:2"></div><audio data-clip-id="tone" src="tone.wav" data-start="0" data-duration="2" data-track="3"></audio></main>`;
     await writeFile(entry, html);
     const release = Promise.withResolvers<void>();
     let running = 0;
@@ -37,19 +40,25 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       },
     } });
     const state = async () => (await (await fetch(new URL("/api/export", server.url))).json() as { jobs: ExportJob[] }).jobs;
-    const start = async (output: string, frameRange?: { startFrame: number; endFrame: number }, omitCaptions = false) => {
+    const start = async (output: string, settings: {
+      frameRange?: { startFrame: number; endFrame: number };
+      omitCaptions?: boolean;
+      outputSize?: { width: number; height: number };
+      outputFps?: { num: number; den: number };
+    } = {}) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, omitCaptions, ...(frameRange ? { enqueue: true, frameRange, targetVideoBitrate: 900_000 } : {}), ...(omitCaptions ? { outputSize: { width: 384, height: 256 } } : {}) }),
+        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, ...(settings.frameRange ? { enqueue: true, targetVideoBitrate: 900_000 } : {}), ...settings }),
       });
       const body = await response.json();
       assert.equal(response.status, 202, JSON.stringify(body));
     };
     try {
       await start("master.mp4");
-      await start("trecho.mp4", { startFrame: 6, endFrame: 10 }, true);
-      await start("ocupado.mp4", { startFrame: 10, endFrame: 11 });
-      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued"]);
+      await start("trecho.mp4", { frameRange: { startFrame: 6, endFrame: 10 }, omitCaptions: true, outputSize: { width: 384, height: 256 }, outputFps: { num: 15, den: 1 } });
+      await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
+      await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 } });
+      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued"]);
       release.resolve();
       const deadline = Date.now() + 120_000;
       let jobs = await state();
@@ -58,19 +67,33 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
         await setTimeout(250);
         jobs = await state();
       }
-      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed"], JSON.stringify(jobs));
-      assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 4]]);
+      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done"], JSON.stringify(jobs));
+      assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 5]]);
       assert.equal(jobs[1]?.omitCaptions, true);
       assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
       assert.deepEqual(jobs[1]?.result?.outputSize, { width: 384, height: 256 });
+      assert.deepEqual(jobs[1]?.result?.outputFps, { num: 15, den: 1 });
+      assert.equal(jobs[1]?.result?.durationSeconds, 1 / 3);
+      assert.equal(jobs[1]?.result?.hasAudio, true);
       assert.equal(jobs[2]?.error?.code, "E_EXPORT_EXISTS");
+      assert.equal(jobs[3]?.result?.videoRoute, "cef-vulkan");
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), html);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
-      const { ffmpeg, ffprobe } = await resolveFfmpeg();
-      const dimensions = (name: string) => execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-select_streams", "v:0", "-show_entries",
-        "stream=width,height,sample_aspect_ratio", "-of", "json", join(dir, name)], { encoding: "utf8" });
-      assert.deepEqual(JSON.parse(dimensions("trecho.mp4")).streams[0], { width: 384, height: 256, sample_aspect_ratio: "1:1" });
+      const tracks = (name: string): Array<Record<string, number | string>> => JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
+        "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;
+      const video = tracks("trecho.mp4").find(stream => stream.codec_type === "video")!;
+      const audio = tracks("trecho.mp4").find(stream => stream.codec_type === "audio")!;
+      const ntsc = tracks("ntsc.mp4").find(stream => stream.codec_type === "video")!;
+      assert.deepEqual([video.width, video.height, video.sample_aspect_ratio, video.avg_frame_rate, Number(video.nb_frames)], [384, 256, "1:1", "15/1", 5]);
+      assert.ok(Math.abs(Number(audio.duration) - 1 / 3) < 0.002, JSON.stringify(audio));
+      assert.deepEqual([ntsc.avg_frame_rate, Number(ntsc.nb_frames)], ["30000/1001", 10]);
+      const pcm = execFileSync(ffmpeg, ["-v", "error", "-nofind_stream_info", "-i", join(dir, "trecho.mp4"), "-map", "0:a:0", "-vn",
+        "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 20 });
+      assert.ok(pcm.length >= 4800 * 4);
+      let peak = 0;
+      for (let i = 0; i < 4800; i++) peak = Math.max(peak, Math.abs(pcm.readFloatLE(i * 4)));
+      assert.ok(peak > 0.1, "o áudio do trecho começa no sinal que toca a partir de 0,49 s");
       const sample = (name: string, second: string, x: number) => execFileSync(ffmpeg, [
         "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan",
         "-ss", second, "-i", join(dir, name), "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=108:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`,

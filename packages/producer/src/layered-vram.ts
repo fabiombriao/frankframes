@@ -19,6 +19,13 @@ export function validVulkanOutputSize(value: unknown): value is Viewport {
   return [width, height].every(edge => typeof edge === "number" && Number.isInteger(edge) && edge >= 2 && edge <= MAX_VULKAN_OUTPUT_EDGE && edge % 2 === 0);
 }
 
+export function validVulkanOutputFps(value: unknown): value is Fps {
+  if (typeof value !== "object" || value === null) return false;
+  const { num, den } = value as Fps;
+  if (![num, den].every(part => Number.isInteger(part) && part > 0 && part <= 0x7fff_ffff)) return false;
+  return num >= den && num <= den * 240;
+}
+
 export function vulkanOutputFilter(size?: Viewport): string {
   return size === undefined
     ? encodeVulkan

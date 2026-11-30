@@ -161,6 +161,7 @@ export interface LayeredSource {
 
 interface LayeredEncodeOptions {
   startFrame?: number;
+  videoClock?: NonNullable<Parameters<typeof planVideoFrames>[5]>;
   capture: LayeredCapture;
   sources: LayeredSource[];
   viewport: Viewport;
@@ -385,7 +386,7 @@ async function buildLayeredArgs(
         while (nextEnd < sequence.length && sequence[nextEnd]!.clipId === current.clipId && sequence[nextEnd]!.filter === initial.filter) nextEnd++;
         const combined: LayeredSource = { ...source, timing: { ...source.timing, duration: next.timing.start + next.timing.duration - source.timing.start } };
         const absoluteFrame = (item: LayeredSource, frame: number) => {
-          const plan = planVideoFrames(item.timing, fps, frame, frame + 1, options.startFrame ?? 0);
+          const plan = planVideoFrames(item.timing, fps, frame, frame + 1, options.startFrame ?? 0, options.videoClock);
           return plan.seekFrame + plan.requested[0]!.raw;
         };
         // Aumentar a duração da primeira fonte não pode remover um clamp que
@@ -408,7 +409,7 @@ async function buildLayeredArgs(
           ? [] : [{ value: frame[column]!, index }]);
         return `${field}='${frameExpression(changes, "n", ({ index }) => index, ({ value }) => value)}'`;
       }).join(":");
-      const { seekFrame, sourceEnd, requested } = planVideoFrames(source.timing, fps, first, end, options.startFrame ?? 0);
+      const { seekFrame, sourceEnd, requested } = planVideoFrames(source.timing, fps, first, end, options.startFrame ?? 0, options.videoClock);
       const begin = requested[0]!.raw;
       // A extração de referência aplica fps antes de -ss. O trim preserva a fase dessa grade.
       const reuse = shared && panel === 1;
@@ -429,14 +430,16 @@ async function buildLayeredArgs(
         const select = frameExpression(requested, "n", ({ raw }) => raw - begin, ({ raw }) => `eq(n,${raw - begin})`);
         timing.push(`select='${select}'`);
       }
-      if (requested.some(({ output }, index) => output !== index)) {
+      if (options.videoClock !== undefined) timing.push("settb=1/90000");
+      if (requested.some(({ output }, index) => output !== index) || options.videoClock !== undefined) {
         const pts = frameExpression(requested, "N", (_, index) => index, ({ output }) => String(output));
         // Sem duração após o último PTS, fps pode descartá-lo e o tpad posterior clona o quadro anterior.
-        timing.push(`setpts='${pts}'`, `tpad=stop=${count}:stop_mode=clone`, `fps=fps=${rate}:start_time=0`);
+        const expression = options.videoClock === undefined ? pts : `(${pts})/(${rate}*TB)`;
+        timing.push(`setpts='${expression}'`, `tpad=stop=${count}:stop_mode=clone`, `fps=fps=${rate}:start_time=0`);
       } else timing.push("setpts=N");
       // O concat estima a duração pelo último PTS; um quadro auxiliar evita duração zero.
       const filters = [
-        `fps=${rate}`,
+        `fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`,
         `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",

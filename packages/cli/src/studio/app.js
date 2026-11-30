@@ -171,6 +171,7 @@ import { createLayerEditor } from "/layers.js";
   const exportCaptionDownload = document.getElementById("exportCaptionDownload");
   const exportBurnCaptions = document.getElementById("exportBurnCaptions");
   const exportResolution = document.getElementById("exportResolution");
+  const exportFps = document.getElementById("exportFps");
   const exportResize = document.getElementById("exportResize");
   const exportResolutionFields = document.getElementById("exportResolutionFields");
   const exportWidth = document.getElementById("exportWidth");
@@ -1855,6 +1856,12 @@ import { createLayerEditor } from "/layers.js";
     return { width: exportWidth.valueAsNumber, height: exportHeight.valueAsNumber };
   }
 
+  function exportOutputFps() {
+    if (!supportsVulkanDelivery() || exportFps.value === "") return undefined;
+    const [num, den] = exportFps.value.split("/").map(Number);
+    return { num, den };
+  }
+
   function renderExport() {
     updateExportButton();
     if (!exportDialog.open) return;
@@ -1912,7 +1919,8 @@ import { createLayerEditor } from "/layers.js";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
       const rate = job.targetVideoBitrate ? " · Alvo de " + (job.targetVideoBitrate / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 6 }) + " Mbit/s" : "";
       const resolution = result.outputSize ? " · " + result.outputSize.width + " × " + result.outputSize.height : "";
-      exportMessage.textContent = "Exportado: " + job.output + resolution + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
+      const fps = result.outputFps ? " · " + (result.outputFps.num / result.outputFps.den).toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " FPS" : "";
+      exportMessage.textContent = "Exportado: " + job.output + resolution + fps + size + frames + duration + audio + rate + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
@@ -1945,11 +1953,13 @@ import { createLayerEditor } from "/layers.js";
     try {
       const targetVideoBitrate = exportTargetRate();
       const outputSize = exportOutputSize();
+      const outputFps = exportOutputFps();
       const body = { codec: exportCodec.value, preset: exportPreset.value };
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
       if (outputSize !== undefined) body.outputSize = outputSize;
+      if (outputFps !== undefined) body.outputFps = outputFps;
       const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
@@ -2037,6 +2047,8 @@ import { createLayerEditor } from "/layers.js";
       if (targetVideoBitrate !== undefined) body.targetVideoBitrate = targetVideoBitrate;
       const outputSize = exportOutputSize();
       if (outputSize !== undefined) body.outputSize = outputSize;
+      const outputFps = exportOutputFps();
+      if (outputFps !== undefined) body.outputFps = outputFps;
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
@@ -4642,6 +4654,7 @@ import { createLayerEditor } from "/layers.js";
   exportPreset.addEventListener("change", updateExportCapability);
   exportAcceleration.addEventListener("change", updateExportCapability);
   exportBurnCaptions.addEventListener("change", updateExportCapability);
+  exportFps.addEventListener("change", updateExportCapability);
   exportResize.addEventListener("change", () => {
     if (exportResize.checked) {
       if (exportWidth.value === "" && Number.isSafeInteger(state.composition?.width)) exportWidth.value = String(state.composition.width);

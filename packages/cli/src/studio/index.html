@@ -457,6 +457,21 @@
         <p class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
         <div id="exportResolution" hidden>
+          <label class="text-field">
+            <span>FPS do arquivo</span>
+            <select id="exportFps">
+              <option value="">Mesmo da composição</option>
+              <option value="24000/1001">23,976</option>
+              <option value="24/1">24</option>
+              <option value="25/1">25</option>
+              <option value="30000/1001">29,97</option>
+              <option value="30/1">30</option>
+              <option value="50/1">50</option>
+              <option value="60000/1001">59,94</option>
+              <option value="60/1">60</option>
+              <option value="120/1">120</option>
+            </select>
+          </label>
           <label class="text-field"><span><input id="exportResize" type="checkbox"> Usar outra resolução no arquivo</span></label>
           <div id="exportResolutionFields" hidden>
             <div class="field-grid">

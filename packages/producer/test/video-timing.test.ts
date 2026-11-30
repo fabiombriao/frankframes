@@ -22,3 +22,11 @@ test("sincronismo rejeita intervalo vazio e velocidades inválidas", () => {
   assert.throws(() => planVideoFrames(timing, fps, 1, 1, 0), /parâmetros inválidos/);
   assert.throws(() => planVideoFrames({ ...timing, playbackRate: 0 }, fps, 0, 1, 0), /parâmetros inválidos/);
 });
+
+test("timestamp fracionário de origem afeta a amostra da fonte na grade de saída", () => {
+  const timing = { start: 0.14, offset: 0.2, duration: 2, playbackRate: 1 };
+  const plan = planVideoFrames(timing, { num: 10, den: 1 }, 0, 3, 0, { fps: { num: 20, den: 1 }, sourceStartSeconds: 0.31 });
+  assert.deepEqual(plan, { seekFrame: 4, sourceEnd: 12, requested: [
+    { raw: 3, output: 0 }, { raw: 5, output: 1 }, { raw: 7, output: 2 },
+  ] });
+});

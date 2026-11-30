@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:
 import { loadComposition } from "@frankframes/contract";
 import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
+import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
 
@@ -22,6 +22,7 @@ export interface ExportJob {
   omitCaptions?: boolean;
   targetVideoBitrate?: number;
   outputSize?: NonNullable<RenderOptions["outputSize"]>;
+  outputFps?: NonNullable<RenderOptions["outputFps"]>;
   published?: boolean;
   status: ExportStatus;
   stage: RenderStage | null;
@@ -35,7 +36,12 @@ export interface ExportJob {
   /** Só em `failed`: o mesmo payload de `render --json` (caminhos já sanitizados). */
   error: (Omit<ErrorPayload, "code"> & { code: string }) | null;
   /** Só em `done`. */
-  result: { frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null; videoRoute?: RenderResult["videoRoute"]; outputSize?: NonNullable<RenderResult["outputSize"]> } | null;
+  result: {
+    frames: number; durationSeconds: number; hasAudio: boolean; sizeBytes: number | null;
+    videoRoute?: RenderResult["videoRoute"];
+    outputSize?: NonNullable<RenderResult["outputSize"]>;
+    outputFps?: NonNullable<RenderResult["outputFps"]>;
+  } | null;
 }
 
 /** Erro com status HTTP e código estável; o servidor o converte em resposta. */
@@ -65,6 +71,7 @@ export interface ExportRequest {
   omitCaptions?: unknown;
   targetVideoBitrate?: unknown;
   outputSize?: unknown;
+  outputFps?: unknown;
 }
 
 export interface ExportDefaults {
@@ -168,6 +175,13 @@ export function exportOutputSize(value: unknown, supportsSize: boolean): RenderO
   if (!validVulkanOutputSize(value)) fail("E_OUTPUT_SIZE", `informe largura e altura pares de 2 a ${MAX_VULKAN_OUTPUT_EDGE} pixels`);
   if (!supportsSize) fail("E_OUTPUT_SIZE", "resolução personalizada exige AV1 com CEF/Vulkan estrito");
   return { width: value.width, height: value.height };
+}
+
+export function exportOutputFps(value: unknown, supportsFps: boolean): RenderOptions["outputFps"] {
+  if (value === undefined) return undefined;
+  if (!validVulkanOutputFps(value)) fail("E_OUTPUT_FPS", "informe o FPS de saída como razão inteira entre 1 e 240");
+  if (!supportsFps) fail("E_OUTPUT_FPS", "FPS de saída exige AV1 com CEF/Vulkan estrito");
+  return { num: value.num, den: value.den };
 }
 
 async function outputAvailable(output: string, overwrite: boolean): Promise<void> {
@@ -335,9 +349,11 @@ export function createExporter(options: ExporterOptions): Exporter {
     const strictAv1 = codec === "av1" && request.strictVram === true && request.vram === true;
     const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, strictAv1);
     const outputSize = exportOutputSize(request.outputSize, strictAv1);
+    const outputFps = exportOutputFps(request.outputFps, strictAv1);
     const delivery = {
       ...(targetVideoBitrate === undefined ? {} : { targetVideoBitrate }),
       ...(outputSize === undefined ? {} : { outputSize }),
+      ...(outputFps === undefined ? {} : { outputFps }),
     };
     const omitCaptions = request.omitCaptions === true ? { omitCaptions: true } : {};
     const container = containerFor(codec as VideoCodec);
@@ -433,6 +449,7 @@ export function createExporter(options: ExporterOptions): Exporter {
         warnings: [...startWarnings, ...result.warnings, ...sizeWarnings],
         result: { frames: result.frames, durationSeconds: result.durationSeconds, hasAudio: result.hasAudio, sizeBytes,
           ...(result.outputSize === undefined ? {} : { outputSize: result.outputSize }),
+          ...(result.outputFps === undefined ? {} : { outputFps: result.outputFps }),
           ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }) },
       });
     });

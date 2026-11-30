@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { loadComposition } from "@frankframes/contract";
-import type { Composition, Diagnostic, RawClip, ResolvedClip } from "@frankframes/contract";
+import type { Composition, Diagnostic, Fps, RawClip, ResolvedClip } from "@frankframes/contract";
 import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
@@ -20,7 +20,7 @@ import type { EncodeRun } from "./pipe-encode.ts";
 import { audioClipsFor } from "./preview-audio.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
-import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputSize, validVulkanVideoBitrate } from "./layered-vram.ts";
+import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
 import type { LayeredSource } from "./layered-encode.ts";
@@ -367,6 +367,8 @@ export interface RenderOptions {
   targetVideoBitrate?: number;
   /** Dimensões finais após a composição, com ajuste proporcional em Vulkan. */
   outputSize?: Viewport;
+  /** Grade de entrega AV1 CEF/Vulkan. Mantém a seleção na grade autoral. */
+  outputFps?: Fps;
   /** `false` entrega o mix sem normalizar para −14 LUFS. */
   loudness?: false;
   ffmpeg?: string;
@@ -405,6 +407,7 @@ export interface RenderResult {
   workDir: string;
   videoRoute?: "cef-vulkan" | "vulkan-camadas" | "camadas" | "integral";
   outputSize?: Viewport;
+  outputFps?: Fps;
 }
 
 /** Resultado preliminar: a captura compartilhada só é comprovada durante o render. */
@@ -415,12 +418,13 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions" | "targetVideoBitrate" | "outputSize">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions" | "targetVideoBitrate" | "outputSize" | "outputFps">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
   validateFrameRange(options.frameRange);
   validateVideoBitrate(options.targetVideoBitrate);
   validateOutputSize(options.outputSize);
+  validateOutputFps(options.outputFps);
   if (options.frameRange === undefined && ((options.codec ?? "av1") !== "av1" || options.gpu === "software")) {
     return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
   }
@@ -432,7 +436,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
       ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
       ...(options.omitCaptions === undefined ? {} : { omitCaptions: options.omitCaptions }),
       ...(signal === undefined ? {} : { signal }) });
-    const totalFrames = effectiveFrameCount(options.frameRange, prepared.totalFrames);
+    const { totalFrames, fps } = renderTiming(prepared, options);
     if ((options.codec ?? "av1") !== "av1" || options.gpu === "software")
       return { available: false, cef: false, proof: "unavailable", reason: "a rota exige AV1 e GPU auto ou hardware" };
     const cef = await resolveCefExecutable();
@@ -447,7 +451,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
     const ffmpeg = options.ffmpeg ?? (await resolveFfmpeg()).ffmpeg;
     const directory = await mkdtemp(join(tmpdir(), "ff-vram-probe-"));
     try {
-      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, options.outputSize ?? prepared.viewport, prepared.fps, options.preset ?? "standard", directory, signal, undefined, options.targetVideoBitrate);
+      const reason = await probeLayeredVram(ffmpeg, prepared.layeredSources, options.outputSize ?? prepared.viewport, fps, options.preset ?? "standard", directory, signal, undefined, options.targetVideoBitrate);
       throwIfCanceled(signal, "probe");
       return reason === undefined ? { available: true, cef: true, proof: "pending" } : { available: false, cef: true, proof: "unavailable", reason };
     } finally { await rm(directory, { recursive: true, force: true }); }
@@ -470,6 +474,12 @@ function validateOutputSize(value: Viewport | undefined): void {
   }
 }
 
+function validateOutputFps(value: Fps | undefined): void {
+  if (value !== undefined && !validVulkanOutputFps(value)) {
+    throw new RenderError("E_OUTPUT_FPS", "probe", "o FPS de saída precisa de uma razão inteira entre 1 e 240");
+  }
+}
+
 function validateFrameRange(range: RenderOptions["frameRange"]): void {
   if (range !== undefined && (!Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || range.startFrame < 0 || range.endFrame <= range.startFrame))
     throw new RenderError("E_FRAME_RANGE", "probe", "intervalo inválido: use índices inteiros, início inclusivo e fim exclusivo");
@@ -480,6 +490,25 @@ function effectiveFrameCount(range: RenderOptions["frameRange"], total: number):
   if (range !== undefined && range.endFrame > total)
     throw new RenderError("E_FRAME_RANGE", "probe", `fim do intervalo excede ${total} quadros`);
   return range === undefined ? total : range.endFrame - range.startFrame;
+}
+
+function renderTiming(prepared: PreparedComposition, options: Pick<RenderOptions, "frameRange" | "outputFps">) {
+  const range = options.frameRange;
+  const sourceFps = prepared.fps;
+  const fps = options.outputFps ?? sourceFps;
+  const changed = fps.num / fps.den !== sourceFps.num / sourceFps.den;
+  const sourceFrames = effectiveFrameCount(range, prepared.totalFrames);
+  const sourceStartFrame = range?.startFrame ?? 0;
+  const startSeconds = sourceStartFrame * sourceFps.den / sourceFps.num;
+  const durationSeconds = range === undefined ? prepared.seconds : sourceFrames * sourceFps.den / sourceFps.num;
+  return {
+    fps: changed ? fps : sourceFps,
+    totalFrames: changed ? frameCountFor(durationSeconds, fps) : sourceFrames,
+    startFrame: changed ? 0 : sourceStartFrame,
+    videoClock: changed ? { fps: sourceFps, sourceStartSeconds: startSeconds } : undefined,
+    startSeconds,
+    durationSeconds,
+  };
 }
 
 /**
@@ -513,11 +542,13 @@ async function renderPipeline(
   validateFrameRange(range);
   validateVideoBitrate(options.targetVideoBitrate);
   validateOutputSize(options.outputSize);
+  validateOutputFps(options.outputFps);
   const strictAv1 = options.strictVram === true && options.vram === true && (options.codec ?? "av1") === "av1" && options.gpu !== "software";
   if (options.targetVideoBitrate !== undefined && !strictAv1) {
     throw new RenderError("E_VIDEO_BITRATE", "probe", "taxa alvo exige AV1 com CEF/Vulkan estrito");
   }
   if (options.outputSize !== undefined && !strictAv1) throw new RenderError("E_OUTPUT_SIZE", "probe", "resolução personalizada exige AV1 com CEF/Vulkan estrito");
+  if (options.outputFps !== undefined && !strictAv1) throw new RenderError("E_OUTPUT_FPS", "probe", "FPS de saída exige AV1 com CEF/Vulkan estrito");
   if (range !== undefined && options.layered === true && options.vram !== true)
     throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "probe", "intervalo ainda não suporta camadas sem CEF");
   if (options.strictVram === true) {
@@ -548,10 +579,9 @@ async function renderPipeline(
   });
   const pair = await resolveFfmpeg();
   const ffmpeg = options.ffmpeg ?? pair.ffmpeg;
-  const { fps, viewport, seconds, entryDir, composition, warnings } = prepared;
-  const totalFrames = effectiveFrameCount(range, prepared.totalFrames);
+  const { viewport, seconds, entryDir, composition, warnings } = prepared;
+  const { fps, totalFrames, startFrame, videoClock, startSeconds, durationSeconds } = renderTiming(prepared, options);
   const audioInputs = audioClipsFor({ composition, entryDir, seconds });
-  const startFrame = range?.startFrame ?? 0;
   if (workerPlan.warning !== undefined) warnings.push(workerPlan.warning);
   // Só o render precisa de disco de trabalho; é criado aqui, depois do prepare, e removido no `finally` (ou no exit).
   let preserveCefWorkDir = false;
@@ -629,6 +659,7 @@ async function renderPipeline(
           outPath: videoPath, preset, warnings, ...signalOption,
           ...(options.targetVideoBitrate === undefined ? {} : { targetVideoBitrate: options.targetVideoBitrate }),
           ...(options.outputSize === undefined ? {} : { outputSize: options.outputSize }),
+          ...(videoClock === undefined ? {} : { videoClock }),
           onEncode: () => { cefPercent = 50; progress("capture", 50, "CEF: captura, composição e AV1 em Vulkan"); },
           onFrames: (phase, count) => {
             const percent = (phase === "scan" ? 25 : 50) + Math.floor(count / totalFrames * 24);
@@ -723,8 +754,8 @@ async function renderPipeline(
         const mixed = await mixAudio({
           ffmpeg,
           clips: audioInputs,
-          totalSeconds: range === undefined ? seconds : totalFrames * fps.den / fps.num,
-          startSeconds: startFrame * fps.den / fps.num,
+          totalSeconds: durationSeconds,
+          startSeconds,
           ...(range === undefined ? {} : { fullSeconds: seconds }),
           outPath: audioPath,
           format: container === "webm" ? "opus" : "aac",
@@ -819,7 +850,7 @@ async function renderPipeline(
     return {
       outPath,
       frames: totalFrames,
-      durationSeconds: range === undefined ? seconds : totalFrames * fps.den / fps.num,
+      durationSeconds,
       codec,
       preset,
       hasAudio: audioPath !== undefined,
@@ -828,6 +859,7 @@ async function renderPipeline(
       workDir,
       videoRoute,
       outputSize: options.outputSize ?? viewport,
+      outputFps: fps,
     };
   } finally {
     await encoding?.kill();

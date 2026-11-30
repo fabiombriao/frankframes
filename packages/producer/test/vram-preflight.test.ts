@@ -44,6 +44,14 @@ test("resolução de saída inválida ou sem Vulkan estrito é recusada antes de
   await assert.rejects(renderComposition({ ...options, strictVram: true, vram: true, gpu: "software" }), isSizeError);
 });
 
+test("FPS de saída inválido ou sem Vulkan estrito é recusado antes de ler a edição", async () => {
+  const isFpsError = (error: unknown) => error instanceof RenderError && error.code === "E_OUTPUT_FPS";
+  for (const outputFps of [{ num: 24, den: 0 }, { num: 24001, den: 100 }, { num: 29.97, den: 1 }, { num: 0x8000_0000, den: 10_000_000 }]) {
+    await assert.rejects(probeVram({ entry: "inexistente.html", outputFps }), isFpsError);
+  }
+  await assert.rejects(renderComposition({ entry: "inexistente.html", outPath: "out.mp4", outputFps: { num: 30000, den: 1001 } }), isFpsError);
+});
+
 test("sonda informa etapa e resolução inválida sem divulgar stderr", async () => {
   const { probeLayeredVram } = await import("../src/layered-encode.ts");
   const { withTempDir } = await import("../../../scripts/test-support/temp.ts");

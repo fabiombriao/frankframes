@@ -16,5 +16,7 @@ Com a opção de legendas, o mesmo teste exporta o master com a faixa visível e
 
 O trecho também usou a taxa alvo configurada de 900.000 bits/s em AV1 CEF/Vulkan. O teste do plano CEF verifica o valor exato enviado ao helper. O arquivo final tem taxa variável.
 
-O trecho redimensionado usa canvas autoral quadrado de 256 × 256 e saída de 384 × 256. O ffprobe sem sondagem de stream confirmou dimensões e SAR 1:1. O teste amostrou 2 × 2 pixels em duas regiões com decodificação Vulkan, confirmando a barra lateral preta e o gráfico na posição transladada em 64 px. O relatório preservou a contagem de quadros, a resolução e a rota `cef-vulkan`.
+O trecho redimensionado usa canvas autoral quadrado de 256 × 256 e saída de 384 × 256. O ffprobe sem sondagem de stream confirmou dimensões e SAR 1:1. O teste amostrou 2 × 2 pixels em duas regiões com decodificação Vulkan, confirmando a barra lateral preta e o gráfico na posição transladada em 64 px.
+
+Na validação de FPS, a seleção `[6, 10)` na timeline de 12 FPS começa em 0,500 s. O MP4 tem cinco quadros a 15 FPS. A camada verde existe só entre 0,490 e 0,515 s, o que detecta deslocamento para qualquer um dos instantes vizinhos da nova grade. O áudio AAC tem duração de aproximadamente 1/3 s e já contém o tom na primeira décima de segundo. A prova inclui outro trecho com dez quadros a 30000/1001 FPS e verifica a fração no arquivo. Ambos seguem `cef-vulkan`.
 
