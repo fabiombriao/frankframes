@@ -9,6 +9,9 @@ import { dirname, extname, join } from "node:path";
 import { assetPath, resolveChrome } from "@frankframes/engine";
 import puppeteer, { type Browser } from "puppeteer-core";
 import type { FaceSample } from "./face-tracks.ts";
+import { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
+import { indexFaceVideo, type FaceVideoPackets } from "./face-video-packets.ts";
+import { resolveFfmpeg } from "./ffmpeg.ts";
 
 const MODEL = "blaze_face_full_range.tflite";
 const MODEL_URL = "https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range/resolve/6bc74b6a14695b84caafcfb763b14ee633f02f60/" + MODEL;
@@ -101,6 +104,7 @@ export interface FaceAnalysis {
   aspect: number;
   duration: number;
   adapter: string;
+  videoDecoder?: string;
   samples: FaceSample[];
 }
 
@@ -235,7 +239,17 @@ export function createFaceAnalyzer(deps: {
   };
 }
 
-export const analyzeFaces = createFaceAnalyzer({ modelId: MODEL_SHA256, analyze: analyzeSnapshot, checkGpu: checkHardwareGpu });
+const analyzeFacesWithHardware = createFaceAnalyzer({
+  modelId: MODEL_SHA256 + ":webcodecs-v1",
+  analyze: analyzeHardwareSnapshot,
+  checkGpu: checkHardwareGpu,
+});
+
+export async function analyzeFaces(input: string, start: number, duration?: number, signal?: AbortSignal): Promise<FaceAnalysis & { videoDecoder: string }> {
+  const result = await analyzeFacesWithHardware(input, start, duration, signal);
+  if (typeof result.videoDecoder !== "string" || !result.videoDecoder) throw new Error("decodificação de hardware sem evidência");
+  return { ...result, videoDecoder: result.videoDecoder };
+}
 
 function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Promise<void> {
   let closing: Promise<void> | undefined;
@@ -252,6 +266,7 @@ function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Prom
 async function checkHardwareGpu(signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const chrome = await resolveChrome();
+  if (!chrome.pinned) throw new Error("rastreio acelerado exige o Chrome pinado do FrankFrames");
   const browser = await puppeteer.launch({
     executablePath: chrome.path, headless: "shell",
     args: ["--disable-software-rasterizer", "--disable-background-networking",
@@ -276,9 +291,13 @@ async function checkHardwareGpu(signal?: AbortSignal): Promise<string> {
   }
 }
 
-async function analyzeSnapshot(input: string, start: number, requestedDuration?: number, signal?: AbortSignal): Promise<FaceAnalysis> {
-  signal?.throwIfAborted();
+async function analyzeHardwareSnapshot(input: string, start: number, duration?: number, signal?: AbortSignal): Promise<FaceAnalysis> {
   const chrome = await resolveChrome();
+  if (!chrome.pinned) throw new Error("rastreio acelerado exige o Chrome pinado do FrankFrames");
+  const { ffprobe } = await resolveFfmpeg();
+  const source = await indexFaceVideo(ffprobe, input, start, duration, signal);
+  const { description, ...config } = source.config;
+  const bytes = description instanceof Uint8Array ? Array.from(description) : undefined;
   const model = await loadModel(signal);
   signal?.throwIfAborted();
   const server = await serveAnalysis(input, model);
@@ -294,75 +313,118 @@ async function analyzeSnapshot(input: string, start: number, requestedDuration?:
       signal?.throwIfAborted();
       const page = await browser.newPage();
       await page.goto(server.url);
-      return await page.evaluate(async (start, requestedDuration) => {
-        const canvas = document.createElement("canvas");
-        const gl = canvas.getContext("webgl2");
-        const debug = gl?.getExtension("WEBGL_debug_renderer_info");
-        const adapter = debug === null || debug === undefined ? "" : String(gl?.getParameter(debug.UNMASKED_RENDERER_WEBGL));
-        if (!adapter || /swiftshader|llvmpipe|software|basic render/i.test(adapter)) {
-          throw new Error("rastreio precisa de WebGL2 com GPU de hardware");
+      const session = await page.createCDPSession();
+      const players = new Map<string, BrowserDecoderEvidence>();
+      session.on("Media.playerPropertiesChanged", event => {
+        let evidence = players.get(event.playerId);
+        if (!evidence) {
+          evidence = new BrowserDecoderEvidence(event.playerId);
+          players.set(event.playerId, evidence);
         }
-        gl?.getExtension("WEBGL_lose_context")?.loseContext();
-        const video = document.createElement("video");
-        video.preload = "auto";
-        video.muted = true;
-        const wait = (event: string): Promise<void> => new Promise((accept, reject) => {
-          const finish = (error?: Error) => {
-            clearTimeout(timeout);
-            video.removeEventListener(event, success);
-            video.removeEventListener("error", failure);
-            if (error === undefined) accept();
-            else reject(error);
-          };
-          const success = () => finish();
-          const failure = () => finish(new Error("o navegador não abriu o vídeo: " + (video.error?.message || "formato incompatível")));
-          const timeout = setTimeout(() => finish(new Error("tempo esgotado ao ler o vídeo")), 20_000);
-          video.addEventListener(event, success, { once: true });
-          video.addEventListener("error", failure, { once: true });
-        });
-        const loaded = wait("loadeddata");
-        video.src = "/video";
-        await loaded;
-        if (!Number.isFinite(video.duration) || start >= video.duration || video.videoWidth <= video.videoHeight) {
-          throw new Error("use uma gravação horizontal e um início dentro do vídeo");
-        }
-        const available = video.duration - start;
-        if (requestedDuration !== undefined && requestedDuration > available + 0.001) throw new Error("o trecho ultrapassa o fim do vídeo");
-        const duration = Math.floor(Math.min(available, requestedDuration ?? available) * 1000) / 1000;
-        if (duration <= 0) throw new Error("o trecho precisa durar pelo menos 1 ms");
-        const api = (globalThis as typeof globalThis & { __ffFaceApi?: FaceApi }).__ffFaceApi;
-        if (api === undefined) throw new Error("não foi possível carregar o módulo local de detecção");
-        const { FaceDetector, FilesetResolver } = api;
-        const detector = await FaceDetector.createFromOptions(await FilesetResolver.forVisionTasks("/wasm"), {
-          baseOptions: { delegate: "GPU", modelAssetPath: "/model" },
-          runningMode: "VIDEO", minDetectionConfidence: 0.45, minSuppressionThreshold: 0.3,
-        });
-        try {
-          const samples: FaceSample[] = [];
-          for (let index = 0; index * 0.25 < duration; index++) {
-            const time = index * 0.25;
-            if (Math.abs(video.currentTime - (start + time)) > 0.0001) {
-              const sought = wait("seeked");
-              video.currentTime = start + time;
-              await sought;
-            }
-            const detections = detector.detectForVideo(video, index * 250).detections;
-            const faces = detections.flatMap(({ boundingBox: box, categories }) => box === undefined ? [] : [{
-              x: box.originX / video.videoWidth, y: box.originY / video.videoHeight,
-              width: box.width / video.videoWidth, height: box.height / video.videoHeight,
-              score: categories[0]?.score ?? 0,
-            }]);
-            samples.push({ time, faces });
-          }
-          return { duration, aspect: video.videoWidth / video.videoHeight, adapter, samples };
-        } finally {
-          detector.close();
-        }
-      }, start, requestedDuration);
+        evidence.observe(event);
+      });
+      await session.send("Media.enable");
+      const result = await page.evaluate(detectHardwareFrames, { ...source, config }, bytes);
+      signal?.throwIfAborted();
+      const decoders = [...players.values()].map(player => player.result()).filter(evidence => evidence.state !== "unknown" || evidence.decoder);
+      if (decoders.length !== 1 || decoders[0]!.state !== "hardware" || !decoders[0]!.decoder) {
+        throw new Error("decodificação de hardware sem evidência no player: " + JSON.stringify(decoders));
+      }
+      return { ...result, videoDecoder: decoders[0]!.decoder };
     } finally {
       await close();
     }
   } finally {
     await server.close();
+  }
+}
+
+/** Esta função roda isoladamente no Chromium e deve manter todas as dependências no seu próprio escopo. */
+async function detectHardwareFrames(source: FaceVideoPackets, description?: number[]): Promise<FaceAnalysis> {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+  const adapter = debug ? String(gl?.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : "";
+  if (!adapter || /swiftshader|llvmpipe|software|basic render/i.test(adapter)) throw new Error("rastreio precisa de WebGL2 com GPU de hardware");
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  const config: VideoDecoderConfig = {
+    ...source.config,
+    hardwareAcceleration: "prefer-hardware",
+    ...(description ? { description: Uint8Array.from(description) } : {}),
+  };
+  if (typeof VideoDecoder === "undefined" || !(await VideoDecoder.isConfigSupported(config)).supported) {
+    throw new Error("o Chromium não oferece decodificação de hardware para " + config.codec);
+  }
+  const api = (globalThis as typeof globalThis & { __ffFaceApi?: FaceApi }).__ffFaceApi;
+  if (!api) throw new Error("não foi possível carregar o módulo local de detecção");
+  const detector = await api.FaceDetector.createFromOptions(await api.FilesetResolver.forVisionTasks("/wasm"), {
+    baseOptions: { delegate: "GPU", modelAssetPath: "/model" },
+    runningMode: "VIDEO", minDetectionConfidence: 0.45, minSuppressionThreshold: 0.3,
+  });
+  const samples: FaceSample[] = [];
+  const expected = Math.ceil(source.duration / 0.25);
+  let previous: VideoFrame | undefined;
+  let aspect = 0;
+  let failure: unknown;
+  let resume: (() => void) | undefined;
+  const sample = (frame: VideoFrame) => {
+    const index = samples.length;
+    aspect = frame.displayWidth / frame.displayHeight;
+    const detections = detector.detectForVideo(frame, index * 250).detections;
+    const faces = detections.flatMap(({ boundingBox: box, categories }) => !box ? [] : [{
+      x: box.originX / frame.displayWidth, y: box.originY / frame.displayHeight,
+      width: box.width / frame.displayWidth, height: box.height / frame.displayHeight,
+      score: categories[0]?.score ?? 0,
+    }]);
+    samples.push({ time: index * 0.25, faces });
+  };
+  const decoder = new VideoDecoder({
+    error: error => {
+      failure ??= error;
+      resume?.();
+    },
+    output: frame => {
+      try {
+        if (failure === undefined) {
+          while (samples.length < expected && source.firstTimestamp + samples.length * 250_000 < frame.timestamp) {
+            sample(previous ?? frame);
+          }
+        }
+      } catch (error) {
+        failure ??= error;
+        resume?.();
+      } finally {
+        previous?.close();
+        previous = frame;
+      }
+    },
+  });
+  const dequeued = () => resume?.();
+  decoder.addEventListener("dequeue", dequeued);
+  try {
+    decoder.configure(config);
+    for (const packet of source.packets) {
+      if (failure !== undefined) throw failure;
+      if (samples.length === expected) break;
+      while (decoder.decodeQueueSize >= 12 && failure === undefined) {
+        await new Promise<void>(resolve => { resume = resolve; });
+        resume = undefined;
+      }
+      if (failure !== undefined) throw failure;
+      const response = await fetch("/video", { headers: { Range: `bytes=${packet.offset}-${packet.offset + packet.size - 1}` } });
+      const data = await response.arrayBuffer();
+      if (response.status !== 206 || data.byteLength !== packet.size) throw new Error("leitura incompleta do pacote de vídeo");
+      if (failure !== undefined) throw failure;
+      decoder.decode(new EncodedVideoChunk({ type: packet.type, timestamp: packet.timestamp, data }));
+    }
+    await decoder.flush();
+    if (failure !== undefined) throw failure;
+    if (!previous) throw new Error("o decoder de hardware não produziu quadros");
+    while (samples.length < expected) sample(previous);
+    return { aspect, duration: source.duration, adapter, samples };
+  } finally {
+    decoder.removeEventListener("dequeue", dequeued);
+    previous?.close();
+    if (decoder.state !== "closed") decoder.close();
+    detector.close();
   }
 }
