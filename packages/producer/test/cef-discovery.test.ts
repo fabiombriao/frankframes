@@ -12,10 +12,12 @@ test("helper antigo sem supervisor não anuncia CEF disponível", async (t) => {
   const previous = process.env.FRANKFRAMES_CEF_EXE;
   try {
     const helper = join(dir, "ff-cef-probe.exe");
+    const entry = join(dir, "index.html");
     await writeFile(helper, "fixture");
+    await writeFile(entry, '<main data-composition-id="cef-discovery" data-width="64" data-height="64" data-fps="12" data-duration="1"></main>');
     process.env.FRANKFRAMES_CEF_EXE = helper;
     await assert.rejects(resolveCefExecutable(), /ff-cef-supervisor\.exe/);
-    const result = await probeVram({ entry: "inexistente.html" });
+    const result = await probeVram({ entry });
     assert.equal(result.available, false);
     assert.equal(result.cef, false);
     assert.match(result.reason!, /ff-cef-supervisor\.exe/);

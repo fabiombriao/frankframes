@@ -287,7 +287,7 @@ export const CLOCK_SOURCE = `(() => {
 
   // Dois frames reais de compositor, com teto de tempo: garante que o paint do
   // seek atual já subiu antes do screenshot.
-  const settlePaint = () =>
+  const settlePaint = (singleFrame = false) =>
     new Promise((resolve) => {
       let done = false;
       const finish = () => {
@@ -296,7 +296,8 @@ export const CLOCK_SOURCE = `(() => {
         resolve(true);
       };
       // rAF roda ANTES do paint: o setTimeout depois do segundo rAF cai após ele.
-      realRaf(() => realRaf(() => realSetTimeout(finish, 0)));
+      const afterPaint = () => realSetTimeout(finish, 0);
+      realRaf(() => singleFrame ? afterPaint() : realRaf(afterPaint));
       realSetTimeout(finish, 80);
     });
 

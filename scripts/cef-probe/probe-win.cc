@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -18,6 +19,25 @@
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
 constexpr int kMarkerRows = 4;
+
+double Milliseconds(Clock::duration duration) {
+  return std::chrono::duration<double, std::milli>(duration).count();
+}
+
+struct CaptureProfile {
+  int seeks = 0;
+  int copies = 0;
+  int stale = 0;
+  double seek_ms = 0;
+  double settle_ms = 0;
+  double inspect_ms = 0;
+  double paint_wait_ms = 0;
+  double d3d_ms = 0;
+  double vulkan_copy_ms = 0;
+  double fence_wait_ms = 0;
+  double filter_encode_ms = 0;
+  double drain_ms = 0;
+};
 
 class GpuApp : public CefApp {
  public:
@@ -92,7 +112,24 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   }
 
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
-    const std::string value = title.ToString();
+    std::string value = title.ToString();
+    if (profiling_ && value.rfind("ff:profile:", 0) == 0) {
+      double seek, settle, inspect;
+      const size_t split = value.find(';');
+      if (split == std::string::npos ||
+          std::sscanf(value.c_str(), "ff:profile:%lf:%lf:%lf", &seek, &settle, &inspect) != 3 ||
+          !std::isfinite(seek) || !std::isfinite(settle) || !std::isfinite(inspect) ||
+          seek < 0 || settle < 0 || inspect < 0) {
+        std::fputs("perfil CEF inválido\n", stderr);
+        failed_ = true;
+        return;
+      }
+      ++profile_.seeks;
+      profile_.seek_ms += seek;
+      profile_.settle_ms += settle;
+      profile_.inspect_ms += inspect;
+      value.erase(0, split + 1);
+    }
     if (trace_ && !scan_ && captured_ < 12) std::fprintf(stderr, "CEF title %s\n", value.c_str());
     const std::string metadata = "ff:meta:" + std::to_string(captured_) + ":";
     if (value == "ff:ready") {
@@ -125,6 +162,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
                           const CefAcceleratedPaintInfo& info) override {
     ++painted_;
     if (type != PET_VIEW || !paint_pending_ || Done()) return;
+    const auto arrived = profiling_ ? Clock::now() : Clock::time_point{};
     ComPtr<ID3D11Texture2D> texture;
     const HRESULT opened = device_->OpenSharedResource1(info.shared_texture_handle, IID_PPV_ARGS(&texture));
     if (FAILED(opened)) {
@@ -151,19 +189,27 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
       return;
     }
     context_->Flush();
+    const auto copied = profiling_ ? Clock::now() : Clock::time_point{};
+    if (profiling_) profile_.d3d_ms += Milliseconds(copied - arrived);
     VulkanPixelProbe::Markers markers;
     try {
-      markers = vulkan_.CopyFrame();
+      markers = vulkan_.CopyFrame(profiling_ ? &profile_.fence_wait_ms : nullptr);
+      if (profiling_) {
+        ++profile_.copies;
+        profile_.vulkan_copy_ms += Milliseconds(Clock::now() - copied);
+      }
     } catch (const std::exception& e) {
       std::fprintf(stderr, "leitura Vulkan: %s\n", e.what());
       failed_ = true;
       return;
     }
     if (markers.seek != ExpectedPixel()) {
+      if (profiling_) ++profile_.stale;
       std::fprintf(stderr, "pintura anterior ao seek %d: BGRA %u %u %u %u\n", captured_,
                    markers.seek[0], markers.seek[1], markers.seek[2], markers.seek[3]);
       return;
     }
+    if (profiling_) profile_.paint_wait_ms += Milliseconds(arrived - paint_requested_);
     const auto [blue, green, red, alpha] = markers.alpha;
     if (blue != 24 || green != 48 || red != 96 || (alpha != 127 && alpha != 128)) {
       std::fprintf(stderr, "alfa da textura CEF inesperado: BGRA %u %u %u %u\n",
@@ -190,6 +236,18 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   int software_frames() const { return software_; }
   int captured() const { return captured_; }
   int textures() const { return textures_; }
+  void ReportProfile() const {
+    if (!profiling_) return;
+    static_assert(sizeof(VulkanPixelProbe::Markers) == 8);
+    std::printf("perfil-cef phase=%s seeks=%d copies=%d stale=%d marker_bytes=%lld "
+                "seek_ms=%.3f settle_ms=%.3f inspect_ms=%.3f paint_wait_ms=%.3f d3d_ms=%.3f "
+                "vulkan_copy_ms=%.3f fence_wait_ms=%.3f filter_encode_ms=%.3f drain_ms=%.3f\n",
+                scan_ ? "scan" : "encode", profile_.seeks, profile_.copies, profile_.stale,
+                static_cast<long long>(profile_.copies * sizeof(VulkanPixelProbe::Markers)),
+                profile_.seek_ms, profile_.settle_ms, profile_.inspect_ms, profile_.paint_wait_ms,
+                profile_.d3d_ms, profile_.vulkan_copy_ms, profile_.fence_wait_ms, profile_.filter_encode_ms,
+                profile_.drain_ms);
+  }
   bool TimedOut() const { return Clock::now() - last_capture_ >= std::chrono::seconds(30); }
   void ReportTimeout() const {
     std::fprintf(stderr, "CEF sem quadro novo: frame %d, fundo=%d, scan=%d, BeginFrames=%d, paints=%d, aguardando=%d\n",
@@ -198,7 +256,9 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   void Finish() {
     if (!Succeeded() || scan_) return;
     try {
+      const auto started = profiling_ ? Clock::now() : Clock::time_point{};
       vulkan_.Finish(captured_);
+      if (profiling_) profile_.drain_ms += Milliseconds(Clock::now() - started);
       std::printf("libplacebo Vulkan=%d\n", captured_);
     } catch (const std::exception& e) {
       std::fprintf(stderr, "drenagem libplacebo: %s\n", e.what());
@@ -209,6 +269,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
  private:
   void Filter(bool new_texture) {
     try {
+      const auto started = profiling_ ? Clock::now() : Clock::time_point{};
       if (background_pending_) {
         vulkan_.BackgroundFrame();
         background_pending_ = false;
@@ -223,6 +284,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
         return;
       }
       vulkan_.FilterFrame(captured_);
+      if (profiling_) profile_.filter_encode_ms += Milliseconds(Clock::now() - started);
     } catch (const std::exception& e) {
       std::fprintf(stderr, "entrada libplacebo no frame %d: %s\n", captured_, e.what());
       failed_ = true;
@@ -243,6 +305,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
 
   void RequestPaint() {
     paint_pending_ = true;
+    if (profiling_) paint_requested_ = Clock::now();
     auto frame = browser_->GetMainFrame();
     const auto marker = ExpectedPixel();
     const std::string color = "rgb(" + std::to_string(marker[2]) + "," +
@@ -298,16 +361,26 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
     char timestamp[32]{};
     std::snprintf(timestamp, sizeof(timestamp), "%.17g", step_ms_ * (static_cast<double>(start_frame_) + captured_));
     const std::string deliver = scan_
-        ? "delete state.signature;document.title='ff:meta:" + std::to_string(captured_) + ":'+JSON.stringify(state);"
+        ? "delete state.signature;send('ff:meta:" + std::to_string(captured_) + ":'+JSON.stringify(state));"
         : "const same=state.signature!==undefined&&state.signature===window.__ffCefProbeSignature;"
           "window.__ffCefProbeSignature=state.signature;"
-          "document.title=(same?'ff:reuse:':'ff:seek:')+" + std::to_string(captured_) + ";";
+          "send((same?'ff:reuse:':'ff:seek:')+" + std::to_string(captured_) + ");";
     // O snapshot de estilos faz o flush de layout. Só a entrega de uma textura precisa do paint.
-    const char* paint = scan_ ? "" : "await page.__ff.settle();";
+    const char* paint = scan_ ? "" : "if(window.__ffCefSettleFrames!==0)await page.__ff.settle(window.__ffCefSettleFrames===1);";
+    // performance.now() da página é virtual. PerformanceMark mede o relógio nativo.
+    const char* start = profiling_
+        ? "const now=()=>{const ms=performance.mark('ff-cef-profile').startTime;"
+          "performance.clearMarks('ff-cef-profile');return ms;};const start=now();" : "";
+    const char* sought = profiling_ ? "const sought=now();" : "";
+    const char* inspect = profiling_ ? "const inspect=now();" : "";
+    const char* send = profiling_
+        ? "const done=now();const prefix='ff:profile:'+(sought-start)+':'+(inspect-sought)+':'+(done-inspect)+';';"
+          "const send=(title)=>document.title=prefix+title;"
+        : "const send=(title)=>document.title=title;";
     frame->ExecuteJavaScript(
-        std::string("(async()=>{try{const page=window.__ffProbeComposition;await page.__ff.ready;await page.__ff.seek(") + timestamp +
-        ");" + paint +
-        "const state=await page.__ffCefProbeInspect();if(state.error)throw Error(state.error);" + deliver +
+        std::string("(async()=>{try{const page=window.__ffProbeComposition;await page.__ff.ready;") + start +
+        "await page.__ff.seek(" + timestamp + ");" + sought + paint + inspect +
+        "const state=await page.__ffCefProbeInspect();if(state.error)throw Error(state.error);" + send + deliver +
         "}catch(e){document.title='ff:error:'+e.message;}})()", frame->GetURL(), 0);
   }
 
@@ -334,6 +407,9 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
   bool native_render_ = false;
   bool background_pending_ = false;
   bool scan_ = false;
+  Clock::time_point paint_requested_{};
+  CaptureProfile profile_;
+  const bool profiling_ = GetEnvironmentVariableW(L"FRANKFRAMES_CEF_PROFILE", nullptr, 0) != 0;
   const bool trace_ = GetEnvironmentVariableW(L"FRANKFRAMES_CEF_TRACE", nullptr, 0) != 0;
 
   IMPLEMENT_REFCOUNTING(Probe);
@@ -413,6 +489,7 @@ int main(int argc, char** argv) {
   }
   if (!probe->Closed()) return 6;
   CefShutdown();
+  probe->ReportProfile();
   std::printf("frames=%d texturas=%d software=%d segundos=%.3f\n",
               probe->captured(), probe->textures(), probe->software_frames(), seconds);
   return probe->Succeeded() ? 0 : 7;

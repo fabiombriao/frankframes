@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O helper CEF ganha perfil opt-in de seek, inspeção, paint, transferência e encode. O perfil informa também os bytes de marcadores lidos pela aplicação (EDT-111).
+
 - Ganho, mute e solo do mixer funcionam em projetos com legendas e outras subcomposições visuais (EDT-148).
 - A revisão iPhone aceita masters maiores ou mais rápidos do que permite o H.264 High 4.1 e ajusta a escala e a cadência em superfícies CUDA (EDT-147).
 - O Studio compõe faixas de B-roll com posição, escala, opacidade, máscaras suaves, desfoque regional e modos de mesclagem. Os modelos podem ser salvos no projeto e a rota CEF/Vulkan compõe as texturas em VRAM (EDT-144).

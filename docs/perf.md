@@ -528,6 +528,38 @@ rodadas. Os três arquivos têm hash de pacotes de áudio idêntico ao da refer�
 iniciando junto com o vídeo e cauda de 0,066667 s compartilhada com a referência.
 O aceite ainda requer as três repetições em condição fria controlada.
 
+#### Perfil da captura CEF/Vulkan (EDT-111)
+
+Em 2026-11-30 o helper instrumentado renderizou a mesma edição A001 com um worker,
+preset standard, RTX 4060 e cache existente. O primeiro render manteve os dois quadros
+de espera. Sua saída foi idêntica byte a byte à referência CEF de 2026-11-28.
+O segundo render solicitou a pintura pelo marcador assim que terminou a inspeção.
+
+| A001 completo · 1.357 quadros | Espera padrão | Sem espera prévia |
+|---|---:|---:|
+| Tempo de parede | 104,69 s | 74,81 s |
+| Captura com composição e encode | 73,75 s | 44,36 s |
+| Espera da página antes de pedir a pintura | 17,87 s | 0,02 s |
+| Pedido de pintura até callback válido | 38,33 s | 27,85 s |
+| Inspeção na captura | 3,69 s | 3,59 s |
+| Cópia Vulkan, incluindo fence | 3,02 s | 1,74 s |
+| Envio ao grafo e encoder | 8,15 s | 7,79 s |
+| Marcadores lidos | 15.208 B | 18.680 B |
+| Pico de VRAM do dispositivo, amostrado | 2.406 MiB | 2.378 MiB |
+
+As duas saídas têm PTS em ordem, os mesmos pacotes de áudio e zero callbacks em software.
+A variante sem espera ganhou 29,87 s e alterou a imagem, com PSNR RGB de 40,87 dB e mínimo
+de 38,39 dB. Num segundo teste com os quadros 870 a 969, a espera de um quadro ficou em
+37,87 dB contra o padrão. Nesse trecho isolado, a variante sem espera foi idêntica.
+O teste sintético de 12 quadros manteve fundo e cursor translúcido nas três variantes.
+A combinação mostra que um trecho ou fixture simples é insuficiente para liberar essa
+alteração. A rota de produção mantém o padrão de dois quadros.
+
+O maior intervalo medido foi a entrega de paint do Chromium. A espera da fence foi
+2,80 s na rodada padrão e o custo acumulado da inspeção no primeiro passe foi 3,55 s.
+O perfil mede o caminho visível no helper e as transferências explícitas. A qualificação
+de reuso adicional de geometria e de várias superfícies em voo continua pendente.
+
 
 ### Áudio de intervalo normalizado — Windows, 2026-11-29
 

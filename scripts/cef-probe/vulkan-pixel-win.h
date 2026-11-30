@@ -6,6 +6,7 @@
 #include <vulkan/vulkan.h>
 
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -78,7 +79,7 @@ class VulkanPixelProbe {
     InitFilter(width, content_height, time_base);
   }
 
-  Markers CopyFrame() {
+  Markers CopyFrame(double* fence_ms = nullptr) {
     av_frame_unref(input_);
     CheckAv(av_hwframe_get_buffer(frames_, input_, 0), "av_hwframe_get_buffer");
     auto* frame = reinterpret_cast<AVVkFrame*>(input_->data[0]);
@@ -100,7 +101,9 @@ class VulkanPixelProbe {
     };
     Check(vkResetFences(device_, 1, &fence_), "vkResetFences");
     Check(vkQueueSubmit(queue_, 1, &submit, fence_), "vkQueueSubmit");
+    const auto wait_started = fence_ms ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     Check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, 2'000'000'000), "vkWaitForFences");
+    if (fence_ms) *fence_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_started).count();
     frame->layout[0] = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     frame->access[0] = VK_ACCESS_2_TRANSFER_WRITE_BIT;
     frame->sem_value[0] = signaled;

@@ -65,6 +65,20 @@ ao formato de quadro Vulkan. As informações iniciais vêm do contêiner. Forma
 os dados necessários no momento da abertura podem ser recusados. A análise opt-in de
 `packages/cli/test/studio-reframe.test.ts` cobre render de fontes H.264 e AV1 na RTX 4060.
 
+### Perfil de captura
+
+Use `FRANKFRAMES_CEF_PROFILE=1` com um helper reconstruído para receber eventos `perfil-cef`
+das fases `scan` e `encode` no progresso do produtor. O perfil agrega os tempos de seek,
+espera do compositor, inspeção de estilos e geometria, chegada do paint, cópia D3D11, cópia
+Vulkan, fence e envio ao grafo e encoder. Também conta os callbacks descartados e os bytes
+lidos do buffer dos marcadores. A fence faz parte da cópia Vulkan, e a espera pelo paint
+inclui o tempo dos candidatos descartados. Esses números são tempos de parede observados
+pelo helper.
+
+O laboratório aceita `FRANKFRAMES_CEF_SETTLE_FRAMES=0` ou `1` para comparar a espera
+apenas em composições com vídeo sem scripts autorais. A rota normal mantém dois quadros
+de espera. Veja as diferenças encontradas no [A001](../../docs/perf.md#perfil-da-captura-cefvulkan-edt-111).
+
 O build gera também `ff-cef-supervisor.exe`, que deve permanecer ao lado do helper. Ele controla
 um Job Object por execução e aguarda seus processos terminarem antes da limpeza. Para executar os
 testes Windows de cancelamento e captura GPU sintética, informe o helper compilado:

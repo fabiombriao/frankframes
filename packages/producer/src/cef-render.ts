@@ -241,6 +241,9 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
   if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const { viewport, fps, total, signal } = options;
   const htmlOnly = options.sources.length === 0;
+  const experimentalSettle = process.env.FRANKFRAMES_CEF_SETTLE_FRAMES;
+  const settleFrames = !htmlOnly && options.sparse && (experimentalSettle === "0" || experimentalSettle === "1")
+    ? Number(experimentalSettle) : 2;
   const entryName = basename(options.entry);
   const inspect = htmlOnly
     ? `<script>window.__ffCefProbeInspect = () => document.querySelector("video, iframe, object, embed")
@@ -258,7 +261,7 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
           __ff: {
             get ready() { return composition.__ff.ready; },
             seek(ms) { return composition.__ff.seek(ms + ${sourceStartSeconds * 1000}); },
-            settle() { return composition.__ff.settle(); }
+            settle(singleFrame) { return composition.__ff.settle(singleFrame); }
           },
           __ffCefProbeInspect() { return composition.__ffCefProbeInspect(); }
         };
@@ -279,15 +282,22 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
       const style = background?.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
       return Promise.resolve(Buffer.from(`<!doctype html><meta charset="utf-8">
 <style>html,body{margin:0;overflow:hidden;background:transparent}iframe{display:block;border:0${htmlOnly ? ";background:white" : ""}}</style>
+${settleFrames === 2 ? "" : `<script>window.__ffCefSettleFrames=${settleFrames};</script>`}
 ${clockAdapter}
 ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;${style}"></div>`}
 <iframe id="composition" src="/${encodeURIComponent(entryName)}" width="${viewport.width}" height="${viewport.height}"${style === undefined ? "" : ' style="visibility:hidden"'}></iframe>`));
     },
   });
+  const profiles: string[] = [];
   const execute = async (mode: string, name: string, metadata?: ReturnType<typeof cefMetadataReader>): Promise<string> => {
     const progress = cefProgressLines(mode === "--scan" ? "scan" : "encode", total, options.onFrames);
     let startConfirmed = options.startFrame === 0;
-    const onLine = (line: string) => { if (line === `frame-inicial=${options.startFrame}`) startConfirmed = true; metadata?.line(line); progress(line); };
+    const onLine = (line: string) => {
+      if (line === `frame-inicial=${options.startFrame}`) startConfirmed = true;
+      if (line.startsWith("perfil-cef ")) profiles.push(line);
+      metadata?.line(line);
+      progress(line);
+    };
     const url = new URL(wrapperName, server.url);
     const args = [url.href, viewport.width, viewport.height, total, fps.num, fps.den, mode, ...(options.startFrame === 0 ? [] : [options.startFrame])].map(String);
     let traceFd: number | undefined;
@@ -331,6 +341,7 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
     const output = await execute("cef.plan", "na composição e encode Vulkan");
     const status = cefStatistics(output, total);
     if (background !== undefined && !output.includes("fundo HTML Vulkan=1\n")) throw new Error("CEF não entregou o gradiente em Vulkan");
+    for (const profile of profiles) options.onSummary?.(profile);
     options.onSummary?.(`CEF em VRAM: ${status.frames} frames, ${status.textures} texturas, ${status.software} software, ${status.seconds.toFixed(3)} s`);
     return status;
   } finally {
