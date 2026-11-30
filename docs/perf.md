@@ -521,3 +521,36 @@ Cada caso é uma execução. O plano da composição não emite `hwupload` ou `h
 as sobreposições. A medida de callbacks cobre a captura do CEF. As cópias internas do driver ficam fora
 dessa medida. O teste `packages/cli/test/studio-video-overlay.test.ts`, com `FRANKFRAMES_GPU_ACCEPTANCE=1`,
 compara as amostras da prévia e do MP4, incluindo a borda suave, áreas transparentes, mesclagem e desfoque.
+
+### Entrega e pós-produção no Studio (2026-11-30)
+
+Aceite no Windows com RTX 4060 e FFmpeg vendorizado. As entradas de vídeo foram codificadas em
+`av1_vulkan` ou `av1_nvenc`. As sondas compararam amostras pequenas das saídas produzidas em GPU.
+
+| Cenário | Evidência observada |
+|---|---|
+| Fila e trecho (EDT-146) | Fila serial em CEF/Vulkan, cancelamento sem arquivo, destino ocupado preservado. Primeiro e último quadro do trecho comparados com os mesmos instantes do master. O áudio teve correlação acima de 0,98 nos dois pontos amostrados. |
+| Revisão iPhone (EDT-147) | O A001 conservou 1080×1920 a 30 fps. O master de 1440×2560 a 60 fps produziu 1080×1920 a 30 fps com CUDA/NVENC. H.264/AAC, faststart, seek com NVDEC e hash do original aprovados. Reprodução em iPhone físico pendente. |
+| Fundo, legendas e mix (EDT-148) | Cópia do Vídeo 3 reaberta no Studio. Fundo recolorido e região externa preservada no AV1 CEF/Vulkan. Legendas preservadas. A amplitude medida no trecho acompanhou o ganho 0,5 configurado. |
+| Multicâmera e cenas (EDT-150, EDT-151) | Duas câmeras sintéticas com atraso conhecido e fala contínua. Trocas conferidas no MP4. Flashes, dissolução e cortes conferidos em 60 s, com detecção Vulkan. |
+| Estabilização, segmentação e retoque (EDT-152) | Tremor translacional sintético de 3,71 px para 0,00 px na imagem de análise. Desvio de luma de 13,53 para 1,55 em área plana, com borda móvel preservada após oclusão. No A001, a máscara manteve fase entre trecho e edição completa, com diferença média de 0,97 nas amostras. O áudio manteve o mesmo hash. |
+| Interpolação (EDT-153) | Fluxo óptico Vulkan no cruzamento de objetos, com verificação de cadência, emenda e áudio. O CEF entregou 72 frames com zero callbacks em software nos casos repetido e interpolado. |
+| Identidade (EDT-154) | Kit aplicado a outro projeto. Verificadas a fonte local, a procedência e a edição independente das cópias. |
+
+A suíte de pós-produção passou em 27 testes, em 142,6 s. A VRAM do dispositivo começou em
+1.205 MiB e atingiu 2.131 MiB em 549 amostras de `nvidia-smi` a cada 250 ms. Essa leitura inclui
+o desktop e demais processos, e representa o pico amostrado da rodada.
+
+Para repetir a suíte, configure `FRANKFRAMES_HOME` para `vendor`, `FRANKFRAMES_FFMPEG_MODE=distribution`,
+`FRANKFRAMES_GPU_ACCEPTANCE=1` e `FRANKFRAMES_GPU_SEGMENT_TEST_VIDEO` para uma cópia local dos primeiros
+3,5 s do A001 vertical sem gráficos. Na rodada, a cópia usou NVDEC → `scale_cuda` → `av1_nvenc`, mantendo
+o áudio em cópia direta. Execute os testes com concorrência 1:
+
+```powershell
+$ffTests = @('multicam', 'stabilization', 'denoise', 'person-matte', 'interpolation', 'brand', 'scene-gpu', 'scenes') |
+  ForEach-Object { "packages/cli/test/studio-$_.test.ts" }
+node --test --test-concurrency=1 --test-skip-pattern 'FFV1 real|preview distingue vídeo mudo' @ffTests packages/producer/test/video-scdet-vulkan.test.ts
+```
+
+O filtro seleciona a rodada acelerada. Os dois casos excluídos usam fixtures de vídeo em software
+e pertencem à suíte de compatibilidade.
