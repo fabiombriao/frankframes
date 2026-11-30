@@ -173,6 +173,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const generationDialog = document.getElementById("generationDialog");
   const generationErrors = document.getElementById("generationErrors");
   const generationJobs = document.getElementById("generationJobs");
+  const generationReview = document.getElementById("generationReview");
+  const generationVariables = document.getElementById("generationVariables");
+  let generationSelection = null;
   let generationTimer = null;
   async function refreshGeneration() {
     try {
@@ -184,9 +187,35 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         const row = document.createElement("div");
         const label = document.createElement("span");
         const names = { queued: "Na fila", running: "Gerando", done: "Concluída", failed: "Falhou", canceled: "Cancelada" };
-        label.textContent = (names[job.status] || job.status) + (job.event?.kind === "attempt-start" ? " · tentativa " + job.event.n : "") +
-          (job.status === "done" ? " · prévia e aplicação em desenvolvimento" : "") + (job.message ? " · " + job.message : "");
+        label.textContent = (names[job.status] || job.status) + (job.event?.kind === "attempt-start" ? " · tentativa " + job.event.n : "") + (job.message ? " · " + job.message : "");
         row.append(label);
+        if (job.status === "done") {
+          const review = document.createElement("button");
+          review.type = "button";
+          review.className = "tool-button";
+          review.textContent = "Revisar";
+          review.addEventListener("click", async () => {
+            const response = await fetch("/api/generation/" + encodeURIComponent(job.id));
+            const data = await response.json();
+            if (!response.ok) { renderDiagnostics(generationErrors, [{ severity: "error", message: data.message }]); return; }
+            generationSelection = { id: job.id, revision: state.markerRevision };
+            generationVariables.replaceChildren();
+            for (const name of data.variables) {
+              const label = document.createElement("label");
+              label.className = "text-field";
+              const title = document.createElement("span");
+              title.textContent = name;
+              const input = document.createElement("input");
+              input.dataset.variable = name;
+              label.append(title, input);
+              generationVariables.append(label);
+            }
+            generationReview.hidden = false;
+            renderDiagnostics(generationErrors, []);
+            if (!data.variables.length) document.getElementById("generationPreview").click();
+          });
+          row.append(review);
+        }
         if (job.status === "queued" || job.status === "running") {
           const cancel = document.createElement("button");
           cancel.type = "button";
@@ -214,6 +243,30 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   document.getElementById("generationClose").addEventListener("click", () => generationDialog.close());
   generationDialog.addEventListener("close", () => { clearTimeout(generationTimer); generationTimer = null; });
   generationDialog.addEventListener("keydown", event => event.stopPropagation());
+  for (const action of ["preview", "apply"]) {
+    const button = document.getElementById(action === "preview" ? "generationPreview" : "generationApply");
+    button.addEventListener("click", async () => {
+      if (!generationSelection) return;
+      const variables = Object.fromEntries(Array.from(generationVariables.querySelectorAll("[data-variable]"), input => [input.dataset.variable, input.value]));
+      button.disabled = true;
+      try {
+        const result = await mutate("POST", "/api/generation/" + encodeURIComponent(generationSelection.id) + "/" + action, {
+          variables, revision: generationSelection.revision,
+        });
+        if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }
+        renderDiagnostics(generationErrors, []);
+        if (action === "preview") document.getElementById("generationPlayer").srcdoc = result.payload.html;
+        else {
+          if (result.payload.history) applyHistory(result.payload.history);
+          generationDialog.close();
+          generationReview.hidden = true;
+          state.inspectorDirty = false;
+          await refreshComposition();
+          reloadPreview();
+        }
+      } finally { button.disabled = false; }
+    });
+  }
   document.getElementById("generationForm").addEventListener("submit", async event => {
     event.preventDefault();
     const duration = document.getElementById("generationDuration").valueAsNumber;

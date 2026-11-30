@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio inicia e cancela gerações independentes e permite revisar variáveis e aplicar o resultado com Desfazer (EDT-134).
+
 - O Studio oferece Excluir com ripple e ajustes roll, slip e slide em quadros. As operações preservam vínculos e bloqueios de faixa e são reversíveis. O mixer reaproveita o reamostrador em janelas contínuas da mesma fonte (EDT-122).
 
 - A timeline salva o bloqueio de cada faixa. Clipes, camadas e definições protegidas continuam intactos durante edições, enquanto as demais faixas permanecem disponíveis (EDT-123).

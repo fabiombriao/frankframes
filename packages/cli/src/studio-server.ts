@@ -31,6 +31,7 @@ import {
   clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, duplicateLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve,
   MAX_CUBE_BYTES, parseCubeLut, readProjectCube,
   buildCaptionComposition,
+  applyVariables, collectVariables, VariableError,
   changeCaptionPreset,
   changeCaptionShadow,
   changeCaptionPosition,
@@ -3418,6 +3419,15 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, { jobs: generation.list() });
         return;
       }
+      const generationInfo = /^\/api\/generation\/([0-9a-f-]+)$/.exec(pathname);
+      if (generationInfo) {
+        if (!generation.list().some(job => job.id === generationInfo[1] && job.status === "done")) {
+          throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
+        }
+        const html = await generation.html(generationInfo[1]!);
+        sendJson(res, 200, { variables: collectVariables(html) });
+        return;
+      }
       if (pathname === "/api/library") {
         sendJson(res, 200, await library());
         return;
@@ -3614,6 +3624,50 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      const generationAction = /^\/api\/generation\/([0-9a-f-]+)\/(preview|apply)$/.exec(pathname);
+      if (generationAction) {
+        const body = objectBody(await bodyJson(req));
+        const action = generationAction[2];
+        if (!generation.list().some(job => job.id === generationAction[1] && job.status === "done")) {
+          throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
+        }
+        const values = objectBody(body.variables ?? {});
+        if (Object.values(values).some(value => typeof value !== "string")) throw new ReplyError(400, "E_BODY_INVALID", "Os valores das variáveis devem ser textos.");
+        let html: string;
+        try { html = applyVariables(await generation.html(generationAction[1]!), values as Record<string, string>).html; }
+        catch (error) {
+          if (error instanceof VariableError) throw new ReplyError(400, error.code, error.message);
+          throw error;
+        }
+        if (action === "preview") {
+          const compiled = await compileComposition({ entryHtml: html, entryDir, entryPath });
+          if (!compiled.composition.ok) throw new ReplyError(400, "E_CONTRACT_INVALID", "A composição gerada é inválida.", compiled.composition.diagnostics);
+          if (flattenClips(compiled.composition.clips).some(item => item.clip.mediaSrc)) {
+            throw new ReplyError(400, "E_GENERATION_PREVIEW_MEDIA", "Esta prévia ainda não suporta mídia incorporada.");
+          }
+          const seconds = durationOf(compiled.composition);
+          const fps = compiled.composition.fps;
+          if (seconds === null || !fps) throw new ReplyError(400, "E_CONTRACT_INVALID", "A composição precisa de duração e FPS definidos.");
+          sendJson(res, 200, { html: injectEngine(compiled.html, { preview: { fps, frames: Math.ceil(seconds * fps.num / fps.den), reload: false } }) });
+          return;
+        }
+        await serial(async () => {
+          const before = await readLocked(entryPath, "utf8");
+          if (body.revision !== sourceRevision(before)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+          const composition = await validatedTree(html, "A composição gerada é inválida.");
+          for (const { clip } of flattenClips(composition.clips)) {
+            if (!clip.mediaSrc) continue;
+            const file = subCompositionPath(clip.mediaSrc);
+            if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
+            await safeProjectFile(file);
+            if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
+          }
+          if (await readLocked(entryPath, "utf8") !== before) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a aplicação.");
+          await commit("aplicar geração", before, html, entryPath, true);
+          sendJson(res, 200, { ok: true, history: history.state(), revision: sourceRevision(html) });
+        });
+        return;
+      }
       if (pathname === "/api/generation") {
         const body = objectBody(await bodyJson(req));
         if (typeof body.request !== "string" || !body.request.trim() || body.request.length > 4000 ||

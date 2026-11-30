@@ -207,6 +207,12 @@
     <div id="generationErrors" class="diagnostics" role="alert"></div>
     <h3>Gerações</h3>
     <div id="generationJobs" aria-live="polite"></div>
+    <section id="generationReview" hidden>
+      <h3>Revisar geração</h3>
+      <div id="generationVariables"></div>
+      <div class="export-actions"><button id="generationPreview" type="button" class="tool-button">Atualizar prévia</button><button id="generationApply" type="button" class="primary-button">Substituir composição</button></div>
+      <iframe id="generationPlayer" title="Prévia da geração" sandbox="allow-scripts" style="width:100%;height:320px;border:0"></iframe>
+    </section>
   </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>

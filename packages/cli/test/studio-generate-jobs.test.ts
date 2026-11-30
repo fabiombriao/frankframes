@@ -127,3 +127,49 @@ test("Studio inicia a geração e mostra o andamento no diálogo", { timeout: 30
     await studio.close();
   }
 });
+
+test("Studio revisa variável e aplica geração com desfazer e conflito de revisão", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-generation-apply-");
+  const entry = join(dir, "index.html");
+  const original = '<main data-composition-id="original" data-width="640" data-height="360" data-fps="30" data-duration="2"></main>';
+  const generated = '<main data-composition-id="nova" data-width="640" data-height="360" data-fps="30" data-duration="2"><div data-clip-id="titulo" data-start="0" data-duration="2" data-var="nome">Original</div></main>';
+  await writeFile(entry, original);
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => {
+    await writeFile(join(options.outDir, "index.html"), generated);
+    return {} as GenerateReport;
+  };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs") });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.click("#generationButton");
+    await page.type("#generationRequest", "Gerar título");
+    await page.click('#generationForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector("#generationJobs button")?.textContent === "Revisar");
+    await page.click("#generationJobs button");
+    await page.waitForSelector('[data-variable="nome"]');
+    await page.type('[data-variable="nome"]', "Brião");
+    const { jobs } = await (await fetch(new URL("/api/generation", studio.url))).json() as { jobs: Array<{ id: string }> };
+    const stale = await post(`/api/generation/${jobs[0]!.id}/apply`, { variables: { nome: "Outro" }, revision: "stale" });
+    assert.equal(stale.status, 409);
+    assert.equal(await readFile(entry, "utf8"), original);
+    const preview = page.waitForResponse(response => response.url().endsWith("/preview") && response.url().includes("/api/generation/"));
+    await page.click("#generationPreview");
+    assert.equal((await preview).status(), 200);
+    await page.waitForFunction(() => (document.querySelector("#generationPlayer") as HTMLIFrameElement).srcdoc.includes("Brião"));
+    const applied = page.waitForResponse(response => response.url().endsWith("/apply") && response.url().includes("/api/generation/"));
+    await page.click("#generationApply");
+    assert.equal((await applied).status(), 200);
+    assert.match(await readFile(entry, "utf8"), />Brião<\/div>/);
+    assert.equal((await post("/api/undo", {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), original);
+    assert.equal((await post("/api/redo", {})).status, 200);
+    assert.match(await readFile(entry, "utf8"), />Brião<\/div>/);
+  } finally { await browser.close(); await studio.close(); }
+});
