@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Separar fundo aceita cores RGB e RGBA inline com canais e alfa validados, preservando a transparência (EDT-116).
+
 - O aviso da última exportação SRT no inspetor permanece visível após a releitura das legendas (EDT-130).
 
 - O aparo da saída durante uma transição mantém a fase das curvas, a posição da entrada e o histórico (EDT-121).

@@ -136,12 +136,12 @@ test("Studio seleciona fundo separado em subcomposição exclusiva", { timeout: 
   } finally { await browser.close(); await studio.close(); }
 });
 
-test("Studio separa fundo simples e permite desfazer", { timeout: 30_000 }, async (t) => {
+test("Studio separa fundo RGBA simples e permite desfazer", { timeout: 30_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
   const dir = await tempDir(t, "ff-separate-ui-");
   const entry = join(dir, "index.html");
-  const source = '<!doctype html><html><head></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:#de4255;color:#fff">Olá <strong>mundo</strong></div></main></body></html>';
+  const source = '<!doctype html><html><head></head><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="card" data-start="0" data-duration="5" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:rgba(15,27,45,0.92);color:#fff">Olá <strong>mundo</strong></div></main></body></html>';
   await writeFile(entry, source);
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });

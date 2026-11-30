@@ -382,7 +382,7 @@ export function separateStudioBackground(source: string, ordinal: number): strin
   const root = layerRoot(source);
   const node = root && Array.from(layerNodes(root))[ordinal]?.node;
   const loc = node?.sourceCodeLocation;
-  const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use fundo hexadecimal e estilos suportados; CSS de classe exige uma classe, regras simples e position com z-index:0"); };
+  const fail = (): never => { throw new EditError("E_BACKGROUND_UNSUPPORTED", "fundo não separável: use cor e estilos suportados; CSS de classe exige uma classe, regras simples e position com z-index:0"); };
   if (!node || node.nodeName !== "div" || !loc?.startTag || !loc.endTag ||
       nodes.some((n) => n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some((a) => a.name.startsWith("on")) || attr(n, "style")?.includes("--"))) return fail();
   const sheets = nodes.filter((n) => n.nodeName === "style");
@@ -440,7 +440,10 @@ export function separateStudioBackground(source: string, ordinal: number): strin
   if (entries.some(([k, v]) => !allowed.has(k) || !v || !/^[a-zA-Z0-9#.,%() _+\-]+$/.test(v)) || new Set(entries.map(([k]) => k)).size !== entries.length) return fail();
   const values = new Map(entries);
   const bg = values.get("background-color");
-  if (!bg || !/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(bg) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
+  const rgb = bg?.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0(?:\.\d+)?|1(?:\.0+)?|\.\d+))?\s*\)$/i);
+  const safeRgb = rgb && [rgb[1], rgb[2], rgb[3]].every(value => Number(value) <= 255) &&
+    (bg!.toLowerCase().startsWith("rgba(") ? rgb[4] !== undefined : rgb[4] === undefined);
+  if (!bg || (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(bg) && !safeRgb) || !["absolute", "relative", "fixed"].includes(values.get("position") ?? "")) return fail();
   const retained = entries.filter(([k]) => k !== "background-color").map(([k, v]) => `${k}:${v}`).join(";");
   const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: retained + ";isolation:isolate" } });
   replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1;background-color:${bg}"></div>` });

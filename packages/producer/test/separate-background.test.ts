@@ -102,6 +102,68 @@ test("separa fundo inline de texto com marcação simples e recusa filhos estili
   assert.throws(() => separateStudioBackground(source.replace('<strong>', '<strong style="position:relative;z-index:-2">'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
 });
 
+test("fundo inline RGBA separado preserva pixels sobre o vídeo e permite mover só a pintura", async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const source = '<!doctype html><main data-composition-id="c" style="background-color:#71a9ca;width:320px;height:180px"><div style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:rgba(15,27,45,0.92);color:#ffffff;font-size:24px">Folha <strong>pagamento</strong></div></main>';
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 320, height: 180 } });
+  try {
+    const page = await browser.newPage();
+    const capture = async (html: string) => {
+      await page.setContent(html);
+      const text = await page.$eval('strong', el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
+      return { text, pixels: Buffer.from(await page.screenshot()) };
+    };
+    const before = await capture(source);
+    const separated = separateStudioBackground(source, 0);
+    assert.deepEqual(await capture(separated), before);
+    const moved = editStudioLayer(separated, 1, { style: 'position:absolute;left:10px;top:0;width:150px;height:70px;z-index:-1;background-color:rgba(15,27,45,0.92)' });
+    const after = await capture(moved);
+    assert.deepEqual(after.text, before.text);
+    assert.notDeepEqual(after.pixels, before.pixels);
+  } finally { await browser.close(); }
+});
+
+test("validação de RGB e RGBA inline recusa componentes fora do intervalo", () => {
+  const base = original.replace('#de4255', 'rgba(0,127,255,.5)');
+  for (const color of ['rgb(0,127,255)', 'rgba(0,127,255,0)', 'rgba(0,127,255,1.0)', 'rgba(15,27,45,.92)']) {
+    assert.match(separateStudioBackground(base.replace('rgba(0,127,255,.5)', color), 0), /data-ff-background/);
+  }
+  for (const color of ['rgb(256,0,0)', 'rgba(0,0,0,1.1)', 'rgba(0,0,0,)', 'rgba(0,0,0)', 'rgb(0,0,0,.5)', 'rgba(-1,0,0,.5)']) {
+    assert.throws(() => separateStudioBackground(base.replace('rgba(0,127,255,.5)', color), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
+  }
+});
+
+test("aceite GPU: fundo RGBA separado preserva vídeo e exportação", { timeout: 180_000 }, async t => {
+  const project = process.env.FRANKFRAMES_FOLHA_MEDIA_DIR;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !project) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE=1 e FRANKFRAMES_FOLHA_MEDIA_DIR");
+  const { copyFile, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tempDir } = await import("../../../scripts/test-support/temp.ts");
+  const { renderComposition } = await import("../src/render.ts");
+  const { resolveFfmpeg } = await import("../src/ffmpeg.ts");
+  const { compareA001Quality } = await import("../../../scripts/bench/a001-quality.ts");
+  const dir = await tempDir(t, "ff-rgba-video-gpu-");
+  await copyFile(join(project, "assets", "fala.mp4"), join(dir, "fala.mp4"));
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="c" data-width="320" data-height="180" data-fps="30" data-duration="2"><video data-clip-id="v" src="fala.mp4" data-start="0" data-duration="2" data-offset="10" data-has-audio="false" style="position:absolute;inset:0;width:320px;height:180px;object-fit:cover"></video><div data-clip-id="card" data-start="0" data-duration="2" style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:rgba(15,27,45,0.92);color:#ffffff;font-size:24px">Folha <strong>pagamento</strong></div></main>';
+  const layer = annotateStudioLayers(source).layers.find(item => item.clipId === "card"); assert.ok(layer);
+  const separated = separateStudioBackground(source, layer.ordinal);
+  const pair = await resolveFfmpeg();
+  const render = async (html: string, name: string) => {
+    await writeFile(entry, html);
+    const output = join(dir, `${name}.mp4`), messages: string[] = [];
+    const result = await renderComposition({ entry, ...pair, outPath: output, gpu: "hardware", vram: true, strictVram: true, codec: "av1", preset: "draft", workers: 1,
+      frameRange: { startFrame: 0, endFrame: 6 }, onProgress: (_stage, _percent, message) => { if (message) messages.push(message); } });
+    assert.equal(result.videoRoute, "cef-vulkan"); assert.equal(result.frames, 6);
+    assert.ok(messages.some(message => /CEF em VRAM:.*0 software/.test(message)), messages.join("\n"));
+    return output;
+  };
+  const before = await render(source, "before");
+  const after = await render(separated, "after");
+  const audit = await compareA001Quality({ candidate: after, comparison: before, sceneStarts: [0] }, pair);
+  assert.equal(audit.frames, 6); assert.deepEqual(audit.scenes.map(scene => scene.minimumFrameDb), ["inf"]);
+});
+
  test("gradiente complexo e keyframes de pintura são recusados", () => {
   const base = `<style>@keyframes slide{from{transform:translateX(0px)}to{transform:translateX(20px)}}.card{position:absolute;z-index:0;background:linear-gradient(90deg,#ff0000,#0000ff);animation:slide 2s}</style><main data-composition-id="c"><div class="card">Texto</div></main>`;
   assert.match(separateStudioBackground(base, 0), /data-ff-background/);
