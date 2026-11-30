@@ -4515,27 +4515,117 @@ import { createLayerEditor } from "/layers.js";
   insertTextButton.addEventListener("click", () => insertText());
   insertRectangleButton.addEventListener("click", () => insertRectangle());
   extractAudioButton.addEventListener("click", extractSelectedAudio);
+  const sceneReviewDialog = document.getElementById("sceneReviewDialog");
+  const sceneReviewStatus = document.getElementById("sceneReviewStatus");
+  const sceneReviewDiagnostics = document.getElementById("sceneReviewDiagnostics");
+  const sceneReviewList = document.getElementById("sceneReviewList");
+  const sceneReviewApply = document.getElementById("sceneReviewApply");
+  let sceneReview = null;
+  sceneReviewDialog.addEventListener("close", () => {
+    if (sceneReviewDialog.open) return;
+    sceneReview?.controller.abort();
+    sceneReview = null;
+  });
+  document.getElementById("sceneReviewClose").addEventListener("click", () => sceneReviewDialog.close());
+
+  function sceneMarkers(suggestions) {
+    const frames = new Set(state.markers.map(time => Math.round(time * state.fps)));
+    const markers = [];
+    for (const time of suggestions) {
+      const rounded = toFrame(time);
+      if (rounded < 0 || rounded >= state.total) continue;
+      const frame = Math.round(rounded * state.fps);
+      if (frames.has(frame)) continue;
+      frames.add(frame);
+      markers.push(rounded);
+    }
+    return markers.sort((a, b) => a - b);
+  }
+
   document.getElementById("detectScenes").addEventListener("click", () => {
     const clip = findClip(state.selectedId);
     if (!clip) return;
-    const revision = state.markerRevision;
+    sceneReview?.controller.abort();
+    const review = { revision: null, rows: [], applying: false, controller: new AbortController() };
+    sceneReview = review;
+    sceneReviewStatus.textContent = "Analisando cenas…";
+    sceneReviewList.replaceChildren();
+    sceneReviewApply.disabled = true;
+    renderDiagnostics(sceneReviewDiagnostics, []);
+    if (!sceneReviewDialog.open) sceneReviewDialog.show();
     runTool(async () => {
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Analisando cenas…" }]);
-      const response = await fetch("/api/scenes/" + encodeURIComponent(clip.id), { cache: "no-store" });
-      const payload = await readJson(response);
-      if (!response.ok) { renderDiagnostics(toolDiagnostics, [{ severity: "error", message: payload.message || "Falha na detecção." }]); return; }
-      const markers = [...state.markers];
-      for (const time of payload.times) {
-        const rounded = toFrame(time);
-        if (rounded >= 0 && rounded < state.total && !markers.some(item => Math.round(item * state.fps) === Math.round(rounded * state.fps))) markers.push(rounded);
+      try {
+        const response = await fetch("/api/scenes/" + encodeURIComponent(clip.id), { cache: "no-store", signal: review.controller.signal });
+        const payload = await readJson(response);
+        if (review !== sceneReview || !sceneReviewDialog.open) return;
+        if (!response.ok) throw new Error(payload.message || "Falha na detecção.");
+        if (state.markerRevision !== payload.revision) throw new Error("A composição mudou durante a análise. Analise novamente.");
+        review.revision = payload.revision;
+        const recommended = new Set(sceneMarkers(payload.times));
+        const suggestions = sceneMarkers([...payload.times, ...payload.flashTimes]);
+        for (const time of suggestions) {
+          const isCut = recommended.has(time);
+          const choice = document.createElement("input");
+          choice.type = "checkbox";
+          choice.checked = isCut;
+          const label = document.createElement("label");
+          label.append(choice, " " + formatTimecode(Math.round(time * state.fps)) + (isCut ? "" : " · Provável flash"));
+          const preview = document.createElement("button");
+          preview.type = "button";
+          preview.className = "tool-button";
+          preview.textContent = "Ver na prévia";
+          preview.setAttribute("aria-label", "Ver na prévia em " + formatTimecode(Math.round(time * state.fps)));
+          preview.addEventListener("click", () => {
+            if (state.markerRevision !== review.revision) {
+              renderDiagnostics(sceneReviewDiagnostics, [{ severity: "error", message: "A composição mudou. Analise novamente." }]);
+              return;
+            }
+            seekPreview(time, true);
+          });
+          const item = document.createElement("li");
+          item.append(label, preview);
+          sceneReviewList.append(item);
+          review.rows.push({ choice, time });
+          choice.addEventListener("change", () => { sceneReviewApply.disabled = review.applying || !review.rows.some(row => row.choice.checked); });
+        }
+        sceneReviewStatus.textContent = (suggestions.length ? suggestions.length + " sugestão(ões)" : "Nenhuma nova cena detectada") + " · " + payload.route;
+        sceneReviewApply.disabled = recommended.size === 0;
+      } catch (error) {
+        if (review === sceneReview && !review.controller.signal.aborted) {
+          sceneReviewStatus.textContent = "Análise indisponível";
+          renderDiagnostics(sceneReviewDiagnostics, [{ severity: "error", message: error.message }]);
+        }
       }
-      if (markers.length === state.markers.length) { renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Nenhuma nova cena detectada. Rota: " + payload.route }]); return; }
-      markers.sort((a, b) => a - b);
-      const result = await mutate("POST", "/api/composition", { markers, revision });
-      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+    });
+  });
+  sceneReviewApply.addEventListener("click", () => {
+    const review = sceneReview;
+    if (!review?.revision || review.applying || sceneReviewApply.disabled) return;
+    review.applying = true;
+    sceneReviewApply.disabled = true;
+    const selected = review.rows.filter(row => row.choice.checked).map(row => row.time);
+    runTool(async () => {
+      if (review !== sceneReview || !sceneReviewDialog.open) return;
+      if (state.markerRevision !== review.revision) {
+        renderDiagnostics(sceneReviewDiagnostics, [{ severity: "error", message: "A composição mudou. Analise novamente." }]);
+        return;
+      }
+      const newMarkers = sceneMarkers(selected);
+      if (!newMarkers.length) return;
+      const markers = [...state.markers, ...newMarkers].sort((a, b) => a - b);
+      const result = await mutate("POST", "/api/composition", { markers, revision: review.revision });
+      if (!result.ok) {
+        review.applying = false;
+        if (review === sceneReview && sceneReviewDialog.open) {
+          sceneReviewApply.disabled = !review.rows.some(row => row.choice.checked);
+          renderDiagnostics(sceneReviewDiagnostics, result.diagnostics);
+        }
+        return;
+      }
       applyHistory(result.payload.history);
       await refreshComposition();
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Marcadores de cenas adicionados. Rota: " + payload.route }]);
+      if (review === sceneReview && sceneReviewDialog.open) sceneReviewDialog.close();
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: newMarkers.length + " marcador(es) de cena adicionado(s)." }]);
     });
   });
   async function changeLinks(mode) {

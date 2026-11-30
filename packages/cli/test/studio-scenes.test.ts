@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveFfmpeg } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
@@ -10,9 +10,12 @@ import { withTempDir } from "../../../scripts/test-support/temp.ts";
 test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à reabertura", async (t) => {
   let ffmpeg: string;
   try { ({ ffmpeg } = await resolveFfmpeg()); } catch (e) { return t.skip(`FFmpeg indisponível: ${(e as Error).message}`); }
+  const device = ["-init_hw_device", "vulkan=vk:NVIDIA", "-filter_hw_device", "vk"];
+  const probe = spawnSync(ffmpeg, ["-v", "error", ...device, "-f", "lavfi", "-i", "color=s=64x64", "-frames:v", "1", "-f", "null", "-"]);
+  if (probe.status !== 0) return t.skip("GPU NVIDIA Vulkan indisponível");
   await withTempDir("ff-scenes-", async (dir) => {
     const video = join(dir, "source.mp4");
-    const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2", "-f", "lavfi", "-i", "color=white:s=160x90:r=10:d=2", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libopenh264", video]);
+    const generated = spawnSync(ffmpeg, ["-v", "error", ...device, "-f", "lavfi", "-i", "color=s=256x256:r=10:d=4,geq=lum='if(lt(N,20),32,210)':cb=128:cr=128", "-vf", "format=nv12,hwupload", "-c:v", "av1_vulkan", video]);
     assert.equal(generated.status, 0, generated.stderr.toString());
     const entry = join(dir, "index.html");
     await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="6"><video data-clip-id="v" data-start="1" data-duration="1.5" data-offset="1" data-playback-rate="2" src="source.mp4"></video></main>');
@@ -20,12 +23,14 @@ test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à r
     try {
       const url = (path: string) => new URL(path, studio.url);
       const response = await fetch(url('/api/scenes/v'));
-      const result = await response.json() as { times: number[]; route: string; message?: string };
+      const result = await response.json() as { times: number[]; flashTimes: number[]; revision: string; route: string; message?: string };
       assert.equal(response.status, 200, result.message ?? "falha na API");
       assert.equal(result.times.length, 1);
       assert.ok(Math.abs(result.times[0]! - 1.5) < 0.06, JSON.stringify(result));
       assert.match(result.route, /NVIDIA Vulkan/);
+      assert.deepEqual(result.flashTimes, []);
       const info = await (await fetch(url('/api/composition'))).json() as { revision: string };
+      assert.equal(result.revision, info.revision);
       const saved = await fetch(url('/api/composition'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ markers: result.times, revision: info.revision }) });
       assert.equal(saved.status, 200);
       const stale = await fetch(url('/api/composition'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ markers: [], revision: info.revision }) });
@@ -46,27 +51,50 @@ test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à r
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 
-test("botão de cenas salva, desfaz e reabre marcadores em mídia real", async (t) => {
+test("revisão de cenas posiciona a prévia, cancela sem gravar e aplica só os pontos marcados", async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
-  const { ffmpeg } = await resolveFfmpeg();
   await withTempDir("ff-scenes-ui-", async (dir) => {
-    const video = join(dir, "source.mp4");
-    const generated = spawnSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=160x90:r=10:d=2", "-f", "lavfi", "-i", "color=white:s=160x90:r=10:d=2", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libopenh264", video]);
-    assert.equal(generated.status, 0, generated.stderr.toString());
+    await writeFile(join(dir, "source.mp4"), "fixture sem pixels");
     const entry = join(dir, "index.html");
     await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="6"><video data-clip-id="v" data-start="1" data-duration="1.5" data-offset="1" data-playback-rate="2" src="source.mp4"></video></main>');
-    const studio = await startStudio({ entry });
+    const authored = await readFile(entry, "utf8");
+    const studio = await startStudio({ entry, sceneTestHooks: {
+      policy: async () => "nvidia",
+      detect: async () => [{ time: 1, score: 40 }, { time: 1.5, score: 50, likelyFlash: true }, { time: 2, score: 48 }],
+    } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
       const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (new URL(request.url()).pathname === "/preview") {
+          void request.respond({ status: 200, contentType: "text/html", body: '<input data-ff-scrub type="range" value="0" min="0" max="180"><script>window.__ffPreviewMeta={fps:{num:30,den:1}};window.__ff={now:()=>0,playing:()=>false};</script>' });
+        } else void request.continue();
+      });
       await page.goto(studio.url);
       await page.locator('.clip-bar[data-clip-id="v"]').click();
       await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#detectScenes')!.disabled);
-      const saved = page.waitForResponse(r => r.url().endsWith('/api/composition') && r.request().method() === 'POST');
       await page.click('#detectScenes');
+      await page.waitForFunction(() => document.querySelectorAll("#sceneReviewList li").length === 3);
+      assert.deepEqual(await page.$$eval('#sceneReviewList input', inputs => inputs.map(input => input.checked)), [true, false, true]);
+      assert.match(await page.$eval('#sceneReviewList li:nth-child(2) label', label => label.textContent ?? ''), /Provável flash/);
+      assert.equal(await readFile(entry, "utf8"), authored);
+      await page.click("#sceneReviewList li:first-child button");
+      await page.waitForFunction(() =>
+        (document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector<HTMLInputElement>("[data-ff-scrub]")?.value === "45"));
+      await page.click("#sceneReviewClose");
+      assert.equal(await readFile(entry, "utf8"), authored);
+      await page.click('#detectScenes');
+      await page.waitForFunction(() => document.querySelectorAll("#sceneReviewList li").length === 3);
+      await page.click("#sceneReviewList li:first-child input");
+      await page.click("#sceneReviewList li:nth-child(2) input");
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/composition') && r.request().method() === 'POST');
+      await page.click("#sceneReviewApply");
       assert.equal((await saved).status(), 200);
       await page.waitForSelector('.timeline-marker');
+      const savedState = await (await fetch(new URL("/api/composition", studio.url))).json();
+      assert.deepEqual(savedState.markers.map((time: number) => Math.round(time * 30)), [53, 60]);
       const undo = page.waitForResponse(r => r.url().endsWith('/api/undo'));
       await page.click('#undoButton');
       assert.equal((await undo).status(), 200);

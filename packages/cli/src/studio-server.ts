@@ -126,7 +126,7 @@ export interface StudioOptions {
   /** Instrumentação para testes da preparação do preview. */
   beforePreviewAudio?: () => Promise<void>;
   /** Instrumentação isolada da detecção de cenas em testes. */
-  sceneTestHooks?: { beforeListener?: (res: ServerResponse) => Promise<void>; policy: () => Promise<"nvidia" | "cpu">; detect: (signal: AbortSignal) => Promise<{ time: number; score: number }[]> };
+  sceneTestHooks?: { beforeListener?: (res: ServerResponse) => Promise<void>; policy: () => Promise<"nvidia" | "cpu">; detect: (signal: AbortSignal) => Promise<Awaited<ReturnType<typeof detectVulkanScenes>>> };
 }
 
 const STUDIO_DIR = fileURLToPath(new URL("./studio/", import.meta.url));
@@ -2430,7 +2430,9 @@ data: ${JSON.stringify(job)}
 
   /** Sugestões por diferença entre quadros; não altera a composição. */
   const scenes = async (clipId: string, res: ServerResponse, signal: AbortSignal): Promise<void> => {
-    const composition = loadComposition(await readLocked(entryPath, "utf8"));
+    const source = await readLocked(entryPath, "utf8");
+    const revision = sourceRevision(source);
+    const composition = loadComposition(source);
     const matches = flattenClips(composition.clips).filter((item) => item.clip.id === clipId);
     if (!matches.length) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "clip não encontrado");
     if (matches.length !== 1 || matches[0]!.parentId !== null)
@@ -2457,8 +2459,13 @@ data: ${JSON.stringify(job)}
       try {
         const cuts = options.sceneTestHooks ? await options.sceneTestHooks.detect(signal) : await detectVulkanScenes(ffmpeg, { path: file, offset: clip.offset, duration: end - clip.offset, signal });
         signal.throwIfAborted();
-        const times = cuts.map((cut) => clip.start! + cut.time / clip.playbackRate).filter((time) => time > clip.start! && time < clip.end!);
-        sendJson(res, 200, { times, route: "NVIDIA Vulkan: decodificação e análise na GPU; metadados de cortes retornam ao host" });
+        const times: number[] = [];
+        const flashTimes: number[] = [];
+        for (const cut of cuts) {
+          const time = clip.start + cut.time / clip.playbackRate;
+          if (time > clip.start && time < clip.end) (cut.likelyFlash ? flashTimes : times).push(time);
+        }
+        sendJson(res, 200, { times, flashTimes, revision, route: "NVIDIA Vulkan" });
         return;
       } catch (error) {
         throw new ReplyError(422, "E_SCENES_VULKAN", `Falha na análise Vulkan. Confira se o codec é compatível com o driver e FFmpeg, ou converta a mídia para H.264: ${(error as Error).message}`);
@@ -2473,7 +2480,7 @@ data: ${JSON.stringify(job)}
     signal.throwIfAborted();
     const times = [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((match) => clip.start! + Number(match[1]) / clip.playbackRate)
       .filter((time) => time > clip.start! && time < clip.end!);
-    sendJson(res, 200, { times, route: "CPU (FFmpeg; decodificação e análise em software)" });
+    sendJson(res, 200, { times, flashTimes: [], revision, route: "CPU (FFmpeg)" });
   };
 
   const events = (req: IncomingMessage, res: ServerResponse): void => {

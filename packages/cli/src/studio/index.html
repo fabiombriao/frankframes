@@ -68,6 +68,16 @@
     </div>
   </dialog>
 
+  <dialog id="sceneReviewDialog" class="export-dialog scene-review-dialog" aria-labelledby="sceneReviewTitle">
+    <h2 id="sceneReviewTitle">Revisar cenas detectadas</h2>
+    <p id="sceneReviewStatus" role="status" aria-live="polite"></p>
+    <ul id="sceneReviewList"></ul>
+    <div id="sceneReviewDiagnostics" class="diagnostics" aria-live="polite"></div>
+    <div class="export-actions">
+      <button id="sceneReviewClose" class="tool-button" type="button">Fechar</button>
+      <button id="sceneReviewApply" class="primary-button" type="button" disabled>Adicionar marcadores</button>
+    </div>
+  </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>
     <p>Os atalhos de edição funcionam fora dos campos de texto.</p>

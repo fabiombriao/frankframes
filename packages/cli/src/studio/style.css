@@ -194,6 +194,29 @@ textarea {
   margin-top: 6px;
 }
 
+.scene-review-dialog[open] {
+  position: fixed;
+  z-index: 20;
+  inset: auto 12px 120px auto;
+  margin: 0;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(54vh, calc(100vh - 144px));
+  overflow-y: auto;
+}
+
+#sceneReviewList {
+  list-style: none;
+  padding: 0;
+}
+
+#sceneReviewList li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+}
+
 #exportBatchFields, .export-batch-item {
   margin-top: 10px;
 }
