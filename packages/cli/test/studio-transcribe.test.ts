@@ -343,7 +343,19 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
   await writeFile(entry, html); await writeFile(join(dir, "a.wav"), "a"); await writeFile(join(dir, "v.mp4"), "v");
   let release!: () => void; const pending = new Promise<void>(resolve => { release = resolve; });
   let calls = 0; let failUi = false;
-  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file) => { calls++; if (failUi) throw new Error("secret-token"); if (file.endsWith("a.wav")) await pending; return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [{ text: "Vídeo pronto", start: 0, end: 0.5 }], words: [] }; } }) });
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async (file, options) => {
+    calls++; if (failUi) throw new Error("secret-token");
+    if (file.endsWith("a.wav")) {
+      const signal = options?.signal; signal?.throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { signal?.removeEventListener("abort", abort); reject(signal?.reason); };
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted) return abort();
+        void pending.then(() => { signal?.removeEventListener("abort", abort); resolve(); });
+      });
+    }
+    return { provider: "fake", text: file.endsWith("a.wav") ? "Áudio antigo" : "Vídeo pronto", segments: [{ text: "Vídeo pronto", start: 0, end: 0.5 }], words: [] };
+  } }) });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--disable-gpu"] });
   try {
     const post = (body: object) => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Exportações e análises locais compartilham uma fila cancelável no Studio, limitando a concorrência por recursos de vídeo e IA (EDT-127).
+
 - Shift+L bloqueia ou desbloqueia a faixa do clipe selecionado, inclusive com foco na prévia (EDT-123).
 
 - Separar fundo aceita cores RGB e RGBA inline com canais e alfa validados, preservando a transparência (EDT-116).

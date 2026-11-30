@@ -30,6 +30,7 @@ export interface ExportJob {
   outputColorProfile?: NonNullable<RenderOptions["outputColorProfile"]>;
   published?: boolean;
   status: ExportStatus;
+  waitingResources?: boolean;
   stage: RenderStage | null;
   percent: number;
   message: string | null;
@@ -297,17 +298,19 @@ export function createExporter(options: ExporterOptions): Exporter {
     const abort = new AbortController();
     active = { id, abort };
     currentId = id;
+    publish(id, { status: "running", message: null, waitingResources: true });
     finished = runStudioPrimary(async () => {
       await Promise.resolve();
       abort.signal.throwIfAborted();
+      publish(id, { waitingResources: false });
       return run(abort.signal);
-    }).catch((error: unknown) => {
+    }, abort.signal).catch((error: unknown) => {
       const failure = error as { code?: string; name?: string; published?: boolean } | null;
       if (abort.signal.aborted && (failure?.code === "E_CANCELED" || failure?.name === "AbortError")) {
-        publish(id, { status: "canceled", message: "Export cancelado." });
+        publish(id, { status: "canceled", message: "Export cancelado.", waitingResources: false });
       } else {
         const payload = toErrorPayload(error);
-        publish(id, { status: "failed", error: error instanceof ExportError ? { ...payload, code: error.code } : payload,
+        publish(id, { status: "failed", waitingResources: false, error: error instanceof ExportError ? { ...payload, code: error.code } : payload,
           ...(jobs.get(id)?.kind === "review" ? { published: failure?.published === true } : {}) });
         if (payload.code === "E_CEF_TERMINATION") {
           cefUnconfirmed = true;
@@ -321,7 +324,6 @@ export function createExporter(options: ExporterOptions): Exporter {
       active = undefined;
       runNext();
     });
-    publish(id, { status: "running", message: null });
   }
 
   const schedule = (job: ExportJob, run: Task["run"]): { id: string; output: string } => {

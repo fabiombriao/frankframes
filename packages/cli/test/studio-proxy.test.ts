@@ -179,6 +179,86 @@ test("timeline retoma extração preemptada e aguarda limpeza antes de liberar o
   } finally { finish.resolve(); lifetime.abort(); await Promise.allSettled([exported, extraction]); }
 });
 
+test("EDT-127: exportação e análise locais usam a GPU principal em ordem", { timeout: 5000 }, async () => {
+  const start = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const first = runStudioPrimary(async () => { calls.push("export começou"); start.resolve(); await release.promise; calls.push("export terminou"); });
+  await start.promise;
+  const second = runStudioPrimary(async () => { calls.push("análise começou"); });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(calls, ["export começou"]);
+    release.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(calls, ["export começou", "export terminou", "análise começou"]);
+  } finally { release.resolve(); await Promise.allSettled([first, second]); }
+});
+
+test("EDT-127: cancelar trabalho que aguarda GPU não executa nem bloqueia o próximo", { timeout: 5000 }, async () => {
+  const start = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const controller = new AbortController(), calls: string[] = [];
+  const first = runStudioPrimary(async () => { calls.push("primeiro"); start.resolve(); await release.promise; });
+  await start.promise;
+  const canceled = runStudioPrimary(async () => { calls.push("cancelado executou"); }, controller.signal);
+  const last = runStudioPrimary(async () => { calls.push("último"); });
+  try {
+    controller.abort();
+    await assert.rejects(canceled, { name: "AbortError" });
+    assert.deepEqual(calls, ["primeiro"]);
+    release.resolve();
+    await Promise.all([first, last]);
+    assert.deepEqual(calls, ["primeiro", "último"]);
+  } finally { release.resolve(); await Promise.allSettled([first, canceled, last]); }
+});
+
+test("EDT-127: erro de trabalho principal libera o próximo", { timeout: 5000 }, async () => {
+  const first = runStudioPrimary(async () => { throw new Error("falha de análise"); });
+  let ran = false;
+  const second = runStudioPrimary(async () => { ran = true; });
+  await assert.rejects(first, /falha de análise/);
+  await second;
+  assert.equal(ran, true);
+});
+
+test("EDT-127: exportação cancelada enquanto aguarda GPU não inicia o render", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  return (
+  withTempDir("ff-export-wait-cancel-", async dir => {
+    const { entry, source } = await prepareProject(dir); await writeFile(source, "original");
+    await writeFile(entry, '<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="1"><div data-clip-id="a" data-start="0" data-duration="1">Teste</div></main>');
+    const start = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const busy = runStudioPrimary(async () => { start.resolve(); await release.promise; });
+    await start.promise;
+    let rendered = false;
+    const studio = await startStudio({ entry, rememberProject: false, exportOptions: {
+      resolveFfmpeg: async () => ({ ffmpeg: "ffmpeg", ffprobe: "ffprobe", warnings: [], source: "path" }),
+      guard: async () => {},
+      render: async () => { rendered = true; throw new Error("render não deveria iniciar"); },
+    } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 900 } });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard');
+      await page.$eval('#exportOutput', el => { (el as HTMLInputElement).value = 'final.mp4'; });
+      const pending = page.waitForResponse(r => r.url().endsWith('/api/export') && r.request().method() === 'POST');
+      await page.click('#exportStart');
+      const response = await pending;
+      assert.equal(response.status(), 202, await response.text());
+      await page.waitForFunction(() => document.querySelector('#exportMessage')?.textContent?.includes('Aguardando recursos de vídeo e IA'));
+      const waiting = await (await fetch(new URL("api/export", studio.url))).json() as { job: { status: string; waitingResources?: boolean } };
+      assert.deepEqual([waiting.job.status, waiting.job.waitingResources], ["running", true]);
+      const cancel = page.waitForResponse(r => r.url().endsWith('/api/export/cancel') && r.request().method() === 'POST');
+      await page.click('#exportCancel'); assert.equal((await cancel).status(), 200);
+      await page.waitForFunction(() => document.querySelector('#exportMessage')?.textContent === 'Export cancelado.');
+      const { job } = await (await fetch(new URL("api/export", studio.url))).json() as { job: { status: string; waitingResources?: boolean } };
+      assert.equal(job.status, "canceled"); assert.equal(job.waitingResources, false); assert.equal(rendered, false);
+      release.resolve(); await busy;
+      assert.equal(rendered, false);
+    } finally { release.resolve(); await busy; await browser.close(); await studio.close(); }
+  }));
+});
+
 test("interface da Biblioteca alterna o endereço da prévia pelo botão de proxy", { timeout: 30000 }, async t => {
   let executablePath: string;
   try { executablePath = (await resolveChrome()).path; }

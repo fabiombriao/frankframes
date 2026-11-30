@@ -66,6 +66,7 @@ export class StudioProxies {
 // Os projetos abertos no mesmo processo compartilham a capacidade para proxies.
 let activeProxy: { abort: AbortController; done: Promise<void> } | undefined;
 let primaryJobs = 0;
+let primaryTail: Promise<void> = Promise.resolve();
 const slotWaiters = new Set<() => void>();
 
 function releaseSlot(): void {
@@ -119,16 +120,36 @@ export async function runStudioPreviewExtraction<T>(task: (signal: AbortSignal) 
   }
 }
 
-export async function runStudioPrimary<T>(task: () => Promise<T>): Promise<T> {
+async function waitPrimary(turn: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return turn;
+  signal.throwIfAborted();
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => { signal.removeEventListener("abort", abort); reject(signal.reason); };
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) return abort();
+    turn.then(() => { signal.removeEventListener("abort", abort); resolve(); }, error => { signal.removeEventListener("abort", abort); reject(error); });
+  });
+}
+
+export async function runStudioPrimary<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted();
   primaryJobs++;
+  const previous = primaryTail;
+  const { promise: finished, resolve } = Promise.withResolvers<void>();
+  // Mesmo uma tarefa cancelada aguarda sua predecessora na cadeia, para não
+  // liberar a próxima enquanto a GPU ainda está ocupada.
+  primaryTail = previous.then(() => finished);
   try {
     const proxy = activeProxy;
     if (proxy) {
       proxy.abort.abort();
-      await proxy.done;
+      await waitPrimary(proxy.done, signal);
     }
+    await waitPrimary(previous, signal);
+    signal?.throwIfAborted();
     return await task();
   } finally {
+    resolve();
     primaryJobs--;
     releaseSlot();
   }

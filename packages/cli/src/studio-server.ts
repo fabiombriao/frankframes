@@ -1357,7 +1357,7 @@ data: ${JSON.stringify(job)}
       let analysis: Awaited<ReturnType<typeof analyzeFaces>>;
       let tracks: ReturnType<typeof trackFaces>;
       try {
-        analysis = await runStudioPrimary(() => (options.reframeAnalyze ?? analyzeFaces)(file, offset, end - start, signal));
+        analysis = await runStudioPrimary(() => (options.reframeAnalyze ?? analyzeFaces)(file, offset, end - start, signal), signal);
         signal.throwIfAborted();
         tracks = trackFaces(analysis.samples, analysis.aspect);
       } catch (error) {
@@ -3523,7 +3523,7 @@ data: ${JSON.stringify(job)}
         const disconnected = () => { if (!res.writableFinished) controller.abort(); };
         res.on("close", disconnected);
         if (res.destroyed) disconnected();
-        try { await runStudioPrimary(() => scenes(scenesMatch[1]!, res, controller.signal)); }
+        try { await runStudioPrimary(() => scenes(scenesMatch[1]!, res, controller.signal), controller.signal); }
         finally { res.off("close", disconnected); }
         return;
       }
@@ -3866,7 +3866,7 @@ data: ${JSON.stringify(job)}
             if (!Number.isFinite(partOffset) || partOffset + length <= partOffset) throw new Error("Intervalo de transcrição inválido.");
             await extract(realFile, partOffset, length, controller.signal, async file => {
               const transcribe = () => transcriber.transcribe(file, { language: language as string | undefined, signal: controller.signal });
-              const part = await (provider === "faster-whisper" || provider === "local" ? runStudioPrimary(transcribe) : transcribe());
+              const part = await (provider === "faster-whisper" || provider === "local" ? runStudioPrimary(transcribe, controller.signal) : transcribe());
               controller.signal.throwIfAborted();
               for (const item of [...part.segments, ...(part.words ?? [])]) {
                 if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw new Error("Tempos de transcrição inválidos.");

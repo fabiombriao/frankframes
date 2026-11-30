@@ -240,8 +240,10 @@ test("fila evita novo render quando o encerramento CEF não pôde ser confirmado
 
 test("export: cancelar aborta o render e o job termina canceled", async () => {
   const seen = { calls: 0 } as { signal?: AbortSignal; calls: number };
-  await withExporter({ render: holdUntilAbort(seen) }, async (exporter, _dir, events) => {
+  const started = Promise.withResolvers<void>();
+  await withExporter({ render: options => { const pending = holdUntilAbort(seen)(options); started.resolve(); return pending; } }, async (exporter, _dir, events) => {
     await exporter.start({ preset: "draft", output: "a.mp4" });
+    await started.promise;
     await exporter.cancel();
     assert.equal(seen.signal?.aborted, true);
     assert.equal(exporter.job()?.status, "canceled");
@@ -405,10 +407,13 @@ test("export: leitura indisponível não inventa tamanho e gera aviso", async ()
 });
 
 test("export: encerramento CEF não confirmado após cancelamento permanece failed", async () => {
+  const started = Promise.withResolvers<void>();
   await withExporter({ render: (options) => new Promise((_resolve, reject) => {
     options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("encerramento não confirmado; diretório de trabalho: C:\\temp\\work dir"), { code: "E_CEF_TERMINATION", workDir: "C:\\temp\\work dir" })), { once: true });
+    started.resolve();
   }) }, async (exporter, _dir, events) => {
     await exporter.start({ preset: "draft", output: "a.mp4" });
+    await started.promise;
     await exporter.cancel();
     assert.equal(exporter.job()?.status, "failed");
     assert.equal(exporter.job()?.error?.code, "E_CEF_TERMINATION");
@@ -439,8 +444,9 @@ test("API: cancelamento com encerramento CEF não confirmado informa diretório 
 
 
 test("export: erro comum após cancelamento não é mascarado", async () => {
-  await withExporter({ render: options => new Promise((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new Error("falha real")), { once: true })) }, async exporter => {
-    await exporter.start({ preset: "draft", output: "a.mp4" }); await exporter.cancel();
+  const started = Promise.withResolvers<void>();
+  await withExporter({ render: options => new Promise((_resolve, reject) => { options.signal?.addEventListener("abort", () => reject(new Error("falha real")), { once: true }); started.resolve(); }) }, async exporter => {
+    await exporter.start({ preset: "draft", output: "a.mp4" }); await started.promise; await exporter.cancel();
     assert.equal(exporter.job()?.status, "failed"); assert.match(exporter.job()?.error?.message ?? "", /falha real/);
   });
 });

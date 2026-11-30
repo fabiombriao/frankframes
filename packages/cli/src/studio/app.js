@@ -2505,7 +2505,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const position = [...state.exportJobs.values()].filter(item => item.status === "queued").findIndex(item => item.id === job.id) + 1;
       exportMessage.textContent = "Na fila · posição " + position;
     }
-    else if (job.status === "running") exportMessage.textContent = job.kind === "review" ? "Gerando cópia de revisão na GPU…" : job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
+    else if (job.status === "running") exportMessage.textContent = job.waitingResources ? "Aguardando recursos de vídeo e IA…" : job.kind === "review" ? "Gerando cópia de revisão na GPU…" : job.stage === null ? "iniciando…" : job.stage + " · " + Math.round(job.percent) + "%";
     else if (job.status === "done") {
       const routes = { "cef-vulkan": "CEF e Vulkan em VRAM", "vulkan-camadas": "Vulkan com captura de camadas", camadas: "render por camadas", integral: "render integral" };
       const route = job.result && routes[job.result.videoRoute];
