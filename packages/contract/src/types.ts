@@ -49,6 +49,8 @@ export interface RawClip {
   playbackRate: number;
   /** Quando false, o áudio muda de tom com a velocidade. Ausente preserva o tom. */
   preservePitch?: boolean;
+  /** Vídeo mantém apenas o quadro de data-offset e fica mudo. */
+  freezeFrame?: true;
   /** Qualidade de fluxo óptico em câmera lenta. Ausente usa amostragem comum. */
   frameInterpolation?: "fast" | "medium" | "slow";
   /** Intensidade da redução de ruído de imagem em Vulkan. Ausente ou zero desliga. */

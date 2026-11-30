@@ -30,6 +30,7 @@ export interface VideoTiming {
   /** `data-offset`: instante dentro da fonte. */
   offset: number;
   playbackRate: number;
+  freezeFrame?: true;
   /** Orientação de exibição da fonte (EDT-86): a que o probe mediu e os frames extraídos já têm. */
   orientation?: VideoOrientation;
 }
@@ -59,6 +60,10 @@ export interface ExtractOptions {
   fps: { num: number; den: number };
   offset?: number;
   duration?: number;
+  /** Decodificação no adaptador NVIDIA Vulkan, com os filtros de orientação da fonte. */
+  vulkanFilters?: string[];
+  /** Limite explícito para frames congelados. */
+  frames?: number;
   /** Cancela o FFmpeg em andamento. */
   signal?: AbortSignal;
   /** Tamanho de exibição medido pelo probe: o primeiro frame extraído precisa ter exatamente este tamanho. */
@@ -261,22 +266,28 @@ export async function probeDuration(ffprobe: string, file: string, signal?: Abor
 export async function extractFrames(options: ExtractOptions): Promise<{ frameCount: number; pattern: string }> {
   await mkdir(options.outDir, { recursive: true });
   const rate = options.fps.den === 1 ? String(options.fps.num) : `${options.fps.num}/${options.fps.den}`;
+  const vulkan = options.vulkanFilters !== undefined;
+  const offsetFrame = Math.round((options.offset ?? 0) * options.fps.num / options.fps.den);
+  const filters = vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
+    ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"] : [`fps=${rate}`];
   const args = [
     "-hide_banner",
     "-loglevel",
     "error",
-    "-autorotate",
+    ...(vulkan ? ["-xerror", "-init_hw_device", "vulkan=preview:NVIDIA", "-filter_hw_device", "preview",
+      "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-noautorotate"] : ["-autorotate"]),
     "-i",
     options.input,
-    ...(options.offset !== undefined ? ["-ss", String(options.offset)] : []),
+    ...(!vulkan && options.offset !== undefined ? ["-ss", String(options.offset)] : []),
     ...(options.duration !== undefined ? ["-t", String(options.duration)] : []),
     "-vf",
-    `fps=${rate}`,
+    filters.join(","),
     // O filtro já amostra na grade desejada. No image2, a sincronização CFR
     // poderá duplicar o primeiro JPEG após um -ss que cai entre quadros.
     "-fps_mode",
     "passthrough",
     "-an",
+    ...(options.frames === undefined ? [] : ["-frames:v", String(options.frames)]),
     "-q:v",
     "2",
     "-start_number",

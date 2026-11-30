@@ -1,11 +1,53 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStudioClipPatch, applyPatches, applyTransition, deleteClip, duplicateClip, editComposition, EditError, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
 import { annotateCompiled } from "../src/compile.ts";
+import { planVideoFrames } from "../src/video-timing.ts";
+
+test("EDT-142 congela em um quadro silencioso e retoma áudio e vídeo vinculados no offset anterior", () => {
+  const source = `<main data-composition-id="c" data-duration="6" data-fps="30" data-ff-markers="0.5,1,3" data-ff-frame-range='{"in":15,"out":120}'><video data-clip-id="v" src="v.mp4" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="1" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" src="a.wav" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="2" data-playback-rate="2"></audio><div data-clip-id="cue" data-start="v + 0.25" data-duration="1">Depois</div></main>`;
+  let n = 0;
+  const frozen = insertFreezeFrame(source, "v", 30, 15, () => "f" + ++n);
+  const after = loadComposition(frozen.source);
+  assert.equal(after.ok, true);
+  assert.deepEqual(after.duration, { kind: "authored", seconds: 6.5 });
+  assert.deepEqual(readCompositionFrameRange(frozen.source), { in: 15, out: 135 });
+  assert.deepEqual(readCompositionMarkers(frozen.source), [0.5, 1.5, 3.5]);
+  const at = (id: string) => after.clips.find(clip => clip.id === id)!;
+  const hold = at(frozen.freezeId);
+  assert.deepEqual([hold.start, hold.end, hold.offset, hold.freezeFrame, hold.hasAudio], [1, 1.5, 3, true, false]);
+  const resume = at(frozen.resumeId);
+  assert.deepEqual([resume.start, resume.end, resume.offset, resume.playbackRate], [1.5, 3.5, 3, 2]);
+  const links = clipLinkGroups(frozen.source);
+  assert.equal(links.get(frozen.freezeId), undefined);
+  const resumedAudio = after.clips.find(clip => clip.tag === "audio" && links.get(clip.id) === links.get(resume.id))!;
+  assert.deepEqual([resumedAudio.start, resumedAudio.end, resumedAudio.offset], [1.5, 3.5, 4]);
+  assert.equal(at("cue").start, 3.75);
+  assert.deepEqual(planVideoFrames({ start: 1, offset: 3, duration: 0.5, playbackRate: 2, freezeFrame: true },
+    { num: 30, den: 1 }, 36, 44, 0), { seekFrame: 90, sourceEnd: 91, requested: [{ raw: 0, output: 0 }] });
+});
+
+test("EDT-142 pausa no primeiro quadro conserva mídia em FPS fracionário", () => {
+  const source = '<main data-composition-id="c" data-fps="30000/1001" data-duration="2"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="2"></video></main>';
+  const changed = insertFreezeFrame(source, "v", 0, 1, () => "hold");
+  assert.equal(changed.resumeId, "v");
+  const clips = loadComposition(changed.source).clips;
+  assert.ok(Math.abs(clips.find(clip => clip.id === "v")!.start! - 1001 / 30000) < 1e-6);
+  assert.equal(clips.find(clip => clip.id === "hold")?.hasAudio, false);
+});
+
+test("EDT-142 dividir ou aparar uma pausa mantém o mesmo quadro da fonte", () => {
+  const source = '<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="1" data-duration="2" data-offset="0.55" data-freeze-frame="true"></video></main>';
+  const split = splitClip(source, { clipId: "v", at: 2, newId: "b" });
+  assert.deepEqual(loadComposition(split).clips.map(clip => [clip.offset, clip.freezeFrame, clip.hasAudio]),
+    [[0.55, true, false], [0.55, true, false]]);
+  const trimmed = trimClipStart(source, { clipId: "v", start: 2 });
+  assert.equal(loadComposition(trimmed).clips[0]?.offset, 0.55);
+});
 
 test("metades com fade editam volume sem alterar a outra metade e mantêm trilha visual", () => {
   const source = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" src="a.mp4" data-duration="4" data-fade-in="2" data-keyframes='[{"time":0,"x":0,"volume":0.2},{"time":1,"x":10,"volume":0.4},{"time":1.5,"volume":0.5},{"time":4,"x":40,"volume":1}]'></video></main>`;

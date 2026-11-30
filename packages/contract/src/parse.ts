@@ -440,6 +440,17 @@ function buildClip(
     );
   }
   if (MEDIA[tag] === true) clip.hasAudio = tag === "audio" || (tag === "video" && attr(node, "data-has-audio") !== "false");
+  const freeze = attr(node, "data-freeze-frame");
+  if (freeze !== undefined) {
+    if (freeze !== "true" || tag !== "video" || clip.authoredDuration === undefined || clip.frameInterpolation !== undefined) {
+      diagnostics.push(diag(CODES.VIDEO_FREEZE_INVALID, "error", `data-freeze-frame inválido em "${id}"`, {
+        clipId: id, hint: 'use "true" em um vídeo com duração explícita e interpolação desligada',
+      }));
+    } else {
+      clip.freezeFrame = true;
+      clip.hasAudio = false;
+    }
+  }
   const preservePitch = attr(node, "data-preserve-pitch");
   if (preservePitch !== undefined) {
     if ((tag !== "audio" && tag !== "video") || (preservePitch !== "true" && preservePitch !== "false")) {

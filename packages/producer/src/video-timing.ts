@@ -4,7 +4,7 @@ import type { Fps } from "@frankframes/contract";
 
 /** Planeja a grade de uma fonte independentemente das demais fontes da cena. */
 export function planVideoFrames(
-  timing: { start: number; offset: number; duration: number; playbackRate: number },
+  timing: { start: number; offset: number; duration: number; playbackRate: number; freezeFrame?: true },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
   sampleFps?: Fps,
@@ -20,6 +20,7 @@ export function planVideoFrames(
   const frameSeconds = sourceFps.den / sourceFps.num;
   const framesPerSecond = sourceFps.num / sourceFps.den;
   const seekFrame = Math.round(timing.offset / frameSeconds);
+  if (timing.freezeFrame) return { seekFrame, sourceEnd: seekFrame + 1, requested: [{ raw: 0, output: 0 }] };
   const maxFrame = Math.max(0, Math.ceil(timing.duration * timing.playbackRate / frameSeconds - 1e-9) - 1);
   const phaseTolerance = sampleFps === undefined ? 0 : 1e-9;
   const requested: Array<{ raw: number; output: number }> = [];

@@ -1085,3 +1085,42 @@ export function removeCaptionInterval(html: string, start: number, end: number):
   }
   return result;
 }
+
+/** Atrasa as falas posteriores e segura o destaque corrente durante uma pausa da fonte. */
+export function insertCaptionPause(html: string, at: number, length: number): string {
+  const point = toMs(at);
+  const pause = toMs(at + length) - point;
+  if (!Number.isFinite(at) || !Number.isFinite(length) || at < 0 || pause <= 0) throw unreadable("pausa de legenda inválida");
+  const { options, cues } = parseCaptions(html);
+  const composition = loadComposition(html);
+  if (!composition.ok || composition.duration.kind === "unresolved" || composition.clips.length !== cues.length) {
+    throw unreadable("a faixa contém elementos que a pausa não consegue preservar");
+  }
+  changeCaptionVisual(html);
+  const later = (time: number) => time >= point ? time + pause : time;
+  let result = html;
+  for (const cue of cues.toReversed()) {
+    const from = toMs(Number(cue.start));
+    const to = from + toMs(Number(cue.duration));
+    if (to <= point) continue;
+    const previous = html.slice(cue.startOffset, cue.endOffset);
+    const input = (cue.words ?? []).map(word => ({ ...word, at: (word.fromMs - from) / 1000 }));
+    if (previous !== renderCue({ id: cue.id, start: cue.start, duration: cue.duration, text: cue.text, words: input }, options)) {
+      throw unreadable(`legenda ${cue.id} tem edição manual incompatível com a pausa`);
+    }
+    if (options.motion && from < point) throw unreadable(`a pausa atravessa a animação da legenda ${cue.id}`);
+    const newFrom = later(from);
+    const words = input.map(word => {
+      const fromMs = later(word.fromMs);
+      const until = word.fromMs + word.forMs;
+      const last = until > point || word.fromMs >= point ? until + pause : until;
+      return { ...word, fromMs, forMs: last - fromMs, at: (fromMs - newFrom) / 1000 };
+    });
+    const element = renderCue({ id: cue.id, start: String(newFrom / 1000), duration: String((later(to) - newFrom) / 1000), text: cue.text, words }, options);
+    result = result.slice(0, cue.startOffset) + element + result.slice(cue.endOffset);
+  }
+  if (composition.duration.kind === "authored" && composition.duration.seconds > at) {
+    result = editComposition(result, { duration: later(toMs(composition.duration.seconds)) / 1000 });
+  }
+  return result;
+}

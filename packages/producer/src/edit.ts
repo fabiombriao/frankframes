@@ -1016,7 +1016,7 @@ export function splitClip(source: string, request: SplitRequest): string {
     copyAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
     copyAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
-  if (clip.tag === "video" || clip.tag === "audio") copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
+  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame) copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
   const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes }]);
 
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
@@ -1302,7 +1302,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   if (media) {
     if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
-    const offset = clip.offset + delta * clip.playbackRate;
+    const offset = clip.freezeFrame ? clip.offset : clip.offset + delta * clip.playbackRate;
     if (offset < -1e-9) {
       const earliest = clip.start - clip.offset / clip.playbackRate;
       throw new EditError(
@@ -1541,6 +1541,143 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
   result = applyPatches(result, ids.map(clipId => ({ clipId, attributes: { [LINK_GROUP_ATTR]: request.newGroupId } })));
   if (!loadComposition(result).ok) return fail("corte resultaria em composição inválida");
   return result;
+}
+
+/** Insere uma pausa no relógio de uma fonte e conserva o offset do trecho que retoma. */
+export function insertFreezeFrame(source: string, clipId: string, frame: number, count: number, freshId: () => string,
+  retimedHosts: ReadonlySet<string> = new Set(),
+): { source: string; freezeId: string; resumeId: string } {
+  const fail = (message: string): never => { throw new EditError("E_SPLIT_UNSUPPORTED", message); };
+  const composition = loadComposition(source);
+  if (!composition.ok || composition.duration.kind === "unresolved" ||
+      !Number.isSafeInteger(frame) || frame < 0 || !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(frame + count)) {
+    return fail("informe quadro e duração válidos");
+  }
+  const frameSeconds = composition.fps.den / composition.fps.num;
+  const at = frame * frameSeconds;
+  const length = count * frameSeconds;
+  // Divisão e atributos temporais arredondam para microssegundos.
+  const epsilon = 2e-6;
+  const selected = topLevelClip(composition, clipId, "E_SPLIT_UNSUPPORTED");
+  if (selected.tag !== "video" || !selected.mediaSrc || selected.freezeFrame || selected.start === undefined ||
+      selected.end === undefined || selected.end - at < frameSeconds - epsilon || at < selected.start - epsilon ||
+      at >= composition.duration.seconds - epsilon || selected.children.length) {
+    return fail("posicione o playhead dentro de um clip de vídeo editável");
+  }
+  const groups = clipLinkGroups(source);
+  const priorIds = explicitClipIds(source);
+  const group = groups.get(clipId);
+  const members = group ? composition.clips.filter(clip => groups.get(clip.id) === group) : [selected];
+  const atStart = Math.abs(at - selected.start) <= epsilon;
+  for (const member of members) {
+    if (member.start === undefined || member.end === undefined || (member.tag !== "audio" && member.tag !== "video") ||
+        member.end - at < frameSeconds - epsilon || (atStart ? Math.abs(member.start - at) > epsilon : member.start >= at - epsilon)) {
+      return fail("os clips vinculados precisam cobrir juntos o ponto da pausa");
+    }
+    if ([...walk([locateClip(source, member.id).node])].some(node => attr(node, "id") !== undefined || node.nodeName === "script")) {
+      return fail(`o congelamento duplicaria identificador HTML ou script de "${member.id}"`);
+    }
+  }
+  for (const clip of composition.clips) {
+    if (clip.start === undefined || clip.end === undefined) return fail("resolva a duração de todos os clips antes de congelar");
+    if (clip.startExpr.kind !== "reference" || !priorIds.has(clip.id) ||
+        attr(locateClip(source, clip.id).node, "data-transition") === undefined) continue;
+    const partnerId = clip.startExpr.refId;
+    const partner = composition.clips.find(item => item.id === partnerId);
+    if (partner?.end !== undefined && clip.start <= at + epsilon && partner.end > at + epsilon) {
+      return fail(`o ponto da pausa está dentro da transição de "${clip.id}"`);
+    }
+  }
+  let next = source;
+  let resumeId = clipId;
+  if (!atStart && group) {
+    const newIds = Object.fromEntries(members.map(member => [member.id, freshId()]));
+    resumeId = newIds[clipId]!;
+    next = splitLinkedClips(source, { groupId: group, at, newGroupId: freshId(), newIds });
+  } else if (!atStart) {
+    resumeId = freshId();
+    next = splitClip(source, { clipId, at, newId: resumeId });
+  }
+  const separated = loadComposition(next);
+  const moved = (clip: ResolvedClip) => clip.start! >= at - epsilon;
+  const extended = (clip: ResolvedClip) => !moved(clip) && retimedHosts.has(clip.id) && clip.end! > at + epsilon;
+  const roots = new Map(separated.clips.map(clip => [clip.id, clip]));
+  const explicit = explicitClipIds(next);
+  const separatedGroups = clipLinkGroups(next);
+  const movesByGroup = new Map<string, boolean>();
+  for (const [id, linked] of separatedGroups) {
+    const moves = moved(roots.get(id)!);
+    if (movesByGroup.has(linked) && movesByGroup.get(linked) !== moves) return fail(`a pausa deslocaria apenas parte do vínculo de "${id}"`);
+    movesByGroup.set(linked, moves);
+  }
+  const patches: ClipPatch[] = [];
+  for (const clip of separated.clips) {
+    const expr = clip.startExpr;
+    const delta = moved(clip) ? length : 0;
+    const attributes: Record<string, string> = {};
+    if (extended(clip)) {
+      if (!clip.isSubComposition || !explicit.has(clip.id)) return fail(`faixa de legendas "${clip.id}" inválida`);
+      attributes["data-duration"] = seconds(clip.end! - clip.start! + length);
+    }
+    if (expr.kind === "absolute") {
+      if (delta !== 0) {
+        if (!explicit.has(clip.id)) return fail(`dê um ID explícito ao clip "${clip.id}" antes de deslocar`);
+        attributes["data-start"] = seconds(clip.start! + delta);
+      }
+    } else {
+      const partner = roots.get(expr.refId);
+      const adjustment = delta - (partner && (moved(partner) || extended(partner)) ? length : 0);
+      if (adjustment !== 0) {
+        if (!partner || !explicit.has(clip.id)) return fail(`o clip "${clip.id}" depende de tempo de outro escopo`);
+        if (attr(locateClip(next, clip.id).node, "data-transition") !== undefined) return fail(`a pausa alteraria a transição de "${clip.id}"`);
+        attributes["data-start"] = `${expr.refId}${refSuffix(expr.offset + adjustment)}`;
+      }
+    }
+    if (Object.keys(attributes).length) patches.push({ clipId: clip.id, attributes });
+  }
+  next = applyPatches(next, patches);
+  const freezeId = freshId();
+  next = duplicateClip(next, { clipId: resumeId, at, newId: freezeId }).source;
+  next = migrateVolumeKeyframes(next, freezeId, "separate");
+  next = applyPatches(next, [{ clipId: freezeId, attributes: {
+    "data-freeze-frame": "true", "data-duration": seconds(length), "data-has-audio": "false", "data-ff-link-group": null,
+    "data-frame-interpolation": null, "data-video-stabilize": null, "data-audio-role": null,
+    "data-fade-in": null, "data-fade-out": null, "data-fade-elapsed": null, "data-fade-duration": null,
+    "data-volume-keyframes": null, "data-volume-window-start": null, "data-volume-window-duration": null,
+    "data-volume-elapsed": null, "data-volume-extension-keyframes": null,
+    "data-ff-label": "Quadro congelado",
+  } }]);
+  const markers = readCompositionMarkers(source);
+  const range = readCompositionFrameRange(source);
+  const moveFrame = (index: number | null) => index !== null && index >= frame ? index + count : index;
+  const properties: CompositionPatch = {
+    ...(composition.duration.kind === "authored" ? { duration: composition.duration.seconds + length } : {}),
+    ...(markers.length ? { markers: markers.map(time => time >= at - epsilon ? time + length : time) } : {}),
+    ...(range ? { frameRange: { in: moveFrame(range.in), out: moveFrame(range.out) } } : {}),
+  };
+  if (Object.keys(properties).length) next = editComposition(next, properties);
+  const after = loadComposition(next);
+  const hold = after.clips.find(clip => clip.id === freezeId);
+  if (!after.ok || !hold?.freezeFrame || hold.hasAudio || hold.offset !== roots.get(resumeId)!.offset) {
+    return fail("a pausa deixaria a composição inválida");
+  }
+  const afterGroups = clipLinkGroups(next);
+  if (afterGroups.size !== separatedGroups.size || [...afterGroups].some(([id, key]) => separatedGroups.get(id) !== key)) {
+    return fail("a pausa alteraria um vínculo de mídia");
+  }
+  for (const [id, clip] of roots) {
+    const target = after.clips.find(item => item.id === id);
+    const delta = moved(clip) ? length : 0;
+    const children = flatten(clip.children);
+    if (!target || target.start === undefined || target.end === undefined ||
+        Math.abs(target.start - clip.start! - delta) > epsilon ||
+        Math.abs(target.end - clip.end! - delta - (extended(clip) ? length : 0)) > epsilon ||
+        target.offset !== clip.offset || target.playbackRate !== clip.playbackRate ||
+        flatten(target.children).some((child, i) => child.start !== children[i]?.start)) {
+      return fail(`a pausa alteraria a janela de origem de "${id}"`);
+    }
+  }
+  return { source: next, freezeId, resumeId };
 }
 
 /** Remove um intervalo da timeline e fecha a lacuna em todas as faixas. */

@@ -30,8 +30,12 @@ export function frameCacheKey(input: {
   fps: { num: number; den: number };
   offset: number;
   duration: number;
+  vulkan?: boolean;
+  frames?: number;
 }): string {
-  const window = `v2:${input.fps.num}/${input.fps.den}@${input.offset.toFixed(3)}-${input.duration.toFixed(3)}`;
+  const window = input.vulkan || input.frames !== undefined
+    ? `v3:${input.vulkan ? "vulkan-nvidia" : "legacy"}:${input.fps.num}/${input.fps.den}@${input.offset.toFixed(9)}-${input.duration.toFixed(9)}:${input.frames ?? ""}`
+    : `v2:${input.fps.num}/${input.fps.den}@${input.offset.toFixed(3)}-${input.duration.toFixed(3)}`;
   return `${input.digest.slice(0, 16)}-${createHash("sha256").update(window).digest("hex").slice(0, 8)}`;
 }
 
@@ -190,6 +194,8 @@ export async function extractFramesCached(
     fps: options.fps,
     offset: options.offset ?? 0,
     duration: options.duration ?? 0,
+    vulkan: options.vulkanFilters !== undefined,
+    frames: options.frames,
   });
   const dir = join(root, key);
 

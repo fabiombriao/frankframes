@@ -63,6 +63,9 @@ import { setupTranscriptReview } from "/transcript-review.js";
   const fieldRole = document.getElementById("fieldRole");
   const fieldRate = document.getElementById("fieldRate");
   const fieldPreservePitch = document.getElementById("fieldPreservePitch");
+  const freezeControls = document.getElementById("freezeControls");
+  const freezeDuration = document.getElementById("freezeDuration");
+  const freezeButton = document.getElementById("freezeAtPlayhead");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -355,6 +358,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       volume: asNumber(raw.volume),
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
+      freezeFrame: raw.freezeFrame === true,
       preservePitch: raw.preservePitch !== false,
       frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
       videoDenoise: asNumber(raw.videoDenoise) ?? 0,
@@ -850,6 +854,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
     showField(fieldRate, formatNumber(clip.playbackRate));
     document.getElementById("pitchField").hidden = !clip.hasAudio || !clip.editable;
     fieldPreservePitch.checked = clip.preservePitch;
+    freezeControls.hidden = clip.tag !== "video" || !clip.editable || !clip.mediaSrc || clip.freezeFrame || clip.parentId !== null;
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
     document.getElementById("interpolationField").hidden = hideVideoEffects;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
@@ -2780,6 +2785,44 @@ import { setupTranscriptReview } from "/transcript-review.js";
         return null;
     }
   }
+
+  freezeButton.addEventListener("click", async () => {
+    const clip = findClip(state.selectedId);
+    if (!clip || freezeControls.hidden || freezeButton.disabled) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Aplique ou descarte a edição em curso primeiro." }]);
+      return;
+    }
+    const framesPerSecond = state.fps;
+    const frame = Math.round(state.playhead * framesPerSecond);
+    const count = Math.round(freezeDuration.valueAsNumber * framesPerSecond);
+    const at = frame / framesPerSecond;
+    if (!Number.isSafeInteger(count) || count < 1 || clip.start === null || clip.end === null || at < clip.start - 1e-8 || at >= clip.end - 1e-8) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Posicione o playhead no vídeo e informe uma pausa de pelo menos um quadro." }]);
+      return;
+    }
+    freezeButton.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/freeze", { frame, count, revision: state.markerRevision });
+      if (!result.ok) {
+        renderDiagnostics(inspectorDiagnostics, result.diagnostics);
+        return;
+      }
+      applyHistory(result.payload.history);
+      await refreshComposition();
+      if (state.selectedId === clip.id && findClip(result.payload.freezeId)) {
+        selectClip(result.payload.freezeId);
+        seekPreview(at, true);
+      }
+    } finally {
+      freezeButton.disabled = false;
+    }
+  });
+  freezeDuration.addEventListener("keydown", event => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    freezeButton.click();
+  });
 
   async function applyChanges(textFormat) {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
@@ -5537,13 +5580,13 @@ import { setupTranscriptReview } from "/transcript-review.js";
   });
 
   inspector.addEventListener("input", (event) => {
-    if (event.target.closest?.(".text-format-controls")) return;
+    if (event.target === freezeDuration || event.target.closest?.(".text-format-controls")) return;
     updateFadeWarning();
     state.inspectorDirty = true;
   });
 
   inspector.addEventListener("change", (event) => {
-    if (event.target.closest?.(".text-format-controls")) return;
+    if (event.target === freezeDuration || event.target.closest?.(".text-format-controls")) return;
     state.inspectorDirty = true;
   });
 

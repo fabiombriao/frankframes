@@ -21,7 +21,7 @@ import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
-  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame,
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionShadow,
@@ -43,6 +43,7 @@ import {
   authoredClipLabels,
   parseTextFormatEdits, TextFormatError, TEXT_FORMAT_ATTR,
   editCaptionText,
+  insertCaptionPause,
   removeCaptionInterval,
   shiftCaptions,
   editCaptionTiming,
@@ -1372,6 +1373,7 @@ data: ${JSON.stringify(job)}
         end: clip.end ?? null,
         offset: clip.offset,
         playbackRate: clip.playbackRate,
+        freezeFrame: clip.freezeFrame === true,
         preservePitch: clip.preservePitch !== false,
         frameInterpolation: clip.frameInterpolation ?? null,
         videoDenoise: clip.videoDenoise ?? 0,
@@ -2183,7 +2185,8 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(400, "E_BODY_INVALID", "informe clipId, src e revision");
     const source = await readLocked(entryPath, "utf8");
     if (expected !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "arquivo alterado; recarregue a composição");
-    const clip = loadComposition(source).clips.find((item) => item.id === clipId);
+    const composition = loadComposition(source);
+    const clip = composition.clips.find((item) => item.id === clipId);
     if (!clip || !explicitClipIds(source).has(clipId) || !["img", "audio", "video"].includes(clip.tag) || clip.isSubComposition || !clip.mediaSrc || !subCompositionPath(clip.mediaSrc))
       throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "clip de mídia da composição raiz não suportado");
     await safeProjectFile(subCompositionPath(clip.mediaSrc)!);
@@ -2211,7 +2214,7 @@ data: ${JSON.stringify(job)}
       await safeProjectFile(file);
       if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
-      const required = clip.offset + duration * clip.playbackRate;
+      const required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : duration * clip.playbackRate);
       if (!Number.isFinite(required) || measured < required)
         throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `mídia ${src} tem ${measured} s; o clip precisa de ${required} s (offset ${clip.offset} s, duração ${duration} s, velocidade ${clip.playbackRate})`);
     }
@@ -2575,7 +2578,8 @@ data: ${JSON.stringify(job)}
           const result = allAfter.find(item => item.id === c.id);
           const selected = members.includes(c.id);
           const close = (a: number | undefined, b: number | undefined, rounding = 0) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= rounding + 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
-          if (!result || !close(result.start, selected ? start : c.start, 1e-12) || !close(result.end, c.end, 1e-12) || !close(result.offset, selected ? c.offset + (result.start! - c.start!) * c.playbackRate : c.offset, selected ? 0.5e-12 : 0) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
+          const offset = selected && !c.freezeFrame ? c.offset + ((result?.start ?? start) - c.start!) * c.playbackRate : c.offset;
+          if (!result || !close(result.start, selected ? start : c.start, 1e-12) || !close(result.end, c.end, 1e-12) || !close(result.offset, offset, selected ? 0.5e-12 : 0) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
         }
       } else next = trimClipStart(source, { clipId, start });
     } catch (error) {
@@ -2879,6 +2883,10 @@ data: ${JSON.stringify(job)}
     if (matches.length !== 1 || matches[0]!.parentId !== null)
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Não é possível identificar com segurança a fonte e o tempo de um clip em subcomposição ou com ID duplicado. Use um vídeo de topo com ID único.");
     const clip = matches[0]!.clip;
+    if (clip.freezeFrame) {
+      sendJson(res, 200, { times: [], flashTimes: [], revision, route: "quadro estático" });
+      return;
+    }
     if (clip.tag.toLowerCase() !== "video" || !clip.mediaSrc || clip.start === undefined || clip.end === undefined || !(clip.end > clip.start) || !(clip.playbackRate > 0))
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Selecione um vídeo com intervalo resolvido.");
     const relative = clip.mediaSrc;
@@ -3432,6 +3440,57 @@ data: ${JSON.stringify(job)}
         const extractMatch = /^([^/]+)\/extract-audio$/.exec(rest);
         if (extractMatch !== null) {
           await serial(() => extractAudio(extractMatch[1]!, req, res));
+          return;
+        }
+        const freezeMatch = /^([^/]+)\/freeze$/.exec(rest);
+        if (freezeMatch !== null) {
+          await serial(async () => {
+            const clipId = freezeMatch[1]!;
+            const body = objectBody(await bodyJson(req));
+            const frame = numeric(body, "frame");
+            const count = numeric(body, "count");
+            const source = await readLocked(entryPath, "utf8");
+            if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+            try {
+              const root = loadComposition(source);
+              const frameSeconds = root.fps.den / root.fps.num;
+              const at = frame * frameSeconds;
+              const hostIds = await captionHostIds(root.clips);
+              const retimed = new Set<string>();
+              const captionFiles = new Map<string, string>();
+              const changes: Array<{ path: string; before: string; after: string }> = [];
+              for (const host of root.clips) {
+                if (!hostIds.has(host.id) || host.start === undefined || host.end === undefined ||
+                    at <= host.start + 2e-6 || at >= host.end - 2e-6) continue;
+                if (host.offset !== 0 || host.playbackRate !== 1 || root.motion[host.id]) {
+                  throw new ReplyError(400, "E_SPLIT_UNSUPPORTED", "A pausa atravessa uma faixa de legendas com janela ou animação personalizada.");
+                }
+                const { file, html } = await captionsFile(host.id, root);
+                await exclusiveCaption(source, file);
+                const after = insertCaptionPause(html, at - host.start, count * frameSeconds);
+                if (after !== html) {
+                  captionFiles.set(file, after);
+                  changes.push({ path: relative(entryDir, file).replaceAll("\\", "/"), before: html, after });
+                }
+                retimed.add(host.id);
+              }
+              const result = insertFreezeFrame(source, clipId, frame, count, () => `pausa-${crypto.randomUUID()}`, retimed);
+              const label = `congelar quadro de ${clipId}`;
+              await validatedTree(result.source, "A pausa deixaria a composição inválida.", captionFiles);
+              if (changes.length > 0) {
+                await fileSerial(entryPath, async () => {
+                  history.commit(label, { version: 1, changes: [{ path: entryName, before: source, after: result.source }, ...changes] });
+                });
+                subCompositionChanged();
+              } else {
+                await commit(label, source, result.source, entryPath, true);
+              }
+              sendJson(res, 200, { ok: true, freezeId: result.freezeId, resumeId: result.resumeId, history: history.state() });
+            } catch (error) {
+              if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+              throw error;
+            }
+          });
           return;
         }
         const splitMatch = /^([^/]+)\/split$/.exec(rest);

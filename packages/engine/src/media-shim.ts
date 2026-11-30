@@ -191,7 +191,7 @@ export const MEDIA_SHIM_SOURCE = `(() => {
     const pending = [];
     const requested = [];
     for (const entry of entries) {
-      const raw = Math.floor((seconds - entry.clip.start) * entry.clip.playbackRate * fps);
+      const raw = entry.clip.freezeFrame ? 0 : Math.floor((seconds - entry.clip.start) * entry.clip.playbackRate * fps);
       const frame = Math.max(0, Math.min(entry.clip.frameCount - 1, raw));
       if (frame === entry.lastFrame) continue;
       entry.img.src = "/__ff_media/" + entry.clip.dir + "/" + String(frame).padStart(6, "0") + ".jpg";

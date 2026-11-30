@@ -396,7 +396,8 @@ async function buildLayeredArgs(
   // Um único decoder alimenta os dois recortes quando ambos mostram o mesmo trecho.
   const shared = topSource !== undefined && bottomSource !== undefined && topSource.input === bottomSource.input &&
     topSource.timing.start === bottomSource.timing.start && topSource.timing.duration === bottomSource.timing.duration &&
-    topSource.timing.offset === bottomSource.timing.offset && topSource.timing.playbackRate === bottomSource.timing.playbackRate;
+    topSource.timing.offset === bottomSource.timing.offset && topSource.timing.playbackRate === bottomSource.timing.playbackRate &&
+    topSource.timing.freezeFrame === bottomSource.timing.freezeFrame;
   let stream = 0;
   let segment = 0;
   const videoLabels: string[] = [];
@@ -418,7 +419,7 @@ async function buildLayeredArgs(
         const current = sequence[end]!;
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sources.find(({ timing }) => timing.clipId === current.clipId);
-        if (!next || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
+        if (!next || source.timing.freezeFrame || next.timing.freezeFrame || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
             next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||

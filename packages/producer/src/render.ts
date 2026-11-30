@@ -20,7 +20,8 @@ import type { EncodeRun } from "./pipe-encode.ts";
 import { audioClipsFor } from "./preview-audio.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
-import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate } from "./layered-vram.ts";
+import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
+import { physicalVideoGpuPolicy } from "./video-gpu-policy.ts";
 import type { OutputColorProfile } from "./layered-vram.ts";
 import type { LayeredCapture } from "./layered-capture.ts";
 import { encodeLayers, probeLayeredVram } from "./layered-encode.ts";
@@ -285,6 +286,10 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   let mediaDir: string | undefined;
   let manifest: MediaManifest | undefined;
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
+  const containsFreeze = videos.some(({ clip }) => clip.freezeFrame === true);
+  if (options.rejectGpuVideoEffects && containsFreeze && await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) !== "cpu") {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "o congelamento de quadro em GPU exige exportação AV1 com CEF/Vulkan");
+  }
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.frameInterpolation !== undefined)) {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a câmera lenta interpolada exige exportação AV1 com CEF/Vulkan");
   }
@@ -303,6 +308,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     mediaDir = assetPath("cache", "frames");
     manifest = { fps, clips: [] };
   }
+  const previewGpu = manifest !== undefined && containsFreeze &&
+    await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) === "nvidia";
   for (const { clip, start } of videos) {
     throwIfCanceled(signal, "extract");
     const clipDuration = clip.authoredDuration ?? Math.max(0, seconds - start);
@@ -314,6 +321,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       duration: clipDuration,
       offset: clip.offset,
       playbackRate: clip.playbackRate,
+      ...(clip.freezeFrame ? { freezeFrame: true as const } : {}),
       orientation: { rotation: info.rotation, mirrored: info.mirrored, displayWidth: info.displayWidth, displayHeight: info.displayHeight },
     };
     const input = resolve(entryDir, clip.mediaSrc!);
@@ -327,13 +335,16 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
     let extracted: Awaited<ReturnType<typeof extractFramesCached>>;
     try {
+      if (previewGpu && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
       extracted = await extractFramesCached({
         ffmpeg,
         input,
         outDir: join(mediaDir, dir),
         fps,
         offset: clip.offset,
-        duration: clipDuration * clip.playbackRate,
+        duration: clip.freezeFrame ? fps.den / fps.num : clipDuration * clip.playbackRate,
+        ...(clip.freezeFrame ? { frames: 1 } : {}),
+        ...(previewGpu ? { vulkanFilters: vulkanRotation(info.rotation, info.displayWidth, info.displayHeight) } : {}),
         expectDisplay: { width: info.displayWidth, height: info.displayHeight },
         ...(signal !== undefined ? { signal } : {}),
       });
@@ -687,6 +698,9 @@ async function renderPipeline(
     }
     if (cefExecutable === undefined && layered?.some(source => source.videoMatte !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "remoção de fundo requer o helper CEF/Vulkan");
+    }
+    if (cefExecutable === undefined && layered?.some(source => source.timing.freezeFrame)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento de quadro em GPU requer o helper CEF/Vulkan");
     }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");
