@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { parse, serialize } from "parse5";
@@ -158,20 +158,42 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
   const innerStyle = root ? attr(root, "style") : undefined;
   if (innerStyle !== undefined && attr(node, "style") === undefined) setAttr(node, "style", innerStyle);
 
-  const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
-  rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);
-
   if (attr(node, "data-ff-isolate-css") === "true") {
     const descendants = [...walk(inlined)];
-    if (descendants.some(child => child.nodeName === "script" || child.nodeName === "link" || attr(child, "data-composition-src") !== undefined)) throw new Error("isolamento CSS não suporta scripts, folhas externas ou subcomposições aninhadas");
+    if (descendants.some(child => child.nodeName === "script" || attr(child, "data-composition-src") !== undefined)) throw new Error("isolamento CSS não suporta scripts ou subcomposições aninhadas");
+    const origins = new Map<P5Node, string>();
+    for (const child of descendants.filter(item => item.nodeName === "link")) {
+      const href = attr(child, "href");
+      if (attr(child, "rel")?.toLowerCase() !== "stylesheet" || !href || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(href) || /[?#\\]/.test(href) || (child.attrs ?? []).some(a => !["rel", "href", "media", "type", "data-ff-origin-node"].includes(a.name)) || (attr(child, "type") && attr(child, "type") !== "text/css")) throw new Error("folha externa ou link CSS não suportado");
+      const cssFile = resolve(dirname(absolute), href);
+      const cssRelative = relative(ctx.entryDir, cssFile);
+      if (!cssRelative || cssRelative === ".." || cssRelative.startsWith(`..${sep}`) || isAbsolute(cssRelative)) throw new Error("folha CSS fora da composição");
+      let content = ctx.files.get(cssFile);
+      if (content === undefined) {
+        const realRoot = await realpath(ctx.entryDir);
+        const realFile = await realpath(cssFile);
+        const actual = relative(realRoot, realFile);
+        if (!actual || actual === ".." || actual.startsWith(`..${sep}`) || isAbsolute(actual)) throw new Error("folha CSS fora da composição");
+        content = await ctx.readSource(cssFile);
+      }
+      child.nodeName = "style"; child.tagName = "style";
+      child.attrs = (child.attrs ?? []).filter(a => a.name === "media" || a.name === "type");
+      child.childNodes = [{ nodeName: "#text", value: content, parentNode: child }];
+      origins.set(child, cssRelative.split(sep).join("/"));
+    }
+    const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
+    rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);
     const styleNodes = descendants.filter(child => child.nodeName === "style");
     const sheets = styleNodes.map(style => (style.childNodes ?? []).map(child => child.value ?? "").join(""));
     const styledNodes = [node, ...descendants].filter(child => attr(child, "style") !== undefined);
     const scopeId = `instance-${ctx.cssScopes.next++}`;
-    const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId, relativePath.split(sep).join("/"));
-    styleNodes.forEach((style, index) => { if (style.childNodes?.[0]) style.childNodes[0].value = isolated.sheets[index]; });
+    const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId, styleNodes.map(style => origins.get(style) ?? relativePath.split(sep).join("/")));
+    styleNodes.forEach((style, index) => { if (style.childNodes?.[0]) style.childNodes[0].value = isolated.sheets[index]; else style.childNodes = [{ nodeName: "#text", value: isolated.sheets[index], parentNode: style }]; });
     styledNodes.forEach((child, index) => setAttr(child, "style", isolated.inlineStyles[index]!));
     setAttr(node, "data-ff-css-scope", scopeId);
+  } else {
+    const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
+    rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);
   }
 
   await inlineAll(inlined, { ...ctx, depth: ctx.depth + 1, ancestors: [...ctx.ancestors, absolute] });

@@ -5,7 +5,7 @@ import { resolveChrome } from "@frankframes/engine";
 import { isolateBlockCss, isolateBlockCssBundle } from "../src/isolated-css.ts";
 import { compileComposition } from "../src/compile.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
-import { writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 test("CSS isolado renomeia keyframes e recusa dependências globais ambíguas", () => {
@@ -57,8 +57,30 @@ test("compilador isola CSS e animações de subcomposições marcadas", { timeou
     const values = await page.$$eval('.card', nodes => nodes.map(node => ({ color: getComputedStyle(node).color, frames: (node.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().map(frame => frame.opacity) })));
     assert.deepEqual(values, [{ color: 'rgb(255, 0, 0)', frames: ['0.1', '0.2'] }, { color: 'rgb(0, 0, 255)', frames: ['0.8', '0.9'] }]);
   } finally { await browser.close(); }
-  await writeFile(join(dir, "b.html"), '<link rel="stylesheet" href="other.css"><main data-composition-id="sub" data-duration="3"></main>');
-  await assert.rejects(() => compileComposition({ entryDir: dir, entryHtml: entry }), /folhas externas/);
+  await writeFile(join(dir, "b.html"), '<link rel="stylesheet" href="https://example.com/other.css"><main data-composition-id="sub" data-duration="3"></main>');
+  await assert.rejects(() => compileComposition({ entryDir: dir, entryHtml: entry }), /folha externa/);
+});
+
+test("compilador incorpora CSS local isolado com recursos relativos à própria folha", async t => {
+  const dir = await tempDir(t, "ff-css-linked-");
+  await mkdir(join(dir, "cards", "css"), { recursive: true });
+  await writeFile(join(dir, "cards", "css", "block.css"), '.card{background:url(../img/a.png);animation:pulse 2s}@keyframes pulse{from{opacity:0}to{opacity:1}}');
+  await writeFile(join(dir, "cards", "block.html"), '<html><head><link rel="stylesheet" href="css/block.css" media="screen"></head><body><main data-composition-id="sub" data-duration="2"><div class="card" data-clip-id="x" data-start="0" data-duration="2"></div></main></body></html>');
+  const entryHtml = '<main data-composition-id="root" data-duration="3"><div data-clip-id="host" data-composition-src="cards/block.html" data-ff-isolate-css="true" data-start="0" data-duration="2"></div></main>';
+  const compiled = await compileComposition({ entryDir: dir, entryHtml });
+  assert.equal(compiled.composition.ok, true, JSON.stringify(compiled.composition.diagnostics));
+  assert.match(compiled.html, /<style media="screen">/);
+  assert.match(compiled.html, /url\(cards\/img\/a.png\)/);
+  assert.match(compiled.html, /@keyframes ff-instance-0-pulse/);
+  assert.doesNotMatch(compiled.html, /href="css\/block.css"/);
+  await writeFile(join(dir, "cards", "block.html"), '<link rel="stylesheet" href="../../outside.css"><main data-composition-id="sub" data-duration="2"></main>');
+  await assert.rejects(() => compileComposition({ entryDir: dir, entryHtml }), /fora da composição/);
+  const outside = await tempDir(t, "ff-css-outside-");
+  await writeFile(join(outside, "external.css"), '.x{color:red}');
+  try { await symlink(join(outside, "external.css"), join(dir, "cards", "alias.css"), "file"); }
+  catch (error) { if (["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) { t.diagnostic("link simbólico indisponível"); return; } throw error; }
+  await writeFile(join(dir, "cards", "block.html"), '<link rel="stylesheet" href="alias.css"><main data-composition-id="sub" data-duration="2"></main>');
+  await assert.rejects(() => compileComposition({ entryDir: dir, entryHtml }), /fora da composição/);
 });
 
 test("CSS em várias folhas e estilos inline compartilham as animações da instância", () => {
