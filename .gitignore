@@ -9,6 +9,7 @@ vendor/browsers/
 vendor/cef/
 vendor/models/face/
 vendor/models/segmentation/
+vendor/brand-kits/
 vendor/ffmpeg/bin/
 
 .env

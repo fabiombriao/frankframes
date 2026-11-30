@@ -221,6 +221,36 @@ textarea {
   margin-top: 8px;
 }
 
+.brand-dialog[open] {
+  width: min(510px, calc(100vw - 24px));
+  max-height: min(72vh, calc(100vh - 144px));
+}
+.brand-dialog-header, .brand-control-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.brand-dialog-header { align-items: center; }
+.brand-dialog-header h2 { margin: 0; }
+.brand-control-row label { flex: 1; min-width: 0; }
+.brand-dialog .brand-wide { grid-column: 1 / -1; }
+.brand-dialog textarea { width: 100%; resize: vertical; }
+.brand-dialog .export-actions { flex-wrap: wrap; }
+.brand-dialog [data-brand-kind][hidden] { display: none; }
+#brandSaveKit { margin-top: 8px; }
+#brandAssets { margin-top: 12px; border-top: 1px solid var(--border); }
+#brandPreview:not(:empty) {
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+}
+#brandPreview img { width: 56px; height: 56px; object-fit: contain; }
+#brandPreview .brand-swatch { width: 28px; height: 28px; border: 1px solid var(--border); flex: none; }
+
 #exportBatchFields, .export-batch-item {
   margin-top: 10px;
 }

@@ -4,6 +4,7 @@ import { compositionFields, compositionPatch, pastEndNotice } from "/composition
 import { activeCueIndices, captionFrame, captionMatches, captionsSrt, captionsSrtCanReimport, displayNumber, numericChanges, quickAudioFades } from "/inspector.js";
 import { fitPlayerBox, playerViewport } from "/player-fit.js";
 import { createLayerEditor } from "/layers.js";
+import { setupBrandPanel } from "/brand.js";
 
 (() => {
   "use strict";
@@ -46,6 +47,7 @@ import { createLayerEditor } from "/layers.js";
   const clipTagEl = document.getElementById("clipTag");
   const clipIdEl = document.getElementById("clipId");
   const fieldLabel = document.getElementById("fieldLabel");
+  const clipBrandOrigin = document.getElementById("clipBrandOrigin");
   let inspectorRevision = null;
   const fieldStart = document.getElementById("fieldStart");
   const fieldDuration = document.getElementById("fieldDuration");
@@ -336,6 +338,7 @@ import { createLayerEditor } from "/layers.js";
     return {
       id: typeof raw.id === "string" && raw.id ? raw.id : "clip-" + index,
       label: typeof raw.label === "string" ? raw.label : null,
+      brandOrigin: typeof raw.brandOrigin === "string" ? raw.brandOrigin : null,
       linkGroup: typeof raw.linkGroup === "string" ? raw.linkGroup : null,
       isSubComposition: raw.isSubComposition === true,
       tag: typeof raw.tag === "string" && raw.tag ? raw.tag : "div",
@@ -769,6 +772,8 @@ import { createLayerEditor } from "/layers.js";
     fieldLabel.value = clip.label ?? "";
     fieldLabel.defaultValue = fieldLabel.value;
     fieldLabel.disabled = !clip.editable;
+    clipBrandOrigin.hidden = !clip.brandOrigin;
+    clipBrandOrigin.textContent = clip.brandOrigin ? "Procedência · " + clip.brandOrigin : "";
     showField(fieldStart, formatNumber(clip.start));
     showField(fieldDuration, formatNumber(clip.duration));
     showField(fieldOffset, formatNumber(clip.offset));
@@ -4498,6 +4503,19 @@ import { createLayerEditor } from "/layers.js";
     } catch (error) { libraryStatus.textContent = "Falha ao carregar biblioteca: " + error.message; }
   }
   document.getElementById("libraryButton").addEventListener("click", () => { libraryPanel.hidden = !libraryPanel.hidden; if (!libraryPanel.hidden) refreshLibrary(); });
+  setupBrandPanel({
+    diagnostics: renderDiagnostics, mutate, run: runTool,
+    insertionContext() {
+      const position = (readPlayerTime() ?? state.playhead * 1000) / 1000;
+      return { start: toFrame(Math.max(0, position)), compositionRevision: state.markerRevision };
+    },
+    async inserted(payload) {
+      applyHistory(payload.history);
+      state.inspectorDirty = false;
+      await refreshComposition();
+      if (findClip(payload.id)) selectClip(payload.id);
+    },
+  });
   document.getElementById("libraryRefresh").addEventListener("click", refreshLibrary);
   document.getElementById("librarySearch").addEventListener("input", filterLibrary);
   document.getElementById("libraryType").addEventListener("change", filterLibrary);

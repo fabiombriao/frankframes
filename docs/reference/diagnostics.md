@@ -15,6 +15,9 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_BLOCK_UNKNOWN` | erro | studio |
 | `E_BODY_INVALID` | erro | studio |
 | `E_BODY_TOO_LARGE` | erro | studio |
+| `E_BRAND_CONFLICT` | erro | studio |
+| `E_BRAND_INVALID` | erro | studio |
+| `E_BRAND_NOT_FOUND` | erro | studio |
 | `E_BROWSER_CLOSED` | erro | render |
 | `E_BROWSER_PLATFORM_UNSUPPORTED` | erro | plataforma |
 | `E_BROWSER_TIMEOUT` | erro | render |

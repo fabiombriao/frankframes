@@ -81,6 +81,7 @@ import { ExportError, createExporter, exportFrameRange, exportOutputColorProfile
 import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { StudioMultiHistory } from "./studio-multi-history.ts";
+import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, brandStickerRef, listBrandKits, maxStickerBytes, parseBrandAsset, readBrandKit, readBrandSticker, saveBrandKit, storeBrandSticker } from "./studio-brand.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
 import { readJournal, withJournalLock } from "./studio-transaction-journal.ts";
@@ -117,6 +118,8 @@ export interface StudioOptions {
   audioCacheDir?: string;
   /** Cache das waveforms; padrão `cache/waveform` do FRANKFRAMES_HOME. */
   waveformCacheDir?: string;
+  /** Biblioteca de identidade compartilhada, isolável nos testes. */
+  brandKitDir?: string;
   transcribeProvider?: typeof resolveProvider;
   reframeAnalyze?: typeof analyzeFaces;
   transcribeMeasure?: (source: string, signal: AbortSignal) => Promise<number>;
@@ -141,6 +144,7 @@ const STUDIO_FILES: Record<string, string> = {
   "/composition.js": "composition.js",
   "/inspector.js": "inspector.js",
   "/layers.js": "layers.js",
+  "/brand.js": "brand.js",
   "/player-fit.js": "player-fit.js",
   "/style.css": "style.css",
 };
@@ -416,6 +420,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   const entryDir = dirname(entryPath);
   const entryName = basename(entryPath);
   const audioCacheDir = resolve(options.audioCacheDir ?? assetPath("cache", "preview-audio"));
+  const brandRoot = resolve(options.brandKitDir ?? assetPath("brand-kits"));
   const waveformCacheDir = options.waveformCacheDir === undefined ? undefined : resolve(options.waveformCacheDir);
   const port = options.port ?? 0;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -803,6 +808,126 @@ data: ${JSON.stringify(job)}
   const fontAvailable = async (family: (typeof FONT_CATALOG)[number]): Promise<boolean> =>
     (await Promise.all(family.weights.map(async weight => (await statIfPresent(join(assetPath("fonts"), fontFileName(family, weight))))?.isFile() === true))).every(Boolean);
 
+  const brandCatalog = async (method: string, pathname: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (pathname === "/api/brand/kits") {
+      if (method === "GET") {
+        const fonts = await Promise.all(FONT_CATALOG.map(async font => ({ name: font.name, available: await fontAvailable(font) })));
+        sendJson(res, 200, { kits: listBrandKits(brandRoot), fonts });
+        return;
+      }
+      if (method === "POST") {
+        const fields = brandMetadata(await bodyJson(req));
+        const kit = saveBrandKit(brandRoot, null, () => ({ ...fields, assets: [] }));
+        sendJson(res, 201, { kit });
+        return;
+      }
+    }
+    const route = /^\/api\/brand\/kits\/([^/]+)(?:\/assets(?:\/([^/]+)\/(image|insert|delete))?)?$/.exec(pathname);
+    if (!route) throw new BrandKitError(404, "E_BRAND_NOT_FOUND", "Ação da biblioteca de identidade não encontrada.");
+    const id = route[1]!, assetId = route[2], action = route[3];
+    const kit = readBrandKit(brandRoot, id);
+    const item = assetId === undefined ? undefined : kit.assets.find(asset => asset.id === assetId);
+    if (assetId !== undefined && item === undefined) throw new BrandKitError(404, "E_BRAND_NOT_FOUND", "Ativo de marca não encontrado.");
+    if (method === "GET" && action === "image" && item?.kind === "sticker") {
+      send(res, 200, readBrandSticker(brandRoot, item.file), MIME[extname(item.file)] ?? "application/octet-stream");
+      return;
+    }
+    if (method !== "POST" || action === "image") throw new BrandKitError(405, "E_BRAND_INVALID", "Método inválido para esta ação.");
+    const body = brandObject(await bodyJson(req));
+    if (kit.revision !== body.revision) throw new BrandKitError(409, "E_BRAND_CONFLICT", "O kit mudou desde que esta versão foi aberta.");
+    const key = { id, revision: kit.revision };
+    if (action === "insert" && item) {
+      const start = numeric(body, "start");
+      if (start < 0) throw new BrandKitError(400, "E_BRAND_INVALID", "Posicione o playhead dentro da composição.");
+      if (item.kind === "font" || item.kind === "template") {
+        const font = FONT_CATALOG.find(font => font.name === item.family);
+        if (!font || !await fontAvailable(font)) {
+          throw new BrandKitError(400, "E_FONT_UNAVAILABLE", "Instale a família " + item.family + " no catálogo de fontes local antes de inserir.");
+        }
+      }
+      const source = await readLocked(entryPath, "utf8");
+      if (body.compositionRevision !== sourceRevision(source)) {
+        throw new BrandKitError(409, "E_SOURCE_STALE", "A composição mudou. Atualize o playhead antes de inserir.");
+      }
+      const composition = loadComposition(source);
+      const duration = Math.min(3, composition.duration.kind === "authored" ? composition.duration.seconds - start : 3);
+      const root = findRootClose(source);
+      if (root === null || !(duration >= 0.001)) throw new BrandKitError(400, "E_BRAND_INVALID", "Não há espaço para inserir o ativo nesta posição.");
+      const clipId = nextClipId(source);
+      const second = item.kind === "template" ? nextClipId(source + ' data-clip-id="' + clipId + '"') : undefined;
+      const ids = second ? [clipId, second] : [clipId];
+      const src = item.kind === "sticker" ? "assets/identidade/" + clipId + "-" + item.file : undefined;
+      const markup = brandMarkup(kit, item, ids, topTrack(source), start, duration, composition.width ?? 1920, composition.height ?? 1080, src);
+      const next = source.slice(0, root.index) + "\n  " + markup.join("\n  ") + "\n" + source.slice(root.index);
+      await validatedTree(next, "O ativo deixaria a composição inválida.");
+      const target = src ? join(entryDir, src) : undefined;
+      let created = false;
+      try {
+        if (target && item.kind === "sticker") {
+          await safeProjectFile(join(entryDir, "assets"));
+          await safeProjectFile(dirname(target));
+          await mkdir(dirname(target), { recursive: true });
+          await safeProjectFile(target);
+          const bytes = readBrandSticker(brandRoot, item.file);
+          try { await writeFile(target, bytes, { flag: "wx", flush: true }); created = true; }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            if (!(await readFile(target)).equals(bytes)) throw new BrandKitError(409, "E_BRAND_CONFLICT", "Já existe uma cópia diferente deste adesivo no projeto.");
+          }
+        }
+        await commit("inserir " + item.name, source, next, entryPath, false, true);
+      } catch (error) {
+        if (target && created && !(await readLocked(entryPath, "utf8")).includes('src="' + src + '"')) await unlink(target);
+        throw error;
+      }
+      sendJson(res, 200, { ok: true, id: clipId, clips: ids, src, history: history.state() });
+      return;
+    }
+    if (action === "delete" && item) {
+      const updated = saveBrandKit(brandRoot, key, () => ({ ...kit, assets: kit.assets.filter(asset => asset.id !== item.id) }));
+      sendJson(res, 200, { kit: updated });
+      return;
+    }
+    if (!pathname.endsWith("/assets")) {
+      const fields = brandMetadata(body);
+      const updated = saveBrandKit(brandRoot, key, () => ({ ...kit, ...fields }));
+      sendJson(res, 200, { kit: updated });
+      return;
+    }
+    const draft = brandObject(body.asset);
+    const previous = draft.id === undefined ? undefined : kit.assets.find(asset => asset.id === draft.id);
+    if (draft.id !== undefined && (!previous || draft.kind !== previous.kind)) {
+      throw new BrandKitError(400, "E_BRAND_INVALID", "O ativo não existe no kit ou a categoria mudou.");
+    }
+    let sticker: { file: string; sourceName: string } | undefined;
+    let bytes: Buffer | undefined;
+    if (draft.kind === "sticker") {
+      if (draft.source === undefined && previous?.kind === "sticker") {
+        sticker = { file: previous.file, sourceName: previous.sourceName };
+      } else {
+        const src = typeof draft.source === "string" ? draft.source : "";
+        const input = subCompositionPath(src);
+        if (!input || !brandRaster.test(extname(src))) throw new BrandKitError(400, "E_BRAND_INVALID", "Escolha uma imagem PNG, JPEG, WebP ou GIF da pasta deste projeto.");
+        await safeProjectFile(input);
+        const info = await statIfPresent(input);
+        if (!info?.isFile() || info.size > maxStickerBytes) throw new BrandKitError(400, "E_BRAND_INVALID", "Imagem ausente ou maior que 24 MiB.");
+        bytes = await readFile(input);
+        const file = brandStickerRef(bytes, extname(src));
+        try { await measureImageRequest(input, res); }
+        catch (error) { throw new BrandKitError(400, "E_MEDIA_PROBE", "A fonte do adesivo não é uma imagem válida: " + (error as Error).message); }
+        await safeProjectFile(input);
+        if (await hashMedia(input) !== file.split(".")[0]) throw new BrandKitError(409, "E_BRAND_CONFLICT", "A imagem mudou enquanto o adesivo era validado.");
+        sticker = { file, sourceName: basename(src) };
+      }
+    }
+    const asset = parseBrandAsset({ ...draft, origin: typeof draft.origin === "string" && draft.origin.trim() ? draft.origin : kit.origin, file: undefined }, sticker);
+    const updated = saveBrandKit(brandRoot, key, () => {
+      if (asset.kind === "sticker" && bytes !== undefined) storeBrandSticker(brandRoot, asset.file, bytes);
+      return { ...kit, assets: previous ? kit.assets.map(item => item.id === asset.id ? asset : item) : [...kit.assets, asset] };
+    });
+    sendJson(res, 200, { kit: updated, asset });
+  };
+
   /** `GET /api/captions/<hostId>`: as legendas do arquivo, com tempos locais ao host. */
   const listCaptions = async (hostId: string, res: ServerResponse): Promise<void> => {
     const { src, html } = await captionsFile(hostId);
@@ -1146,6 +1271,8 @@ data: ${JSON.stringify(job)}
     const explicit = explicitClipIds(source);
     const authoredText = authoredClipText(source);
     const labels = authoredClipLabels(source);
+    const brandOrigins = source.includes("data-ff-brand-origin")
+      ? authoredClipLabels(source, "data-ff-brand-origin") : undefined;
     const linkGroups = clipLinkGroups(source);
     const instances: Array<{ id: string; instanceId: string; parentInstanceId: string | null; origin: string; absoluteStart: number | null; absoluteEnd: number | null }> = [];
     const instanceSources = new Map<string, string>([[entryPath, sourceRevision(source)]]);
@@ -1218,6 +1345,7 @@ data: ${JSON.stringify(job)}
         id: clip.id,
         linkGroup: parentId === null ? linkGroups.get(clip.id) ?? null : null,
         label: parentId === null && explicit.has(clip.id) ? labels.get(clip.id) ?? null : null,
+        brandOrigin: parentId === null && explicit.has(clip.id) ? brandOrigins?.get(clip.id) ?? null : null,
         tag: clip.tag,
         start: clip.start ?? null,
         duration: clipDuration(clip),
@@ -1684,7 +1812,9 @@ data: ${JSON.stringify(job)}
   const importMedia = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const name = url.searchParams.get("name") ?? "";
     const libraryOnly = url.searchParams.get("libraryOnly") === "1";
-    if (libraryOnly && mediaKind(name) !== "video") throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A segunda câmera precisa ser um arquivo de vídeo.");
+    if (libraryOnly && !["img", "video"].includes(mediaKind(name) ?? "")) {
+      throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "Escolha um arquivo de imagem ou vídeo para a biblioteca.");
+    }
     if (extname(name).toLowerCase() === ".srt") {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -2609,6 +2739,11 @@ data: ${JSON.stringify(job)}
       send(res, 400, "caminho inválido\n", "text/plain; charset=utf-8");
       return;
     }
+    if (pathname === "/api/brand/kits" || pathname.startsWith("/api/brand/kits/")) {
+      if (method === "POST") await serial(() => brandCatalog(method, pathname, req, res));
+      else await brandCatalog(method, pathname, req, res);
+      return;
+    }
 
     if (method === "GET" && pathname === "/api/sounds") {
       send(res, 200, await readLocked(join(STUDIO_DIR, "sounds", "catalog.json")), "application/json; charset=utf-8");
@@ -3270,6 +3405,10 @@ data: ${JSON.stringify(job)}
       if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy();
+        return;
+      }
+      if (error instanceof BrandKitError) {
+        sendJson(res, error.status, { code: error.code, message: error.message });
         return;
       }
       if (error instanceof ReplyError || error instanceof ExportError) {

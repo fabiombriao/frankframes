@@ -1667,6 +1667,14 @@ Na transcrição com provedor compatível com OpenAI, tempos ausentes, vazios, n
 
 Clips de topo com ID explícito podem receber `data-ff-label`, texto autoral opcional exibido na timeline e editado no inspetor. Vazio remove o atributo; sem nome, a timeline usa o ID. A edição exige a revisão exibida, preserva IDs e tempos, escapa o valor no HTML e integra undo/redo. Revisão vencida recusa a alteração.
 
+### Biblioteca de identidade do Studio (EDT-154)
+
+**Identidade** guarda kits nomeados com procedência em `brand-kits` no `FRANKFRAMES_HOME`. Cada kit aceita cores hexadecimais, famílias do catálogo local, formas, adesivos PNG/JPEG/WebP/GIF e modelos de título com fundo, texto, cor e fonte configuráveis. A procedência do kit preenche a de um ativo quando o cadastro não fornece uma específica. O cadastro de adesivo valida o arquivo da biblioteca do projeto e guarda uma cópia local identificada por SHA-256. Uma imagem importada pelo painel fica disponível na biblioteca de mídia sem criar clip.
+
+`GET /api/brand/kits` retorna kits e disponibilidade de fontes locais. `POST` na mesma rota cria um kit. `POST /api/brand/kits/:kit` atualiza seus dados e `POST /api/brand/kits/:kit/assets` cadastra ou edita um ativo. `GET /api/brand/kits/:kit/assets/:ativo/image` serve a miniatura de um adesivo. `POST` com sufixo `/delete` remove um ativo do catálogo. As mutações de kits existentes exigem a revisão atual do kit.
+
+`POST /api/brand/kits/:kit/assets/:ativo/insert` exige também a revisão atual da composição e insere até três segundos no playhead. Um título cria um clip de fundo e outro de texto em faixas distintas, com edição independente. O adesivo recebe cópia própria em `assets/identidade/`. A composição guarda o nome e a procedência em `data-ff-label` e `data-ff-brand-origin`; o inspetor exibe a procedência. Inserir integra o histórico de desfazer/refazer da composição. Um kit alterado em outro Studio afeta as próximas inserções e as edições de catálogo.
+
 ### Biblioteca local do Studio (incremento EDT-126)
 
 A busca pelo caminho completo da fonte, incluindo pastas, ignora acentos, maiúsculas e espaços excedentes e exige todas as palavras em qualquer ordem. Ao filtrar ou atualizar, a fonte selecionada e suas marcas temporárias permanecem enquanto ela continuar na lista com o mesmo tipo e disponibilidade; ao sair da lista, a seleção e as marcas mudam para a nova fonte.

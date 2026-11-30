@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio guarda kits de identidade locais com cores, fontes, formas, adesivos e modelos de título. A inserção registra a procedência e cria camadas de fundo e texto editáveis separadamente.
+
 - Studio remove fundo de retratos com intensidade por clip na exportação CEF/Vulkan, preservando o áudio e usando a transparência sobre um vídeo inferior compatível.
 
 - Studio estabiliza tremor translacional com intensidade editável por clip na exportação AV1 em CEF/Vulkan.

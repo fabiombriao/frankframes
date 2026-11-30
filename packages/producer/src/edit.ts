@@ -175,12 +175,12 @@ export function authoredClipText(source: string): Map<string, { text: string | n
   return result;
 }
 
-/** Nomes autorais indexados em uma única leitura do documento. */
-export function authoredClipLabels(source: string): Map<string, string> {
+/** Metadados autorais dos clips indexados por ID. */
+export function authoredClipLabels(source: string, attribute = "data-ff-label"): Map<string, string> {
   const labels = new Map<string, string>();
   for (const node of walk(parseSource(source).childNodes)) {
     const id = attr(node, "data-clip-id");
-    const label = attr(node, "data-ff-label");
+    const label = attr(node, attribute);
     if (id !== undefined && label !== undefined && !labels.has(id)) labels.set(id, label);
   }
   return labels;

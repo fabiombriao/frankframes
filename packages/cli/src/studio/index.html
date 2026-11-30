@@ -16,6 +16,7 @@
       <button id="importButton" type="button" class="tool-button" title="Importar mídia ou sub-composição no playhead; SRT usa os tempos do arquivo">Importar</button>
       <input id="importInput" type="file" multiple hidden accept="video/*,audio/*,image/*,.mov,.mkv,.m4a,.opus,.flac,.html,.htm,.srt,text/html">
       <button id="libraryButton" type="button" class="tool-button">Biblioteca</button>
+      <button id="brandButton" type="button" class="tool-button" aria-haspopup="dialog">Identidade</button>
       <button id="insertRectangleButton" type="button" class="tool-button">Inserir retângulo</button>
       <button id="insertTextButton" type="button" class="tool-button" title="Criar um texto simples editável no playhead (não é um bloco do catálogo)">Inserir texto</button>
       <button id="compositionButton" type="button" class="tool-button" title="Editar a composição: duração, largura, altura e fps da raiz">Composição</button>
@@ -100,6 +101,51 @@
       <button id="multicamClose" class="tool-button" type="button">Fechar</button>
       <button id="multicamApply" class="primary-button" type="button" disabled>Aplicar trocas</button>
     </div>
+  </dialog>
+  <dialog id="brandDialog" class="export-dialog scene-review-dialog brand-dialog" aria-labelledby="brandTitle">
+    <div class="brand-dialog-header"><h2 id="brandTitle">Identidade de marca</h2><button id="brandClose" type="button" class="tool-button">Fechar</button></div>
+    <div class="brand-control-row">
+      <label class="text-field">Kit <select id="brandKitSelect"></select></label>
+      <button id="brandNewKit" type="button" class="tool-button">Novo kit</button>
+      <button id="brandReload" type="button" class="tool-button">Atualizar</button>
+    </div>
+    <form id="brandKitForm">
+      <div class="field-grid">
+        <label>Nome do kit <input id="brandKitName" type="text" maxlength="100" required></label>
+        <label>Procedência do kit <input id="brandKitOrigin" type="text" maxlength="500" required></label>
+      </div>
+      <button id="brandSaveKit" type="submit" class="tool-button">Salvar kit</button>
+    </form>
+    <section id="brandAssets" hidden>
+      <div class="brand-control-row">
+        <label class="text-field">Ativo <select id="brandAssetSelect"></select></label>
+        <button id="brandNewAsset" type="button" class="tool-button">Novo ativo</button>
+      </div>
+      <div id="brandPreview"></div>
+      <form id="brandAssetForm">
+        <div class="field-grid">
+          <label>Tipo <select id="brandAssetKind"><option value="color">Cor</option><option value="font">Fonte</option><option value="shape">Forma</option><option value="sticker">Adesivo</option><option value="template">Modelo de título</option></select></label>
+          <label>Nome <input id="brandAssetName" type="text" maxlength="100" required></label>
+          <label class="brand-wide">Procedência <input id="brandAssetOrigin" type="text" maxlength="500" placeholder="Usa a procedência do kit se ficar vazio"></label>
+          <label data-brand-kind="color,shape,template">Cor do fundo <input id="brandAssetColor" type="color" value="#0f1b2d"></label>
+          <label data-brand-kind="shape,template">Forma <select id="brandAssetShape"><option value="rectangle">Retângulo</option><option value="rounded">Arredondada</option><option value="ellipse">Círculo ou elipse</option></select></label>
+          <label data-brand-kind="font,template">Família local <select id="brandAssetFont"></select></label>
+          <label data-brand-kind="template">Cor do texto <input id="brandAssetTextColor" type="color" value="#ffffff"></label>
+          <label class="brand-wide" data-brand-kind="template">Texto modelo <textarea id="brandAssetText" rows="2" maxlength="600"></textarea></label>
+          <label class="brand-wide" data-brand-kind="sticker">Arquivo do projeto <select id="brandAssetSource"></select></label>
+        </div>
+        <div data-brand-kind="sticker" class="brand-control-row">
+          <button id="brandImportImage" type="button" class="tool-button">Importar imagem</button>
+          <input id="brandImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+        <div class="export-actions">
+          <button id="brandDeleteAsset" type="button" class="tool-button" disabled>Remover do kit</button>
+          <button id="brandSaveAsset" type="submit" class="tool-button">Salvar ativo</button>
+          <button id="brandInsert" type="button" class="primary-button" disabled>Inserir no playhead</button>
+        </div>
+      </form>
+    </section>
+    <div id="brandDiagnostics" class="diagnostics" aria-live="polite"></div>
   </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
     <h2 id="shortcutsTitle">Atalhos do Studio</h2>
@@ -331,6 +377,7 @@
         </div>
 
         <label><span>Nome do clip</span><input id="fieldLabel" type="text" placeholder="Sem nome"></label>
+        <p id="clipBrandOrigin" hidden></p>
         <div id="clipTextFields"></div>
 
         <div class="field-grid">
