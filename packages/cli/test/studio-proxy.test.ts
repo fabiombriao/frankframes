@@ -2,8 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { jpegSize } from "../../engine/src/media.ts";
@@ -254,6 +255,59 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
       assert.deepEqual(await readFile(source), original);
       assert.equal((await enable(studio.url, false)).status, 200);
       assert.equal((await (await enable(studio.url, true)).json() as { cached?: boolean }).cached, true);
+    } finally { await studio.close(); }
+  });
+});
+
+test("aceite GPU: master CEF/Vulkan usa o novo original após trocar a mídia pelo mesmo nome", { timeout: 120000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("ative FRANKFRAMES_GPU_ACCEPTANCE=1");
+  const pair = await resolveFfmpeg();
+  await withTempDir("ff-studio-proxy-master-", async dir => {
+    const { entry, source } = await prepareProject(dir);
+    const replacement = join(dir, "blue.mov");
+    await writeFile(entry, html.replace('data-width="540" data-height="960"', 'data-width="1280" data-height="720"')
+      .replace(`src="${src}"`, `src="${src}" style="position:fixed;left:0;top:0;width:1280px;height:720px;object-fit:cover" data-has-audio="false"`));
+    const fixture = (color: string, file: string) => execFileSync(pair.ffmpeg, ["-v", "error", "-xerror",
+      "-init_hw_device", "cuda=source", "-filter_hw_device", "source", "-f", "lavfi", "-i", `color=c=${color}:s=1280x720:r=30:d=1`,
+      "-vf", "format=nv12,hwupload", "-c:v", "av1_nvenc", "-f", "mp4", file], { windowsHide: true });
+    fixture("red", source);
+    fixture("blue", replacement);
+    const studio = await startStudio({ entry, proxyCacheDir: join(dir, "cache"), rememberProject: false });
+    try {
+      const initial = await enable(studio.url, true);
+      const before = (await initial.json() as { proxy?: { key: string } }).proxy?.key;
+      assert.equal(initial.status, 200);
+      assert.ok(before);
+      await rename(replacement, source);
+      assert.equal((await fetch(previewUrl(studio.url, before))).status, 409);
+      assert.equal((await library(studio.url))[0]?.proxy, undefined);
+
+      const generated = await enable(studio.url, true);
+      assert.equal(generated.status, 200);
+      assert.notEqual((await library(studio.url))[0]?.proxy?.key, before);
+      const output = join(dir, "master.mp4");
+      const started = await post(studio.url, "api/export", { preset: "draft", vram: true, strictVram: true, output });
+      assert.equal(started.status, 202, await started.text());
+      let completed = false;
+      for (let n = 0; n < 400; n++) {
+        const response = await fetch(new URL("api/export", studio.url));
+        const { job } = await response.json() as { job: { status: string; result?: { videoRoute: string; frames: number }; error?: unknown } };
+        if (job.status === "done") {
+          assert.equal(job.result?.videoRoute, "cef-vulkan");
+          assert.equal(job.result?.frames, 30);
+          completed = true;
+          break;
+        }
+        assert.ok(job.status === "running" || job.status === "queued", JSON.stringify(job.error));
+        await delay(100);
+      }
+      assert.ok(completed, "exportação não concluiu");
+      const pixel = execFileSync(pair.ffmpeg, ["-v", "error", "-xerror", "-init_hw_device", "vulkan=qa:NVIDIA",
+        "-filter_hw_device", "qa", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-nofind_stream_info", "-i", output,
+        "-vf", "format=vulkan,libplacebo=w=2:h=2:format=rgba,hwdownload,format=rgba", "-frames:v", "1",
+        "-an", "-c:v", "rawvideo", "-f", "rawvideo", "pipe:1"], { windowsHide: true });
+      assert.equal(pixel.length, 16);
+      assert.ok(pixel[2]! >= 220 && pixel[0]! < 30, `master leu a cor anterior: ${pixel.toString("hex")}`);
     } finally { await studio.close(); }
   });
 });

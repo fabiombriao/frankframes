@@ -103,12 +103,16 @@ function summary(mse: number[], startFrame: number, endFrame: number) {
   return { startFrame, endFrame, psnrDb: db(sum / values.length), minimumFrameDb: db(worst), worstFrame };
 }
 
-/** Compara MP4s CFR de mesmo tamanho e PTS. O único readback de vídeo é o pacote de 2×2 por quadro. */
-export async function compareA001Quality(options: { candidate: string; comparison: string; sceneStarts: number[] }, pair: { ffmpeg: string; ffprobe: string }) {
+/** Compara vídeos CFR sincronizados. O único readback de vídeo é o pacote de 2×2 por quadro. */
+export async function compareA001Quality(options: { candidate: string; comparison: string; sceneStarts: number[]; fitReference?: boolean }, pair: { ffmpeg: string; ffprobe: string }) {
   const candidate = resolve(options.candidate), comparison = resolve(options.comparison);
   const [actual, expected] = await Promise.all([inspect(pair.ffprobe, candidate), inspect(pair.ffprobe, comparison)]);
-  const { width, height, fps, frames } = expected;
-  if (width !== actual.width || height !== actual.height || fps.num * actual.fps.den !== actual.fps.num * fps.den || frames !== actual.frames) {
+  const { width, height } = actual;
+  const { fps, frames } = expected;
+  const sameSize = width === expected.width && height === expected.height;
+  const canReduceReference = options.fitReference && expected.width >= width && expected.height >= height &&
+    Math.abs((width * expected.height) / (height * expected.width) - 1) < 0.01;
+  if (!(sameSize || canReduceReference) || fps.num * actual.fps.den !== actual.fps.num * fps.den || frames !== actual.frames) {
     throw new Error("Dimensões, cadência e contagem devem ser iguais à referência.");
   }
   const { sceneStarts } = options;
@@ -116,10 +120,13 @@ export async function compareA001Quality(options: { candidate: string; compariso
     start >= frames || (index > 0 && start <= sceneStarts[index - 1]!))) throw new Error("Limites de cena devem ser quadros crescentes a partir de 0.");
   const secondsPerFrame = fps.den / fps.num;
   const planarRgb = rgbVulkan.replace("format=rgba", "format=gbrp");
+  const referenceScale = sameSize ? "" : `w=${width}:h=${height}:`;
+  // showinfo verifica os PTS originais. O blend recebe os dois relógios na mesma grade CFR.
+  const frameClock = `settb=expr=${fps.den}/${fps.num},setpts=N`;
   const hook = Buffer.from(differenceShader(width, height)).toString("hex");
   const graph = [
-    `[0:v:0]format=vulkan,showinfo@candidate=checksum=0,libplacebo=fit_mode=fill:${planarRgb}[actual]`,
-    `[1:v:0]format=vulkan,showinfo@reference=checksum=0,libplacebo=fit_mode=fill:${planarRgb}[expected]`,
+    `[0:v:0]format=vulkan,showinfo@candidate=checksum=0,${frameClock},libplacebo=fit_mode=fill:${planarRgb}[actual]`,
+    `[1:v:0]format=vulkan,showinfo@reference=checksum=0,${frameClock},libplacebo=${referenceScale}fit_mode=fill:${planarRgb}[expected]`,
     `[actual][expected]blend_vulkan=all_mode=difference,libplacebo=w=2:h=2:fit_mode=fill:${rgbVulkan}:custom_shader_bin=${hook},hwdownload,format=rgba[out]`,
   ].join(";");
   const inputOpts = [...vulkanDecodeArgs, "-nofind_stream_info", "-noautorotate", "-i"];
@@ -135,7 +142,9 @@ export async function compareA001Quality(options: { candidate: string; compariso
   verifyClock(log, "candidate", frames, secondsPerFrame);
   verifyClock(log, "reference", frames, secondsPerFrame);
   const packets = result.stdout;
-  if (packets.length !== frames * packetBytes) throw new Error("Quantidade incorreta de métricas Vulkan.");
+  if (packets.length !== frames * packetBytes) {
+    throw new Error(`Quantidade incorreta de métricas Vulkan: ${packets.length} bytes recebidos, ${frames * packetBytes} esperados.`);
+  }
   const mse = Array.from({ length: frames }, (_, index) => {
     const packet = packets.subarray(index * packetBytes, (index + 1) * packetBytes);
     if (packet[3] !== 255 || !packet.subarray(4, 8).equals(packetMarker) || !packet.subarray(0, 8).equals(packet.subarray(8))) {
@@ -165,19 +174,20 @@ export async function compareA001Quality(options: { candidate: string; compariso
     throw new Error("A presença de áudio diverge da referência.");
   }
 
-  return { candidate, comparison, width, height, fps, frames, videoSeconds, videoDecode: "NVIDIA Vulkan",
+  return { candidate, comparison, width, height, ...(sameSize ? {} : { referenceSize: { width: expected.width, height: expected.height } }),
+    fps, frames, videoSeconds, videoDecode: "NVIDIA Vulkan",
     videoReadbackBytes: packets.length, comparisonSpace: "RGB 8-bit / sRGB / primárias BT.709",
     ...summary(mse, 0, frames), scenes: sceneStarts.map((start, index) => summary(mse, start, sceneStarts[index + 1] ?? frames)), audio };
 }
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { candidate: { type: "string" }, comparison: { type: "string" },
-    "scene-start-frames": { type: "string", default: "0" }, out: { type: "string" } }, strict: true });
+    "scene-start-frames": { type: "string", default: "0" }, "fit-reference": { type: "boolean" }, out: { type: "string" } }, strict: true });
   if (!values.candidate || !values.comparison || !/^(?:0)(?:,\d+)*$/.test(values["scene-start-frames"])) {
-    throw new Error("Uso: --candidate MP4 --comparison MP4 [--scene-start-frames 0,405,918] [--out JSON_NOVO]");
+    throw new Error("Uso: --candidate MP4 --comparison VÍDEO [--fit-reference] [--scene-start-frames 0,405,918] [--out JSON_NOVO]");
   }
   const result = await compareA001Quality({ candidate: values.candidate, comparison: values.comparison,
-    sceneStarts: values["scene-start-frames"].split(",").map(Number) }, await resolveFfmpeg());
+    sceneStarts: values["scene-start-frames"].split(",").map(Number), fitReference: values["fit-reference"] }, await resolveFfmpeg());
   const json = JSON.stringify(result, null, 2) + "\n";
   if (values.out) await writeFile(values.out, json, { flag: "wx" });
   else process.stdout.write(json);

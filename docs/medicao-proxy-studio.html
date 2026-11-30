@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proxy no Studio · FrankFrames</title>
+  <style>
+    :root { color-scheme: light; background: #f6f4ef; color: #0f1b2d; font: 1rem/1.55 system-ui, sans-serif }
+    body { margin: 0 }
+    header { background: #0f1b2d; color: #fff }
+    header div, main { max-width: 55rem; margin: auto; padding: 1.35rem }
+    header p { color: #f2c66e; font-weight: 700 }
+    h1, h2 { line-height: 1.15; text-wrap: balance }
+    th, td { padding: .6rem .45rem; text-align: left; border-bottom: 1px solid #c7cdd6 }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+    pre { overflow-x: auto; padding: 1rem; background: #0f1b2d; color: #fff }
+    details { padding: .8rem; border: 1px solid #c7cdd6; border-radius: .45rem }
+    summary { cursor: pointer; font-weight: 700 }
+  </style>
+</head>
+<body>
+  <header><div>
+    <p>BRIÃO · FRANKFRAMES</p>
+    <h1>Proxy na timeline durante a exportação</h1>
+  </div></header>
+  <main>
+    <p>EDT-127. Windows, RTX 4060 de 8 GB, driver 610.88 e Chrome 158.0.8127.36 com composição e rasterização aceleradas. Dois painéis usam trechos distintos do Vídeo 3, fonte 2160 × 3840 a 30 fps.</p>
+    <h2>Ensaio de 36 segundos</h2>
+    <table>
+      <thead><tr><th scope="col">Medição</th><th scope="col">Original CUDA</th><th scope="col">Proxy CUDA</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Preparação da prévia</th><td>26,11 s</td><td>4,28 s</td></tr>
+        <tr><th scope="row">Seek p95 em repouso</th><td>67,7 ms</td><td>34,4 ms</td></tr>
+        <tr><th scope="row">Seek p95 durante a exportação</th><td>81,9 ms</td><td>34,9 ms</td></tr>
+        <tr><th scope="row">Quadros perdidos durante a exportação</th><td>27 de 120</td><td>0 de 120</td></tr>
+        <tr><th scope="row">Pico de VRAM amostrado durante a exportação</th><td>2.551 MiB</td><td>2.584 MiB</td></tr>
+      </tbody>
+    </table>
+    <p>Cada cenário mede 32 saltos até o quadro correto depois da decodificação e da pintura. A reprodução conta quadros apresentados nos dois painéis em uma janela de quatro segundos. A captura CEF/Vulkan seguiu ativa durante a amostragem. A VRAM é o total do dispositivo.</p>
+    <p>O controle usa a fonte original com a mesma extração CUDA. Os quadros NV12 lidos para codificar JPEG passam de 12.441.600 para 777.600 bytes por quadro, considerando as dimensões visíveis. O valor descreve o conteúdo do quadro. O alinhamento e as cópias internas do driver variam.</p>
+    <h2>Comparação de imagem e exportação</h2>
+    <ul>
+      <li>A geração do proxy completo usou NVIDIA CUDA e NVENC em 6,13 s. O arquivo saiu de 123,44 MB para 8,25 MB.</li>
+      <li>A comparação conferiu os timestamps dos 1.184 quadros. O proxy de 540 × 960 obteve PSNR RGB de 41,84 dB, com mínimo de 40,86 dB, sobre a fonte reduzida em Vulkan. O comparador leu 18.944 bytes de métricas.</li>
+      <li>Os dois masters AV1 em 1080 × 1920, com 1.080 quadros, coincidiram em RGB de 8 bits após decodificação Vulkan. O comparador leu 17.280 bytes de métricas.</li>
+      <li>A regressão trocou uma fonte vermelha por uma azul com o mesmo nome, verificou que a URL antiga expirou, gerou outro proxy e confirmou o novo original no master CEF/Vulkan.</li>
+    </ul>
+    <details>
+      <summary>Reproduzir a medição</summary>
+      <p>No Windows, configure o FFmpeg vendorizado e o helper CEF que acompanha a versão em teste. Use um MOV ou MP4 local de pelo menos 38 segundos.</p>
+      <pre><code>node scripts/bench/studio-proxy.ts --source "Video 3.mov" --seconds 36 --out out/studio-proxy.json
+node scripts/bench/a001-quality.ts --candidate proxy.mp4 --comparison "Video 3.mov" --fit-reference
+$env:FRANKFRAMES_GPU_ACCEPTANCE='1'
+node --test packages/cli/test/studio-proxy.test.ts</code></pre>
+      <p>A comparação de fidelidade requer uma fonte CFR e o proxy dela. O ensaio de timeline gera e mede o proxy pela API local do Studio em um diretório temporário.</p>
+    </details>
+  </main>
+</body>
+</html>
