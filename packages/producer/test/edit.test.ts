@@ -36,6 +36,24 @@ test("EDT-142 planeja janela física ascendente para amostras invertidas esparsa
   assert.equal(reverseWindowFrames(3840, 2160), 2);
 });
 
+test("EDT-142 amostra a curva de velocidade em FPS fracionário na ordem da timeline", () => {
+  const timing = {
+    start: 0, offset: 0.5, duration: 1, playbackRate: 1,
+    speedPoints: [{ time: 0, rate: 0.5 }, { time: 1, rate: 2.5 }],
+  };
+  const fps = { num: 30000, den: 1001 };
+  const forward = planVideoFrames(timing, fps, 0, 11, 0);
+  assert.deepEqual(forward, {
+    seekFrame: 15, sourceEnd: 24,
+    requested: [0, 2, 4, 5, 6, 7, 8, 9, 10].map((output, raw) => ({ raw, output })),
+  });
+  const reverse = planVideoFrames({ ...timing, reversePlayback: true }, fps, 0, 11, 0);
+  assert.deepEqual(reverse.requested, forward.requested);
+  assert.deepEqual(reverse.reverseWindow, { first: 15, last: 59, low: 51, high: 60 });
+  assert.deepEqual(planVideoFrames(timing, fps, 27, 30, 0).requested,
+    [{ raw: 37, output: 0 }, { raw: 40, output: 1 }, { raw: 42, output: 2 }]);
+});
+
 test("EDT-142 congela em um quadro silencioso e retoma áudio e vídeo vinculados no offset anterior", () => {
   const source = `<main data-composition-id="c" data-duration="6" data-fps="30" data-ff-markers="0.5,1,3" data-ff-frame-range='{"in":15,"out":120}'><video data-clip-id="v" src="v.mp4" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="1" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" src="a.wav" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="2" data-playback-rate="2"></audio><div data-clip-id="cue" data-start="v + 0.25" data-duration="1">Depois</div></main>`;
   let n = 0;

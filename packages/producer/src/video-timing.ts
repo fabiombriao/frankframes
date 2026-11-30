@@ -1,10 +1,10 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { timeOfFrame } from "@frankframes/contract";
-import type { Fps } from "@frankframes/contract";
+import { sourceTimeAt, timeOfFrame } from "@frankframes/contract";
+import type { Fps, SpeedPoint } from "@frankframes/contract";
 
 /** Planeja a grade de uma fonte independentemente das demais fontes da cena. */
 export function planVideoFrames(
-  timing: { start: number; offset: number; duration: number; playbackRate: number; freezeFrame?: true; reversePlayback?: true },
+  timing: { start: number; offset: number; duration: number; playbackRate: number; speedPoints?: readonly SpeedPoint[]; freezeFrame?: true; reversePlayback?: true },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
   sampleFps?: Fps,
@@ -27,12 +27,14 @@ export function planVideoFrames(
   const framesPerSecond = sourceFps.num / sourceFps.den;
   const seekFrame = Math.round(timing.offset / frameSeconds);
   if (timing.freezeFrame) return { seekFrame, sourceEnd: seekFrame + 1, requested: [{ raw: 0, output: 0 }] };
-  const maxFrame = Math.max(0, Math.ceil(timing.duration * timing.playbackRate / frameSeconds - 1e-9) - 1);
+  const sourceDuration = sourceTimeAt(timing.duration, timing.playbackRate, timing.speedPoints);
+  const maxFrame = Math.max(0, Math.ceil(sourceDuration / frameSeconds - 1e-9) - 1);
   const phaseTolerance = sampleFps === undefined ? 0 : 1e-9;
   const requested: Array<{ raw: number; output: number }> = [];
   for (let frame = first; frame < end; frame += 1) {
     const seconds = sourceStartSeconds + timeOfFrame(frame + startFrame, fps);
-    const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - timing.start) * timing.playbackRate * framesPerSecond + phaseTolerance)));
+    const sourceTime = sourceTimeAt(seconds - timing.start, timing.playbackRate, timing.speedPoints);
+    const raw = Math.max(0, Math.min(maxFrame, Math.floor(sourceTime * framesPerSecond + phaseTolerance)));
     if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
   }
   const lastRaw = requested.at(-1)!.raw;
