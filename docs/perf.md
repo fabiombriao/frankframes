@@ -560,6 +560,40 @@ O maior intervalo medido foi a entrega de paint do Chromium. A espera da fence f
 O perfil mede o caminho visível no helper e as transferências explícitas. A qualificação
 de reuso adicional de geometria e de várias superfícies em voo continua pendente.
 
+### Dispositivo, plataforma e codecs (EDT-113)
+
+Inventário local em 2026-11-30. O único adaptador físico disponível é a RTX 4060
+com driver 610.88. O Ubuntu x64 em WSL 2 expôs `/dev/dxg` e retornou a mesma RTX
+no `/usr/lib/wsl/lib/nvidia-smi`. A classe de vídeo PCI no Ubuntu apresentou o
+fabricante virtual 1414. O dispositivo DXG é o canal de acesso à GPU do Windows.
+[Documentação do WSL](https://learn.microsoft.com/en-us/windows/wsl/faq)
+
+| Ambiente | Entrada → saída | Resultado observado |
+|---|---|---|
+| Windows x64 · RTX 4060 | H.264 → AV1 | CEF/D3D11, decode, composição e encoder Vulkan no A001. 1.357 quadros com zero callbacks em software. |
+| Windows x64 · RTX 4060 | AV1 → AV1 | CEF/Vulkan confirmado na exportação de composição com fontes e na fila do Studio. |
+| Windows x64 · RTX 4060 | AV1 → H.264 High 4.1 | Revisão do Studio com NVDEC, CUDA e NVENC. Opt-in AVC, áudio AAC e preservação da origem aprovados. |
+| Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → AV1 | Três quadros NVDEC → `scale_cuda` → `av1_nvenc` em 360×640. O log confirmou `pixfmt:cuda` no grafo e contexto CUDA no encoder. |
+| Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → H.264 | A mesma sonda de três quadros passou com `h264_nvenc`. Este ensaio é do FFmpeg; o fluxo de revisão no Studio foi validado no Windows. |
+| Ubuntu x64 no WSL 2 · RTX 4060 | AV1 → AV1 Vulkan | `-init_hw_device vulkan=ffgpu:NVIDIA` encerrou com `Unable to find device "NVIDIA"` antes de decodificar. |
+| Linux nativo · CEF | CEF/DMA-BUF → AV1 | Qualificação pendente em instalação Linux com compositor e helper próprios. |
+| AMD e Intel | Decodificação, composição e encode | Qualificação pendente em hardware de cada fabricante. |
+
+No Ubuntu, use o FFmpeg binário Linux do mesmo build LGPL `N-129308-g17de9f8597` para
+repetir a sonda, substituindo o caminho de entrada pelo master local:
+
+```bash
+ffmpeg -hide_banner -loglevel verbose -xerror -hwaccel cuda -hwaccel_output_format cuda \
+  -nofind_stream_info -i a001-swoosh.mp4 -map 0:v:0 -an -frames:v 3 \
+  -vf scale_cuda=w=360:h=640:format=nv12 -pix_fmt cuda -c:v av1_nvenc -f null -
+```
+
+Para AVC, a sonda troca o encoder por `h264_nvenc`. Para a tentativa Vulkan, use
+`-init_hw_device vulkan=ffgpu:NVIDIA -filter_hw_device ffgpu` antes da entrada,
+`-hwaccel vulkan -hwaccel_device ffgpu -hwaccel_output_format vulkan`, retire o
+`scale_cuda` e use `-pix_fmt vulkan -c:v av1_vulkan`. A presença de NVENC no inventário de encoders
+e a enumeração CUDA por si só comprovam capacidades diferentes da importação do CEF em Vulkan.
+
 
 ### Áudio de intervalo normalizado — Windows, 2026-11-29
 
