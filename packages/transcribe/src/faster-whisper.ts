@@ -6,6 +6,39 @@ import { fileURLToPath } from "node:url";
 import { TranscribeError } from "./types.ts";
 import type { Segment, Transcriber, Word } from "./types.ts";
 
+/** Distribui palavras pontuais em até 20 ms cada, sem alterar o intervalo total de fala. */
+function repairZeroWords(words: Word[], bounds: Array<{ start: number; end: number }>): void {
+  const minimum = 0.001;
+  for (let i = 0; i < words.length;) {
+    if (i && words[i]!.start < words[i - 1]!.start) throw new Error("palavras fora de ordem");
+    if (words[i]!.end > words[i]!.start) { i++; continue; }
+    const at = words[i]!.start;
+    let end = i + 1;
+    while (end < words.length && words[end]!.start === at && words[end]!.end === at) end++;
+    const count = end - i;
+    const before = words[i - 1], after = words[end];
+    const lower = Math.max(...bounds.slice(i, end).map(bound => bound.start), before ? before.start + minimum : 0);
+    const availableBefore = Math.max(0, at - lower);
+    const upper = Math.min(...bounds.slice(i, end).map(bound => bound.end), after?.end ?? at, words[end + 1]?.start ?? Infinity);
+    const availableAfter = after && after.start === at ? Math.max(0, upper - at - minimum) : 0;
+    let from: number, to: number;
+    if (availableBefore >= count * minimum) {
+      from = at - Math.min(count * 0.02, availableBefore);
+      to = at;
+      if (before && before.end > from) before.end = from;
+    } else if (availableAfter >= count * minimum) {
+      from = at;
+      to = at + Math.min(count * 0.02, availableAfter);
+      if (after) after.start = to;
+    } else throw new Error("palavra sem espaço temporal");
+    for (let j = 0; j < count; j++) {
+      words[i + j]!.start = from + (to - from) * j / count;
+      words[i + j]!.end = from + (to - from) * (j + 1) / count;
+    }
+    i = end;
+  }
+}
+
 export interface FasterWhisperConfig {
   python: string;
   modelPath: string;
@@ -52,16 +85,18 @@ export function createFasterWhisper(config: FasterWhisperConfig): Transcriber {
     try {
       const rows: unknown = JSON.parse(raw);
       if (!Array.isArray(rows)) throw new Error("lista ausente");
-      const segments: Segment[] = [], words: Word[] = [];
+      const segments: Segment[] = [], words: Word[] = [], bounds: Array<{ start: number; end: number }> = [];
       for (const row of rows) {
         const validTime = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0;
         if (!row || !validTime(row.start) || !validTime(row.end) || row.end < row.start || typeof row.text !== "string" || !Array.isArray(row.words)) throw new Error("segmento inválido");
         segments.push({ start: row.start, end: row.end, text: row.text });
         for (const w of row.words) {
-          if (!w || !validTime(w.start) || !validTime(w.end) || w.end <= w.start || typeof w.word !== "string" || !w.word.trim()) throw new Error("palavra inválida");
+          if (!w || !validTime(w.start) || !validTime(w.end) || w.end < w.start || typeof w.word !== "string" || !w.word.trim()) throw new Error("palavra inválida");
           words.push({ start: w.start, end: w.end, word: w.word.trim() });
+          bounds.push({ start: row.start, end: row.end });
         }
       }
+      repairZeroWords(words, bounds);
       return { provider: "faster-whisper", text: segments.map(s => s.text).join(" ").trim(), segments, words };
     } catch (error) { throw new TranscribeError("E_WHISPER_OUTPUT", "Faster Whisper gerou saída inválida ou tempos de palavra inválidos.", { cause: error }); }
   } };

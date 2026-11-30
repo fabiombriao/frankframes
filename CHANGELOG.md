@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Faster Whisper CUDA preserva palavras com duração zero ao redistribuir um pequeno intervalo seguro; casos sem espaço continuam retornando erro (EDT-138).
+
 - O cache da waveform detecta substituição da mídia mesmo quando tamanho e data são preservados e recusa alterações durante a análise (EDT-138).
 
 - O Studio inspeciona rascunhos gerados em fila com progresso, cancelamento e análise de luminância pela GPU quando disponível (EDT-134).

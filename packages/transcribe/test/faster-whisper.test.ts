@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
-import { resolveProvider } from "../src/index.ts";
+import { resolveProvider, wordsToTimeline } from "../src/index.ts";
 
 test("Faster Whisper selecionado explicitamente retorna palavras e configura isolamento", async t => {
   const dir = await tempDir(t, "ff-faster-");
@@ -18,9 +18,25 @@ test("Faster Whisper informa falhas e rejeita saída inválida", async t => {
   const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: process.execPath, modelPath: dir, cudaPaths: [dir], workerPath: worker } });
   await writeFile(worker, `console.error('CUDA indisponível'); process.exit(1)`);
   await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_FAILED");
-  await writeFile(worker, `console.log(JSON.stringify([{start:0,end:1,text:'a',words:[{start:1,end:1,word:'a'}]}]))`);
+  await writeFile(worker, `console.log(JSON.stringify([{start:0,end:1,text:'a',words:[{start:1,end:0.5,word:'a'}]}]))`);
   await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
   await writeFile(worker, `console.log('inválido')`);
+  await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
+});
+
+test("palavra pontual divide espaço vizinho sem perder texto ou duração total", async t => {
+  const dir = await tempDir(t, "ff-faster-zero-"); const worker = join(dir, "worker.cjs");
+  await writeFile(worker, `console.log(JSON.stringify([{start:0,end:1,text:'a b c',words:[{start:0.1,end:0.4,word:'a'},{start:0.4,end:0.4,word:'b'},{start:0.4,end:0.8,word:'c'}]}]))`);
+  const provider = await resolveProvider({ provider: "faster-whisper", fasterWhisper: { python: process.execPath, modelPath: dir, cudaPaths: [dir], workerPath: worker } });
+  const result = await provider.transcribe("x");
+  assert.deepEqual(result.words?.map(w => w.word), ["a", "b", "c"]);
+  assert.equal(result.words?.[0]?.start, 0.1);
+  assert.equal(result.words?.[2]?.end, 0.8);
+  assert.ok(result.words![1]!.end > result.words![1]!.start);
+  assert.equal(result.words![0]!.end, result.words![1]!.start);
+  assert.equal(result.words![1]!.end, result.words![2]!.start);
+  assert.equal(wordsToTimeline(result.words!, { start: 0, offset: 0, duration: 1, playbackRate: 1 }).length, 3);
+  await writeFile(worker, `console.log(JSON.stringify([{start:0,end:0,text:'a',words:[{start:0,end:0,word:'a'}]}]))`);
   await assert.rejects(provider.transcribe("x"), (e: any) => e.code === "E_WHISPER_OUTPUT");
 });
 

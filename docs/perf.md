@@ -16,6 +16,13 @@ filtros CUDA/Vulkan disponíveis como filtros de vídeo. Isso não prova que nã
 de áudio em GPU. Ainda faltam protótipo GPU, comparação de latência ponta a ponta e uso de memória,
 precisão dos picos e avaliação de transcrição e isolamento de voz; nenhum deles é declarado implementado.
 
+Na mesma máquina, o Faster Whisper `base` local e offline, com CTranslate2 CUDA/float16, transcreveu o
+áudio real de 39,45 s em teste do adaptador. O modelo retornou uma palavra de 116 com duração zero;
+antes a resposta inteira era recusada e, depois da correção, a palavra recebeu um intervalo estimado.
+O aceite opt-in do Studio para um trecho de 8 s também passou, incluindo geração de legendas karaokê.
+Esses testes não medem acurácia por palavra, tempo isolado de inferência ou uso máximo de VRAM, nem
+comparam com CPU ou outros modelos.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,
