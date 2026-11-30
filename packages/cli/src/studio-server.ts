@@ -1880,7 +1880,8 @@ data: ${JSON.stringify(job)}
       if (!blockFile || host.src.includes("\\") || host.src.startsWith("./")) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "caminho da subcomposição não é suportado");
       await safeProjectFile(blockFile);
       const block = await readLocked(blockFile, "utf8");
-      if (/<(?:style|link|script)\b|data-composition-src\s*=/i.test(block)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "duplicação independente de blocos com estilos, scripts ou subcomposições ainda não é suportada com segurança");
+      const isolated = (locateClip(source, clipId).node as { attrs?: Array<{ name: string; value: string }> }).attrs?.some(a => a.name === "data-ff-isolate-css" && a.value === "true") === true;
+      if (/<(?:link|script)\b|data-composition-src\s*=/i.test(block) || (/<style\b/i.test(block) && !isolated)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "duplicação independente exige estilos isolados e ainda não suporta scripts, folhas compartilhadas ou subcomposições aninhadas");
       const slash = host.src.lastIndexOf("/");
       const folder = slash < 0 ? "" : host.src.slice(0, slash + 1);
       const copySrc = `${folder}ff-copy-${crypto.randomUUID()}.html`;
@@ -1889,7 +1890,12 @@ data: ${JSON.stringify(job)}
       try { planned = planIndependentBlockCopy({ entryPath: entryName, entry: source, block, copyPath: copySrc, clipId, newId, at }); }
       catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", (error as Error).message); }
       const next = planned.manifest.changes.find(item => item.path === entryName)!.after!;
-      const composition = await validatedTree(next, "a cópia deixaria o contrato inválido", new Map([[copyFile, block]]));
+      let composition: ReturnType<typeof loadComposition>;
+      try { composition = await validatedTree(next, "a cópia deixaria o contrato inválido", new Map([[copyFile, block]])); }
+      catch (error) {
+        if (error instanceof ReplyError) throw error;
+        throw new ReplyError(400, "E_COPY_UNSUPPORTED", `não foi possível isolar o CSS do bloco: ${(error as Error).message}`);
+      }
       preserveLinkedTiming(source, next);
       if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== block) throw new ReplyError(409, "E_SOURCE_STALE", "a composição ou o bloco mudou; recarregue");
       multiHistory.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);

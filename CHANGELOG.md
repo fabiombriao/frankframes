@@ -4,7 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- Studio duplica em arquivo próprio subcomposições sem folhas de estilo, scripts ou subcomposições aninhadas, com desfazer/refazer; os demais casos ainda são recusados.
+- Studio duplica em arquivo próprio subcomposições simples e blocos com CSS inline previamente marcado para isolamento, com desfazer/refazer; folhas compartilhadas, scripts e subcomposições aninhadas ainda são recusados.
 
 - É possível criar o primeiro keyframe de volume em metade de voz ou música dividida, inclusive com fade.
 

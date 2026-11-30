@@ -61,6 +61,53 @@ test("API recusa bloco com CSS compartilhado sem alterar arquivos", async t => {
   } finally { await studio.close(); }
 });
 
+test("API explica CSS isolado incompatível sem gravar cópia", async t => {
+  const dir = await tempDir(t, "ff-independent-unsupported-css-");
+  const entry = join(dir, "index.html"), blockPath = join(dir, "block.html");
+  const original = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<style>body{color:red}</style><main data-composition-id="sub" data-duration="3"><div data-start="0" data-duration="3">Olá</div></main>';
+  await writeFile(entry, original); await writeFile(blockPath, block);
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(response.status, 400);
+    const error = await response.json() as { code: string; message: string };
+    assert.equal(error.code, 'E_COPY_UNSUPPORTED'); assert.match(error.message, /html\/body/);
+    assert.equal(await readFile(entry, 'utf8'), original); assert.equal(await readFile(blockPath, 'utf8'), block);
+  } finally { await studio.close(); }
+});
+
+test("Studio duplica bloco com CSS previamente isolado sem cruzar estilos e animações", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-independent-styled-");
+  const entry = join(dir, "index.html"), blockPath = join(dir, "block.html");
+  const original = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="host" data-composition-id="sub" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<html><head><style>.card{color:red;animation:pulse 5s linear}@keyframes pulse{from{opacity:0.1}to{opacity:0.2}}</style></head><body><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="card" data-start="0" data-duration="3">Olá</div></main></body></html>';
+  await writeFile(entry, original); await writeFile(blockPath, block);
+  const studio = await startStudio({ entry });
+  const post = (path: string) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  try {
+    const response = await post('/api/clips/host/duplicate');
+    assert.equal(response.status, 200, await response.clone().text());
+    const { id } = await response.json() as { id: string };
+    const copySrc = loadComposition(await readFile(entry, 'utf8')).clips.find(clip => clip.id === id)?.src; assert.ok(copySrc);
+    const copyPath = join(dir, copySrc);
+    await writeFile(copyPath, block.replace('color:red', 'color:blue').replace('opacity:0.1', 'opacity:0.8').replace('opacity:0.2', 'opacity:0.9'));
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
+      await frame.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+      const values = await frame.$$eval('.card', nodes => nodes.map(node => ({ color: getComputedStyle(node).color, frames: (node.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().map(frame => frame.opacity) })));
+      assert.deepEqual(values, [{ color: 'rgb(255, 0, 0)', frames: ['0.1', '0.2'] }, { color: 'rgb(0, 0, 255)', frames: ['0.8', '0.9'] }]);
+    } finally { await browser.close(); }
+    assert.equal(await readFile(blockPath, 'utf8'), block);
+    const denied = await post('/api/undo');
+    assert.equal(denied.status, 409, 'alteração externa protege a cópia do desfazer');
+    assert.match(await readFile(copyPath, 'utf8'), /color:blue/);
+  } finally { await studio.close(); }
+});
+
 test("Studio duplica bloco pela timeline e desfaz/refaz pela interface", { timeout: 30_000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
