@@ -3,12 +3,14 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { TranscribeError } from "./types.ts";
 import type { Segment, Transcriber, TranscriptionResult, Word } from "./types.ts";
+import { createSubtitleTranslator } from "./translate.ts";
 
 export interface OpenAiCompatibleConfig {
   name: string;
   baseUrl: string;
   apiKey: string;
   model: string;
+  translationModel?: string;
 }
 
 interface RawSegment {
@@ -63,6 +65,7 @@ export function createOpenAiCompatible(config: OpenAiCompatibleConfig): Transcri
 
   return {
     name: config.name,
+    ...(config.translationModel ? { translate: createSubtitleTranslator({ baseUrl: config.baseUrl, apiKey: config.apiKey, model: config.translationModel }) } : {}),
     async transcribe(file, options): Promise<TranscriptionResult> {
       const bytes = await readFile(file, { signal: options?.signal });
       options?.signal?.throwIfAborted();

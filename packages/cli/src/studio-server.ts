@@ -91,6 +91,7 @@ import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
 import { readTransactionFile, recoverTransaction } from "./studio-transaction.ts";
 import { planTranscriptCuts, resolveProvider, TranscribeError, transcriptReviewWords, wordsToTimeline } from "@frankframes/transcribe";
+import type { ProviderConfig, Segment, Word } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
@@ -446,7 +447,10 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   await mkdir(transactionDir, { recursive: true });
   recoverTransaction(entryDir, transactionDir, undefined, { allowAbsent: true });
 
-  type Pending = { clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string; segments: Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["segments"]; words: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof resolveProvider>>["transcribe"]>>["words"]> };
+  type Pending = {
+    clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string;
+    provider: NonNullable<ProviderConfig["provider"]>; canTranslate: boolean; segments: Segment[]; words: Word[];
+  };
   // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.
   const pendingTranscriptions = new Map<string, { json: string; expires: number; timer: NodeJS.Timeout }>();
   const pendingReframes = new Map<string, {
@@ -1905,6 +1909,106 @@ data: ${JSON.stringify(job)}
     }
   };
 
+  const applyStudioTranscription = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const { token, clipId, revision, style, translateTo } = objectBody(await bodyJson(req));
+    if (style !== undefined && (typeof style !== "string" || !Object.hasOwn(CAPTION_STYLES, style))) {
+      throw new ReplyError(400, "E_CAPTION_STYLE", "Modelo de legenda inválido.");
+    }
+    let target: string | undefined;
+    if (translateTo !== undefined) {
+      try {
+        if (typeof translateTo !== "string" || !translateTo.trim()) throw new RangeError();
+        target = Intl.getCanonicalLocales(translateTo.trim())[0];
+      } catch {
+        throw new ReplyError(400, "E_BODY_INVALID", "Informe o código do idioma da tradução, como en ou es.");
+      }
+    }
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+    res.once("close", disconnected);
+    try {
+      if (res.destroyed) controller.abort();
+      const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
+      if (typeof token !== "string" || !item || item.expires <= Date.now()) {
+        if (typeof token === "string" && item) removePending(token);
+        throw hintedError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou ou não está mais disponível.", "Transcreva novamente para aplicar as legendas.");
+      }
+      const pending = JSON.parse(item.json) as Pending;
+      if (clipId !== pending.clipId || revision !== pending.revision) {
+        throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
+      }
+      if (target && !pending.canTranslate) throw new ReplyError(400, "E_TRANSLATION_FAILED", "Este provedor não oferece tradução configurada.");
+      const checkSource = async () => {
+        const html = await readLocked(entryPath, "utf8");
+        if (sourceRevision(html) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file ||
+            await hashMedia(pending.file, signal) !== pending.mediaHash) {
+          throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
+        }
+        return html;
+      };
+      const source = await checkSource();
+      const composition = loadComposition(source);
+      const clip = composition.clips.find(item => item.id === clipId);
+      if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");
+      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
+      let cues: Parameters<typeof buildCaptionComposition>[0];
+      if (pending.words.length) {
+        const words = wordsToTimeline(pending.words, window);
+        const groups: Word[][] = [];
+        for (const word of words) {
+          const group = groups.at(-1);
+          const text = group?.map(w => w.word).join(" ") ?? "";
+          if (!group || group.length >= 7 || word.end - group[0]!.start > 4 || text.length + word.word.length + 1 > 42 || /[.!?…]["'”’)]*$/.test(group.at(-1)!.word)) groups.push([word]);
+          else group.push(word);
+        }
+        cues = groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group }));
+      } else {
+        cues = wordsToTimeline(pending.segments.map(segment => ({ word: segment.text, start: segment.start, end: segment.end })), window)
+          .map(segment => ({ start: segment.start, end: segment.end, text: segment.word }));
+      }
+      if (!cues.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", pending.words.length || pending.segments.length ?
+        "Nenhuma fala está dentro do trecho selecionado." : "A transcrição não contém palavras ou segmentos com tempo.");
+      const preset = style as import("@frankframes/producer").CaptionStyle | undefined;
+      if (target) {
+        const original = readCaptionFile(buildCaptionComposition(cues, {
+          width: composition.width, height: composition.height, fps: composition.fps, style: preset,
+        })).cues;
+        try {
+          const config = await studioTranscribeConfig(pending.provider);
+          const transcriber = await (options.transcribeProvider ?? resolveProvider)({ provider: pending.provider, ...config });
+          if (!transcriber.translate) throw new ReplyError(400, "E_TRANSLATION_FAILED", "A tradução foi desativada ou não está disponível.");
+          signal.throwIfAborted();
+          const lines = await transcriber.translate(original.map(cue => cue.text), { to: target, signal });
+          if (lines.length !== original.length || lines.some(line => typeof line !== "string" || !line.trim())) {
+            throw new TranscribeError("E_TRANSLATION_FAILED", "Resposta de tradução incompleta.");
+          }
+          cues = original.map((cue, index) => ({ start: cue.start, end: cue.end, text: cue.text + "\n" + lines[index]!.replace(/\s+/g, " ").trim() }));
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof ReplyError) throw error;
+          throw new ReplyError(502, "E_TRANSLATION_FAILED", "Não foi possível traduzir todas as legendas. Confira o modelo de tradução do provedor e tente novamente.");
+        }
+      }
+      await serial(async () => {
+        signal.throwIfAborted();
+        if (pendingTranscriptions.get(token) !== item || item.expires <= Date.now()) {
+          throw new ReplyError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou ou já foi aplicada.");
+        }
+        if (target) await checkSource();
+        signal.throwIfAborted();
+        await insertCaptions(cues, target ? "legendas bilíngues" : "transcrição", res, pending.revision, preset, target !== undefined);
+        removePending(token);
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof TranscribeError || error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    } finally {
+      res.off("close", disconnected);
+    }
+  };
+
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
   const measureImageRequest = async (file: string, res: ServerResponse): Promise<Awaited<ReturnType<typeof measureMedia>>> => {
     const controller = new AbortController();
@@ -3165,8 +3269,11 @@ data: ${JSON.stringify(job)}
           if (await realpath(file!) !== realFile || await hashMedia(realFile, controller.signal) !== mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou durante a transcrição.");
           controller.signal.throwIfAborted();
           const token = crypto.randomUUID();
-          savePending(token, { clipId, revision: sourceRevision(transcriptionSource), file: realFile, sourcePath: file!, mediaHash, segments: result.segments, words: result.words ?? [] });
-          sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision: sourceRevision(transcriptionSource) });
+          const revision = sourceRevision(transcriptionSource);
+          const canTranslate = typeof transcriber.translate === "function";
+          savePending(token, { clipId, revision, file: realFile, sourcePath: file!, mediaHash, provider: provider as Pending["provider"], canTranslate,
+            segments: result.segments, words: result.words ?? [] });
+          sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision, canTranslate });
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof ReplyError) throw error;
@@ -3183,40 +3290,7 @@ data: ${JSON.stringify(job)}
         return;
       }
       if (pathname === "/api/transcribe/apply") {
-        await serial(async () => {
-          const { token, clipId, revision, style } = objectBody(await bodyJson(req));
-          if (style !== undefined && (typeof style !== "string" || !["classic", "box", "karaoke", "outline", "glow"].includes(style))) throw new ReplyError(400, "E_CAPTION_STYLE", "Modelo de legenda inválido.");
-          const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
-          if (!item || item.expires <= Date.now()) {
-            if (item && typeof token === "string") removePending(token);
-            throw hintedError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou ou não está mais disponível.", "Transcreva novamente para aplicar as legendas.");
-          }
-          const pending = JSON.parse(item.json) as Pending;
-          if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "Seleção ou transcrição alterada; transcreva novamente.");
-          const source = await readLocked(entryPath, "utf8");
-          if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file || await hashMedia(pending.file) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A origem mudou; transcreva novamente.");
-          const clip = loadComposition(source).clips.find(item => item.id === clipId);
-          if (!clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clip não está resolvido.");
-          if (!pending.words.length && pending.segments.length) {
-            const segments = wordsToTimeline(pending.segments.map(segment => ({ word: segment.text, start: segment.start, end: segment.end })), { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
-            if (!segments.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhum segmento está dentro do trecho selecionado.");
-            await insertCaptions(segments.map(segment => ({ start: segment.start, end: segment.end, text: segment.word })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
-            removePending(token as string);
-            return;
-          }
-          if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "A transcrição não contém palavras com tempo.");
-          const words = wordsToTimeline(pending.words, { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start });
-          if (!words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Nenhuma palavra está dentro do trecho selecionado.");
-          const groups: typeof words[] = [];
-          for (const word of words) {
-            const group = groups.at(-1);
-            const text = group?.map(w => w.word).join(" ") ?? "";
-            if (!group || group.length >= 7 || word.end - group[0]!.start > 4 || text.length + word.word.length + 1 > 42 || /[.!?…]["'”’)]*$/.test(group.at(-1)!.word)) groups.push([word]);
-            else group.push(word);
-          }
-          await insertCaptions(groups.map(group => ({ start: group[0]!.start, end: Math.max(...group.map(w => w.end)), text: group.map(w => w.word).join(" "), words: group })), "transcrição", res, pending.revision, style as import("@frankframes/producer").CaptionStyle | undefined);
-          removePending(token as string);
-        });
+        await applyStudioTranscription(req, res);
         return;
       }
       if (pathname === "/api/reframe/swap") {

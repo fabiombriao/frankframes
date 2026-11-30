@@ -174,6 +174,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_TRANSCRIPT_CUT` | erro | transcrição |
 | `E_TRANSITION_GAP` | erro | edição |
 | `E_TRANSITION_PARTNER` | erro | contrato |
+| `E_TRANSLATION_FAILED` | erro | transcrição |
 | `E_TRIM_OUT_OF_RANGE` | erro | edição |
 | `E_TRIM_UNSUPPORTED` | erro | edição |
 | `E_UNKNOWN` | erro | render |

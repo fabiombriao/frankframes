@@ -21,6 +21,7 @@ export interface TranscriptionResult {
 export interface Transcriber {
   name: string;
   transcribe(file: string, options?: { language?: string; signal?: AbortSignal }): Promise<TranscriptionResult>;
+  translate?: (texts: readonly string[], options: { to: string; signal?: AbortSignal }) => Promise<string[]>;
 }
 
 export interface ProviderConfig {
@@ -30,6 +31,8 @@ export interface ProviderConfig {
   baseUrl?: string;
   apiKey?: string;
   model?: string;
+  /** Modelo de texto para a tradução opcional de legendas em provedores compatíveis. */
+  translationModel?: string;
   language?: string;
   /** FFmpeg para preparar áudio mono de 16 kHz para o provedor local. */
   ffmpeg?: string;
@@ -38,6 +41,7 @@ export interface ProviderConfig {
 export const TRANSCRIBE_ERROR_CODES = [
   "E_WORD_TIMELINE",
   "E_TRANSCRIPT_CUT",
+  "E_TRANSLATION_FAILED",
   "E_TRANSCRIBE_UNAVAILABLE",
   "E_WHISPER_MISSING",
   "E_WHISPER_FAILED",

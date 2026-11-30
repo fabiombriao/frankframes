@@ -25,7 +25,7 @@ const UNAVAILABLE_MESSAGE = [
 function withLanguage(transcriber: Transcriber, language: string | undefined): Transcriber {
   if (!language) return transcriber;
   return {
-    name: transcriber.name,
+    ...transcriber,
     transcribe: (file, options) => transcriber.transcribe(file, { ...options, language: options?.language ?? language }),
   };
 }
@@ -41,6 +41,7 @@ function explicit(config: ProviderConfig): Transcriber | undefined {
       baseUrl: config.baseUrl ?? GROQ_BASE_URL,
       apiKey,
       model: config.model ?? GROQ_MODEL,
+      translationModel: config.translationModel,
     });
   }
 
@@ -57,6 +58,7 @@ function explicit(config: ProviderConfig): Transcriber | undefined {
       baseUrl: config.baseUrl,
       apiKey,
       model: config.model ?? OPENAI_MODEL,
+      translationModel: config.translationModel,
     });
   }
 

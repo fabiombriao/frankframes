@@ -140,3 +140,11 @@ Selecione um clipe com áudio, escolha o provedor e clique em **Transcrever**. S
 Use **Ouvir original** e **Ouvir com os cortes** para comparar o mesmo trecho. O Studio propõe cortes na grade de quadros, preserva palavras vizinhas e pede nova transcrição quando a mídia ou a composição muda. **Cancelar revisão** devolve o player ao tempo e ao estado de reprodução anteriores. A prévia dispensa gravação de mídia ou da timeline.
 
 **Aplicar cortes** pede confirmação e fecha os intervalos selecionados em todas as faixas. Os offsets dos trechos restantes preservam o vínculo entre áudio e vídeo. Cues e destaques por palavra das legendas geradas acompanham a edição. **Desfazer** recupera a composição e as legendas em um único passo. Trechos que atravessam transições ativas ou subcomposições sem retiming comprovado retornam um diagnóstico antes de qualquer gravação.
+
+## Legendas bilíngues no Studio
+
+Configure um modelo de texto com suporte a JSON Object Mode para o provedor selecionado. Use `FRANKFRAMES_GROQ_TRANSLATION_MODEL` com Groq ou `FRANKFRAMES_OPENAI_TRANSLATION_MODEL` com OpenAI-compatible. A configuração pode vir do ambiente ou do `.env` do Studio e usa a mesma chave e URL do provedor de transcrição. [Modos de resposta da Groq](https://console.groq.com/docs/structured-outputs)
+
+Após transcrever, preencha o idioma de destino (por exemplo, `en`, `es` ou `en-US`) e clique em **Aplicar legendas bilíngues**. O Studio envia os textos dos cues ao modelo de tradução, recebe uma resposta por cue e coloca cada frase original junto da versão traduzida, nos mesmos tempos. Essa modalidade exibe as duas linhas por frase. **Aplicar legendas** continua disponível para usar apenas o idioma original e o destaque por palavra. Em caso de resposta incompleta ou de alteração da composição durante a tradução, a legenda não é inserida.
+
+A regressão de posição e visibilidade roda no navegador. Com `FRANKFRAMES_GPU_ACCEPTANCE=1`, ela também compara a amostra do preview ao quadro exportado por CEF/Vulkan, em 16:9 e 9:16.

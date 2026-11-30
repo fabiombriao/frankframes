@@ -8,6 +8,33 @@ import { join } from "node:path";
 import { createOpenAiCompatible } from "../src/openai.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
+test("EDT-131 envia apenas texto em lotes e valida cada ID de tradução", async t => {
+  const texts = Array.from({ length: 25 }, (_, index) => `fala ${index}`);
+  let calls = 0;
+  let invalid = false;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls++;
+    assert.equal(url, "https://example.invalid/v1/chat/completions");
+    assert.equal(init.redirect, "error");
+    const request = JSON.parse(String(init.body));
+    assert.equal(request.model, "texto-teste");
+    assert.deepEqual(request.response_format, { type: "json_object" });
+    const batch = JSON.parse(request.messages[1].content);
+    assert.deepEqual(Object.keys(batch).sort(), ["cues", "targetLanguage"]);
+    assert.equal(batch.targetLanguage, "en");
+    assert.ok(batch.cues.length <= 24);
+    const cues = batch.cues.map((cue: { id: number; text: string }) => ({ id: invalid ? 0 : cue.id, text: cue.text.replace("fala", "line") }));
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ cues: cues.reverse() }) } }] });
+  });
+  const config = { name: "fake", baseUrl: "https://example.invalid/v1/", apiKey: "chave-teste", model: "whisper-test" };
+  assert.equal(createOpenAiCompatible(config).translate, undefined);
+  const translator = createOpenAiCompatible({ ...config, translationModel: "texto-teste" }).translate!;
+  assert.deepEqual(await translator(texts, { to: "en" }), texts.map(text => text.replace("fala", "line")));
+  assert.equal(calls, 2);
+  invalid = true;
+  await assert.rejects(translator(texts, { to: "en" }), { code: "E_TRANSLATION_FAILED" });
+});
+
 function listen(server: Server): Promise<number> {
   const { promise, resolve, reject } = Promise.withResolvers<number>();
   server.once("error", reject);

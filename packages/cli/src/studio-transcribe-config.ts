@@ -9,7 +9,7 @@ export async function studioTranscribeConfig(
   provider: "local" | "faster-whisper" | "groq" | "openai-compatible",
   env: NodeJS.ProcessEnv = process.env,
   file = resolve(process.cwd(), ".env"),
-): Promise<{ apiKey?: string; baseUrl?: string; fasterWhisper?: { python: string; modelPath: string; cudaPaths: string[] } }> {
+): Promise<{ apiKey?: string; baseUrl?: string; translationModel?: string; fasterWhisper?: { python: string; modelPath: string; cudaPaths: string[] } }> {
   if (provider === "local") return {};
   if (provider === "faster-whisper") {
     let local: Record<string, string | undefined> = {};
@@ -21,12 +21,14 @@ export async function studioTranscribeConfig(
     return { fasterWhisper: { python: python || detected.python, modelPath: value("FRANKFRAMES_FASTER_WHISPER_MODEL"), cudaPaths: cuda ? cuda.split(delimiter).filter(Boolean) : detected.cudaPaths } };
   }
   const key = provider === "groq" ? "GROQ_API_KEY" : "OPENAI_API_KEY";
+  const modelKey = provider === "groq" ? "FRANKFRAMES_GROQ_TRANSLATION_MODEL" : "FRANKFRAMES_OPENAI_TRANSLATION_MODEL";
   let local: Record<string, string | undefined> = {};
-  if (!env[key] || (provider === "openai-compatible" && !env.OPENAI_BASE_URL)) {
+  if (!env[key] || !env[modelKey] || (provider === "openai-compatible" && !env.OPENAI_BASE_URL)) {
     try { local = parseEnv(await readFile(file, "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   const apiKey = env[key] || local[key];
   const baseUrl = provider === "openai-compatible" ? env.OPENAI_BASE_URL || local.OPENAI_BASE_URL : undefined;
-  return { ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}) };
+  const translationModel = (env[modelKey] || local[modelKey] || "").trim();
+  return { ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}), ...(translationModel ? { translationModel } : {}) };
 }

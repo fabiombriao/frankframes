@@ -689,6 +689,9 @@ import { setupTranscriptReview } from "/transcript-review.js";
   let transcribeRequest = 0;
   let transcription = null;
   const transcribeApply = document.getElementById("transcribeApply");
+  const translationSection = document.getElementById("transcribeTranslation");
+  const translationLanguage = document.getElementById("transcribeTranslationLanguage");
+  const translateButton = document.getElementById("transcribeTranslate");
   let transcribeController = null;
   const cancelTranscription = document.getElementById("cancelTranscription");
   const providerSelect = document.getElementById("transcribeProvider");
@@ -701,6 +704,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
     transcribeController?.abort();
     transcription = null;
     transcribeApply.hidden = true;
+    translationSection.hidden = true;
     transcriptReview.setTranscription(null);
   }
   providerSelect.addEventListener("change", async () => {
@@ -749,10 +753,11 @@ import { setupTranscriptReview } from "/transcript-review.js";
       if (request === transcribeRequest && state.selectedId === clipId) {
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.") + (result.diagnostics?.some(d => d.hint) ? "\n" + result.diagnostics.filter(d => d.hint).map(d => d.hint).join(" ") : "");
         if (response.ok) {
-          const { token, revision, words, segments } = result;
+          const { token, revision, words, segments, canTranslate } = result;
           transcription = { token, revision, clipId, segmentOnly: !words?.length && segments?.length > 0 };
           if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra.";
           transcribeApply.hidden = false;
+          translationSection.hidden = generate || !canTranslate || !(words?.length || segments?.length);
           if (!generate && words?.length) transcriptReview.setTranscription({ token, revision, clipId });
           if (generate) {
             cancelTranscription.hidden = true;
@@ -767,21 +772,37 @@ import { setupTranscriptReview } from "/transcript-review.js";
   document.getElementById("transcribeButton").addEventListener("click", () => runTranscription(false));
   document.getElementById("generateCaptionsButton").addEventListener("click", () => runTranscription(true));
 
-  async function applyTranscription(style) {
-    if (!transcription || state.selectedId !== transcription.clipId) return;
-    const segmentOnly = transcription.segmentOnly;
-    transcribeApply.disabled = true;
-    transcribeResult.textContent = "Aplicando legendas…";
+  async function applyTranscription(style, translateTo) {
+    const session = transcription;
+    if (!session || state.selectedId !== session.clipId || transcribeApply.disabled) return;
+    transcribeApply.disabled = translateButton.disabled = true;
+    transcribeResult.textContent = translateTo ? "Traduzindo as legendas…" : "Aplicando legendas…";
     try {
-      const result = await mutate("POST", "/api/transcribe/apply", { ...transcription, style });
-      if (!result.ok) { transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido"); return; }
+      const result = await mutate("POST", "/api/transcribe/apply", { ...session, style, translateTo });
+      if (!result.ok) {
+        if (transcription === session) transcribeResult.textContent = "Falha ao aplicar: " + (result.diagnostics?.map(d => d.message).join(" ") || "erro desconhecido");
+        return;
+      }
       applyHistory(result.payload.history);
-      resetTranscription();
-      await refreshComposition(); transcribeResult.textContent = "Legendas aplicadas." + (segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "");
-    } catch (error) { transcribeResult.textContent = "Falha ao aplicar: " + error.message; }
-    finally { transcribeApply.disabled = false; }
+      if (transcription === session) resetTranscription();
+      await refreshComposition();
+      if (state.selectedId === session.clipId && !transcription) {
+        transcribeResult.textContent = translateTo ? "Legendas bilíngues aplicadas."
+          : "Legendas aplicadas." + (session.segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "");
+      }
+    } catch (error) {
+      if (state.selectedId === session.clipId) transcribeResult.textContent = "Falha ao aplicar: " + error.message;
+    } finally { transcribeApply.disabled = translateButton.disabled = false; }
   }
   transcribeApply.addEventListener("click", () => applyTranscription(preset()));
+  translateButton.addEventListener("click", () => {
+    const language = translationLanguage.value.trim();
+    if (language) void applyTranscription(preset(), language);
+    else {
+      transcribeResult.textContent = "Informe o idioma da tradução.";
+      translationLanguage.focus();
+    }
+  });
 
   function fillInspector() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);

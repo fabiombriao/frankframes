@@ -392,7 +392,14 @@
         <button id="generateCaptionsButton" type="button">Gerar legendas</button>
         <button id="cancelTranscription" type="button" hidden>Cancelar transcrição</button>
         <button id="transcribeButton" type="button">Transcrever fonte selecionada</button>
-        <button id="transcribeApply" type="button" hidden>Aplicar legendas</button><p>Provedores remotos recebem o arquivo de mídia. Para revisar antes de aplicar, use “Transcrever fonte selecionada”.</p><p id="transcribeResult" aria-live="polite" style="white-space: pre-wrap"></p>
+        <button id="transcribeApply" type="button" hidden>Aplicar legendas</button>
+        <div id="transcribeTranslation" hidden>
+          <label>Idioma da tradução <input id="transcribeTranslationLanguage" placeholder="en ou es" maxlength="35"></label>
+          <p>Envia só o texto ao provedor. A legenda mostra a fala original e a tradução por frase.</p>
+          <button id="transcribeTranslate" type="button">Aplicar legendas bilíngues</button>
+        </div>
+        <p>Provedores remotos recebem o arquivo de mídia. Para revisar antes de aplicar, use “Transcrever fonte selecionada”.</p>
+        <p id="transcribeResult" aria-live="polite" style="white-space: pre-wrap"></p>
         <button id="transcriptReviewButton" type="button" hidden>Revisar cortes</button>
         <section id="transcriptReview" aria-label="Revisão de cortes" hidden>
           <div class="export-actions">

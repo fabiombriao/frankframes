@@ -18,6 +18,17 @@ test("configuração de transcrição lê somente o provedor selecionado e respe
   assert.deepEqual(await studioTranscribeConfig("groq", {}, join(dir, "missing")), {});
 });
 
+test("EDT-131 o modelo de tradução vem da configuração do provedor selecionado", async t => {
+  const dir = await tempDir(t, "ff-translation-config-");
+  const file = join(dir, ".env");
+  await writeFile(file, "GROQ_API_KEY=groq\nFRANKFRAMES_GROQ_TRANSLATION_MODEL=modelo-groq\nOPENAI_API_KEY=openai\nOPENAI_BASE_URL=https://example.invalid/v1\nFRANKFRAMES_OPENAI_TRANSLATION_MODEL=modelo-local\n");
+  assert.deepEqual(await studioTranscribeConfig("local", {}, file), {});
+  assert.deepEqual(await studioTranscribeConfig("groq", { GROQ_API_KEY: "ambiente" }, file), { apiKey: "ambiente", translationModel: "modelo-groq" });
+  assert.deepEqual(await studioTranscribeConfig("openai-compatible", { FRANKFRAMES_OPENAI_TRANSLATION_MODEL: "modelo-env" }, file), {
+    apiKey: "openai", baseUrl: "https://example.invalid/v1", translationModel: "modelo-env",
+  });
+});
+
 test("descobre ambiente instalado sem executar candidatos e recusa instalação incompleta", async t => {
   const home = await tempDir(t, "ff-discovery-");
   const root = join(home, ".frankframes", "faster-whisper");

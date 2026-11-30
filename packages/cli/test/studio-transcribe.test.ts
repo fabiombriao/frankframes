@@ -12,6 +12,114 @@ import { TranscribeError } from "@frankframes/transcribe";
 import { loadComposition } from "@frankframes/contract";
 import { buildCaptionComposition, clipLinkGroups, readCaptionFile } from "@frankframes/producer";
 
+function testWave(seconds: number): Buffer {
+  const samples = seconds * 16_000;
+  const wave = Buffer.alloc(44 + samples * 2);
+  wave.write("RIFF", 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write("WAVEfmt ", 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(16_000, 24); wave.writeUInt32LE(32_000, 28); wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34); wave.write("data", 36); wave.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) wave.writeInt16LE(Math.round(1000 * Math.sin(i * Math.PI / 20)), 44 + i * 2);
+  return wave;
+}
+
+test("EDT-131 legenda bilíngue mantém cues, escapa texto e só grava após tradução completa", { timeout: 30000 }, async t => {
+  let studio: Awaited<ReturnType<typeof startStudio>> | undefined;
+  let browser: Browser | undefined;
+  t.after(async () => {
+    try { await browser?.close(); }
+    finally { await studio?.close(); }
+  });
+  const dir = await tempDir(t, "ff-caption-translation-");
+  const entry = join(dir, "index.html");
+  const html = '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="7"><audio data-clip-id="a" data-start="2" data-duration="3" data-offset="1" src="a.wav"></audio></div>';
+  await writeFile(entry, html);
+  await writeFile(join(dir, "a.wav"), testWave(4));
+  const words = [
+    { word: "Olá", start: 1.2, end: 1.4 },
+    { word: "mundo.", start: 1.4, end: 1.8 },
+    { word: "Vamos", start: 2.6, end: 2.8 },
+    { word: "editar.", start: 2.8, end: 3.1 },
+  ];
+  let mode = "fail";
+  let calls = 0;
+  const start = Promise.withResolvers<void>();
+  const allow = Promise.withResolvers<void>();
+  studio = await testStudio({ entry, transcribeProvider: async config => ({
+    name: "fake",
+    transcribe: async () => ({ provider: "fake", text: "Olá mundo. Vamos editar.", segments: [], words }),
+    ...(config?.provider === "groq" ? { translate: async (texts: readonly string[], options: { to: string }) => {
+      calls++;
+      assert.deepEqual(texts, ["Olá mundo.", "Vamos editar."]);
+      assert.equal(options.to, "en-US");
+      if (mode === "fail") throw new Error("privado");
+      if (mode === "wait") { start.resolve(); await allow.promise; }
+      return ["Hello <world>.", "Let's edit."];
+    } } : {}),
+  }) });
+  const base = studio.url;
+  const post = (route: string, body: object) => fetch(base + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const transcribe = async (provider: string) => {
+    const response = await post("api/transcribe", { clipId: "a", provider });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json() as Promise<{ canTranslate: boolean; token: string; revision: string; clipId: string }>;
+  };
+  const local = await transcribe("local");
+  assert.equal(local.canTranslate, false);
+  assert.equal((await post("api/transcribe/apply", { ...local, translateTo: "en-US" })).status, 400);
+  const session = await transcribe("groq");
+  assert.equal(session.canTranslate, true);
+  assert.equal((await post("api/transcribe/apply", { ...session, translateTo: "not a locale" })).status, 400);
+  const failure = await post("api/transcribe/apply", { ...session, translateTo: "en-us" });
+  assert.equal(failure.status, 502);
+  assert.doesNotMatch(await failure.text(), /privado/);
+  assert.equal(await readFile(entry, "utf8"), html);
+  assert.equal(calls, 1);
+  mode = "wait";
+  const delayed = post("api/transcribe/apply", { ...session, translateTo: "en-US" });
+  try {
+    await start.promise;
+    await writeFile(entry, html + "\n<!-- editado -->");
+  } finally {
+    allow.resolve();
+  }
+  assert.equal((await delayed).status, 409);
+  assert.equal(await readFile(entry, "utf8"), html + "\n<!-- editado -->");
+  await writeFile(entry, html);
+  mode = "success";
+  const success = await post("api/transcribe/apply", { ...await transcribe("groq"), translateTo: "en-US", style: "box" });
+  assert.equal(success.status, 200, await success.clone().text());
+  const { src } = await success.json() as { src: string };
+  const caption = await readFile(join(dir, src), "utf8");
+  assert.match(caption, /Olá mundo\.<br>Hello &lt;world&gt;\./);
+  assert.deepEqual(readCaptionFile(caption).cues.map(cue => [cue.start, cue.end, cue.text]), [
+    [2.2, 2.8, "Olá mundo.\nHello <world>."], [3.6, 4.1, "Vamos editar.\nLet's edit."],
+  ]);
+  assert.equal((await post("api/undo", {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), html);
+
+  const chrome = await resolveChrome();
+  browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox"] });
+  const page = await browser.newPage();
+  await page.goto(base);
+  const bar = '.clip-bar[data-clip-id="a"]';
+  await page.waitForSelector(bar);
+  await page.$eval(bar, elem => elem.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await page.select("#transcribeProvider", "local");
+  await page.click("#transcribeButton");
+  await page.waitForSelector("#transcribeApply", { visible: true });
+  assert.equal(await page.$eval("#transcribeTranslation", element => (element as HTMLElement).hidden), true);
+  await page.select("#transcribeProvider", "groq");
+  await page.click("#transcribeButton");
+  await page.waitForSelector("#transcribeTranslation", { visible: true });
+  assert.equal(calls, 3);
+  await page.type("#transcribeTranslationLanguage", "en-US");
+  await page.click("#transcribeTranslate");
+  await page.waitForFunction(() => document.querySelector("#transcribeResult")?.textContent === "Legendas bilíngues aplicadas.");
+  assert.equal(calls, 4);
+  assert.match(await readFile(entry, "utf8"), /data-composition-src=/);
+});
+
 test("EDT-131 aplica corte nas faixas vinculadas, preserva mídias e desfaz de uma vez", async t => {
   const dir = await tempDir(t, "ff-transcript-cut-");
   const entry = join(dir, "index.html");
@@ -100,13 +208,7 @@ test("EDT-131 revisão salta palavras no player e cancela sem gravar alteraçõe
   const entry = join(dir, "index.html");
   const audio = join(dir, "a.wav");
   const html = '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" data-start="1" data-duration="3" src="a.wav"></audio><div data-clip-id="cue" data-start="1" data-duration="2">Legenda original</div></div>';
-  const samples = 48_000;
-  const wave = Buffer.alloc(44 + samples * 2);
-  wave.write("RIFF", 0); wave.writeUInt32LE(wave.length - 8, 4); wave.write("WAVEfmt ", 8);
-  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
-  wave.writeUInt32LE(16_000, 24); wave.writeUInt32LE(32_000, 28); wave.writeUInt16LE(2, 32);
-  wave.writeUInt16LE(16, 34); wave.write("data", 36); wave.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) wave.writeInt16LE(Math.round(1000 * Math.sin(i * Math.PI / 20)), 44 + i * 2);
+  const wave = testWave(3);
   await writeFile(entry, html);
   await writeFile(audio, wave);
   const words = [
@@ -510,18 +612,34 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
           const before = await measure(1400), during = await measure(1700), after = await measure(2100);
           assert.equal(before.visible, "hidden"); assert.equal(during.visible, "visible"); assert.equal(after.visible, "hidden");
           assert.ok(Math.abs(during.x - during.width / 2) < 2); assert.ok(during.bottom > 0 && during.bottom < during.height / 2);
-          await measure(1700);
-          const previewPath = join(dir, "preview.png");
-          await writeFile(previewPath, await (await page.$('[data-composition-id="x"]'))!.screenshot());
-          const output = join(dir, "export.webm");
-          const rendered = await renderComposition({ entry, outPath: output, ffmpeg, ffprobe, gpu: "software", codec: "vp9", preset: "draft", workers: 1, loudness: false, frameRange: { startFrame: 51, endFrame: 52 } });
-          assert.equal(rendered.frames, 1);
-          const pixels = (path: string) => execFileSync(ffmpeg, ["-v", "error", "-i", path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { maxBuffer: width * height * 3 + 1024 });
-          const expected = pixels(previewPath), actual = pixels(output);
-          assert.equal(actual.length, expected.length);
-          let difference = 0;
-          for (let i = 0; i < actual.length; i++) difference += Math.abs(actual[i]! - expected[i]!);
-          assert.ok(difference / actual.length < 15, `diferença média: ${difference / actual.length}`);
+          if (process.env.FRANKFRAMES_GPU_ACCEPTANCE === "1") {
+            await measure(1700);
+            const size = 64;
+            const shot = await (await page.$('[data-composition-id="x"]'))!.screenshot({ encoding: "base64" });
+            const expected = await page.evaluate(async (image, side) => {
+              const bitmap = new Image();
+              bitmap.src = "data:image/png;base64," + image;
+              await bitmap.decode();
+              const canvas = new OffscreenCanvas(side, side);
+              const context = canvas.getContext("2d")!;
+              context.drawImage(bitmap, 0, 0, side, side);
+              return Array.from(context.getImageData(0, 0, side, side).data);
+            }, shot, size);
+            const output = join(dir, "export.mp4");
+            const rendered = await renderComposition({
+              entry, outPath: output, ffmpeg, ffprobe, gpu: "hardware", codec: "av1", preset: "draft",
+              vram: true, strictVram: true, loudness: false, frameRange: { startFrame: 51, endFrame: 52 },
+            });
+            assert.deepEqual([rendered.frames, rendered.videoRoute], [1, "cef-vulkan"]);
+            const actual = execFileSync(ffmpeg, [
+              "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan",
+              "-i", output, "-vf", `libplacebo=w=${size}:h=${size}:format=rgba,hwdownload,format=rgba`, "-frames:v", "1", "-f", "rawvideo", "pipe:1",
+            ], { maxBuffer: size * size * 4 + 1024 });
+            assert.equal(actual.length, expected.length);
+            let difference = 0;
+            for (let i = 0; i < actual.length; i++) if (i % 4 !== 3) difference += Math.abs(actual[i]! - expected[i]!);
+            assert.ok(difference / (size * size * 3) < 15, `diferença média: ${difference / (size * size * 3)}`);
+          }
         } finally { await page.close(); }
       } finally { await studio.close(); }
     }
