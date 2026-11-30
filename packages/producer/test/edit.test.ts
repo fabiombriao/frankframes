@@ -1056,3 +1056,20 @@ test("split preserva entrada e saída animadas em ambos os lados", () => {
     }
   }
 });
+
+test("split preserva ênfase e câmera durante a animação", () => {
+  for (const [tag, attrs] of [["div", 'data-emphasis="pulsar amount=1.2 repeat=2"'], ["video", 'src="v.mp4" data-offset="2" data-camera="aproximar amount=1.1"']] as const) {
+    const source = `<main data-composition-id="main" data-duration="6"><${tag} data-clip-id="v" data-start="1" data-duration="4" ${attrs}></${tag}></main>`;
+    const before = loadComposition(source); assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+    for (const at of [1.5, 3, 4.5]) {
+      const after = loadComposition(splitClip(source, { clipId: "v", at, newId: "v2" }));
+      assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+      for (const t of [1.1, 1.4, 1.6, 2.5, 3.5, 4.4, 4.6, 4.9]) {
+        const part = after.clips.find(c => (c.id === "v" || c.id === "v2") && c.start! <= t && t < c.end!)!;
+        assert.equal(after.motion[part.id]!.length, before.motion.v!.length);
+        for (let i = 0; i < before.motion.v!.length; i++) assert.deepEqual(sampleTracks(after.motion[part.id]![i]!, t - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.v![i]!, t - 1), `${tag}, ${at}, ${t}, ${i}`);
+        if (tag === "video") assert.ok(Math.abs(part.offset + t - part.start! - (2 + t - 1)) < 1e-9);
+      }
+    }
+  }
+});

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A divisão de clipes preserva também presets de ênfase e câmera na raiz.
+
 - A divisão preserva presets de entrada e saída na raiz do clipe, inclusive em mídias vinculadas.
 
 - Cortes de mídias vinculadas fora da sobreposição preservam transições já existentes.
