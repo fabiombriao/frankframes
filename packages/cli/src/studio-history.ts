@@ -138,6 +138,11 @@ export class StudioHistory {
   }
 
   /** Planeja sem mover o cursor; confirmação só ocorre após a gravação integral. */
+  multiTargets(direction: "undo" | "redo"): string[] | undefined {
+    const entry = this.entries[direction === "undo" ? this.cursor - 1 : this.cursor];
+    return entry?.extra?.map(change => change.file);
+  }
+
   planMulti(direction: "undo" | "redo", current: ReadonlyMap<string, string | null>): Array<{ file: string; before: string | null; after: string | null }> | undefined {
     const entry = this.entries[direction === "undo" ? this.cursor - 1 : this.cursor];
     if (!entry?.extra) return undefined;
