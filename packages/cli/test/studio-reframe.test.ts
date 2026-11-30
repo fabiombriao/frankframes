@@ -63,7 +63,7 @@ test("EDT-132: análise não grava e aplicação do intervalo escolhido é rever
       assert.equal(project.height, 1920);
       assert.deepEqual(project.clips.map(clip => [clip.start, clip.end, clip.offset, clip.hasAudio]), [[0, 1.5, 13, true], [0, 1.5, 13, false]]);
       assert.equal(project.clips[0]!.volume, .75);
-      assert.match(result, /id="rosto-superior".*object-position:100% 50%/);
+      assert.match(result, /data-portrait-panel="superior" data-clip-id="rosto-superior" data-ff-link-group="paineis-podcast".*object-position:100% 50%/);
       assert.deepEqual(await readFile(join(dir, "interview.mp4")), originalMedia);
       assert.equal((await post("/api/reframe/apply", { token, swap: false })).status, 409);
       assert.equal((await post("/api/undo", {})).status, 200);
@@ -276,6 +276,40 @@ test("EDT-132: botão do Studio inverte e desfaz", {timeout:45000}, async t => {
       assert.equal(await readFile(entry, 'utf8'), swapped);
       await page.waitForSelector('#undoButton:not([disabled])'); const undo = page.waitForResponse(r => r.url().endsWith('/api/undo')); await page.click('#undoButton'); assert.equal((await undo).status(), 200); assert.equal(await readFile(entry, 'utf8'), original);
     } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("EDT-121: geração vincula os painéis e permite inverter todos os trechos depois de dividir", async () => {
+  await withTempDir("ff-face-split-swap-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, original);
+    const studio = await startStudio({ entry, rememberProject: false });
+    const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const revision = async () => (await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string }).revision;
+    try {
+      const cut = await post("/api/clips/rosto-superior/split", { at: 0.75, revision: await revision() });
+      assert.equal(cut.status, 200, await cut.text());
+      const split = await readFile(entry, "utf8");
+      const anchors = loadComposition(split).clips.map(clip => [clip.start, clip.end, clip.offset, clip.animationElapsed, clip.hasAudio]);
+      assert.deepEqual(anchors, [[0, .75, 0, 0, true], [.75, 2, .75, .75, true],
+        [0, .75, 0, 0, false], [.75, 2, .75, .75, false]]);
+      const swap = await post("/api/reframe/swap", { revision: await revision() });
+      assert.equal(swap.status, 200, await swap.text());
+      const changed = await readFile(entry, "utf8");
+      for (const [, panel, position] of changed.matchAll(/<video data-portrait-panel="([^"]+)"[^>]*object-position:(0|100)%/g)) {
+        assert.equal(position, panel === "superior" ? "100" : "0");
+      }
+      const a = loadComposition(split), b = loadComposition(changed);
+      assert.deepEqual(b.clips.map(clip => [clip.start, clip.end, clip.offset, clip.animationElapsed, clip.hasAudio]), anchors);
+      assert.deepEqual(b.clips[3]!.keyframes, a.clips[1]!.keyframes);
+      assert.deepEqual(b.clips[1]!.keyframes, a.clips[3]!.keyframes);
+      assert.equal((await post("/api/undo", {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), split);
+      assert.equal((await post("/api/undo", {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), original);
+    } finally { await studio.close(); }
   });
 });
 

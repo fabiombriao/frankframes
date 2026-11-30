@@ -6,6 +6,7 @@ import type { Composition, ResolvedClip } from "@frankframes/contract";
 import { HTML_NAMESPACE, TEXT_FORMAT_ATTR, TextFormatError, patchTextRuns, readTextFormats, rebaseTextRuns, validateTextRunBounds } from "./text-format.ts";
 import type { TextFormatEdit, TextRun } from "./text-format.ts";
 import { curveFrameWindow } from "./video-timing.ts";
+import { PORTRAIT_PANELS } from "./face-tracks.ts";
 
 interface P5Location {
   startOffset: number;
@@ -937,6 +938,10 @@ export function splitClip(source: string, request: SplitRequest): string {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" contém outros clips; dividir copiaria a sub-timeline inteira`);
   }
   const originalNode = locateClip(source, clipId).node;
+  if (attr(originalNode, "id") === clipId && PORTRAIT_PANELS.some(panel => panel.clipId === clipId) &&
+      [...walk(parseSource(source).childNodes)].some(node => attr(node, "data-portrait-stack") !== undefined)) {
+    throw new EditError("E_SPLIT_UNSUPPORTED", "Vincule os dois painéis do podcast antes de dividir.");
+  }
   const nodes = Array.from(walk([originalNode]));
   if (nodes.some(node => node !== originalNode && attr(node, "data-transition") !== undefined)) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem transição em descendente; mova a transição para o clip`);
@@ -1629,6 +1634,38 @@ export function duplicateLinkedClips(source: string, request: {
   return { source: next, warnings: [...new Set(warnings)] };
 }
 
+/** Atualiza os dois seletores gerados antes de copiar os painéis legados. */
+function migrateLinkedPortraitPanels(source: string, members: string[]): string {
+  if (PORTRAIT_PANELS.some(panel => !members.includes(panel.clipId))) return source;
+  const nodes = [...walk(parseSource(source).childNodes)];
+  const roots = nodes.filter(node => attr(node, "data-portrait-stack") !== undefined);
+  const root = roots[0];
+  if (roots.length !== 1 || !root || attr(root, "data-composition-id") !== "podcast-vertical") return source;
+  const pair = PORTRAIT_PANELS.map(panel => ({
+    ...panel, node: root.childNodes?.find(node => node.nodeName === "video" && attr(node, "data-clip-id") === panel.clipId),
+  }));
+  if (pair.some(panel => !panel.node || attr(panel.node, "id") !== panel.clipId || attr(panel.node, "data-portrait-panel") !== undefined)) return source;
+  const styles = nodes.filter(node => node.nodeName === "style").flatMap(node => node.childNodes ?? []);
+  if (nodes.some(node => node.nodeName === "script" || (node.nodeName === "link" && /\bstylesheet\b/i.test(attr(node, "rel") ?? ""))) ||
+      styles.some(style => /@import|\\/i.test(style.value ?? ""))) return source;
+
+  const edits: Replacement[] = [];
+  for (const { clipId, position, top } of pair) {
+    const selector = `#${clipId}`;
+    const rule = `${selector}{top:${top}}`;
+    const style = styles.find(node => node.value?.includes(rule));
+    const location = style?.sourceCodeLocation;
+    if (!location || source.split(selector).length !== 2) return source;
+    const offset = source.slice(location.startOffset, location.endOffset).indexOf(rule);
+    if (offset === -1) return source;
+    const start = location.startOffset + offset;
+    // :is mantém a especificidade anterior do seletor de ID.
+    edits.push({ start, end: start + selector.length, text: `:is(${selector},[data-portrait-panel="${position}"])` });
+  }
+  const css = applyReplacements(source, edits);
+  return applyPatches(css, pair.map(({ clipId, position }) => ({ clipId, attributes: { id: null, "data-portrait-panel": position } })));
+}
+
 /** Divide todos os membros de um grupo no mesmo instante absoluto. */
 export function splitLinkedClips(source: string, request: { groupId: string; at: number; newGroupId: string; newIds: Record<string, string> }): string {
   const members = linkedClipMembers(source, request.groupId);
@@ -1638,6 +1675,7 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
   if (!request.newIds || Object.keys(request.newIds).length !== members.length || members.some(id => !Object.hasOwn(request.newIds, id))) return fail("informe um novo ID para cada membro");
   const ids = members.map(id => request.newIds[id]!);
   if (ids.some(id => typeof id !== "string" || !LINK_ID.test(id)) || new Set(ids).size !== ids.length) return fail("novos IDs inválidos ou duplicados");
+  source = migrateLinkedPortraitPanels(source, members);
   const composition = loadComposition(source);
   const all = flatten(composition.clips);
   if (ids.some(id => all.some(c => c.id === id) || explicitClipIds(source).has(id))) return fail("novo ID já existe");

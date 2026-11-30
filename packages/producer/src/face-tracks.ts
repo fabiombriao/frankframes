@@ -18,6 +18,11 @@ type Point = { x: number; y: number };
 type CameraKey = { time: number; zoom: number; focusX: number; focusY: number; curve: "linear" };
 export type FaceTracks = ReturnType<typeof trackFaces>;
 const TRACK_POINT_LIMIT = MAX_KEYFRAMES - 16;
+
+export const PORTRAIT_PANELS = [
+  { clipId: "rosto-superior", position: "superior", top: "0" },
+  { clipId: "rosto-inferior", position: "inferior", top: "50%" },
+] as const;
 const MAX_FOCUS_ERROR = 0.004;
 
 const digits = (value: number): number => Number(value.toFixed(6));
@@ -156,13 +161,13 @@ export function faceComposition(media: string, start: number, duration: number, 
 html,body{margin:0}
 [data-portrait-stack]{position:relative;width:1080px;height:1920px;overflow:hidden}
 [data-portrait-stack]>video{position:absolute;left:0;width:100%;height:50%;object-fit:cover;object-position:50% 50%}
-#rosto-superior{top:0}
-#rosto-inferior{top:50%}
+[data-portrait-panel="superior"]{top:0}
+[data-portrait-panel="inferior"]{top:50%}
 </style></head><body>
 <main data-composition-id="podcast-vertical" data-portrait-stack${tracks.left.recovered || tracks.right.recovered ? ' data-tracking-review="reacquisition"' : ""} data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
-  <video id="rosto-superior" data-clip-id="rosto-superior" src="${safe}" style="object-position:${top.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="0"
+  <video data-portrait-panel="superior" data-clip-id="rosto-superior" data-ff-link-group="paineis-podcast" src="${safe}" style="object-position:${top.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="0"
     data-keyframes='${JSON.stringify(top.keys)}'${topAudio} playsinline></video>
-  <video id="rosto-inferior" data-clip-id="rosto-inferior" src="${safe}" style="object-position:${bottom.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="1"
+  <video data-portrait-panel="inferior" data-clip-id="rosto-inferior" data-ff-link-group="paineis-podcast" src="${safe}" style="object-position:${bottom.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="1"
     data-keyframes='${JSON.stringify(bottom.keys)}' data-has-audio="false" muted playsinline></video>
 </main></body></html>
 `;

@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio divide os dois painéis de um podcast rastreado em conjunto, conservando a fase do foco, a legenda e o áudio. Inverter rostos continua disponível após a divisão (EDT-121).
+
 - O Studio duplica grupos vinculados com intervalos, faixas e transições internas, em um passo de Desfazer. O inspetor controla a ordem de sobreposição e a visibilidade de cada camada no preview e no master (EDT-117).
 
 - A timeline volta a listar componentes sem tempo próprio com IDs legados. O fundo do cartão “Folha de pagamento” pode ser movido e redimensionado sob a escala animada do cartão (EDT-116).

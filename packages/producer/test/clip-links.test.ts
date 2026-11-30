@@ -37,6 +37,42 @@ test("recusa IDs inválidos, conflitos, ambiguidades e subcomposições", () => 
 
 import { splitLinkedClips } from "../src/edit.ts";
 
+test("EDT-121: divide os painéis legados mantendo o posicionamento e a fase do foco", () => {
+  const legacy = `<!doctype html><style>
+  [data-portrait-stack]>video{position:absolute;left:0;width:100%;height:50%;object-fit:cover}
+  #rosto-superior{top:0}
+  #rosto-inferior{top:50%}
+  </style><main data-composition-id="podcast-vertical" data-portrait-stack data-width="1080" data-height="1920" data-fps="30" data-duration="3">
+    <video id="rosto-superior" data-clip-id="rosto-superior" data-ff-link-group="podcast" src="source.mp4" data-start="0" data-duration="3" data-offset="0.25" data-track="0" data-keyframes='[{"time":0,"focusX":0.25},{"time":3,"focusX":0.75}]'></video>
+    <video id="rosto-inferior" data-clip-id="rosto-inferior" data-ff-link-group="podcast" src="source.mp4" data-start="0" data-duration="3" data-offset="0.25" data-track="1" data-has-audio="false" muted data-keyframes='[{"time":0,"focusX":0.8},{"time":3,"focusX":0.2}]'></video>
+  </main>`;
+  const request = { groupId: "podcast", at: 1.5, newGroupId: "after",
+    newIds: { "rosto-superior": "superior-after", "rosto-inferior": "inferior-after" } };
+  const result = splitLinkedClips(legacy, request);
+  const before = loadComposition(legacy);
+  const after = loadComposition(result);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  assert.match(result, /\[data-portrait-panel="superior"\]\)\{top:0\}/);
+  assert.match(result, /\[data-portrait-panel="inferior"\]\)\{top:50%\}/);
+  assert.doesNotMatch(result, /\sid="rosto-(?:superior|inferior)"/);
+  assert.deepEqual(linkedClipMembers(result, "after"), ["superior-after", "inferior-after"]);
+  for (const panel of ["superior", "inferior"]) {
+    assert.match(result, new RegExp(`<video[^>]*data-clip-id="${panel}-after"[^>]*data-portrait-panel="${panel}"`));
+    for (const frame of [44, 45, 46]) {
+      const time = frame / 30;
+      const original = before.clips.find(clip => clip.id === "rosto-" + panel)!;
+      const id = frame < 45 ? original.id : panel + "-after";
+      const edited = after.clips.find(clip => clip.id === id)!;
+      assert.equal(edited.hasAudio, original.hasAudio);
+      assert.ok(Math.abs((edited.offset + (time - edited.start!)) - (original.offset + time)) < 1e-12);
+      assert.deepEqual(sampleTracks(after.motion[id]![0]!, time - edited.start! + edited.animationElapsed),
+        sampleTracks(before.motion[original.id]![0]!, time));
+    }
+  }
+  const custom = legacy.replace("#rosto-superior{top:0}", "#rosto-superior{top:0} #rosto-superior{opacity:0.5}");
+  assert.throws(() => splitLinkedClips(custom, request), { code: "E_SPLIT_UNSUPPORTED" });
+});
+
 test("corte vinculado preserva keyframes visuais e de volume nos dois lados", () => {
   const source = `<!doctype html><main data-composition-id="test" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" data-start="0" data-duration="4" src="v.mp4" data-keyframes='[{"time":0,"x":0},{"time":4,"x":100}]'></video><audio data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4" src="a.wav" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
   const before = loadComposition(source);

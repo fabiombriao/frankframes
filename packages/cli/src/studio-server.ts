@@ -1221,17 +1221,24 @@ data: ${JSON.stringify(job)}
     walk(doc as Node);
     const attr = (node: Node, name: string): string | undefined => node.attrs?.find(a => a.name === name)?.value;
     const roots = nodes.filter(n => attr(n, "data-portrait-stack") !== undefined);
-    const videos = nodes.filter(n => n.tagName === "video" && ["rosto-superior", "rosto-inferior"].includes(attr(n, "data-clip-id") ?? ""));
-    const top = videos.find(n => attr(n, "data-clip-id") === "rosto-superior");
-    const bottom = videos.find(n => attr(n, "data-clip-id") === "rosto-inferior");
-    if (roots.length !== 1 || videos.length !== 2 || !top || !bottom || attr(top, "src") !== attr(bottom, "src") || attr(bottom, "data-has-audio") !== "false") throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "A composição não contém o par de painéis de reenquadramento suportado.");
-    if (!roots[0]!.childNodes?.includes(top) || !roots[0]!.childNodes?.includes(bottom) ||
-        ["data-start", "data-duration", "data-offset"].some(name => attr(top, name) !== attr(bottom, name)) ||
-        (attr(top, "data-playback-rate") ?? "1") !== (attr(bottom, "data-playback-rate") ?? "1") ||
-        attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
-        ![top, bottom].every(n => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(n, "style") ?? ""))) {
-      throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis foram modificados e não podem ser invertidos automaticamente.");
+    const incompatible = () => new ReplyError(400, "E_REFRAME_UNSUPPORTED", "O reenquadramento precisa de painéis superior e inferior com o mesmo intervalo e a mesma mídia.");
+    if (roots.length !== 1) throw incompatible();
+    const composition = validated(source, "A composição de reenquadramento é inválida.");
+    const clips = new Map(composition.clips.map(clip => [clip.id, clip]));
+    type Panel = { node: Node; clip: ResolvedClip };
+    const pairs = new Map<number, { superior?: Panel; inferior?: Panel }>();
+    for (const node of roots[0]!.childNodes ?? []) {
+      if (node.tagName !== "video") continue;
+      const id = attr(node, "data-clip-id") ?? "";
+      const side = attr(node, "data-portrait-panel") ?? (id === "rosto-superior" ? "superior" : id === "rosto-inferior" ? "inferior" : undefined);
+      const clip = clips.get(id);
+      if ((side !== "superior" && side !== "inferior") || !clip || clip.start === undefined || clip.end === undefined) throw incompatible();
+      const pair = pairs.get(clip.start) ?? {};
+      if (pair[side]) throw incompatible();
+      pair[side] = { node, clip };
+      pairs.set(clip.start, pair);
     }
+    if (!pairs.size) throw incompatible();
     const cameraOnly = (node: Node): boolean => {
       try {
         const keys: unknown = JSON.parse(attr(node, "data-keyframes") ?? "null");
@@ -1243,12 +1250,28 @@ data: ${JSON.stringify(job)}
           (key.curve === undefined || typeof key.curve === "string"));
       } catch { return false; }
     };
-    if (!cameraOnly(top) || !cameraOnly(bottom)) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis contêm keyframes que não são apenas de câmera.");
     const patches: { start: number; end: number; text: string }[] = [];
-    for (const name of ["style", "data-keyframes"]) {
-      const a = top.sourceCodeLocation?.attrs?.[name]; const b = bottom.sourceCodeLocation?.attrs?.[name];
-      if (!a || !b) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis precisam ter estilo e trajetórias explícitos.");
-      patches.push({ start: a.startOffset, end: a.endOffset, text: source.slice(b.startOffset, b.endOffset) }, { start: b.startOffset, end: b.endOffset, text: source.slice(a.startOffset, a.endOffset) });
+    let previousEnd = 0;
+    for (const [start, pair] of [...pairs].sort((a, b) => a[0] - b[0])) {
+      const { superior, inferior } = pair;
+      if (!superior || !inferior || start < previousEnd) throw incompatible();
+      const { node: top, clip: first } = superior;
+      const { node: bottom, clip: second } = inferior;
+      if (!first.mediaSrc || first.mediaSrc !== second.mediaSrc || first.end !== second.end || first.offset !== second.offset ||
+          first.playbackRate !== second.playbackRate || first.reversePlayback !== second.reversePlayback || first.freezeFrame !== second.freezeFrame ||
+          first.animationElapsed !== second.animationElapsed || first.animationDuration !== second.animationDuration ||
+          JSON.stringify(first.speedCurve) !== JSON.stringify(second.speedCurve) ||
+          second.hasAudio !== false || attr(top, "muted") !== undefined || attr(bottom, "muted") === undefined ||
+          ![top, bottom].every(node => /^object-position:\s*(?:0|100)%\s+50%\s*;?$/.test(attr(node, "style") ?? ""))) throw incompatible();
+      previousEnd = first.end!;
+      if (!cameraOnly(top) || !cameraOnly(bottom)) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis contêm keyframes que não são apenas de câmera.");
+      for (const name of ["style", "data-keyframes"]) {
+        const a = top.sourceCodeLocation?.attrs?.[name];
+        const b = bottom.sourceCodeLocation?.attrs?.[name];
+        if (!a || !b) throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Os painéis precisam ter estilo e trajetórias explícitos.");
+        patches.push({ start: a.startOffset, end: a.endOffset, text: source.slice(b.startOffset, b.endOffset) },
+          { start: b.startOffset, end: b.endOffset, text: source.slice(a.startOffset, a.endOffset) });
+      }
     }
     let next = source;
     for (const patch of patches.sort((a, b) => b.start - a.start)) next = next.slice(0, patch.start) + patch.text + next.slice(patch.end);
@@ -1341,7 +1364,7 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Analise o trecho novamente.");
     }
     if (res.destroyed) return;
-    await commit("reenquadrar podcast", source, next);
+    await commit("reenquadrar podcast", source, next, entryPath, true);
     pendingReframes.delete(token);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
