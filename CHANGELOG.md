@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A prévia exibe avisos de áudio e os preserva no cache, inclusive para picos do EQ CUDA (EDT-138).
+
 - O inspetor oferece EQ CUDA experimental por clip; preview e render usam o mesmo ajuste, com cache por hash do helper (EDT-138).
 
 - O mixer aceita EQ CUDA por opção interna experimental, com agrupamento de cortes compatíveis e aviso de pico (EDT-138).

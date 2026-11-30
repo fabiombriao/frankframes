@@ -25,7 +25,7 @@ export interface Injection {
   audio?: PreviewAudioConfig;
 }
 
-export type PreviewAudioConfig = { src: string } | { error: string } | { disabled: string };
+export type PreviewAudioConfig = { src: string; warnings?: string[] } | { error: string } | { disabled: string };
 
 /**
  * Monta o bloco que precisa rodar ANTES de qualquer script do autor, nesta ordem:

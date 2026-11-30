@@ -565,6 +565,23 @@ test("pedidos simultâneos do mesmo preview compartilham o mix publicado", async
   assert.deepEqual(await readdir(options.cacheDir), [`${first.key}.wav`]);
 });
 
+test("avisos da mixagem persistem em consultas ao cache", async t => {
+  const dir = await tempDir(t, "ff-preview-warnings-");
+  await writeFile(join(dir, "tom.wav"), tone(1));
+  const composition = compositionOf(`<audio data-clip-id="m" src="tom.wav" data-start="0" data-duration="1"></audio>`, 1);
+  const mixImpl: typeof mixAudio = async options => {
+    await writeFile(options.outPath, tone(1));
+    return { outPath: options.outPath, warnings: ["EQ do clip produziu pico acima de 1"] };
+  };
+  const options = { prepared: { composition, entryDir: dir, seconds: 1 }, ffmpeg: "não usado", cacheDir: join(dir, "cache"), mixImpl };
+  const first = await renderPreviewAudio(options);
+  const second = await renderPreviewAudio(options);
+  assert.ok(first && second && "warnings" in first && "warnings" in second);
+  assert.deepEqual(second.warnings, first.warnings);
+  assert.deepEqual(second.warnings, ["EQ do clip produziu pico acima de 1"]);
+  assert.equal(second.cached, true);
+});
+
 test("cancelar preview na fila não libera o próximo antes da publicação ativa", async t => {
   const dir = await tempDir(t, "ff-preview-audio-queue-");
   await writeFile(join(dir, "tom.wav"), tone(1));

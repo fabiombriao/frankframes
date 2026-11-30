@@ -115,6 +115,14 @@ test("o runtime de áudio entra depois do relógio e antes da barra", () => {
   assert.ok(!injectionScript({ preview: META, audio: { error: "</script><b>" } }).includes("</script><b>"), "mensagem de erro não fecha o <script>");
 });
 
+test("aviso do mix aparece na barra sem impedir o áudio", { timeout: 120_000 }, (t) =>
+  withPage(t, { src: "/tone.wav", warnings: ["EQ produziu pico acima de 1"] }, async (session) => {
+    await until(() => audioState(session), (state) => state.status === "ready", "mix ficar pronto");
+    const text = await session.evaluate<string>(`document.querySelector("[data-ff-audio-status]").textContent`);
+    assert.match(text, /EQ produziu pico acima de 1/);
+  }),
+);
+
 test("áudio do preview: carrega, toca, corrige a deriva, pausa e para no fim", { timeout: 120_000 }, (t) =>
   withPage(t, { src: "/tone.wav" }, async (session) => {
     const ready = await until(() => audioState(session), (s) => s.status === "ready", "mix chegar a ready");

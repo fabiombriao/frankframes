@@ -71,7 +71,7 @@ export interface FileStat {
 /** Chave do mix: só o que entra no grafo. Editar texto ou layout não a muda. */
 export function previewAudioKey(clips: AudioClip[], totalSeconds: number, stats: Record<string, FileStat>, normalization = true, eqHelperDigest?: string): string {
   return createHash("sha256")
-    .update(JSON.stringify({ v: 6, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false, ...(eqHelperDigest ? { eqHelperDigest } : {}) }))
+    .update(JSON.stringify({ v: 7, clips, totalSeconds, stats, duck: DEFAULT_DUCK, loudness: normalization ? DELIVERY_LOUDNESS : false, ...(eqHelperDigest ? { eqHelperDigest } : {}) }))
     .digest("hex");
 }
 
@@ -151,6 +151,46 @@ async function validCache(file: string): Promise<boolean> {
   return true;
 }
 
+// Metadados dentro do próprio RIFF: o link publica WAV e avisos atomicamente.
+async function storeWarnings(file: string, warnings: string[]): Promise<void> {
+  const payload = Buffer.from(JSON.stringify(warnings), "utf8");
+  if (payload.length > 1024 * 1024) throw new Error("avisos do preview excedem 1 MiB");
+  const handle = await open(file, "r+");
+  try {
+    const info = await handle.stat();
+    const chunk = Buffer.alloc(8 + payload.length + (payload.length % 2));
+    chunk.write("FFWN", 0, "ascii"); chunk.writeUInt32LE(payload.length, 4); payload.copy(chunk, 8);
+    if (info.size + chunk.length - 8 > 0xffffffff) throw new Error("cache WAV excede limite RIFF");
+    if ((await handle.write(chunk, 0, chunk.length, info.size)).bytesWritten !== chunk.length) throw new Error("escrita incompleta dos avisos do preview");
+    const size = Buffer.alloc(4); size.writeUInt32LE(info.size + chunk.length - 8);
+    await handle.write(size, 0, 4, 4);
+  } finally { await handle.close(); }
+}
+
+async function readWarnings(file: string): Promise<string[]> {
+  const handle = await open(file, "r");
+  try {
+    const info = await handle.stat();
+    let offset = 12;
+    const header = Buffer.alloc(8);
+    while (offset + 8 <= info.size) {
+      if ((await handle.read(header, 0, 8, offset)).bytesRead !== 8) break;
+      const length = header.readUInt32LE(4), next = offset + 8 + length + (length % 2);
+      if (next > info.size) throw new Error(`cache de áudio inválido: ${file}`);
+      if (header.toString("ascii", 0, 4) === "FFWN") {
+        if (length > 1024 * 1024) throw new Error(`avisos do cache inválidos: ${file}`);
+        const data = Buffer.alloc(length);
+        if ((await handle.read(data, 0, length, offset + 8)).bytesRead !== length) throw new Error(`avisos do cache incompletos: ${file}`);
+        const parsed: unknown = JSON.parse(data.toString("utf8"));
+        if (!Array.isArray(parsed) || !parsed.every(value => typeof value === "string")) throw new Error(`avisos do cache inválidos: ${file}`);
+        return parsed;
+      }
+      offset = next;
+    }
+    throw new Error(`avisos ausentes no cache de áudio: ${file}`);
+  } finally { await handle.close(); }
+}
+
 /**
  * Mixa o áudio da composição em WAV com o mesmo grafo do render e guarda em cache por chave.
  * `null` quando não há faixa de áudio. Falha com `PreviewAudioError`, nunca em silêncio.
@@ -220,7 +260,7 @@ export async function renderPreviewAudio(
     }
     const cached = await validCache(file);
     if (options.signal?.aborted) throw new PreviewAudioError("mix cancelado", "o preview foi recarregado antes do mix terminar");
-    if (cached) return { key, file, cached: true, warnings: [] };
+    if (cached) return { key, file, cached: true, warnings: await readWarnings(file) };
 
     // Arquivo temporário por chamada: processos distintos não se pisam.
     const partial = join(options.cacheDir, `${key}.tmp-${process.pid}-${randomUUID().slice(0, 8)}.wav`);
@@ -238,6 +278,7 @@ export async function renderPreviewAudio(
       if (options.signal?.aborted) throw new Error("mix cancelado");
       if (eqHelper && await helperDigest(eqHelper, options.signal) !== eqHash) throw new Error("helper CUDA mudou durante o mix");
       await validCache(partial);
+      await storeWarnings(partial, mixed.warnings);
       try {
         // Link no mesmo volume publica integralmente sem substituir um WAV aberto.
         await link(partial, file);
@@ -245,7 +286,7 @@ export async function renderPreviewAudio(
         if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !(await validCache(file))) throw error;
       }
       await removeOrWarn(partial, { recursive: false, missingOk: true });
-      return { key, file, cached: false, warnings: mixed.warnings };
+      return { key, file, cached: false, warnings: await readWarnings(file) };
     } catch (error) {
       // missingOk: o mix pode ter falhado antes de criar o arquivo (ENOENT esperado).
       await removeOrWarn(partial, { recursive: false, missingOk: true });

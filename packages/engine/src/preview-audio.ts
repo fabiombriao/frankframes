@@ -34,7 +34,7 @@ export const PREVIEW_AUDIO_SOURCE = `(() => {
     if (state.status === "disabled") return config.disabled;
     if (state.status === "loading") return "Carregando áudio…";
     if (state.status === "suspended") return "Som bloqueado — clique para ativar";
-    return "";
+    return Array.isArray(config.warnings) ? config.warnings.join(" · ") : "";
   };
   // O elemento nasce na barra (DOMContentLoaded) depois deste script: a barra chama
   // __ffAudioPaint ao montá-lo, e cada mudança de estado repinta.

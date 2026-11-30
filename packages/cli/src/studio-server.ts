@@ -743,7 +743,7 @@ data: ${JSON.stringify(job)}
         `studio: áudio do preview ${result.key.slice(0, 8)} ${result.cached ? "do cache" : "mixado"} em ${Math.round(performance.now() - started)} ms\n`,
       );
       for (const warning of result.warnings) process.stderr.write(`studio: áudio: ${warning}\n`);
-      return { src: `${AUDIO_PREFIX}${result.key}.wav` };
+      return { src: `${AUDIO_PREFIX}${result.key}.wav`, warnings: result.warnings };
     } catch (error) {
       const text = error instanceof PreviewAudioError ? `${error.code}: ${error.message} (${error.hint})` : `E_PREVIEW_AUDIO: ${(error as Error).message}`;
       process.stderr.write(`studio: ${text}\n`);

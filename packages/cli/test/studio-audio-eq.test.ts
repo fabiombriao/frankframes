@@ -101,6 +101,17 @@ test("Studio aplica e desfaz EQ CUDA no áudio do preview", { timeout: 60000 }, 
     const before = await previewAudio();
     const page = await browser.newPage();
     await page.goto(studio.url);
+    const decodedSeconds = await page.evaluate(async () => {
+      const markup = await (await fetch("/preview")).text();
+      const match = /window\.__ffPreviewAudio=(.*?);<\/script>/.exec(markup);
+      if (!match) throw new Error("configuração de áudio ausente");
+      const config = JSON.parse(match[1]!) as { src: string };
+      const data = await (await fetch(config.src)).arrayBuffer();
+      const context = new AudioContext();
+      try { return (await context.decodeAudioData(data)).duration; }
+      finally { await context.close(); }
+    });
+    assert.ok(Math.abs(decodedSeconds - 2) < 0.01, "navegador decodifica o WAV do cache com avisos");
     await page.locator('.clip-bar[data-clip-id="a"]').click();
     await page.waitForSelector("#audioEqLow", { visible: true });
     await page.$eval("#audioEqLow", field => { (field as HTMLInputElement).value = "6"; field.dispatchEvent(new Event("input", { bubbles: true })); });

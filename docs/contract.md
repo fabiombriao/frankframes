@@ -2052,7 +2052,9 @@ o filtro. A emenda compartilhada exige WAV PCM estéreo de 48 kHz e alinhamento 
 desse subconjunto retornam erro. Curva de velocidade, reversão, preenchimento de fonte e mix em outra
 taxa ainda são recusados com EQ ativo. Um pico de EQ acima de 1 gera aviso, mas ainda pode saturar no
 mix PCM; não é um limitador. O atributo `data-audio-eq` ativa o mesmo caminho no preview e no render,
-e o inspetor do Studio permite editar cada ganho. A chave do cache de preview inclui o hash do helper,
+e o inspetor do Studio permite editar cada ganho. Os avisos da mixagem aparecem na barra de áudio da
+prévia e são preservados no próprio WAV em cache; erros e bloqueio de áudio têm prioridade na barra.
+A chave do cache de preview inclui o hash do helper,
 e a ausência ou troca do executável não reaproveita silenciosamente um mix antigo. Pedidos concorrentes
 da mesma chave são serializados no mesmo processo; cancelamento enquanto espera não libera outro mix
 antes do ativo terminar. A instalação e distribuição do helper, suporte aos casos recusados e redução

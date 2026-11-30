@@ -560,7 +560,7 @@ async function main(): Promise<void> {
         if ("disabled" in result) return { disabled: result.disabled };
         process.stdout.write(`áudio do preview ${result.cached ? "do cache" : "mixado"} em ${Date.now() - mixStarted} ms\n`);
         for (const warning of result.warnings) process.stderr.write(`áudio: ${warning}\n`);
-        return { src: `/__ff_audio/${result.key}.wav` };
+        return { src: `/__ff_audio/${result.key}.wav`, warnings: result.warnings };
       } catch (error) {
         const text =
           error instanceof PreviewAudioError
