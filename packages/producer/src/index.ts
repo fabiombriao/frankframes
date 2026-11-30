@@ -25,6 +25,7 @@ export type { AuthoredLayer } from "./edit.ts";
 export { parseTextFormatEdits, TextFormatError, TEXT_FORMAT_ATTR } from "./text-format.ts";
 export type { TextFormatEdit, TextRun, TextStyle } from "./text-format.ts";
 export { CAPTION_STYLES, buildCaptionComposition, changeCaptionPreset, changeCaptionPosition, changeCaptionAlignment, changeCaptionTextAlignment, changeCaptionFontSize, changeCaptionFont, changeCaptionTextColor, changeCaptionHighlightColor, changeCaptionBackground, changeCaptionStroke, changeCaptionShadow, countKaraokeWords, editCaptionText, editCaptionTiming, shiftCaptions, splitCaption, mergeCaptions, hasCaptionMeta, readCaptionFile, renderCue } from "./captions.ts";
+export { removeCaptionInterval } from "./captions.ts";
 export type { CaptionCue, CaptionLayout } from "./captions.ts";
 export type { CaptionStyle, CaptionOptions, CaptionSegment } from "./captions.ts";
 export { mixAudio, buildAudioGraph, codecArgs, enforceTruePeak, truePeakCorrectionDb, AudioTruePeakError, AUDIO_ERROR_CODES, TRUE_PEAK_MARGIN_DB } from "./audio.ts";
@@ -49,7 +50,7 @@ export { analyzeFaces, identifyFaceSource } from "./face-analysis.ts";
 export { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
 export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";
-export { splitLinkedClips } from "./edit.ts";
+export { splitLinkedClips, removeTimelineInterval } from "./edit.ts";
 
 export { resolveCefExecutable, CefInstallationError } from "./cef-render.ts";
 export { detectVulkanScenes, parseVulkanSceneMetadata, vulkanSceneArgs } from "./video-scdet-vulkan.ts";

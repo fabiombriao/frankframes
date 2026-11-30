@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { DEFAULT_STAGGER, loadComposition, parseMotionValue, presetsOf, splitText, springMinSeconds } from "@frankframes/contract";
 import type { Fps, PresetDef } from "@frankframes/contract";
 import { FONT_CATALOG } from "@frankframes/engine";
-import { EditError } from "./edit.ts";
+import { EditError, editComposition } from "./edit.ts";
 
 export interface CaptionWord {
   start: number;
@@ -1041,4 +1041,47 @@ export function mergeCaptions(html: string, firstId: string, secondId: string): 
   if (!/^\s*$/.test(html.slice(a.endOffset,b.startOffset))) throw unreadable("conteúdo entre legendas não pode ser preservado");
   const element = renderCue({ id:a.id, start:a.start, duration:String((end-start)/1000), text:`${a.text} ${b.text}`, words:[...left.words,...right.words].map(w => ({ ...w, at: w.fromMs / 1000 - start / 1000 })) },options);
   return html.slice(0,a.startOffset) + element + html.slice(b.endOffset);
+}
+
+/** Retira o intervalo das legendas geradas, com texto autoral preservado nas legendas por frase. */
+export function removeCaptionInterval(html: string, start: number, end: number): string {
+  const first = toMs(start);
+  const last = toMs(end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || last <= first) throw unreadable("intervalo de corte inválido");
+  const { options, cues } = parseCaptions(html);
+  const composition = loadComposition(html);
+  if (!composition.ok || composition.duration.kind === "unresolved" || composition.clips.length !== cues.length) {
+    throw unreadable("a faixa de legendas contém elementos que o corte não consegue preservar");
+  }
+  const mapTime = (time: number) => time - Math.min(last - first, Math.max(0, time - first));
+  changeCaptionVisual(html);
+  let result = html;
+  for (const cue of cues.toReversed()) {
+    const from = toMs(Number(cue.start));
+    const to = from + toMs(Number(cue.duration));
+    if (to <= first) continue;
+    const newFrom = mapTime(from);
+    const newTo = mapTime(to);
+    const previous = html.slice(cue.startOffset, cue.endOffset);
+    const inputWords = (cue.words ?? []).map(word => ({ ...word, at: (word.fromMs - from) / 1000 }));
+    if (previous !== renderCue({ id: cue.id, start: cue.start, duration: cue.duration, text: cue.text, words: inputWords }, options)) {
+      throw unreadable(`legenda ${cue.id} tem edição manual incompatível com o corte`);
+    }
+    if (options.motion && from < last && newTo > newFrom) throw unreadable(`o corte atravessa a animação da legenda ${cue.id}`);
+    const words = inputWords.flatMap(word => {
+      if (word.fromMs >= first && word.fromMs < last) return [];
+      const fromMs = mapTime(word.fromMs);
+      return [{ ...word, fromMs, forMs: mapTime(word.fromMs + word.forMs) - fromMs, at: (fromMs - newFrom) / 1000 }];
+    });
+    const element = newTo <= newFrom || (inputWords.length && !words.length) ? "" : renderCue({
+      id: cue.id, start: String(newFrom / 1000), duration: String((newTo - newFrom) / 1000),
+      text: cue.words ? words.map(word => word.word).join(" ") : cue.text, words,
+    }, options);
+    result = result.slice(0, cue.startOffset) + element + result.slice(cue.endOffset);
+  }
+  if (composition.duration.kind === "authored") {
+    const next = mapTime(toMs(composition.duration.seconds)) / 1000;
+    result = editComposition(result, { duration: next > 0 ? next : Math.max(0.001, composition.fps.den / composition.fps.num) });
+  }
+  return result;
 }

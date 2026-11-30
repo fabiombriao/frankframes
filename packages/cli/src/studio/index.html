@@ -408,7 +408,13 @@
           <div class="export-actions">
             <button id="transcriptPlayOriginal" type="button">Ouvir original</button>
             <button id="transcriptPlayCuts" type="button">Ouvir com os cortes</button>
+            <button id="transcriptApplyCuts" type="button">Aplicar cortes</button>
             <button id="transcriptCancelReview" type="button">Cancelar revisão</button>
+          </div>
+          <div id="transcriptConfirmCuts" hidden>
+            <p>Os intervalos selecionados serão removidos de todas as faixas. Você pode desfazer a edição.</p>
+            <button id="transcriptConfirmApply" type="button">Confirmar cortes</button>
+            <button id="transcriptBackToReview" type="button">Voltar à revisão</button>
           </div>
           <p id="transcriptReviewStatus" role="status" aria-live="polite"></p>
         </section>

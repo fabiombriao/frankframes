@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 const PAGE_SIZE = 60;
 
-export function setupTranscriptReview(player) {
+export function setupTranscriptReview(player, applyCuts) {
   const get = id => document.getElementById(id);
   const trigger = get("transcriptReviewButton");
   const panel = get("transcriptReview");
@@ -14,12 +14,16 @@ export function setupTranscriptReview(player) {
   const next = get("transcriptNextPage");
   const mark = get("transcriptMarkSuggested");
   const clear = get("transcriptClear");
+  const apply = get("transcriptApplyCuts");
+  const confirmation = get("transcriptConfirmCuts");
+  const confirm = get("transcriptConfirmApply");
   let transcription = null;
   let selected = new Set();
   let words = [];
   let request;
   let preview;
   let page = 0;
+  let applying = false;
 
   async function review(body) {
     request?.abort();
@@ -66,10 +70,10 @@ export function setupTranscriptReview(player) {
   }
 
   function updateButtons() {
-    original.disabled = edited.disabled = selected.size === 0;
+    original.disabled = edited.disabled = apply.disabled = applying || selected.size === 0;
     clear.disabled = selected.size === 0;
     mark.disabled = !words.some(word => word.suggested);
-    if (!preview) status.textContent = selected.size ? selected.size + " palavra(s) selecionada(s)." : "Marque as palavras que deseja revisar.";
+    if (!preview && !applying) status.textContent = selected.size ? selected.size + " palavra(s) selecionada(s)." : "Marque as palavras que deseja revisar.";
   }
 
   function stopPreview() {
@@ -86,6 +90,7 @@ export function setupTranscriptReview(player) {
   function resetPlayback() {
     request?.abort();
     stopPreview();
+    confirmation.hidden = true;
   }
 
   function cancel() {
@@ -172,6 +177,32 @@ export function setupTranscriptReview(player) {
   clear.onclick = () => { resetPlayback(); selected.clear(); showWords(); };
   original.onclick = () => { void play(false); };
   edited.onclick = () => { void play(true); };
+  apply.onclick = () => {
+    resetPlayback();
+    confirmation.hidden = false;
+    confirm.focus();
+  };
+  confirm.onclick = async () => {
+    if (!transcription || applying || !selected.size) return;
+    const session = transcription;
+    applying = true;
+    confirm.disabled = true;
+    updateButtons();
+    status.textContent = "Aplicando os cortes…";
+    try {
+      await applyCuts({ ...session, selected: [...selected] });
+    } catch (error) {
+      if (transcription === session) status.textContent = error.message;
+    } finally {
+      applying = false;
+      confirm.disabled = false;
+      original.disabled = edited.disabled = apply.disabled = !selected.size;
+    }
+  };
+  get("transcriptBackToReview").onclick = () => {
+    confirmation.hidden = true;
+    apply.focus();
+  };
   get("transcriptCancelReview").onclick = cancel;
   player.addEventListener("load", stopPreview);
   return { setTranscription, cancel };

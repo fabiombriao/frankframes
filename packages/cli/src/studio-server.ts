@@ -21,7 +21,7 @@ import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
-  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval,
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionShadow,
@@ -43,6 +43,7 @@ import {
   authoredClipLabels,
   parseTextFormatEdits, TextFormatError, TEXT_FORMAT_ATTR,
   editCaptionText,
+  removeCaptionInterval,
   shiftCaptions,
   editCaptionTiming,
   splitCaption,
@@ -1813,6 +1814,97 @@ data: ${JSON.stringify(job)}
     } catch (error) { if (created) discardUnattached(file, src); throw error; }
   };
 
+  const reviewTranscription = async (req: IncomingMessage, res: ServerResponse, apply: boolean): Promise<void> => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+    res.once("close", disconnected);
+    try {
+      if (res.destroyed) controller.abort();
+      const { token, clipId, revision, selected } = objectBody(await bodyJson(req));
+      const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
+      if (!item || item.expires <= Date.now()) throw new ReplyError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou. Transcreva o clipe novamente.");
+      const pending = JSON.parse(item.json) as Pending;
+      if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "A seleção mudou. Reabra a transcrição.");
+      const source = await readLocked(entryPath, "utf8");
+      if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file) {
+        throw new ReplyError(409, "E_SOURCE_STALE", "A composição ou a mídia mudou. Transcreva o clipe novamente.");
+      }
+      const composition = loadComposition(source);
+      const clip = composition.clips.find(item => item.id === clipId);
+      if (!composition.ok || !clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clipe não está resolvido.");
+      if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Escolha uma transcrição com tempos por palavra para revisar cortes.");
+      if (selected !== undefined && (!Array.isArray(selected) || selected.some(value => !Number.isSafeInteger(value)))) {
+        throw new ReplyError(400, "E_TRANSCRIPT_CUT", "Seleção de palavras inválida.");
+      }
+      if (selected?.length && await hashMedia(pending.file, signal) !== pending.mediaHash) {
+        throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Transcreva o clipe novamente.");
+      }
+      const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
+      try {
+        const words = transcriptReviewWords(pending.words, window);
+        const cuts = planTranscriptCuts(words, selected ?? [], window, composition.fps);
+        let next = source;
+        const captionChanges = new Map<string, { before: string; after: string }>();
+        if (apply) {
+          if (!cuts.length) throw new ReplyError(400, "E_TRANSCRIPT_CUT", "Selecione pelo menos uma palavra para aplicar.");
+          const frameTime = (frame: number) => frame * composition.fps.den / composition.fps.num;
+          const hosts = await captionHostIds(composition.clips);
+          for (const cut of cuts.toReversed()) {
+            const start = frameTime(cut.startFrame);
+            const end = frameTime(cut.endFrame);
+            const current = loadComposition(next);
+            const retimed = new Set<string>();
+            for (const host of current.clips) {
+              if (!hosts.has(host.id) || host.start === undefined || host.end === undefined ||
+                  host.end <= start || host.start >= end || (host.start >= start && host.end <= end)) continue;
+              if (host.offset !== 0 || host.playbackRate !== 1 || current.motion[host.id]) {
+                throw new ReplyError(400, "E_TRANSCRIPT_CUT", "O corte atravessa uma faixa de legendas com janela ou animação personalizada.");
+              }
+              const { file, html } = await captionsFile(host.id, current);
+              await exclusiveCaption(source, file);
+              const existing = captionChanges.get(file);
+              const after = removeCaptionInterval(existing?.after ?? html, Math.max(0, start - host.start), Math.min(end, host.end) - host.start);
+              captionChanges.set(file, { before: existing?.before ?? html, after });
+              retimed.add(host.id);
+            }
+            next = removeTimelineInterval(next, start, end, () => `corte-${crypto.randomUUID()}`, retimed);
+          }
+          await validatedTree(next, "O corte por transcrição deixaria a composição inválida.", new Map([...captionChanges].map(([file, change]) => [file, change.after])));
+        }
+        if (sourceRevision(await readLocked(entryPath, "utf8")) !== pending.revision ||
+            await realpath(pending.sourcePath).catch(() => "") !== pending.file) {
+          throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a revisão.");
+        }
+        if (apply) {
+          if (await hashMedia(pending.file, signal) !== pending.mediaHash) throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou durante a revisão.");
+          const changes = [...captionChanges].flatMap(([file, change]) =>
+            change.before === change.after ? [] : [{ path: relative(entryDir, file).replaceAll("\\", "/"), ...change }]);
+          signal.throwIfAborted();
+          if (changes.length) {
+            await fileSerial(entryPath, async () => {
+              history.commit("cortar pela transcrição", { version: 1, changes: [{ path: entryName, before: source, after: next }, ...changes] });
+            });
+            subCompositionChanged();
+          } else {
+            await commit("cortar pela transcrição", source, next, entryPath, true);
+          }
+          removePending(token as string);
+          sendJson(res, 200, { ok: true, cuts, history: history.state() });
+          return;
+        }
+        sendJson(res, 200, { words, cuts, start: clip.start, end: clip.end, fps: composition.fps });
+      } catch (error) {
+        if (error instanceof TranscribeError || error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+        throw error;
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally {
+      res.off("close", disconnected);
+    }
+  };
+
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
   const measureImageRequest = async (file: string, res: ServerResponse): Promise<Awaited<ReturnType<typeof measureMedia>>> => {
     const controller = new AbortController();
@@ -3085,38 +3177,9 @@ data: ${JSON.stringify(job)}
         return;
         } finally { res.off("close", disconnected); }
       }
-      if (pathname === "/api/transcribe/review") {
-        const { token, clipId, revision, selected } = objectBody(await bodyJson(req));
-        const item = typeof token === "string" ? pendingTranscriptions.get(token) : undefined;
-        if (!item || item.expires <= Date.now()) throw new ReplyError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou. Transcreva o clipe novamente.");
-        const pending = JSON.parse(item.json) as Pending;
-        if (clipId !== pending.clipId || revision !== pending.revision) throw new ReplyError(409, "E_TRANSCRIBE_STALE", "A seleção mudou. Reabra a transcrição.");
-        const source = await readLocked(entryPath, "utf8");
-        if (sourceRevision(source) !== pending.revision || await realpath(pending.sourcePath).catch(() => "") !== pending.file) {
-          throw new ReplyError(409, "E_SOURCE_STALE", "A composição ou a mídia mudou. Transcreva o clipe novamente.");
-        }
-        const composition = loadComposition(source);
-        const clip = composition.clips.find(item => item.id === clipId);
-        if (!composition.ok || !clip || clip.start === undefined || clip.end === undefined) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "O tempo do clipe não está resolvido.");
-        if (!pending.words.length) throw new ReplyError(400, "E_TRANSCRIBE_WORDS", "Escolha uma transcrição com tempos por palavra para revisar cortes.");
-        if (selected !== undefined && (!Array.isArray(selected) || selected.some(value => !Number.isSafeInteger(value)))) {
-          throw new ReplyError(400, "E_TRANSCRIPT_CUT", "Seleção de palavras inválida.");
-        }
-        if (selected?.length && await hashMedia(pending.file) !== pending.mediaHash) {
-          throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Transcreva o clipe novamente.");
-        }
-        const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start };
-        try {
-          const words = transcriptReviewWords(pending.words, window);
-          const cuts = planTranscriptCuts(words, selected ?? [], window, composition.fps);
-          if (sourceRevision(await readLocked(entryPath, "utf8")) !== pending.revision) {
-            throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a revisão.");
-          }
-          sendJson(res, 200, { words, cuts, start: clip.start, end: clip.end, fps: composition.fps });
-        } catch (error) {
-          if (error instanceof TranscribeError) throw new ReplyError(400, error.code, error.message);
-          throw error;
-        }
+      if (pathname === "/api/transcribe/review" || pathname === "/api/transcribe/cuts") {
+        if (pathname === "/api/transcribe/cuts") await serial(() => reviewTranscription(req, res, true));
+        else await reviewTranscription(req, res, false);
         return;
       }
       if (pathname === "/api/transcribe/apply") {

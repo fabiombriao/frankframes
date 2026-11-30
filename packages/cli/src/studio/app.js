@@ -677,7 +677,14 @@ import { setupTranscriptReview } from "/transcript-review.js";
 
   const transcribeSection = document.getElementById("transcribeSection");
   const transcribeResult = document.getElementById("transcribeResult");
-  const transcriptReview = setupTranscriptReview(player);
+  const transcriptReview = setupTranscriptReview(player, async (body) => {
+    const result = await mutate("POST", "/api/transcribe/cuts", body);
+    if (!result.ok) throw new Error(result.diagnostics?.map(item => item.message).join(" ") || "Falha ao aplicar os cortes.");
+    applyHistory(result.payload.history);
+    resetTranscription();
+    await refreshComposition();
+    transcribeResult.textContent = "Cortes aplicados.";
+  });
   let transcribeSelection = null;
   let transcribeRequest = 0;
   let transcription = null;

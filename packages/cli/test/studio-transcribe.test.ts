@@ -5,14 +5,97 @@ import { join, dirname } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 const testStudio: typeof startStudio = options => { const offsets = new AsyncLocalStorage<number>(); return startStudio({ ...options, transcribeMeasure: async () => 100000, transcribeProvider: options.transcribeProvider && (async config => { const provider = await options.transcribeProvider!(config); return { ...provider, transcribe: async (file, opts) => { const result = await provider.transcribe(file, opts); const offset = offsets.getStore() ?? 0; return { ...result, segments: result.segments.map(s => ({ ...s, start: s.start - offset, end: s.end - offset })), words: result.words?.map(w => ({ ...w, start: w.start - offset, end: w.end - offset })) }; } }; }), transcribeExtract: async (source, offset, duration, signal, run) => { signal.throwIfAborted(); await offsets.run(offset, () => run(source)); } }); };
-import puppeteer from "puppeteer-core";
+import puppeteer, { type Browser } from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { TranscribeError } from "@frankframes/transcribe";
+import { loadComposition } from "@frankframes/contract";
+import { buildCaptionComposition, clipLinkGroups, readCaptionFile } from "@frankframes/producer";
+
+test("EDT-131 aplica corte nas faixas vinculadas, preserva mídias e desfaz de uma vez", async t => {
+  const dir = await tempDir(t, "ff-transcript-cut-");
+  const entry = join(dir, "index.html");
+  const html = '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="5" data-ff-markers="1,2,4"><audio data-clip-id="a" data-ff-link-group="g" data-start="1" data-duration="3" src="a.wav"></audio><video data-clip-id="v" data-ff-link-group="g" data-start="1" data-duration="3" data-offset="2" data-playback-rate="2" data-has-audio="false" src="v.mp4"></video><div data-clip-id="legenda" data-start="2.5" data-duration="0.75">Legenda</div><div data-clip-id="karaoke" data-composition-src="caps.html" data-start="1" data-duration="3"></div><div data-clip-id="fim" data-start="a" data-duration="1">Fim</div></div>';
+  await writeFile(entry, html);
+  await writeFile(join(dir, "a.wav"), "audio original");
+  await writeFile(join(dir, "v.mp4"), "video original");
+  const words = [
+    { word: "vamos", start: 0.35, end: 0.6 },
+    { word: "hã", start: 0.9, end: 1.4 },
+    { word: "editar", start: 1.65, end: 2.1 },
+  ];
+  const captionFile = join(dir, "caps.html");
+  const captions = buildCaptionComposition([{ start: 0.35, end: 2.1, text: "vamos hã editar", words }], { width: 640, height: 360, style: "karaoke" });
+  await writeFile(captionFile, captions);
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({
+    name: "fake", transcribe: async () => ({ provider: "fake", text: "vamos hã editar", segments: [], words }),
+  }) });
+  t.after(() => studio.close());
+  const post = (route: string, body: object) => fetch(studio.url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const response = await post("api/transcribe", { clipId: "a", provider: "local" });
+  assert.equal(response.status, 200, await response.clone().text());
+  const session = await response.json() as object;
+  const applied = await post("api/transcribe/cuts", { ...session, selected: [1] });
+  assert.equal(applied.status, 200, await applied.clone().text());
+  const changed = await readFile(entry, "utf8");
+  const { clips, duration } = loadComposition(changed);
+  assert.deepEqual(duration, { kind: "authored", seconds: 4.5 });
+  const groups = clipLinkGroups(changed);
+  assert.equal(groups.size, 4);
+  const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
+  const parts = clips.filter(clip => groups.has(clip.id)).map(clip => [clip.tag, round(clip.start!), round(clip.end!), round(clip.offset), clip.playbackRate]).sort();
+  assert.deepEqual(parts, [
+    ["audio", 1, 1.9, 0, 1], ["audio", 1.9, 3.5, 1.4, 1],
+    ["video", 1, 1.9, 2, 2], ["video", 1.9, 3.5, 4.8, 2],
+  ]);
+  assert.equal(clips.find(clip => clip.id === "legenda")?.start, 2);
+  assert.equal(clips.find(clip => clip.id === "fim")?.start, 3.5);
+  assert.equal(clips.find(clip => clip.id === "karaoke")?.end, 3.5);
+  const changedCaptions = await readFile(captionFile, "utf8");
+  assert.deepEqual(readCaptionFile(changedCaptions).cues.flatMap(cue => cue.words), [
+    { word: "vamos", start: 0.35, end: 0.9 }, { word: "editar", start: 1.15, end: 1.6 },
+  ]);
+  assert.equal((await post("api/undo", {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), html);
+  assert.equal(await readFile(captionFile, "utf8"), captions);
+  assert.equal((await post("api/redo", {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), changed);
+  assert.equal(await readFile(captionFile, "utf8"), changedCaptions);
+  assert.equal(await readFile(join(dir, "a.wav"), "utf8"), "audio original");
+  assert.equal(await readFile(join(dir, "v.mp4"), "utf8"), "video original");
+  assert.equal((await post("api/transcribe/cuts", { ...session, selected: [1] })).status, 409);
+});
+
+test("EDT-131 recusa corte dentro de transição sem alterar arquivos ou histórico", async t => {
+  const dir = await tempDir(t, "ff-transcript-transition-");
+  const entry = join(dir, "index.html");
+  const html = '<div data-composition-id="x" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="4" src="a.wav"></audio><div data-clip-id="antes" data-start="0" data-duration="2">Antes</div><div data-clip-id="depois" data-start="antes - 0.6" data-duration="2" data-transition="dissolver">Depois</div></div>';
+  await writeFile(entry, html);
+  await writeFile(join(dir, "a.wav"), "audio original");
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({
+    name: "fake", transcribe: async () => ({ provider: "fake", text: "ah", segments: [], words: [{ word: "ah", start: 1.5, end: 1.7 }] }),
+  }) });
+  t.after(() => studio.close());
+  const post = (route: string, body: object) => fetch(studio.url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const transcription = await post("api/transcribe", { clipId: "a", provider: "local" });
+  assert.equal(transcription.status, 200, await transcription.clone().text());
+  const historyBefore = await (await fetch(studio.url + "api/history")).text();
+  const result = await post("api/transcribe/cuts", { ...await transcription.json() as object, selected: [0] });
+  assert.equal(result.status, 400, await result.clone().text());
+  assert.match(await result.text(), /atravessa a transição/);
+  assert.equal(await readFile(entry, "utf8"), html);
+  assert.equal(await (await fetch(studio.url + "api/history")).text(), historyBefore);
+});
 
 test("EDT-131 revisão salta palavras no player e cancela sem gravar alterações", { timeout: 30000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
+  let studio: Awaited<ReturnType<typeof startStudio>> | undefined;
+  let browser: Browser | undefined;
+  t.after(async () => {
+    try { await browser?.close(); }
+    finally { await studio?.close(); }
+  });
   const dir = await tempDir(t, "ff-transcript-review-");
   const entry = join(dir, "index.html");
   const audio = join(dir, "a.wav");
@@ -31,13 +114,12 @@ test("EDT-131 revisão salta palavras no player e cancela sem gravar alteraçõe
     { word: "hã", start: 0.9, end: 1.4 },
     { word: "editar", start: 1.65, end: 2.1 },
   ];
-  const studio = await testStudio({ entry, transcribeProvider: async () => ({
+  studio = await testStudio({ entry, transcribeProvider: async () => ({
     name: "fake", transcribe: async () => ({ provider: "fake", text: "vamos hã editar", segments: [], words }),
   }) });
-  t.after(() => studio.close());
-  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox"] });
-  t.after(() => browser.close());
-  const post = (route: string, body: object) => fetch(studio.url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox"] });
+  const url = studio.url;
+  const post = (route: string, body: object) => fetch(url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const session = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as object;
   const historyBefore = await (await fetch(studio.url + "api/history")).text();
   const projected = await post("api/transcribe/review", { ...session, selected: [1] });
@@ -80,6 +162,18 @@ test("EDT-131 revisão salta palavras no player e cancela sem gravar alteraçõe
   assert.equal(await (await fetch(studio.url + "api/history")).text(), historyBefore);
   await writeFile(audio, Buffer.concat([wave, Buffer.from([0])]));
   assert.equal((await post("api/transcribe/review", { ...session, selected: [1] })).status, 409);
+  await writeFile(audio, wave);
+  await page.click("#transcriptReviewButton");
+  await page.waitForSelector('[data-word-index="1"]');
+  await page.click("#transcriptMarkSuggested");
+  await page.click("#transcriptApplyCuts");
+  await page.waitForSelector("#transcriptConfirmCuts", { visible: true });
+  await page.click("#transcriptBackToReview");
+  assert.equal(await readFile(entry, "utf8"), html);
+  await page.click("#transcriptApplyCuts");
+  await page.click("#transcriptConfirmApply");
+  await page.waitForFunction(() => document.querySelector("#transcribeResult")?.textContent === "Cortes aplicados.");
+  assert.deepEqual(loadComposition(await readFile(entry, "utf8")).duration, { kind: "authored", seconds: 4.5 });
 });
 
 test("Studio entrega a chave configurada ao provedor sem retorná-la ao navegador", async t => {

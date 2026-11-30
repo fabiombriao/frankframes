@@ -1542,3 +1542,118 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
   if (!loadComposition(result).ok) return fail("corte resultaria em composição inválida");
   return result;
 }
+
+/** Remove um intervalo da timeline e fecha a lacuna em todas as faixas. */
+export function removeTimelineInterval(source: string, start: number, end: number, freshId: () => string, retimedHosts: ReadonlySet<string> = new Set()): string {
+  const fail = (message: string): never => { throw new EditError("E_SPLIT_UNSUPPORTED", message); };
+  const before = loadComposition(source);
+  const epsilon = 1e-9;
+  if (!before.ok || before.duration.kind === "unresolved" || !Number.isFinite(start) || !Number.isFinite(end) ||
+      start < 0 || end <= start || end > before.duration.seconds + epsilon || end - start >= before.duration.seconds - epsilon) {
+    return fail("intervalo inválido para remover da timeline");
+  }
+  const explicit = explicitClipIds(source);
+  const duration = end - start;
+  const mapTime = (time: number) => time - Math.min(duration, Math.max(0, time - start));
+  const intersects = (clip: ResolvedClip) => clip.start! < end - epsilon && clip.end! > start + epsilon;
+  const crosses = (clip: ResolvedClip, at: number) => clip.start! < at - epsilon && clip.end! > at + epsilon;
+  for (const clip of before.clips) {
+    if (clip.start === undefined || clip.end === undefined) return fail("resolva os tempos dos clips antes de remover o intervalo");
+    if (clip.end > start + epsilon && !explicit.has(clip.id)) return fail(`dê um ID explícito ao clip "${clip.id}" antes de remover o intervalo`);
+    if (!intersects(clip)) continue;
+    if ((clip.isSubComposition || clip.children.length > 0) && !retimedHosts.has(clip.id) && (crosses(clip, start) || crosses(clip, end))) {
+      return fail(`o corte atravessa a subcomposição "${clip.id}"; abra sua timeline para ajustar o trecho`);
+    }
+    const location = locateClip(source, clip.id);
+    if (!retimedHosts.has(clip.id) && (crosses(clip, start) || crosses(clip, end)) &&
+        [...walk([location.node])].some(node => attr(node, "id") !== undefined || node.nodeName === "script")) {
+      return fail(`o corte dividiria "${clip.id}" e duplicaria um identificador HTML ou script`);
+    }
+    const transition = attr(location.node, "data-transition");
+    const expr = clip.startExpr;
+    const partner = expr.kind === "reference" ? before.clips.find(item => item.id === expr.refId) : undefined;
+    if (transition && (!partner || partner.end === undefined || partner.end > start + epsilon)) {
+      return fail(`o corte atravessa a transição de "${clip.id}"`);
+    }
+  }
+  const referenceStarts = new Map(flatten(before.clips).filter(clip => clip.start !== undefined).map(clip => [clip.id, clip.start!]));
+  let result = source;
+  for (const at of [end, start]) {
+    const scan = loadComposition(result);
+    const seenGroups = new Set<string>();
+    const links = clipLinkGroups(result);
+    for (const clip of scan.clips) {
+      if (!crosses(clip, at) || retimedHosts.has(clip.id)) continue;
+      const group = links.get(clip.id);
+      if (!group) { result = splitClip(result, { clipId: clip.id, at, newId: freshId() }); continue; }
+      if (seenGroups.has(group)) continue;
+      seenGroups.add(group);
+      const members = scan.clips.filter(member => links.get(member.id) === group);
+      if (members.some(member => !crosses(member, at))) return fail(`o corte atravessa apenas parte do vínculo de "${clip.id}"`);
+      const newIds = Object.fromEntries(members.map(member => [member.id, freshId()]));
+      result = splitLinkedClips(result, { groupId: group, at, newGroupId: freshId(), newIds });
+    }
+  }
+  const separated = loadComposition(result);
+  const plans = new Map(separated.clips.map(clip => [clip.id, {
+    start: mapTime(clip.start!), end: mapTime(clip.end!), offset: clip.offset, rate: clip.playbackRate,
+  }]));
+  const removed = new Set(separated.clips.filter(clip => intersects(clip) &&
+    (!retimedHosts.has(clip.id) || clip.start! >= start - epsilon && clip.end! <= end + epsilon)).map(clip => clip.id));
+  const separatedGroups = clipLinkGroups(result);
+  for (const id of removed) {
+    const group = separatedGroups.get(id);
+    if (group && [...separatedGroups].some(([member, key]) => key === group && !removed.has(member))) {
+      return fail(`o corte removeria apenas parte do vínculo de "${id}"`);
+    }
+    result = deleteClip(result, { clipId: id });
+  }
+  const remaining = loadComposition(result);
+  const patches: ClipPatch[] = [];
+  for (const clip of remaining.clips) {
+    const target = plans.get(clip.id)!;
+    if (retimedHosts.has(clip.id) && intersects(clip)) {
+      patches.push({ clipId: clip.id, attributes: { "data-duration": seconds(target.end - target.start) } });
+    }
+    const expr = clip.startExpr;
+    if (expr.kind === "absolute") {
+      if (Math.abs(target.start - clip.start!) > epsilon) patches.push({ clipId: clip.id, attributes: { "data-start": seconds(target.start) } });
+      continue;
+    }
+    const reference = plans.get(expr.refId);
+    if (!reference) {
+      if (Math.abs(target.start - clip.start!) > epsilon) return fail(`o clip "${clip.id}" depende de um tempo de outro escopo`);
+      continue;
+    }
+    const offset = target.start - reference.end;
+    if (Math.abs(offset - expr.offset) > epsilon) {
+      patches.push({ clipId: clip.id, attributes: { "data-start": `${expr.refId}${refSuffix(offset)}` } });
+    }
+  }
+  result = applyPatches(result, patches);
+  const markers = readCompositionMarkers(source);
+  const range = readCompositionFrameRange(source);
+  const frame = (index: number | null) => index === null ? null : Math.round(mapTime(index * before.fps.den / before.fps.num) * before.fps.num / before.fps.den);
+  const properties: CompositionPatch = {
+    ...(before.duration.kind === "authored" ? { duration: before.duration.seconds - duration } : {}),
+    ...(markers.length ? { markers: [...new Set(markers.map(mapTime))] } : {}),
+    ...(range ? { frameRange: { in: frame(range.in), out: frame(range.out) } } : {}),
+  };
+  if (Object.keys(properties).length) result = editComposition(result, properties);
+  const after = loadComposition(result);
+  if (!after.ok || after.clips.length !== separated.clips.length - removed.size) return fail("a remoção deixaria a composição inválida");
+  for (const clip of after.clips) {
+    const plan = plans.get(clip.id);
+    if (!plan || clip.start === undefined || clip.end === undefined || Math.abs(clip.start - plan.start) > epsilon ||
+        Math.abs(clip.end - plan.end) > epsilon || clip.offset !== plan.offset || clip.playbackRate !== plan.rate) {
+      return fail(`a remoção alteraria a janela de origem de "${clip.id}"`);
+    }
+    if (flatten(clip.children).some(child => child.start !== referenceStarts.get(child.id))) {
+      return fail(`a remoção alteraria o tempo interno de "${clip.id}"`);
+    }
+  }
+  const afterGroups = clipLinkGroups(result);
+  const survivors = [...separatedGroups].filter(([id]) => !removed.has(id));
+  if (afterGroups.size !== survivors.length || survivors.some(([id, group]) => afterGroups.get(id) !== group)) return fail("a remoção quebraria um vínculo de mídia");
+  return result;
+}

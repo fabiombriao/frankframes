@@ -138,3 +138,5 @@ Reteste local no commit-base `f65fb57`, em 2026-11-29: aceite completo aprovado 
 Selecione um clipe com áudio, escolha o provedor e clique em **Transcrever**. Se houver tempos por palavra, abra **Revisar cortes**. As sugestões começam desmarcadas. Marque as palavras manualmente ou use **Marcar sugestões** para selecionar interjeições curtas.
 
 Use **Ouvir original** e **Ouvir com os cortes** para comparar o mesmo trecho. O Studio propõe cortes na grade de quadros, preserva palavras vizinhas e pede nova transcrição quando a mídia ou a composição muda. **Cancelar revisão** devolve o player ao tempo e ao estado de reprodução anteriores. A prévia dispensa gravação de mídia ou da timeline.
+
+**Aplicar cortes** pede confirmação e fecha os intervalos selecionados em todas as faixas. Os offsets dos trechos restantes preservam o vínculo entre áudio e vídeo. Cues e destaques por palavra das legendas geradas acompanham a edição. **Desfazer** recupera a composição e as legendas em um único passo. Trechos que atravessam transições ativas ou subcomposições sem retiming comprovado retornam um diagnóstico antes de qualquer gravação.
