@@ -19,6 +19,7 @@ export type ExportStatus = "queued" | "running" | "done" | "failed" | "canceled"
 export interface ExportJob {
   id: string;
   kind?: "review";
+  omitCaptions?: boolean;
   published?: boolean;
   status: ExportStatus;
   stage: RenderStage | null;
@@ -59,6 +60,7 @@ export interface ExportRequest {
   strictVram?: unknown;
   frameRange?: unknown;
   enqueue?: unknown;
+  omitCaptions?: unknown;
 }
 
 export interface ExportDefaults {
@@ -305,8 +307,10 @@ export function createExporter(options: ExporterOptions): Exporter {
       fail("E_BODY_INVALID", '"vram" precisa ser booleano');
     }
     if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
+    if (request.omitCaptions !== undefined && typeof request.omitCaptions !== "boolean") fail("E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
     const frameRange = exportFrameRange(request.frameRange);
+    const omitCaptions = request.omitCaptions === true ? { omitCaptions: true } : {};
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
@@ -351,6 +355,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     const id = randomUUID();
     const queued: ExportJob = {
       id,
+      ...omitCaptions,
       status: "queued",
       stage: null,
       percent: 0,
@@ -368,6 +373,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       signal.throwIfAborted();
       const result = await render({
         entry,
+        ...omitCaptions,
         outPath: output,
         ffmpeg: pair.ffmpeg,
         ffprobe: pair.ffprobe,

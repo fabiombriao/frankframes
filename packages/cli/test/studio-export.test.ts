@@ -130,7 +130,7 @@ test("fila preserva parâmetros e cancela só o item escolhido", async () => {
     try {
       const first = await exporter.start({ preset: "draft", output: "a.mp4" });
       const second = await exporter.start({ preset: "standard", output: "b.mp4", enqueue: true });
-      const third = await exporter.start({ preset: "high", output: "c.mp4", strictVram: true, vram: true, enqueue: true, frameRange: { startFrame: 4, endFrame: 10 } });
+      const third = await exporter.start({ preset: "high", output: "c.mp4", strictVram: true, vram: true, enqueue: true, omitCaptions: true, frameRange: { startFrame: 4, endFrame: 10 } });
       assert.equal((await rejection(exporter.start({ preset: "draft", output: "c.mp4", enqueue: true, overwrite: true }))).code, "E_EXPORT_DESTINATION_RESERVED");
       assert.deepEqual(exporter.jobs().map(job => job.status), ["running", "queued", "queued"]);
       await exporter.cancel(second.id);
@@ -142,6 +142,7 @@ test("fila preserva parâmetros e cancela só o item escolhido", async () => {
       assert.equal(calls[1]?.preset, "high");
       assert.equal(calls[1]?.gpu, "hardware");
       assert.equal(calls[1]?.strictVram, true);
+      assert.equal(calls[1]?.omitCaptions, true);
       assert.equal(calls[1]?.overwrite, false);
       assert.deepEqual(calls[1]?.frameRange, { startFrame: 4, endFrame: 10 });
       assert.ok(events.findIndex(e => e.id === first.id && e.status === "done") < events.findIndex(e => e.id === third.id && e.status === "running"));

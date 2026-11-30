@@ -166,8 +166,10 @@ import { createLayerEditor } from "/layers.js";
   const exportQueue = document.getElementById("exportQueue");
   const exportQueuePanel = document.getElementById("exportQueuePanel");
   const exportCaptionDelivery = document.getElementById("exportCaptionDelivery");
+  const exportCaptionSrtFields = document.getElementById("exportCaptionSrtFields");
   const exportCaptionTrack = document.getElementById("exportCaptionTrack");
   const exportCaptionDownload = document.getElementById("exportCaptionDownload");
+  const exportBurnCaptions = document.getElementById("exportBurnCaptions");
   let exportCaptionPending = false;
   const exportSetup = document.getElementById("exportSetup");
   const exportPreset = document.getElementById("exportPreset");
@@ -245,6 +247,7 @@ import { createLayerEditor } from "/layers.js";
     /* Export (EDT-46): o job vem do servidor; exportView escolhe entre o formulário e o progresso. */
     exportJob: null,
     exportJobs: new Map(),
+    exportHasCaptions: false,
     exportDefaults: null,
     exportView: "setup",
     exportShownId: null,
@@ -426,6 +429,7 @@ import { createLayerEditor } from "/layers.js";
     state.rangeOut = data.frameRange?.out ?? null;
     state.audioMixer = Array.isArray(data.audioMixer) ? data.audioMixer : [];
     state.audioNormalization = data.audioNormalization !== false;
+    state.exportHasCaptions = data.exportHasCaptions === true;
     state.markerRevision = data.revision;
     state.clips = (Array.isArray(data.clips) ? data.clips : []).map(normalizeClip);
     state.instanceRevision = data.instanceRevision;
@@ -1802,8 +1806,9 @@ import { createLayerEditor } from "/layers.js";
 
   function renderExportCaptions(review) {
     const tracks = state.clips.filter(clip => clip.captions);
-    exportCaptionDelivery.hidden = review || tracks.length === 0;
-    if (exportCaptionDelivery.hidden) return;
+    exportCaptionDelivery.hidden = review || (!state.exportHasCaptions && tracks.length === 0);
+    exportCaptionSrtFields.hidden = tracks.length === 0;
+    if (exportCaptionDelivery.hidden || exportCaptionSrtFields.hidden) return;
     const options = Array.from(exportCaptionTrack.options);
     if (options.length !== tracks.length || tracks.some((clip, index) => options[index].value !== clip.id || options[index].text !== (clip.label || clip.id))) {
       const previous = exportCaptionTrack.value;
@@ -1863,7 +1868,7 @@ import { createLayerEditor } from "/layers.js";
       const frames = Number.isSafeInteger(result.frames) && result.frames >= 0 ? " · " + result.frames.toLocaleString("pt-BR") + " quadros" : "";
       const duration = Number.isFinite(result.durationSeconds) && result.durationSeconds >= 0 ? " · " + result.durationSeconds.toLocaleString("pt-BR", { maximumFractionDigits: 3 }) + " s" : "";
       const audio = typeof result.hasAudio === "boolean" ? (result.hasAudio ? " · Com áudio" : " · Sem áudio") : "";
-      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (route ? " · " + route : "");
+      exportMessage.textContent = "Exportado: " + job.output + size + frames + duration + audio + (job.omitCaptions ? " · Sem legendas gravadas" : "") + (route ? " · " + route : "");
     }
     else if (job.status === "canceled") exportMessage.textContent = job.message || "Export cancelado.";
     else exportMessage.textContent = job.published ? "O arquivo foi publicado em: " + job.output + "; a limpeza falhou." : "O export falhou.";
@@ -1894,7 +1899,7 @@ import { createLayerEditor } from "/layers.js";
     renderExport();
     exportCapability.textContent = "Verificando GPU, fontes e CEF…";
     try {
-      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}) }), signal: controller.signal });
+      const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ codec: exportCodec.value, preset: exportPreset.value, ...(selectedRange ? { frameRange: { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 } } : {}), ...(exportBurnCaptions.checked ? {} : { omitCaptions: true }) }), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
       exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
@@ -1973,6 +1978,7 @@ import { createLayerEditor } from "/layers.js";
         return;
       }
       const body = { preset: exportPreset.value, codec: exportCodec.value, output: exportOutput.value, vram: exportAcceleration.value !== "standard", strictVram: exportAcceleration.value === "strict" };
+      if (!exportBurnCaptions.checked) body.omitCaptions = true;
       if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (overwrite === true) body.overwrite = true;
@@ -4576,6 +4582,7 @@ import { createLayerEditor } from "/layers.js";
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
   exportPreset.addEventListener("change", updateExportCapability);
   exportAcceleration.addEventListener("change", updateExportCapability);
+  exportBurnCaptions.addEventListener("change", updateExportCapability);
   document.getElementById("exportRange").addEventListener("change", updateExportCapability);
   exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });
   exportForm.addEventListener("submit", (event) => {

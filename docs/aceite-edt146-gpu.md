@@ -12,3 +12,5 @@ Para repetir, configurar o diretório de assets e executar `node scripts/accepta
 
 O teste local `packages/cli/test/studio-export-queue-gpu.test.ts` usou o A001 existente como fonte e exportou um master de 24 quadros e a seleção `[6, 10)` de 4 quadros, ambos com `videoRoute: cef-vulkan`. O terceiro item chegou à publicação, encontrou um destino ocupado durante o render e retornou `E_EXPORT_EXISTS`. O arquivo externo permaneceu intacto e a pasta ficou sem arquivos parciais. O teste usou um contador para verificar que as chamadas reais ao produtor foram sequenciais. Execute com `FRANKFRAMES_GPU_ACCEPTANCE=1` e `FRANKFRAMES_GPU_TEST_VIDEO` apontando para uma fonte compatível com CEF/Vulkan.
 
+Com a opção de legendas, o mesmo teste exporta o master com a faixa visível e o trecho com `omitCaptions: true`. A comparação do quadro 6 do master com o quadro 0 do trecho usa decodificação Vulkan e baixa apenas uma amostra de 2×2 pixels por saída. A amostra confirma o magenta do host de legendas no master e o verde do gráfico debaixo desse host no trecho, com o HTML autoral intacto.
+

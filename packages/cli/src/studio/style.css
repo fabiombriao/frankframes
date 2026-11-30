@@ -172,7 +172,7 @@ textarea {
   display: none;
 }
 
-.export-dialog .text-field input,
+.export-dialog .text-field input:not([type="checkbox"]),
 .export-dialog .text-field select {
   width: 100%;
   min-width: 0;

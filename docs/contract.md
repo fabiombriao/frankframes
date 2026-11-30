@@ -1471,6 +1471,12 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   composição. A saída usa precisão de milissegundos. Uma seleção sem legendas retorna `400 E_CAPTIONS_EMPTY_RANGE`;
   uma revisão antiga retorna `409 E_SOURCE_STALE`. A operação lê HTML e gera texto, sem criar job de render.
 
+  **Gravar legendas no vídeo (EDT-146).** Este controle vem marcado. Desmarcá-lo envia `omitCaptions: true` à
+  sondagem, ao render e à fila. Os hosts de subcomposições com a meta `frankframes:captions` ficam transparentes
+  no HTML compilado da exportação. Os tempos e a geometria permanecem disponíveis para a composição. O arquivo-fonte
+  e a prévia continuam com as legendas visíveis conforme a edição. A opção se aplica às faixas geradas pelo
+  FrankFrames, inclusive referências aninhadas, e o seletor para baixar SRT lista as faixas editáveis de topo.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

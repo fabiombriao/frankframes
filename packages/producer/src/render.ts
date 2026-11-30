@@ -143,6 +143,7 @@ export interface PrepareOptions {
   layered?: boolean;
   annotateSource?: NonNullable<Parameters<typeof mergeSubCompositions>[4]>;
   readSource?: (file: string) => Promise<string>;
+  omitCaptions?: boolean;
   probeVideoWithAudio?: typeof probeVideoWithAudio;
 }
 
@@ -189,7 +190,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   const source = await (options.readSource ?? ((file: string) => readFile(file, "utf8")))(entry);
   let merged;
   try {
-    merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource, options.readSource, true);
+    merged = await mergeSubCompositions(source, entryDir, entry, undefined, options.annotateSource, options.readSource, true, options.omitCaptions);
   } catch (error) {
     if (error instanceof VariableError) throw new RenderError(error.code, "compile", error.message);
     throw error;
@@ -349,6 +350,8 @@ export interface RenderOptions {
   overwrite?: boolean;
   /** Leitura dos arquivos de composição, compartilhada entre a sondagem e o render. */
   readSource?: PrepareOptions["readSource"];
+  /** Oculta subcomposições geradas por captions apenas no render. */
+  omitCaptions?: boolean;
   /** Intervalo de quadros absoluto, início inclusivo e fim exclusivo. */
   frameRange?: { startFrame: number; endFrame: number };
   /** `auto` (padrão) usa GPU quando existe; `software` garante pixel entre máquinas. */
@@ -406,7 +409,7 @@ export interface VramPreflight {
   proof: "pending" | "unavailable";
 }
 
-export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource">): Promise<VramPreflight> {
+export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" | "ffprobe" | "gpu" | "codec" | "preset" | "vars" | "signal" | "frameRange" | "readSource" | "omitCaptions">): Promise<VramPreflight> {
   const signal = options.signal;
   throwIfCanceled(signal, "probe");
   validateFrameRange(options.frameRange);
@@ -419,6 +422,7 @@ export async function probeVram(options: Pick<RenderOptions, "entry" | "ffmpeg" 
       ...(options.ffprobe === undefined ? {} : { ffprobe: options.ffprobe }),
       ...(options.vars === undefined ? {} : { vars: options.vars }),
       ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
+      ...(options.omitCaptions === undefined ? {} : { omitCaptions: options.omitCaptions }),
       ...(signal === undefined ? {} : { signal }) });
     const totalFrames = effectiveFrameCount(options.frameRange, prepared.totalFrames);
     if ((options.codec ?? "av1") !== "av1" || options.gpu === "software")
@@ -512,6 +516,7 @@ async function renderPipeline(
     ...signalOption,
     ...(options.vars !== undefined ? { vars: options.vars } : {}),
     ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
+    ...(options.omitCaptions === undefined ? {} : { omitCaptions: options.omitCaptions }),
     ...(options.layered === true || options.vram === true ? { layered: true } : {}),
   });
   const pair = await resolveFfmpeg();

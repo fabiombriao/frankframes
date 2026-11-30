@@ -1102,6 +1102,7 @@ data: ${JSON.stringify(job)}
     const source = await readLocked(entryPath, "utf8");
     const composition = loadComposition(source);
     const captionHosts = await captionHostIds(composition.clips);
+    let exportHasCaptions = captionHosts.size > 0;
     const explicit = explicitClipIds(source);
     const authoredText = authoredClipText(source);
     const labels = authoredClipLabels(source);
@@ -1123,7 +1124,10 @@ data: ${JSON.stringify(job)}
           const digest = html === undefined ? "missing" : sourceRevision(html);
           if (instanceSources.has(file) && instanceSources.get(file) !== digest) throw new ReplyError(409, "E_SOURCE_STALE", "A fonte mudou durante a leitura; recarregue.");
           instanceSources.set(file, digest);
-          if (html !== undefined) await visitInstances(loadComposition(html).clips, relative(entryDir, file).replaceAll("\\", "/"), segments, absoluteStart, [...ancestors, file]);
+          if (html !== undefined) {
+            if (!exportHasCaptions) exportHasCaptions = hasCaptionMeta(html);
+            await visitInstances(loadComposition(html).clips, relative(entryDir, file).replaceAll("\\", "/"), segments, absoluteStart, [...ancestors, file]);
+          }
         }
       }
     };
@@ -1146,6 +1150,7 @@ data: ${JSON.stringify(job)}
       (node.childNodes?.some(hasReview) ?? false);
     return {
       trackingReview: hasReview(parse(source) as ReviewNode),
+      exportHasCaptions,
       entry: entryPath,
       markers: readCompositionMarkers(source),
       frameRange: readCompositionFrameRange(source),
@@ -3005,11 +3010,12 @@ data: ${JSON.stringify(job)}
           throw new ExportError(400, "E_BODY_INVALID", "codec ou preset inválido para sondagem");
         }
         const frameRange = exportFrameRange(body.frameRange);
+        if (body.omitCaptions !== undefined && typeof body.omitCaptions !== "boolean") throw new ExportError(400, "E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });
         let result;
         try {
-          result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal, ...(frameRange === undefined ? {} : { frameRange }) });
+          result = await probeVram({ entry: entryPath, codec: body.codec as "av1" | "vp9" | "h264", preset: body.preset as "draft" | "standard" | "high", signal: abort.signal, ...(frameRange === undefined ? {} : { frameRange }), ...(body.omitCaptions === true ? { omitCaptions: true } : {}) });
         } catch (error) {
           if (errorCode(error) === "E_FRAME_RANGE") throw new ExportError(400, "E_FRAME_RANGE", (error as Error).message);
           throw error;

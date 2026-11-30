@@ -462,9 +462,12 @@
           <input id="exportOutput" name="output" type="text" spellcheck="false" autocomplete="off">
         </label>
         <details id="exportCaptionDelivery" hidden>
-          <summary>Legendas em arquivo separado</summary>
-          <label class="text-field"><span>Faixa de legendas</span><select id="exportCaptionTrack"></select></label>
-          <button id="exportCaptionDownload" class="tool-button" type="button">Baixar SRT</button>
+          <summary>Legendas</summary>
+          <label class="text-field"><span><input id="exportBurnCaptions" type="checkbox" checked> Gravar legendas no vídeo</span></label>
+          <div id="exportCaptionSrtFields">
+            <label class="text-field"><span>Faixa de legendas</span><select id="exportCaptionTrack"></select></label>
+            <button id="exportCaptionDownload" class="tool-button" type="button">Baixar SRT</button>
+          </div>
         </details>
 
       </div>

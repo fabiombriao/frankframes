@@ -100,6 +100,11 @@ test("SRT de exportação usa o tempo do host, recorta a seleção e respeita a 
     assert.equal((await get(studio.url + "api/export")).json.jobs.length, 0);
     assert.equal(await readFile(studio.entry, "utf8"), entry);
     assert.equal(await readFile(studio.captions, "utf8"), captions);
+    await writeFile(studio.entry, entry.replace(/^  <div data-clip-id="legendas"[^>]*><\/div>\r?\n/m, ""));
+    await writeFile(join(studio.entry, "..", "compositions", "outro.html"), PLAIN.replace('sem meta</div>', 'sem meta</div><div data-clip-id="legendas-aninhadas" data-composition-src="compositions/legendas.html" data-start="0" data-duration="2"></div>'));
+    const nested = (await get(studio.url + "api/composition")).json;
+    assert.equal(nested.exportHasCaptions, true);
+    assert.equal(nested.clips.some((clip: { captions?: boolean }) => clip.captions), false);
   }, entryHtml().replace('data-duration="4.5" data-track="1"', 'data-duration="4" data-track="1"'));
 });
 
@@ -133,6 +138,19 @@ test("SRT de exportação pode ser baixado no diálogo com as marcas I/O", { tim
       await page.waitForFunction(() => Boolean(document.body.dataset.testDownload));
       assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.testDownload!)), { name: "corte.srt", srt: SRT_CUT });
       assert.equal((await get(studio.url + "api/export")).json.jobs.length, 0);
+      assert.equal(await page.$eval("#exportBurnCaptions", el => (el as HTMLInputElement).checked), true);
+      await page.setRequestInterception(true);
+      page.on("request", request => {
+        if (request.url().endsWith("/api/export") && request.method() === "POST") {
+          void request.respond({ status: 400, contentType: "application/json", body: '{"message":"render interceptado"}' });
+        } else void request.continue();
+      });
+      await page.click("#exportBurnCaptions");
+      const posted = page.waitForRequest(request => request.url().endsWith("/api/export") && request.method() === "POST");
+      await page.click("#exportStart");
+      const body = JSON.parse((await posted).postData()!);
+      assert.equal(body.omitCaptions, true);
+      assert.deepEqual(body.frameRange, { startFrame: 10, endFrame: 25 });
     } finally { await browser.close(); }
   }, entry);
 });
@@ -1894,7 +1912,7 @@ test("substituição literal em rascunhos permite revisão e desfazer", { timeou
     try {
       const page = await browser.newPage();
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row + ' .caption-text');
       const word = before[0]!.text;

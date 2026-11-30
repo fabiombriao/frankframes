@@ -91,6 +91,7 @@ interface MergeContext {
   annotateSource?: SourceAnnotation;
   readSource: (file: string) => Promise<string>;
   prepareSources: boolean;
+  omitCaptions: boolean;
   cssScopes: { next: number };
 }
 
@@ -210,7 +211,10 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
 
   node.childNodes = [...(node.childNodes ?? []).filter((child) => child.nodeName !== "template"), ...inlined];
   removeAttr(node, "data-composition-src");
-
+  if (ctx.omitCaptions && captionMeta.length > 0) {
+    const style = attr(node, "style") ?? "";
+    setAttr(node, "style", `${style}${style.trim() && !style.trimEnd().endsWith(";") ? ";" : ""}opacity:0!important`);
+  }
 }
 
 async function inlineAll(nodes: P5Node[] | undefined, ctx: MergeContext): Promise<void> {
@@ -247,11 +251,12 @@ export async function mergeSubCompositions(
   annotateSource?: SourceAnnotation,
   readSource: (file: string) => Promise<string> = (file) => readFile(file, "utf8"),
   prepareSources = false,
+  omitCaptions = false,
 ): Promise<MergeResult> {
   const entry = resolve(entryPath ?? resolve(entryDir, "index.html"));
   const document = parse(prepareSources ? materializeSourceIds(annotateSource?.(entryHtml, entry) ?? entryHtml, entry) : (annotateSource?.(entryHtml, entry) ?? entryHtml)) as unknown as P5Node;
   for (const sourceNode of walk(document.childNodes)) removeAttr(sourceNode, "data-ff-css-scope");
-  const ctx: MergeContext = { files, readSource, prepareSources, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [], cssScopes: { next: 0 },
+  const ctx: MergeContext = { files, readSource, prepareSources, omitCaptions, entryDir: resolve(entryDir), depth: 0, ancestors: [entry], warnings: [], cssScopes: { next: 0 },
     ...(annotateSource ? { annotateSource } : {}),
   };
   await inlineAll(document.childNodes, ctx);
