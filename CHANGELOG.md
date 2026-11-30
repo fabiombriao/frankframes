@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Shift+L bloqueia ou desbloqueia a faixa do clipe selecionado, inclusive com foco na prévia (EDT-123).
+
 - Separar fundo aceita cores RGB e RGBA inline com canais e alfa validados, preservando a transparência (EDT-116).
 
 - O aviso da última exportação SRT no inspetor permanece visível após a releitura das legendas (EDT-130).

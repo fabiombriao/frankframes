@@ -2839,6 +2839,24 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     return true;
   }
 
+  function toggleSelectedTrackLock() {
+    const clip = state.selectedIds.size === 1 ? findClip(state.selectedId) : null;
+    if (!clip || !state.markerRevision) return false;
+    const id = clip.id, kind = clip.kind, track = clip.track ?? 0, key = kind + ":" + track;
+    runTool(async () => {
+      const current = findClip(id);
+      if (!current || current.kind !== kind || (current.track ?? 0) !== track) {
+        renderDiagnostics(toolDiagnostics, [{ severity: "error", message: "A faixa selecionada mudou; selecione o clipe novamente." }]); return;
+      }
+      const result = await mutate("POST", "/api/tracks/lock", { kind, track, locked: !state.trackLocks.has(key), revision: state.markerRevision });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+      renderDiagnostics(toolDiagnostics, []);
+    });
+    return true;
+  }
+
   function travel(direction) {
     return runTool(async () => {
       const selected = state.selectedInstance;
@@ -4996,6 +5014,16 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     return true;
   }
 
+  function trackLockShortcut(event) {
+    const target = event.target;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !event.shiftKey || event.repeat || event.key.toLowerCase() !== "l") return false;
+    if (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable], a, [role="button"]')) return false;
+    if (target?.closest?.("button") && !target?.closest?.(".clip-bar")) return false;
+    if (!toggleSelectedTrackLock()) return false;
+    event.preventDefault();
+    return true;
+  }
+
   function historyShortcut(event) {
     if (event.defaultPrevented || event.altKey || (!event.ctrlKey && !event.metaKey)) return false;
     const key = event.key.toLowerCase();
@@ -5035,7 +5063,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       togglePlayback();
       return;
     }
-    if (historyShortcut(event) || event.defaultPrevented || isTyping(event) || mixerShortcut(event)) return;
+    if (historyShortcut(event) || event.defaultPrevented || isTyping(event) || mixerShortcut(event) || trackLockShortcut(event)) return;
     if (event.key === "Escape" && state.selectedIds.size > 0) {
       event.preventDefault();
       clearInspector();
@@ -5087,7 +5115,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       addKeyframe(state.keyframeProp);
       return;
     }
-    if (!mod && !event.altKey && key === "l") {
+    if (!mod && !event.altKey && !event.shiftKey && key === "l") {
       event.preventDefault();
       clickPlayerControl("[data-ff-loop]");
       return;
@@ -6085,12 +6113,14 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   player.contentDocument?.addEventListener("keydown", historyShortcut);
   player.contentDocument?.addEventListener("keydown", previewNavigationShortcut);
   player.contentDocument?.addEventListener("keydown", mixerShortcut);
+  player.contentDocument?.addEventListener("keydown", trackLockShortcut);
   player.addEventListener("load", () => {
     const doc = player.contentDocument;
     if (!doc) return;
     doc.addEventListener("keydown", historyShortcut);
     doc.addEventListener("keydown", previewNavigationShortcut);
     doc.addEventListener("keydown", mixerShortcut);
+    doc.addEventListener("keydown", trackLockShortcut);
     doc.addEventListener("dragenter", (event) => {
       if (!hasFiles(event)) return;
       event.preventDefault();

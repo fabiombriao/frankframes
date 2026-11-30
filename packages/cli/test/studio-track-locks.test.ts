@@ -71,6 +71,48 @@ test("EDT-123: bloquear faixa pelo mouse preserva os clipes ao editar outra pelo
   }
 });
 
+test("EDT-123: Shift+L alterna a trava da faixa selecionada com histórico", { timeout: 45000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-track-lock-shortcut-");
+  const entry = join(dir, "index.html");
+  const source = '<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-track="1" data-start="0" data-duration="2">Um</div><div data-clip-id="b" data-track="2" data-start="0" data-duration="2">Dois</div></main>';
+  await writeFile(entry, source);
+  const studio = await startStudio({ entry, rememberProject: false });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 930 } });
+  try {
+    const page = await browser.newPage(); await page.goto(studio.url);
+    await page.focus('.clip-bar[data-clip-id="a"]'); await page.keyboard.press("Enter");
+    const lock = '[data-row-key="text:1"] .track-lock';
+    const send = async (label: string) => {
+      const response = page.waitForResponse(r => r.url().endsWith('/api/tracks/lock') && r.request().method() === 'POST', { timeout: 5000 });
+      await page.keyboard.down("Shift"); await page.keyboard.press("KeyL"); await page.keyboard.up("Shift");
+      assert.equal((await response.catch(error => { throw new Error(`sem resposta no atalho: ${label}`, { cause: error }); })).status(), 200);
+    };
+    await send('bloquear'); await page.waitForSelector(lock + '[aria-pressed="true"]');
+    assert.deepEqual(readCompositionTrackLocks(await readFile(entry, "utf8")), ["text:1"]);
+    assert.equal(loadComposition(await readFile(entry, "utf8")).clips.find(clip => clip.id === 'b')?.start, 0);
+    await page.waitForSelector('#undoButton:not([disabled])');
+    const undo = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+    await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control');
+    assert.equal((await undo).status(), 200);
+    await page.waitForSelector(lock + '[aria-pressed="false"]');
+    assert.equal(await readFile(entry, 'utf8'), source);
+    await page.focus('.clip-bar[data-clip-id="a"]');
+    await send('bloquear novamente'); await page.waitForSelector(lock + '[aria-pressed="true"]');
+    const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
+    await frame.waitForSelector('[data-ff-scrub]');
+    await frame.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'player');
+    assert.equal(await frame.evaluate(() => document.activeElement === document.body), true);
+    await send('desbloquear na prévia'); await page.waitForSelector(lock + '[aria-pressed="false"]');
+    const beforeTyping = await readFile(entry, 'utf8');
+    await page.focus('#timecode');
+    await page.keyboard.down('Shift'); await page.keyboard.press('KeyL'); await page.keyboard.up('Shift');
+    assert.equal(await readFile(entry, 'utf8'), beforeTyping);
+    assert.deepEqual(readCompositionTrackLocks(beforeTyping), []);
+  } finally { await browser.close(); await studio.close(); }
+});
+
 test("bloqueio protege subcomposição e instâncias sem gravar mudanças rejeitadas", async t => {
   const dir = await tempDir(t, "ff-track-shared-lock-");
   const entry = join(dir, "index.html");

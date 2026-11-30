@@ -1918,6 +1918,8 @@ O mixer aceita `solo` booleano opcional por faixa (ausente equivale a falso). Co
 
 Fora de campos de edição, `M` alterna o mute e `Shift+M` alterna o solo da faixa de um único clipe selecionado com áudio conhecido, inclusive com foco na prévia. O áudio de vídeo usa o grupo visual; áudio separado usa o grupo de áudio, mesmo com o mesmo número de faixa. Os atalhos preservam os demais ajustes, usam a fila de edições, revisão e histórico existentes e não repetem automaticamente ao manter a tecla pressionada. Sem seleção adequada não alteram o projeto.
 
+`Shift+L` alterna o bloqueio da faixa de um único clipe selecionado, inclusive com foco na prévia. A operação usa a revisão, a fila e o histórico do botão de bloqueio. Campos editáveis e controles interativos não disparam o atalho, e repetição automática da tecla é ignorada. A tecla `L` sem modificadores continua alternando a repetição da reprodução.
+
 A seleção de fonte da faixa de legendas geradas no Studio aceita somente famílias do catálogo FrankFrames cujos arquivos de pesos estejam instalados localmente. A edição exige CSS gerado assinado e fonte atual reconhecida; rejeita arquivo personalizado e fonte indisponível. Preserva conteúdo, tempos e demais opções, e participa do histórico e das verificações de revisão da composição e da legenda.
 
 O Studio ajusta o fundo de legendas geradas por `POST /api/captions/<hostId>/background`, com `color` em `#RRGGBB`, `opacity` inteira de 0 a 100 e as duas revisões. Zero é transparente. Exige CSS assinado íntegro e fonte exclusiva, preserva texto, tempos e demais opções, atualiza a prévia e participa de undo/redo. Aplicar modelo restaura as cores do modelo.
