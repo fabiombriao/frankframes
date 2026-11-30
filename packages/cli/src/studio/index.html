@@ -388,6 +388,10 @@
               <option value="slow">Alta</option>
             </select>
           </label>
+          <label id="denoiseField" hidden>
+            <span>Redução de ruído na exportação (0–10)</span>
+            <input id="fieldDenoise" aria-label="Intensidade da redução de ruído de imagem" name="data-video-denoise" type="number" min="0" max="10" step="any" inputmode="decimal">
+          </label>
         </div>
 
         <p>Música baixa 9 dB sob voz (ataque 80 ms, retorno 250 ms). A normalização do mix pode ser ajustada no mixer de faixas. Para silêncio, use ganho linear 0.</p>

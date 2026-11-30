@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio ajusta a redução de ruído de imagem por clip para exportação AV1 em CEF/Vulkan.
+
 - Studio exporta câmera lenta interpolada por fluxo óptico Vulkan com três qualidades por clip, preservando tempo, emendas e áudio.
 
 - Studio monta duas câmeras com sincronização pelo áudio, troca de ângulo no quadro escolhido e uma trilha contínua de fala da câmera principal.

@@ -159,6 +159,11 @@ export interface LayeredSource {
   timing: LayeredMediaManifest["clips"][number];
   input: string;
   frameInterpolation?: NonNullable<RawClip["frameInterpolation"]>;
+  videoDenoise?: number;
+}
+
+function denoiseFilter(strength: number): string {
+  return "nlmeans_vulkan=s=" + strength + ":p=5:r=9:t=2";
 }
 
 interface LayeredEncodeOptions {
@@ -227,13 +232,19 @@ export async function probeLayeredVram(
       return "falha na decodificação Vulkan de uma fonte de vídeo; verifique seu codec e o suporte da GPU";
     }
   }
-  if (sources.some(source => source.frameInterpolation !== undefined)) {
+  const checks = [
+    { enabled: sources.some(source => source.frameInterpolation !== undefined), filter: "fruc_vulkan=fps=48:perf=fast", frames: "4",
+      failure: "fluxo óptico Vulkan indisponível; confira o suporte do driver ao VK_NV_optical_flow" },
+    { enabled: sources.some(source => source.videoDenoise !== undefined), filter: denoiseFilter(2), frames: "2",
+      failure: "redução de ruído Vulkan indisponível no FFmpeg ou no driver selecionado" },
+  ];
+  for (const check of checks.filter(item => item.enabled)) {
     try {
       await execute(ffmpeg, [...common, "-f", "lavfi", "-i", "testsrc2=s=64x64:r=24:d=0.25",
-        "-vf", "format=nv12,hwupload,fruc_vulkan=fps=48:perf=fast", "-frames:v", "4", "-f", "null", "-"], probe);
+        "-vf", "format=nv12,hwupload," + check.filter, "-frames:v", check.frames, "-f", "null", "-"], probe);
     } catch {
       signal?.throwIfAborted();
-      return "fluxo óptico Vulkan indisponível; confira o suporte do driver ao VK_NV_optical_flow";
+      return check.failure;
     }
   }
   return undefined;
@@ -400,6 +411,7 @@ async function buildLayeredArgs(
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
         const next = sources.find(({ timing }) => timing.clipId === current.clipId);
         if (!next || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
+            next.videoDenoise !== source.videoDenoise ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
             Math.abs(next.timing.start - (tail.timing.start + tail.timing.duration)) > 1e-6 ||
@@ -482,6 +494,10 @@ async function buildLayeredArgs(
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0)}`, "setsar=1",
       );
       const cropFilter = `libplacebo=w=${panelViewport.width}:h=${panelViewport.height}:fit_mode=fill:upscaler=bilinear:downscaler=bilinear:${crop}`;
+      if (source.videoDenoise !== undefined) {
+        if (cefSources === undefined) throw new LayeredError("redução de ruído exige CEF/Vulkan");
+        filters.push(denoiseFilter(source.videoDenoise));
+      }
       if (vram) {
         // Igual à interpretação BT.601/sRGB dos quadros JPEG do caminho integral.
         filters.push(...vulkanRotation(source.timing.orientation.rotation, displayWidth, displayHeight),

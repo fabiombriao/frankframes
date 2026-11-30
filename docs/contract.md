@@ -72,6 +72,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-offset` | instante dentro da fonte, segundos ≥ 0. **Nome único** para esse conceito |
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
 | `data-frame-interpolation` | Em `<video>` com velocidade de `0.25` até menos de `1`, aceita `fast`, `medium` e `slow`. Ausente desliga a interpolação. |
+| `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
 | `data-volume` | ganho linear; `1` = 0 dB, `0` = silêncio. Negativo é erro; acima de `4` avisa (+12 dB) |
 | `data-audio-role` | `voice`, `music` ou `sfx`. Música (`music`) abaixa 9 dB sob qualquer `voice`, com 80 ms de ataque e 250 ms de release |
 | `data-fade-in` / `data-fade-out` | segundos ≥ 0; entram no mixer. Fade maior que a duração é ajustado com aviso |
@@ -1634,6 +1635,8 @@ Com **Multicâmera**, selecione um clip de vídeo da composição raiz com áudi
 Escolha a câmera inicial e adicione trocas nos quadros do playhead. **Aplicar trocas** divide a imagem em clips de vídeo editáveis e separa a fala inteira da câmera principal em um único clip de áudio. A segunda câmera precisa cobrir todos os intervalos em que aparece. Outras faixas do projeto continuam independentes. A operação usa a revisão da composição e valida as fontes locais antes de gravar uma única edição reversível. Limitações da separação de áudio se aplicam também à multicâmera, como mixers com ganhos diferentes nas faixas de origem e destino. A exportação usa as mesmas rotas de vídeo e áudio da composição.
 
 No inspetor de vídeo, **Interpolação na exportação** grava a qualidade de câmera lenta no clip. Rápida, equilibrada e alta correspondem a `fast`, `medium` e `slow`. O efeito exige AV1 com CEF/Vulkan e suporte do driver ao fluxo óptico NVIDIA. Decodificação, interpolação, composição e codificação de vídeo usam a GPU. O filtro recebe somente o intervalo da fonte daquele clip, com uma cadência de amostragem derivada da velocidade e do FPS de saída. A grade e o intervalo de áudio da exportação continuam sendo os da timeline. A prévia normal do Studio mantém a velocidade e o tempo do clip com amostragem comum. Movimento com oclusões pode criar artefatos, que podem ser conferidos exportando um trecho.
+
+**Redução de ruído na exportação** ajusta a intensidade no inspetor do clip de vídeo. A rota AV1 CEF/Vulkan aplica o filtro espacial de redução de ruído na textura do próprio clip, antes da composição com as demais camadas. As opções de recorte, tempo e áudio mantêm a mesma interpretação. A prévia normal não aplica o retoque. Para conferir a intensidade escolhida, exporte um trecho pela rota GPU. A sondagem da rota testa o filtro quando algum clip usa intensidade maior que zero.
 
 O aceite `node --test packages/cli/test/studio-markers-visual.test.ts` compara preview e quadros renderizados antes, com e após remover marcadores, em uma fixture com transparência e movimento, usando render em software.
 Ao redesenhar a régua, o Studio preserva o foco do marcador se ele continuar visível, inclusive para remoção por teclado.

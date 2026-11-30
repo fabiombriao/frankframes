@@ -289,6 +289,15 @@ function buildClip(
       diagnostics.push(diag(CODES.FRAME_INTERPOLATION_INVALID, "error", 'interpolação exige um vídeo com src, velocidade de 0.25x a menos de 1x e qualidade fast, medium ou slow', { clipId: id }));
     }
   }
+  const denoise = attr(node, "data-video-denoise");
+  if (denoise !== undefined) {
+    const strength = num(denoise);
+    if (tag === "video" && attr(node, "src")?.trim() && strength !== undefined && strength >= 0 && strength <= 10) {
+      if (strength > 0) clip.videoDenoise = strength;
+    } else {
+      diagnostics.push(diag(CODES.VIDEO_DENOISE_INVALID, "error", "redução de ruído exige vídeo com src e intensidade de 0 a 10", { clipId: id }));
+    }
+  }
   const authored = duration ?? nestedDuration;
   if (authored !== undefined) clip.authoredDuration = authored;
   const elapsedRaw = attr(node, "data-animation-elapsed");

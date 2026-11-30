@@ -57,6 +57,7 @@ import { createLayerEditor } from "/layers.js";
   const fieldRole = document.getElementById("fieldRole");
   const fieldRate = document.getElementById("fieldRate");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
+  const fieldDenoise = document.getElementById("fieldDenoise");
   const clipTextFields = document.getElementById("clipTextFields");
   const inspectorPanel = inspector.closest(".inspector-panel");
   const applyButton = document.getElementById("applyButton");
@@ -344,6 +345,7 @@ import { createLayerEditor } from "/layers.js";
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
       frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
+      videoDenoise: asNumber(raw.videoDenoise) ?? 0,
       textParts: Array.isArray(raw.textParts) ? raw.textParts : [],
       track: asNumber(raw.track) ?? 0,
       kind: raw.kind === "audio" || raw.kind === "video" ? raw.kind : "text",
@@ -775,9 +777,12 @@ import { createLayerEditor } from "/layers.js";
     document.getElementById("silenceClip").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
-    document.getElementById("interpolationField").hidden = clip.tag.toLowerCase() !== "video" || !clip.editable;
+    const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
+    document.getElementById("interpolationField").hidden = hideVideoEffects;
+    document.getElementById("denoiseField").hidden = hideVideoEffects;
     fieldInterpolation.value = clip.frameInterpolation;
     fieldInterpolation.dataset.shown = fieldInterpolation.value;
+    showField(fieldDenoise, formatNumber(clip.videoDenoise));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
       const label = document.createElement("label");
       label.className = "text-field";
@@ -2540,6 +2545,8 @@ import { createLayerEditor } from "/layers.js";
         return clip.role;
       case "data-playback-rate":
         return clip.playbackRate;
+      case "data-video-denoise":
+        return clip.videoDenoise;
       default:
         return null;
     }
@@ -2558,6 +2565,7 @@ import { createLayerEditor } from "/layers.js";
       [fieldFadeIn, "data-fade-in"],
       [fieldFadeOut, "data-fade-out"],
       [fieldRate, "data-playback-rate"],
+      [fieldDenoise, "data-video-denoise"],
     ];
     const changes = numericChanges(
       numericFields.map(([element, key]) => ({

@@ -49,6 +49,8 @@ export interface RawClip {
   playbackRate: number;
   /** Qualidade de fluxo óptico em câmera lenta. Ausente usa amostragem comum. */
   frameInterpolation?: "fast" | "medium" | "slow";
+  /** Intensidade da redução de ruído de imagem em Vulkan. Ausente ou zero desliga. */
+  videoDenoise?: number;
   volume?: number;
   /** Tempo decorrido da automação de volume, independente da animação visual. */
   volumeElapsed?: number;
