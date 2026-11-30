@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O aviso da última exportação SRT no inspetor permanece visível após a releitura das legendas (EDT-130).
+
 - O aparo da saída durante uma transição mantém a fase das curvas, a posição da entrada e o histórico (EDT-121).
 - Ao excluir o último clip sem duração definida na composição, o Studio volta a informar o erro de contrato sem gravar a alteração (EDT-121).
 

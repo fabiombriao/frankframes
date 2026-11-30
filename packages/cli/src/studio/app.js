@@ -1263,7 +1263,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       captionsBottom.disabled = false; captionsBottomApply.disabled = false;
       captionsPreset.disabled = false;
       captionsPresetApply.disabled = !captionsPreset.value;
-      renderDiagnostics(captionsDiagnostics, []);
+      renderDiagnostics(captionsDiagnostics, panel.srtNotice ? [panel.srtNotice] : []);
       renderCaptions(panel, arrayOrEmpty(payload.cues));
     } catch (error) {
       if (stale()) return;
@@ -1623,8 +1623,15 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   captionsSrtButton.addEventListener("click", () => {
     const panel = state.captions;
     const host = panel && findClip(panel.hostId);
+    if (panel) panel.srtNotice = null;
+    if (panel && captionsDirty()) {
+      panel.srtNotice = { severity: "error", message: "Carregue as legendas e aplique os textos antes de exportar SRT." };
+      renderDiagnostics(captionsDiagnostics, [panel.srtNotice]);
+      return;
+    }
     if (panel && (pendingCaptionSaves > 0 || !panel.revision)) {
-      renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: "Aguarde a gravação e a releitura das legendas antes de exportar SRT." }]);
+      panel.srtNotice = { severity: "error", message: "Aguarde a gravação e a releitura das legendas antes de exportar SRT; depois, tente novamente." };
+      renderDiagnostics(captionsDiagnostics, [panel.srtNotice]);
       return;
     }
     if (!panel || !host || host.start === null || host.duration === null || !panel.cues.length || captionsDirty()) {
@@ -1634,7 +1641,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     try {
       const srt = captionsSrt(panel.cues, host.start, host.duration);
       downloadCaptionFile(srt, "legendas.srt");
-      renderDiagnostics(captionsDiagnostics, captionsSrtCanReimport(panel.cues, host.start, host.duration) ? [] : [{ severity: "warning", message: "SRT exportado. Algumas legendas estão sobrepostas ou fora de ordem: para reimportar no Studio, ajuste os tempos antes da exportação." }]);
+      panel.srtNotice = captionsSrtCanReimport(panel.cues, host.start, host.duration) ? null : { severity: "warning", message: "SRT exportado. Algumas legendas estão sobrepostas ou fora de ordem: para reimportar no Studio, ajuste os tempos antes da exportação." };
+      renderDiagnostics(captionsDiagnostics, panel.srtNotice ? [panel.srtNotice] : []);
     } catch (error) {
       renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: error.message }]);
     }

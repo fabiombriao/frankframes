@@ -507,7 +507,17 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.waitForFunction(() => (window as any).captionReadDone === true);
       await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("exportButton") as HTMLButtonElement).disabled);
       await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
-      await page.click("#captionsSrt");
+      assert.match(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), /tente novamente/);
+      await page.waitForFunction(() => {
+        if ((document.getElementById("undoButton") as HTMLButtonElement).disabled || (document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled) return false;
+        (document.getElementById("captionsSrt") as HTMLButtonElement).click();
+        return true;
+      });
+      assert.match(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), /SRT exportado/);
+      const reread = page.waitForResponse(response => response.url().endsWith('/api/captions/legendas') && response.request().method() === 'GET');
+      await page.click("#captionsReload");
+      assert.equal((await reread).status(), 200);
+      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled);
       assert.match(await page.$eval("#captionsDiagnostics", (el) => el.textContent ?? ""), /SRT exportado.*sobrepostas/);
       await page.click("#undoButton");
       await waitTime("Início", "1.5");

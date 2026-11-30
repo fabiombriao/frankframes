@@ -2000,6 +2000,8 @@ Ao aplicar tempos de uma legenda, o histórico também aguarda a gravação e a 
 
 Ao dividir ou unir legendas, Desfazer/Refazer e a exportação SRT aguardam a gravação e a releitura; outra operação estrutural é recusada enquanto houver gravação de legenda pendente. Uma recusa do servidor libera o histórico.
 
+No painel de legendas, o aviso da última tentativa de exportar SRT permanece após a releitura do painel: se houver rascunho, pede sua aplicação; caso contrário, se a gravação ainda estiver em curso, orienta tentar novamente; se o SRT tiver intervalos sobrepostos ou fora de ordem, informa que eles precisam ser ajustados para reimportação. Uma nova tentativa substitui esse aviso.
+
 **Revisão da exportação (EDT-148).** O relatório de um job concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa o trabalho selecionado, verifica que o destino ainda é arquivo e informa falhas. A abertura confirma a chamada ao aplicativo associado. Reprodução, codec e compatibilidade no dispositivo exigem verificação própria.
 **Edição de camadas de subcomposição.** A gravação exige exclusividade demonstrável do arquivo na árvore da composição; referências compartilhadas, inseguras, ciclos ou links físicos adicionais são recusados com `E_LAYER_SHARED`, sem gravar. A seleção e a abertura não alteram arquivos.
 
