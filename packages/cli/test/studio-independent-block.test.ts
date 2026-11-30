@@ -90,6 +90,33 @@ test("Studio duplica bloco pela timeline e desfaz/refaz pela interface", { timeo
     const redo = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
     await page.click('#redoButton'); assert.equal((await redo).status(), 200);
     await page.waitForSelector(`.clip-bar[data-clip-id="${result.id}"]`);
+    const copySrc = loadComposition(await readFile(entry, "utf8")).clips.find(c => c.id === result.id)?.src;
+    assert.ok(copySrc);
+    const copyFile = join(dir, copySrc);
+    const layers = await (await fetch(new URL('/api/layers', studio.url))).json() as { layers: Array<{ id: string; clipId: string; sourceId: string }> };
+    const layer = layers.layers.find(item => item.clipId === "card" && item.sourceId === createHash("sha256").update(copyFile).digest("hex"));
+    assert.ok(layer);
+    await page.click('#layersButton');
+    await page.waitForFunction(id => Array.from(document.querySelectorAll<HTMLOptionElement>('#layerPicker option')).some(option => option.value === id), {}, layer.id);
+    await page.select('#layerPicker', layer.id);
+    await page.waitForSelector('#layerTextFields textarea');
+    await page.$eval('#layerTextFields textarea', element => {
+      (element as HTMLTextAreaElement).value = 'Cópia editada';
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/layers') && r.request().method() === 'POST');
+    await page.click('#layerApply');
+    const savedResponse = await saved; assert.equal(savedResponse.status(), 200, await savedResponse.text());
+    assert.match(await readFile(copyFile, 'utf8'), /Cópia editada/);
     assert.equal(await readFile(blockPath, "utf8"), block);
+    await page.waitForSelector('#undoButton:not([disabled])');
+    const undoEdit = page.waitForResponse(r => r.url().endsWith('/api/undo') && r.request().method() === 'POST');
+    await page.click('#undoButton'); assert.equal((await undoEdit).status(), 200);
+    assert.equal(await readFile(copyFile, 'utf8'), block);
+    await page.waitForSelector('#redoButton:not([disabled])');
+    const redoEdit = page.waitForResponse(r => r.url().endsWith('/api/redo') && r.request().method() === 'POST');
+    await page.click('#redoButton'); assert.equal((await redoEdit).status(), 200);
+    assert.match(await readFile(copyFile, 'utf8'), /Cópia editada/);
+    assert.equal(await readFile(blockPath, 'utf8'), block);
   } finally { await browser.close(); await studio.close(); }
 });
