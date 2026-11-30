@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -70,6 +70,74 @@ test("EDT-125: o Studio recupera uma edição interrompida antes de servir a com
     const data = await response.json() as { instances: Array<{ id: string; origin: string }> };
     assert.ok(data.instances.some(instance => instance.id === "text" && instance.origin === "card.html"));
     await assert.rejects(readFile(join(journal, "journal.json")), { code: "ENOENT" });
+  } finally { await studio.close(); }
+});
+
+test("EDT-125: histórico permanece após fechar, mover e reabrir a pasta do projeto", async t => {
+  const parent = await tempDir(t, "ff-studio-portable-history-");
+  const from = join(parent, "criação"), to = join(parent, "revisão");
+  await mkdir(from);
+  const entry = join(from, "index.html");
+  await writeFile(entry, HTML);
+  const studio = await startStudio({ entry });
+  const post = (session: StudioServer, route: string, body: unknown) => fetch(new URL(route, session.url), {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  try {
+    const result = await post(studio, "/api/clips/a", { text: "Versão editada" });
+    assert.equal(result.status, 200, await result.text());
+    assert.match(await readFile(entry, "utf8"), /Versão editada/);
+  } finally { await studio.close(); }
+  await rename(from, to);
+  const moved = join(to, "index.html");
+  const reloaded = await startStudio({ entry: moved });
+  try {
+    const saved = await readFile(moved, "utf8");
+    const response = await fetch(new URL("/api/history", reloaded.url));
+    assert.equal(response.status, 200);
+    const state = await response.json() as { canUndo: boolean };
+    assert.equal(state.canUndo, true);
+    assert.equal((await post(reloaded, "/api/undo", {})).status, 200);
+    assert.equal(await readFile(moved, "utf8"), HTML);
+    assert.equal((await post(reloaded, "/api/redo", {})).status, 200);
+    assert.equal(await readFile(moved, "utf8"), saved);
+  } finally { await reloaded.close(); }
+});
+
+test("EDT-125: uma queda após publicar a edição também recupera o passo de histórico", async t => {
+  const dir = await tempDir(t, "ff-studio-recover-history-");
+  const entry = join(dir, "index.html");
+  const journal = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(dir)).digest("hex"));
+  await mkdir(journal, { recursive: true });
+  t.after(() => rm(journal, { recursive: true, force: true }));
+  await writeFile(entry, HTML);
+  const saved = HTML.replace("Primeiro", "Edição recuperada");
+  const moduleUrl = new URL("../src/studio-project-history.ts", import.meta.url).href;
+  const crash = `import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const [, project, journal, entry] = process.argv;
+    const rename = fs.renameSync;
+    fs.renameSync = (source, target) => {
+      rename(source, target);
+      if (target === entry) process.exit(23);
+    };
+    syncBuiltinESMExports();
+    const { StudioProjectHistory } = await import(${JSON.stringify(moduleUrl)});
+    new StudioProjectHistory(project, journal, entry).edit("editar texto", entry, process.env.FF_TEST_BEFORE, process.env.FF_TEST_AFTER);`;
+  const env = { ...process.env, FF_TEST_BEFORE: HTML, FF_TEST_AFTER: saved };
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", crash, dir, journal, entry], { encoding: "utf8", env });
+  assert.equal(result.status, 23, result.stderr);
+  assert.equal(await readFile(entry, "utf8"), saved);
+  const studio = await startStudio({ entry });
+  try {
+    const loaded = await fetch(new URL("/api/history", studio.url));
+    assert.equal(loaded.status, 200);
+    assert.equal((await loaded.json() as { undo: string }).undo, "editar texto");
+    const undo = await fetch(new URL("/api/undo", studio.url), {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    assert.equal(undo.status, 200, await undo.text());
+    assert.equal(await readFile(entry, "utf8"), HTML);
   } finally { await studio.close(); }
 });
 

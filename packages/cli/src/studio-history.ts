@@ -3,7 +3,7 @@
 /** Teto de passos guardados; o mais antigo sai primeiro. */
 export const HISTORY_LIMIT = 200;
 
-interface Entry {
+export interface HistoryEntry {
   label: string;
   /** Arquivo escrito: a entrada ou uma sub-composição (legendas). */
   file: string;
@@ -11,6 +11,8 @@ interface Entry {
   after: string;
   extra?: Array<{ file: string; before: string | null; after: string | null }>;
 }
+
+export interface HistorySnapshot { version: 1; cursor: number; entries: HistoryEntry[] }
 
 export interface HistoryState {
   canUndo: boolean;
@@ -44,12 +46,12 @@ export class HistorySnapshotError extends Error {
  * mas torna desfazer exato e independente do tipo de edição.
  */
 export class StudioHistory {
-  private entries: Entry[] = [];
+  private entries: HistoryEntry[] = [];
   /** Quantos passos estão aplicados; `entries.slice(cursor)` é o que dá para refazer. */
   private cursor = 0;
 
   /** Representação independente da instância; contém dados privados do projeto. */
-  snapshot(): unknown {
+  snapshot(): HistorySnapshot {
     return { version: 1, cursor: this.cursor, entries: this.entries.map((entry) => ({ ...entry, ...(entry.extra ? { extra: entry.extra.map(change => ({ ...change })) } : {}) })) };
   }
 
@@ -59,7 +61,7 @@ export class StudioHistory {
     const data = snapshot as Record<string, unknown>;
     if (data.version !== 1 || !Array.isArray(data.entries) || data.entries.length > HISTORY_LIMIT ||
         !Number.isInteger(data.cursor) || (data.cursor as number) < 0 || (data.cursor as number) > data.entries.length) throw new HistorySnapshotError();
-    const entries: Entry[] = [];
+    const entries: HistoryEntry[] = [];
     const chain = new Map<string, string | null>();
     for (const value of data.entries) {
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new HistorySnapshotError();
@@ -68,7 +70,7 @@ export class StudioHistory {
           typeof entry.before !== "string" || typeof entry.after !== "string") throw new HistorySnapshotError();
       if (entry.extra !== undefined) {
         if (!Array.isArray(entry.extra) || entry.extra.length < 2) throw new HistorySnapshotError();
-        const extra: NonNullable<Entry["extra"]> = [];
+        const extra: NonNullable<HistoryEntry["extra"]> = [];
         for (const value of entry.extra) {
           if (!value || typeof value !== "object" || Array.isArray(value)) throw new HistorySnapshotError();
           const change = value as Record<string, unknown>;
@@ -95,6 +97,14 @@ export class StudioHistory {
       if (!current.has(file) || current.get(file) !== history.expectedMulti(file)) throw new HistoryStaleError();
     }
     return history;
+  }
+
+  /** Os registros são imutáveis dentro da pilha. Preparar uma edição não altera a pilha ativa. */
+  fork(): StudioHistory {
+    const staged = new StudioHistory();
+    staged.entries = this.entries.slice();
+    staged.cursor = this.cursor;
+    return staged;
   }
 
   /** Registra uma escrita. Mudança externa anterior zera o histórico em vez de encadear errado. */

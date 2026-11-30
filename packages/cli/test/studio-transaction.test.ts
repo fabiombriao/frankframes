@@ -119,6 +119,22 @@ test("criação concorrente na publicação nunca é sobrescrita", () => {
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test("colisão de temporário no journal preserva os bytes de terceiros", () => {
+  const { base, root, journal } = fixture();
+  try {
+    let collision = "";
+    assert.throws(() => applyTransaction(root, journal, manifest, (step, index) => {
+      if (step !== "before-publish" || index !== 0) return;
+      const { transactionId } = JSON.parse(readFileSync(join(journal, "journal.json"), "utf8")) as { transactionId: string };
+      collision = join(root, `.ff-transaction-${transactionId}-0.tmp`);
+      writeFileSync(collision, "arquivo de outro processo", { flag: "wx" });
+    }), { code: "EEXIST" });
+    assert.equal(readFileSync(collision, "utf8"), "arquivo de outro processo");
+    assert.equal(readFileSync(join(root, "a"), "utf8"), "old");
+    assert.throws(() => recoverTransaction(root, journal), { code: "E_TRANSACTION_CONFLICT" });
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("recupera queda real após vínculo exclusivo e preserva cópia", () => {
   const { base, root, journal } = fixture();
   try {

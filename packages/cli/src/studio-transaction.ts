@@ -27,6 +27,12 @@ function contents(root: string, change: FileChange): string | null {
     throw error;
   }
 }
+
+/** A leitura usa as mesmas regras de caminho e tipo do alvo de uma transação. */
+export function readTransactionFile(project: string, path: string): string | null {
+  const change = parseChangeManifest({ version: 1, changes: [{ path, before: null, after: "" }] }).changes[0]!;
+  return contents(project, change);
+}
 function check(root: string, changes: FileChange[], completed: number, allowPublished = false): void {
   changes.forEach((change, i) => {
     const actual = contents(root, change);
@@ -61,10 +67,14 @@ function cleanupInterruptedTemp(root: string, change: FileChange, id: string, in
 }
 function publish(root: string, change: FileChange, id: string, index: number, step?: (name: string, index: number) => void): void {
   const file = target(root, change.path);
-  if (change.after === null) { unlinkSync(file); return; }
+  if (change.after === null) {
+    if (contents(root, change) !== change.before) throw new TransactionConflictError();
+    unlinkSync(file);
+    return;
+  }
   const temporary = target(root, tempPath(change, id, index));
+  const fd = openSync(temporary, "wx");
   try {
-    const fd = openSync(temporary, "wx");
     try { writeFileSync(fd, change.after, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
     if (change.before === null) {
       // A criação precisa ser exclusiva mesmo se outro processo criar o destino
@@ -75,7 +85,10 @@ function publish(root: string, change: FileChange, id: string, index: number, st
         throw error;
       }
       step?.("linked", index);
-    } else renameSync(temporary, file);
+    } else {
+      if (contents(root, change) !== change.before) throw new TransactionConflictError();
+      renameSync(temporary, file);
+    }
   } finally { rmSync(temporary, { force: true }); }
 }
 function roots(project: string, journal: string): string {
@@ -137,4 +150,5 @@ function finish(root: string, directory: string, manifest: ChangeManifest, compl
   check(root, manifest.changes, manifest.changes.length);
   step?.("complete", manifest.changes.length);
   unlinkSync(join(directory, "journal.json"));
+  step?.("committed", manifest.changes.length);
 }

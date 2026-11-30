@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio conserva até 200 passos de desfazer e refazer ao reabrir ou mover um projeto, inclusive operações que alteram subcomposições.
+
 - Studio recupera transações interrompidas depois que o processo encerra, com bloqueio liberado automaticamente pelo sistema operacional.
 
 - Studio guarda kits de identidade locais com cores, fontes, formas, adesivos e modelos de título. A inserção registra a procedência e cria camadas de fundo e texto editáveis separadamente.

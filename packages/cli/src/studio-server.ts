@@ -2,13 +2,13 @@ import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
 import { detectVulkanScenes } from "@frankframes/producer";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
-import { createReadStream, watch } from "node:fs";
+import { createReadStream, unlinkSync, watch } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import type { FSWatcher } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { statIfPresent } from "./fs-util.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -79,12 +79,14 @@ import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRe
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
 import { ExportError, createExporter, exportFrameRange, exportOutputColorProfile, exportOutputFps, exportOutputSize, exportTargetVideoBitrate, savedExportFrameRange } from "./studio-export.ts";
 import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
-import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
-import { StudioMultiHistory } from "./studio-multi-history.ts";
+import { HistoryStaleError } from "./studio-history.ts";
+import { StudioProjectHistory } from "./studio-project-history.ts";
+import { TransactionConflictError } from "./studio-change-manifest.ts";
+import { JournalError, readJournal, withJournalLock } from "./studio-transaction-journal.ts";
 import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, brandStickerRef, listBrandKits, maxStickerBytes, parseBrandAsset, readBrandKit, readBrandSticker, saveBrandKit, storeBrandSticker } from "./studio-brand.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
-import { recoverTransaction } from "./studio-transaction.ts";
+import { readTransactionFile, recoverTransaction } from "./studio-transaction.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
@@ -467,8 +469,7 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
   let preview: { mtimeMs: number; revision: number; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
-  const history = new StudioHistory();
-  const multiHistory = new StudioMultiHistory(entryDir, transactionDir, history);
+  const history = new StudioProjectHistory(entryDir, transactionDir, entryPath);
   let mutations: Promise<unknown> = Promise.resolve();
   let ffmpegPending: Promise<FfmpegPair> | undefined;
 
@@ -480,10 +481,11 @@ export async function startStudio(options: StudioOptions): Promise<StudioServer>
     return run;
   };
 
-  // A trava dura apenas enquanto o handle está aberto ou o rename é executado.
+  // Uma transação pode substituir a entrada e subcomposições. Feche os handles HTML abertos
+  // deste Studio antes de publicar, inclusive no Windows, que pode recusar a troca em uso.
   const fileQueues = new Map<string, Promise<void>>();
   const fileSerial = async <T>(file: string, task: () => Promise<T>): Promise<T> => {
-    const key = resolve(file);
+    const key = /\.html?$/i.test(file) ? entryPath : resolve(file);
     const previous = fileQueues.get(key) ?? Promise.resolve();
     const run = previous.then(task, task);
     const tail = run.then(() => undefined, () => undefined);
@@ -555,27 +557,6 @@ data: ${JSON.stringify(job)}
     }
   };
 
-  const writeAtomic = async (target: string, content: string, expected?: string): Promise<void> => {
-    await safeProjectFile(target);
-    const tmp = join(dirname(target), `.${basename(target)}.${crypto.randomUUID()}.tmp`);
-    // Exclusividade impede truncar o original por um link ou temporário de outra operação.
-    const handle = await open(tmp, "wx");
-    try {
-      try { await handle.writeFile(content, "utf8"); }
-      finally { await handle.close(); }
-      await fileSerial(target, async () => {
-        if (expected !== undefined) {
-          await safeProjectFile(target);
-          if (await readFile(target, "utf8") !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
-        }
-        await rename(tmp, target);
-      });
-    } catch (error) {
-      await rm(tmp, { force: true }).catch((cleanupError: unknown) => warnCleanup(tmp, cleanupError));
-      throw error;
-    }
-  };
-
   /** O watcher só olha o arquivo de entrada: escrita em sub-composição recarrega o preview por aqui. */
   const subCompositionChanged = (): void => {
     revision += 1;
@@ -583,11 +564,23 @@ data: ${JSON.stringify(job)}
   };
 
   /** Grava uma versão nova e registra no histórico. */
-  const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false, checkBeforeWrite = false): Promise<void> => {
+  const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false): Promise<void> => {
     if (file === entryPath && !editLinkMembership) preserveLinkedTiming(before, after);
-    await writeAtomic(file, after, checkBeforeWrite ? before : undefined);
-    history.record(label, file, before, after);
+    await fileSerial(entryPath, async () => { history.edit(label, file, before, after); });
     if (file !== entryPath) subCompositionChanged();
+  };
+
+  const discardUnattached = (file: string, src: string): void => {
+    try {
+      withJournalLock(transactionDir, () => {
+        const pending = readJournal(transactionDir);
+        if (pending?.manifest.changes.some(change => change.after?.includes(src))) return;
+        if (readTransactionFile(entryDir, entryName)?.includes(src)) return;
+        unlinkSync(file);
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnCleanup(file, error);
+    }
   };
 
   const validated = (next: string, message: string): ReturnType<typeof loadComposition> => {
@@ -618,7 +611,7 @@ data: ${JSON.stringify(job)}
     await safeProjectFile(layer.file);
     if (await readLocked(layer.file, "utf8") !== source || (root !== undefined && await readLocked(entryPath, "utf8") !== root)) throw new ReplyError(409, "E_HISTORY_STALE", "a composição mudou durante a separação");
     if (root !== undefined) await exclusiveCaption(root, layer.file, "layer");
-    await commit(duplicate ? "duplicar camada" : "separar fundo", source, next, layer.file, false, true);
+    await commit(duplicate ? "duplicar camada" : "separar fundo", source, next, layer.file);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
 
@@ -874,9 +867,9 @@ data: ${JSON.stringify(job)}
             if (!(await readFile(target)).equals(bytes)) throw new BrandKitError(409, "E_BRAND_CONFLICT", "Já existe uma cópia diferente deste adesivo no projeto.");
           }
         }
-        await commit("inserir " + item.name, source, next, entryPath, false, true);
+        await commit("inserir " + item.name, source, next);
       } catch (error) {
-        if (target && created && !(await readLocked(entryPath, "utf8")).includes('src="' + src + '"')) await unlink(target);
+        if (target && src && created) discardUnattached(target, src);
         throw error;
       }
       sendJson(res, 200, { ok: true, id: clipId, clips: ids, src, history: history.state() });
@@ -1257,7 +1250,7 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Analise o trecho novamente.");
     }
     if (res.destroyed) return;
-    await commit("reenquadrar podcast", source, next, entryPath, false, true);
+    await commit("reenquadrar podcast", source, next);
     pendingReframes.delete(token);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
   };
@@ -1735,10 +1728,6 @@ data: ${JSON.stringify(job)}
       if (error instanceof MediaUploadError) throw new ReplyError(error.status, error.code, error.message);
       throw error;
     }
-    const discard = async (): Promise<void> => {
-      if (stored.created) await unlink(stored.file);
-    };
-
     try {
       const inner = loadComposition(await readLocked(stored.file, "utf8"));
       if (!inner.ok) throw new ReplyError(400, "E_CONTRACT_INVALID", `${name} não é uma sub-composição válida`, inner.diagnostics);
@@ -1755,7 +1744,7 @@ data: ${JSON.stringify(job)}
       await commit(`importar ${stored.src}`, source, next);
       sendJson(res, 200, { ok: true, id, src: stored.src, kind: "composition", duration, reused: !stored.created, history: history.state() });
     } catch (error) {
-      await discard();
+      if (stored.created) discardUnattached(stored.file, stored.src);
       throw error;
     }
   };
@@ -1794,7 +1783,7 @@ data: ${JSON.stringify(job)}
       if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
       await commit(`importar ${name}`, source, next);
       sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
-    } catch (error) { if (created) await unlink(file); throw error; }
+    } catch (error) { if (created) discardUnattached(file, src); throw error; }
   };
 
   /** `POST /api/media?name=<arquivo>&start=<s>` com o arquivo cru no corpo. */
@@ -2316,7 +2305,9 @@ data: ${JSON.stringify(job)}
       preserveLinkedTiming(source, next);
       if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== block) throw new ReplyError(409, "E_SOURCE_STALE", "a composição ou o bloco mudou; recarregue");
       for (const [file, previous] of styleSources) if (await readLocked(file, "utf8") !== previous) throw new ReplyError(409, "E_SOURCE_STALE", "uma folha de estilo mudou; recarregue");
-      multiHistory.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);
+      await fileSerial(entryPath, async () => {
+        history.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);
+      });
       subCompositionChanged();
       sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), warnings: planned.warnings, history: history.state() });
       return;
@@ -2587,38 +2578,12 @@ data: ${JSON.stringify(job)}
 
   const travel = async (direction: "undo" | "redo", res: ServerResponse): Promise<void> => {
     const before = await compositionPayload() as { revision: string; instanceRevision: string };
-    if (history.multiTargets(direction)) {
-      try { multiHistory.travel(direction); }
-      catch (error) { if (error instanceof HistoryStaleError) throw new ReplyError(409, error.code, error.message); throw error; }
-      subCompositionChanged();
-      const entry = await readLocked(entryPath, "utf8");
-      const after = await compositionPayload() as { revision: string; instanceRevision: string };
-      sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state(), instanceRevisions: { before: { revision: before.revision, instanceRevision: before.instanceRevision }, after: { revision: after.revision, instanceRevision: after.instanceRevision } } });
-      return;
-    }
-    const file = history.target(direction) ?? entryPath;
-    // Sub-composição apagada fora do Studio é histórico vencido (409), não erro interno.
-    await safeProjectFile(file);
-    const current = file === entryPath ? await readLocked(file, "utf8") : await readIfPresent(file);
-    let target: string | undefined;
-    try {
-      target = direction === "undo" ? history.undo(current) : history.redo(current);
-    } catch (error) {
-      if (error instanceof HistoryStaleError) throw new ReplyError(409, error.code, error.message);
-      throw error;
-    }
-    if (target === undefined) {
+    if (!await fileSerial(entryPath, async () => history.travel(direction))) {
       sendJson(res, 200, { ok: true, changed: false, history: history.state() });
       return;
     }
-    try {
-      await writeAtomic(file, target);
-    } catch (error) {
-      history.revert(direction);
-      throw error;
-    }
-    if (file !== entryPath) subCompositionChanged();
-    const entry = file === entryPath ? target : await readLocked(entryPath, "utf8");
+    subCompositionChanged();
+    const entry = await readLocked(entryPath, "utf8");
     const after = await compositionPayload() as { revision: string; instanceRevision: string };
     sendJson(res, 200, { ok: true, changed: true, duration: durationOf(loadComposition(entry)), history: history.state(), instanceRevisions: { before: { revision: before.revision, instanceRevision: before.instanceRevision }, after: { revision: after.revision, instanceRevision: after.instanceRevision } } });
   };
@@ -2836,7 +2801,7 @@ data: ${JSON.stringify(job)}
         return;
       }
       if (pathname === "/api/history") {
-        sendJson(res, 200, history.state());
+        sendJson(res, 200, history.state(true));
         return;
       }
       if (pathname === "/api/motion/presets") {
@@ -3135,7 +3100,7 @@ data: ${JSON.stringify(job)}
           if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
           const currentTree = await compositionPayload(sourceRevision(next)) as { instanceRevision: string; nextInstanceRevision: string };
           if (currentTree.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
-          await commit("propriedade da instância", source, next, entryPath, false, true);
+          await commit("propriedade da instância", source, next);
           sendJson(res, 200, { ok: true, revision: sourceRevision(next), instanceRevision: currentTree.nextInstanceRevision, history: history.state() });
         });
         return;
@@ -3408,6 +3373,14 @@ data: ${JSON.stringify(job)}
       }
       if (error instanceof BrandKitError) {
         sendJson(res, error.status, { code: error.code, message: error.message });
+        return;
+      }
+      if (error instanceof HistoryStaleError || (error instanceof JournalError && ["E_JOURNAL_LOCKED", "E_JOURNAL_PENDING", "E_JOURNAL_CONFLICT"].includes(error.code))) {
+        sendJson(res, 409, { code: error.code, message: error.message });
+        return;
+      }
+      if (error instanceof TransactionConflictError) {
+        sendJson(res, 409, { code: "E_SOURCE_STALE", message: "A composição ou seu histórico mudou; recarregue." });
         return;
       }
       if (error instanceof ReplyError || error instanceof ExportError) {

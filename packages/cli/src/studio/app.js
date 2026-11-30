@@ -2303,7 +2303,12 @@ import { setupBrandPanel } from "/brand.js";
       const response = await fetch("/api/history", { cache: "no-store", headers: { accept: "application/json" } });
       const payload = await readJson(response);
       if (!response.ok) throw new Error(payload.message || "HTTP " + response.status);
-      if (version === historyVersion) applyHistory(payload);
+      if (version === historyVersion) {
+        applyHistory(payload);
+        if (typeof payload.notice?.message === "string") {
+          renderDiagnostics(toolDiagnostics, [{ severity: "warning", message: payload.notice.message }]);
+        }
+      }
     } catch (error) {
       renderDiagnostics(toolDiagnostics, [
         { severity: "error", message: "Não foi possível ler o histórico: " + error.message },
