@@ -193,7 +193,6 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
   const { clipId } = request;
   const initialNode = locateClip(source, clipId).node;
   if (request.op === "add" && request.prop === "volume" && attributeOf(initialNode, "data-fade-duration") !== undefined &&
-      Number(attributeOf(initialNode, "data-fade-in") ?? 0) === 0 && Number(attributeOf(initialNode, "data-fade-out") ?? 0) === 0 &&
       ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration", "data-volume-elapsed", "data-volume-extension-keyframes"].every(name => attributeOf(initialNode, name) === undefined)) {
     const clip = topLevelClip(loadComposition(source), clipId, "E_KEYFRAME_PROP", "edite os keyframes no arquivo dela");
     if ((clip.audioRole === "voice" || clip.audioRole === "music") && clip.fadeDuration !== undefined && clip.fadeElapsed !== undefined &&
@@ -207,8 +206,7 @@ export function editKeyframes(source: string, request: KeyframeRequest, volumeAn
     }
   }
   const unsupportedAnchoredVolume = attributeOf(initialNode, "data-fade-duration") !== undefined &&
-    (Number(attributeOf(initialNode, "data-fade-in") ?? 0) > 0 || Number(attributeOf(initialNode, "data-fade-out") ?? 0) > 0 ||
-      ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration"].some(name => attributeOf(initialNode, name) === undefined));
+    ["data-volume-keyframes", "data-volume-window-start", "data-volume-window-duration"].some(name => attributeOf(initialNode, name) === undefined);
   if (unsupportedAnchoredVolume && request.op === "add" && request.prop === "volume")
     throw new EditError("E_KEYFRAME_PROP", "automação de volume em janela de fade dividida ainda não é suportada");
   const inferLegacy = attributeOf(initialNode, "data-volume-keyframes") === undefined && attributeOf(initialNode, "data-volume-window-start") !== undefined && request.op === "move" && request.track === undefined;

@@ -9,6 +9,25 @@ import type { StudioServer } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import { loadComposition } from "@frankframes/contract";
 
+test("Studio edita volume em fade dividido com histórico", async () => {
+  await withTempDir("ff-studio-split-fade-volume-", async dir => {
+    const entry = join(dir, "index.html");
+    const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="4" data-audio-role="music" data-fade-in="2" data-fade-out="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio></main>`;
+    await writeFile(entry, source); let studio = await startStudio({ entry });
+    try {
+      const send = (path: string, body: object) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const split = await send("/api/clips/a/split", { at: 2 }); assert.equal(split.status, 200, await split.clone().text());
+      const id = (await split.json() as { id: string }).id, afterSplit = await readFile(entry, "utf8");
+      const added = await send(`/api/clips/${id}/keyframes`, { op: "add", time: 1, prop: "volume", value: 0.1 }); assert.equal(added.status, 200, await added.clone().text());
+      const edited = await readFile(entry, "utf8"), composition = loadComposition(edited); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+      assert.equal(composition.clips.find(c => c.id === id)!.keyframes?.find(p => p.time === 3)?.volume, 0.1);
+      assert.equal((await send("/api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), afterSplit);
+      assert.equal((await send("/api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), edited);
+      await studio.close(); studio = await startStudio({ entry }); assert.equal(await readFile(entry, "utf8"), edited);
+    } finally { await studio.close(); }
+  });
+});
+
 test("Studio cria primeira trilha de volume em música dividida", async () => {
   await withTempDir("ff-studio-new-split-volume-", async dir => {
     const entry = join(dir, "index.html");

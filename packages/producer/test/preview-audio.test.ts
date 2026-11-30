@@ -23,28 +23,52 @@ import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
 
+test("edição de volume em fade dividido preserva a outra metade", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-split-fade-keyframe-"); await writeFile(join(dir, "tone.wav"), tone(4));
+  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-fade-in="2" data-fade-out="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":4,"volume":1}]'></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.3"></audio></main>`;
+  const split = splitClip(source, { clipId: "m", at: 2, newId: "m2" });
+  const edited = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume", value: 0.1 });
+  const pcm = async (html: string, name: string) => {
+    const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, name); await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 4 }), totalSeconds: 4, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
+  };
+  const reference = source.replace('[{"time":0,"volume":0.2},{"time":4,"volume":1}]', '[{"time":0,"volume":0.2},{"time":3,"volume":0.1},{"time":4,"volume":1}]');
+  const before = await pcm(split, "before.wav"), after = await pcm(edited, "after.wav"), expected = await pcm(reference, "expected.wav"); assert.equal(after.length, before.length); assert.equal(expected.length, before.length);
+  let changed = false;
+  for (let i = 0; i < before.length; i += 2) {
+    const diff = Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
+    if (i < 2 * 48000 * 2) assert.ok(diff <= 2, `primeira metade, amostra ${i / 2}`);
+    else { assert.ok(Math.abs(expected.readInt16LE(i) - after.readInt16LE(i)) <= 2, `referência, amostra ${i / 2}`); if (diff > 10) changed = true; }
+  }
+  assert.ok(changed, "a segunda metade não mudou");
+});
+
 test("primeiro keyframe neutro mantém música dividida e ducking", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
   const dir = await tempDir(t, "ff-split-new-volume-"); await writeFile(join(dir, "tone.wav"), tone(4));
-  const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume="0.3"></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.7"></audio></main>`;
-  const split = splitClip(source, { clipId: "m", at: 2, newId: "m2" });
-  const neutral = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume" });
-  const edited = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume", value: 0.1 });
   const pcm = async (html: string, name: string) => {
     const composition = loadComposition(html); assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
     const outPath = join(dir, name);
     await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 4 }), totalSeconds: 4, outPath, format: "wav", loudness: false });
     return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"], { encoding: "buffer", maxBuffer: 1000000 })).stdout;
   };
-  const before = await pcm(split, "before.wav"), same = await pcm(neutral, "neutral.wav"), after = await pcm(edited, "edited.wav");
-  assert.equal(same.length, before.length); assert.equal(after.length, before.length);
-  let changed = false;
-  for (let i = 0; i < before.length; i += 2) {
-    assert.ok(Math.abs(before.readInt16LE(i) - same.readInt16LE(i)) <= 2, `ponto neutro, amostra ${i / 2}`);
-    const diff = Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
-    if (i < 2 * 48000 * 2) assert.ok(diff <= 2, `primeira metade, amostra ${i / 2}`); else if (diff > 10) changed = true;
+  for (const fade of ["", ' data-fade-in="2" data-fade-out="2"']) {
+    const source = `<main data-composition-id="c" data-duration="4"><audio data-clip-id="m" src="tone.wav" data-start="0" data-duration="4" data-audio-role="music" data-volume="0.3"${fade}></audio><audio data-clip-id="v" src="tone.wav" data-start="0.5" data-duration="3" data-audio-role="voice" data-volume="0.7"></audio></main>`;
+    const split = splitClip(source, { clipId: "m", at: 2, newId: "m2" });
+    const neutral = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume" });
+    const edited = editKeyframes(split, { clipId: "m2", op: "add", time: 1, prop: "volume", value: 0.1 });
+    const before = await pcm(split, "before.wav"), same = await pcm(neutral, "neutral.wav"), after = await pcm(edited, "edited.wav");
+    assert.equal(same.length, before.length); assert.equal(after.length, before.length);
+    let changed = false;
+    for (let i = 0; i < before.length; i += 2) {
+      assert.ok(Math.abs(before.readInt16LE(i) - same.readInt16LE(i)) <= 2, `ponto neutro, amostra ${i / 2}`);
+      const diff = Math.abs(before.readInt16LE(i) - after.readInt16LE(i));
+      if (i < 2 * 48000 * 2) assert.ok(diff <= 2, `primeira metade, amostra ${i / 2}`); else if (diff > 10) changed = true;
+    }
+    assert.ok(changed, "a segunda metade não mudou");
   }
-  assert.ok(changed, "a segunda metade não mudou");
 });
 
 test("edição de keyframe em música dividida altera apenas a segunda metade", async t => {

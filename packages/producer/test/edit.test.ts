@@ -7,25 +7,30 @@ import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
 import { annotateCompiled } from "../src/compile.ts";
 
-test("metades com fade recusam toda edição de volume e mantêm trilha visual editável", () => {
+test("metades com fade editam volume sem alterar a outra metade e mantêm trilha visual", () => {
   const source = `<main data-composition-id="c" data-duration="4"><video data-clip-id="a" src="a.mp4" data-duration="4" data-fade-in="2" data-keyframes='[{"time":0,"x":0,"volume":0.2},{"time":1,"x":10,"volume":0.4},{"time":1.5,"volume":0.5},{"time":4,"x":40,"volume":1}]'></video></main>`;
   const split = splitClip(source, {clipId:"a", at:1, newId:"b"});
   for (const [clipId, time] of [["a", 1], ["b", 0]] as const) {
     const requests: KeyframeRequest[] = [
-      {clipId, op:"add", time:0.5, prop:"volume", value:0.5},
+      {clipId, op:"add", time:0.25, prop:"volume", value:0.5},
       {clipId, op:"edit", time, prop:"volume", value:0.8},
-      {clipId, op:"move", time, to:0.5, track:"volume"},
+      {clipId, op:"move", time, to:0.75, track:"volume"},
       {clipId, op:"remove", time, prop:"volume"},
       {clipId, op:"remove", time, track:"volume"},
     ];
-    for (const request of requests) assert.throws(() => editKeyframes(split, request), {code:"E_KEYFRAME_PROP"});
+    const sibling = clipId === "a" ? "b" : "a";
+    for (const request of requests) {
+      const changed = editKeyframes(split, request);
+      assert.notEqual(changed, split);
+      assert.deepEqual(loadComposition(changed).clips.find(c => c.id === sibling)!.keyframes, loadComposition(split).clips.find(c => c.id === sibling)!.keyframes);
+    }
     assert.notEqual(editKeyframes(split, {clipId, op:"edit", time, prop:"x", value:12}), split);
     assert.notEqual(editKeyframes(split, {clipId, op:"move", time, to:0.5, track:"visual"}), split);
     assert.notEqual(editKeyframes(split, {clipId, op:"remove", time, prop:"x"}), split);
     assert.notEqual(editKeyframes(split, {clipId, op:"add", time:0.5, prop:"opacity", value:0.5}), split);
   }
-  assert.throws(() => editKeyframes(split, {clipId:"b", op:"move", time:0.5, to:1}), {code:"E_KEYFRAME_PROP"});
-  assert.throws(() => editKeyframes(split, {clipId:"b", op:"remove", time:0.5}), {code:"E_KEYFRAME_PROP"});
+  assert.notEqual(editKeyframes(split, {clipId:"b", op:"move", time:0.5, to:1}), split);
+  assert.notEqual(editKeyframes(split, {clipId:"b", op:"remove", time:0.5}), split);
 });
 
 const SOURCE = `<!doctype html>
