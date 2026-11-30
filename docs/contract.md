@@ -1916,7 +1916,7 @@ O Studio permite ajustar a distância da legenda à borda inferior em pixels int
 
 O mixer aceita `solo` booleano opcional por faixa (ausente equivale a falso). Com qualquer solo ativo, somente faixas em solo são audíveis, respeitando mute e ganho originais. Vários solos podem coexistir. Áudio de vídeo usa o grupo visual. Voz silenciada pelo solo não aciona ducking. A separação de áudio é recusada enquanto houver solo ativo.
 
-Fora de campos de edição, `M` alterna o mute e `Shift+M` alterna o solo da faixa de um único clipe selecionado com áudio conhecido. O áudio de vídeo usa o grupo visual; áudio separado usa o grupo de áudio, mesmo com o mesmo número de faixa. Os atalhos preservam os demais ajustes, usam a fila de edições, revisão e histórico existentes e não repetem automaticamente ao manter a tecla pressionada. Sem seleção adequada não alteram o projeto.
+Fora de campos de edição, `M` alterna o mute e `Shift+M` alterna o solo da faixa de um único clipe selecionado com áudio conhecido, inclusive com foco na prévia. O áudio de vídeo usa o grupo visual; áudio separado usa o grupo de áudio, mesmo com o mesmo número de faixa. Os atalhos preservam os demais ajustes, usam a fila de edições, revisão e histórico existentes e não repetem automaticamente ao manter a tecla pressionada. Sem seleção adequada não alteram o projeto.
 
 A seleção de fonte da faixa de legendas geradas no Studio aceita somente famílias do catálogo FrankFrames cujos arquivos de pesos estejam instalados localmente. A edição exige CSS gerado assinado e fonte atual reconhecida; rejeita arquivo personalizado e fonte indisponível. Preserva conteúdo, tempos e demais opções, e participa do histórico e das verificações de revisão da composição e da legenda.
 

@@ -4978,6 +4978,16 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     );
   }
 
+  function mixerShortcut(event) {
+    const target = event.target;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.key.toLowerCase() !== "m") return false;
+    if (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable], a, [role="button"]')) return false;
+    if (target?.closest?.("button") && !target?.closest?.(".clip-bar")) return false;
+    if (!toggleSelectedMixer(event.shiftKey ? "solo" : "mute")) return false;
+    event.preventDefault();
+    return true;
+  }
+
   function historyShortcut(event) {
     if (event.defaultPrevented || event.altKey || (!event.ctrlKey && !event.metaKey)) return false;
     const key = event.key.toLowerCase();
@@ -5017,7 +5027,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       togglePlayback();
       return;
     }
-    if (historyShortcut(event) || event.defaultPrevented || isTyping(event)) return;
+    if (historyShortcut(event) || event.defaultPrevented || isTyping(event) || mixerShortcut(event)) return;
     if (event.key === "Escape" && state.selectedIds.size > 0) {
       event.preventDefault();
       clearInspector();
@@ -5047,12 +5057,6 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       return;
     }
     const key = event.key.toLowerCase();
-    if (!mod && !event.altKey && key === "m" && !event.repeat &&
-        (!event.target?.closest?.("button, a, [role=button]") || event.target?.closest?.(".clip-bar")) &&
-        toggleSelectedMixer(event.shiftKey ? "solo" : "mute")) {
-      event.preventDefault();
-      return;
-    }
     if (!mod && !event.altKey && !event.shiftKey && (key === "i" || key === "o")) {
       event.preventDefault();
       setRangePoint(key === "i" ? "in" : "out");
@@ -6069,11 +6073,13 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   player.addEventListener("load", checkLayerEffect);
   player.contentDocument?.addEventListener("keydown", historyShortcut);
   player.contentDocument?.addEventListener("keydown", previewNavigationShortcut);
+  player.contentDocument?.addEventListener("keydown", mixerShortcut);
   player.addEventListener("load", () => {
     const doc = player.contentDocument;
     if (!doc) return;
     doc.addEventListener("keydown", historyShortcut);
     doc.addEventListener("keydown", previewNavigationShortcut);
+    doc.addEventListener("keydown", mixerShortcut);
     doc.addEventListener("dragenter", (event) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
