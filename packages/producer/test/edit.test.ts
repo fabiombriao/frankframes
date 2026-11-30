@@ -1038,3 +1038,21 @@ test("corte vinculado após transição preserva amostras e sincronismo", () => 
     assert.equal(clip.offset, 3);
   }
 });
+
+test("split preserva entrada e saída animadas em ambos os lados", () => {
+  const source = `<main data-composition-id="main" data-duration="6"><div data-clip-id="v" data-start="1" data-duration="4" data-enter="surgir dur=1 curve=linear" data-exit="apagar dur=1 curve=linear">Texto</div></main>`;
+  const before = loadComposition(source);
+  assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+  for (const at of [1.5, 3, 4.5]) {
+    const after = loadComposition(splitClip(source, { clipId: "v", at, newId: "v2" }));
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    for (const t of [1.1, 1.4, 1.6, 2.5, 3.5, 4.4, 4.6, 4.9]) {
+      const part = after.clips.find(c => (c.id === "v" || c.id === "v2") && c.start! <= t && t < c.end!)!;
+      assert.ok(part, `${at}, ${t}`);
+      assert.equal(after.motion[part.id]!.length, before.motion.v!.length);
+      for (let i = 0; i < before.motion.v!.length; i++) {
+        assert.deepEqual(sampleTracks(after.motion[part.id]![i]!, t - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.v![i]!, t - 1), `${at}, ${t}, ${i}`);
+      }
+    }
+  }
+});

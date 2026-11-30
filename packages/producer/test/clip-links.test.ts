@@ -57,6 +57,19 @@ test("corte vinculado preserva keyframes visuais e de volume nos dois lados", ()
     assert.equal(clip.volumeWindowDuration, 4);
   }
 });
+
+test("corte vinculado durante entrada preserva animação e sincronismo", () => {
+  const source = `<main data-composition-id="test" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" data-start="0" data-duration="4" src="v.mp4" data-enter="surgir dur=1 curve=linear" data-exit="apagar dur=1 curve=linear"></video><audio data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4" src="a.wav"></audio></main>`;
+  const before = loadComposition(source);
+  const after = loadComposition(splitLinkedClips(source, { groupId: "g", at: 0.5, newGroupId: "g2", newIds: { v: "v2", a: "a2" } }));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const t of [0.2, 0.5, 0.8, 3.5]) {
+    const part = after.clips.find(c => (c.id === "v" || c.id === "v2") && c.start! <= t && t < c.end!)!;
+    for (let i = 0; i < before.motion.v!.length; i++) assert.deepEqual(sampleTracks(after.motion[part.id]![i]!, t - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.v![i]!, t));
+    const audio = after.clips.find(c => (c.id === "a" || c.id === "a2") && c.start! <= t && t < c.end!)!;
+    assert.equal(audio.offset + t - audio.start!, t);
+  }
+});
 import { audioClipsFor } from "../src/preview-audio.ts";
 import { buildAudioGraph } from "../src/audio.ts";
 

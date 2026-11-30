@@ -794,7 +794,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   }
   const originalNode = locateClip(source, clipId).node;
   const motionNames = ["data-enter", "data-exit", "data-emphasis", "data-camera", "data-split", "data-unit"];
-  if (Array.from(walk([originalNode])).some(node => motionNames.some(name => attr(node, name) !== undefined) ||
+  if (Array.from(walk([originalNode])).some(node => motionNames.some(name => attr(node, name) !== undefined && (node !== originalNode || !["data-enter", "data-exit"].includes(name))) ||
       (node !== originalNode && (attr(node, "data-keyframes") !== undefined || attr(node, "data-transition") !== undefined)))) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}" tem motion ou keyframes em descendentes; divisão não comprovada`);
   }
