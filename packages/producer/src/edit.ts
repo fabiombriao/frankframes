@@ -655,6 +655,7 @@ export interface CompositionPatch {
   frameRange?: { in: number | null; out: number | null } | null;
   audioMixer?: unknown;
   audioNormalization?: boolean;
+  trackLocks?: string[];
 }
 
 /**
@@ -693,6 +694,10 @@ export function editComposition(source: string, patch: CompositionPatch): string
   }
   if (patch.audioMixer !== undefined) attributes["data-audio-mixer"] = JSON.stringify(patch.audioMixer);
   if (patch.audioNormalization !== undefined) attributes["data-audio-normalization"] = String(patch.audioNormalization);
+  if (patch.trackLocks !== undefined) {
+    const locks = validateTrackLocks(patch.trackLocks);
+    attributes["data-ff-track-locks"] = locks.length ? JSON.stringify(locks) : null;
+  }
   if (Object.keys(attributes).length === 0) {
     throw new EditError("E_ATTRIBUTE_INVALID", "nenhum campo da composição para editar (duration, width, height, fps)");
   }
@@ -723,6 +728,23 @@ export function readCompositionFrameRange(source: string): { in: number | null; 
   try { range = JSON.parse(value); } catch { throw new EditError("E_ATTRIBUTE_INVALID", "intervalo de quadros inválido"); }
   if (!range || Array.isArray(range) || Object.keys(range).sort().join(",") !== "in,out" || [range.in, range.out].some((n: unknown) => n !== null && (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)) || (range.in !== null && range.out !== null && range.in > range.out)) throw new EditError("E_ATTRIBUTE_INVALID", "intervalo de quadros inválido");
   return range;
+}
+
+function validateTrackLocks(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some(key => typeof key !== "string" ||
+      !/^(?:audio|video|text):(?:0|-?[1-9]\d*)$/.test(key) || !Number.isSafeInteger(Number(key.split(":")[1]))) ||
+      new Set(value).size !== value.length) throw new EditError("E_ATTRIBUTE_INVALID", "bloqueios de faixa inválidos");
+  return value;
+}
+
+export function readCompositionTrackLocks(source: string): string[] {
+  if (!source.includes("data-ff-track-locks")) return [];
+  const root = findRoot(parseSource(source) as unknown as Parameters<typeof findRoot>[0]) as unknown as P5Node | undefined;
+  const value = root && attr(root, "data-ff-track-locks");
+  if (value === undefined) return [];
+  let locks: unknown;
+  try { locks = JSON.parse(value); } catch { throw new EditError("E_ATTRIBUTE_INVALID", "bloqueios de faixa inválidos"); }
+  return validateTrackLocks(locks);
 }
 
 export interface ClipLocation {

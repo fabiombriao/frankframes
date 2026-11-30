@@ -2,6 +2,7 @@ import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
 import { createVideoThumbnailer, detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
 import type { ProxyResult } from "@frankframes/producer";
 import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies, studioVideoStamp } from "./studio-proxy.ts";
+import { changedLockedTrack, clipKind, clipTrackKey } from "./studio-track-locks.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -80,6 +81,7 @@ import {
   editComposition,
   readCompositionFrameRange,
   readCompositionMarkers,
+  readCompositionTrackLocks,
   trimClipStart,
 } from "@frankframes/producer";
 import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRequest, PreparedComposition } from "@frankframes/producer";
@@ -378,13 +380,6 @@ function withTransition(motion: Record<string, unknown>, clip: ResolvedClip): Re
   };
 }
 
-/** Tipo de linha na timeline: áudio; vídeo (inclui imagem e sub-composição); texto para o resto. */
-function clipKind(clip: ResolvedClip): "audio" | "video" | "text" {
-  if (clip.tag === "audio") return "audio";
-  if (clip.tag === "video" || clip.tag === "img" || clip.isSubComposition) return "video";
-  return "text";
-}
-
 function clipDuration(clip: ResolvedClip): number | null {
   if (clip.authoredDuration !== undefined) return clip.authoredDuration;
   if (clip.start !== undefined && clip.end !== undefined) return clip.end - clip.start;
@@ -639,8 +634,36 @@ data: ${JSON.stringify(job)}
   };
 
   /** Grava uma versão nova e registra no histórico. */
+  const protectedTracks = (source: string): Set<string> => new Set(readCompositionTrackLocks(source));
+  const lockedTrackError = () => new ReplyError(409, "E_TRACK_LOCKED", "A edição afetaria um clipe em faixa bloqueada. Desbloqueie a faixa para editar.");
+  const protectTrackEdit = async (before: string, after: string, files: string[] = []): Promise<void> => {
+    const locks = protectedTracks(before);
+    if (!locks.size) return;
+    if (before !== after && changedLockedTrack(before, after, locks)) throw lockedTrackError();
+    if (!files.length) return;
+    const editedFiles = new Set(files);
+    const visited = new Map<string, number>();
+    const visit = async (clips: ResolvedClip[], depth: number): Promise<void> => {
+      for (const clip of clips) {
+        await visit(clip.children, depth);
+        if (!clip.src) continue;
+        const path = subCompositionPath(clip.src);
+        if (!path || (visited.get(path) ?? Infinity) <= depth) continue;
+        if (editedFiles.has(path)) throw lockedTrackError();
+        if (depth >= MAX_DEPTH) continue;
+        visited.set(path, depth);
+        await safeProjectFile(path);
+        const html = await readIfPresent(path);
+        if (html !== undefined) await visit(loadComposition(html).clips, depth + 1);
+      }
+    };
+    await visit(loadComposition(before).clips.filter(clip => locks.has(clipTrackKey(clip))), 0);
+  };
+
   const commit = async (label: string, before: string, after: string, file = entryPath, editLinkMembership = false): Promise<void> => {
     if (file === entryPath && !editLinkMembership) preserveLinkedTiming(before, after);
+    const root = file === entryPath ? before : await readLocked(entryPath, "utf8");
+    await protectTrackEdit(root, file === entryPath ? after : root, file === entryPath ? [] : [file]);
     await fileSerial(entryPath, async () => { history.edit(label, file, before, after); });
     if (file !== entryPath) subCompositionChanged();
   };
@@ -1427,6 +1450,7 @@ data: ${JSON.stringify(job)}
       entry: entryPath,
       markers: readCompositionMarkers(source),
       frameRange: readCompositionFrameRange(source),
+      trackLocks: readCompositionTrackLocks(source),
       audioMixer: composition.audioMixer ?? [],
       audioNormalization: composition.audioNormalization !== false,
       revision: sourceRevision(source),
@@ -1547,6 +1571,25 @@ data: ${JSON.stringify(job)}
     if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "O arquivo mudou durante a edição; recarregue.");
     if (next !== source) await commit(mode === "link" ? "vincular clips" : "desvincular clips", source, next, entryPath, true);
     sendJson(res, 200, { ok: true, revision: sourceRevision(next), history: history.state() });
+  };
+
+  const updateTrackLock = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const source = await readLocked(entryPath, "utf8");
+    if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+    if (typeof body.kind !== "string" || !["audio", "video", "text"].includes(body.kind) || typeof body.track !== "number" ||
+        !Number.isSafeInteger(body.track) || typeof body.locked !== "boolean") {
+      throw new ReplyError(400, "E_BODY_INVALID", "Informe a faixa e se ela deve ficar bloqueada.");
+    }
+    const key = `${body.kind}:${body.track}`;
+    const locks = protectedTracks(source);
+    if (body.locked && !loadComposition(source).clips.some(clip => clipTrackKey(clip) === key)) throw new ReplyError(400, "E_BODY_INVALID", "Faixa não encontrada.");
+    if (locks.has(key) !== body.locked) {
+      if (body.locked) locks.add(key); else locks.delete(key);
+      const next = editComposition(source, { trackLocks: [...locks].sort() });
+      await commit(body.locked ? "bloquear faixa" : "desbloquear faixa", source, next);
+    }
+    sendJson(res, 200, { ok: true, history: history.state() });
   };
 
   const fadeTrack = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -1986,6 +2029,8 @@ data: ${JSON.stringify(job)}
             change.before === change.after ? [] : [{ path: relative(entryDir, file).replaceAll("\\", "/"), ...change }]);
           signal.throwIfAborted();
           if (changes.length) {
+            await protectTrackEdit(source, next, changes.map(change => join(entryDir, change.path)));
+            signal.throwIfAborted();
             await fileSerial(entryPath, async () => {
               history.commit("cortar pela transcrição", { version: 1, changes: [{ path: entryName, before: source, after: next }, ...changes] });
             });
@@ -2744,6 +2789,7 @@ data: ${JSON.stringify(job)}
       preserveLinkedTiming(source, next);
       if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== block) throw new ReplyError(409, "E_SOURCE_STALE", "a composição ou o bloco mudou; recarregue");
       for (const [file, previous] of styleSources) if (await readLocked(file, "utf8") !== previous) throw new ReplyError(409, "E_SOURCE_STALE", "uma folha de estilo mudou; recarregue");
+      await protectTrackEdit(source, next);
       await fileSerial(entryPath, async () => {
         history.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);
       });
@@ -3651,6 +3697,8 @@ data: ${JSON.stringify(job)}
           const payload = await compositionPayload() as { instanceRevision: string; instances: Array<{ instanceId: string; origin: string }> };
           if (payload.instanceRevision !== body.instanceRevision) throw new ReplyError(409, "E_SOURCE_STALE", "A árvore ou suas fontes mudaram; recarregue.");
           if (!payload.instances.some(item => item.instanceId === body.instanceId && item.origin !== relative(entryDir, entryPath).replaceAll("\\", "/"))) throw new ReplyError(400, "E_INSTANCE_INVALID", "Instância de subcomposição não encontrada.");
+          const host = loadComposition(source).clips.find(clip => encodeURIComponent(clip.id) === (body.instanceId as string).split("/")[0]);
+          if (host && protectedTracks(source).has(clipTrackKey(host))) throw lockedTrackError();
           const key = Buffer.from(body.instanceId).toString("base64url");
           const marker = `ff-instance-${property}-${key}`;
           const pattern = new RegExp(`<style data-${marker}>[^<]*</style>`, "g");
@@ -3676,6 +3724,10 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/layers/separate-background") {
         await serial(() => separateBackground(req, res));
+        return;
+      }
+      if (pathname === "/api/tracks/lock") {
+        await serial(() => updateTrackLock(req, res));
         return;
       }
       if (pathname === "/api/clips/link" || pathname === "/api/clips/unlink") {
@@ -3846,6 +3898,7 @@ data: ${JSON.stringify(job)}
               const label = `congelar quadro de ${clipId}`;
               await validatedTree(result.source, "A pausa deixaria a composição inválida.", captionFiles);
               if (changes.length > 0) {
+                await protectTrackEdit(source, result.source, [...captionFiles.keys()]);
                 await fileSerial(entryPath, async () => {
                   history.commit(label, { version: 1, changes: [{ path: entryName, before: source, after: result.source }, ...changes] });
                 });

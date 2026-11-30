@@ -1204,6 +1204,29 @@ textarea {
   text-overflow: ellipsis;
 }
 
+.track-lock {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.track-lock:hover,
+.track-lock[aria-pressed="true"] {
+  border-color: #536379;
+  background: #273447;
+}
+
+.timeline-row.is-locked .resize-handle,
+.timeline-row.is-locked .resize-handle-start {
+  display: none;
+}
+
 /* Linhas por faixa (EDT-44): cada sub-raia tem a altura de uma linha; clips sobrepostos empilham. */
 .sublane {
   position: relative;

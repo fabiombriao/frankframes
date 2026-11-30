@@ -483,6 +483,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     state.rangeIn = data.frameRange?.in ?? null;
     state.rangeOut = data.frameRange?.out ?? null;
     state.audioMixer = Array.isArray(data.audioMixer) ? data.audioMixer : [];
+    state.trackLocks = new Set(Array.isArray(data.trackLocks) ? data.trackLocks : []);
     state.audioNormalization = data.audioNormalization !== false;
     state.exportHasCaptions = data.exportHasCaptions === true;
     state.markerRevision = data.revision;
@@ -1959,20 +1960,21 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     undoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.undo ? "Desfazer: " + history.undo + " (Ctrl+Z)" : "Nada para desfazer (Ctrl+Z)";
     redoButton.title = pendingCaptionSaves > 0 ? "Aguarde a gravação das legendas" : history.redo ? "Refazer: " + history.redo + " (Ctrl+Shift+Z)" : "Nada para refazer (Ctrl+Shift+Z)";
     const selected = state.selectedId === null ? null : findClip(state.selectedId);
+    const locked = isTrackLocked(selected);
     document.getElementById("detectScenes").disabled = state.busy || state.selectedIds.size !== 1 || !selected || selected.tag.toLowerCase() !== "video" || selected.start === null || selected.end === null || !state.markerRevision;
     document.getElementById("reframeButton").disabled = state.busy || !reframeSelection();
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
     document.getElementById("multicamButton").disabled = extractAudioButton.disabled || state.selectedIds.size !== 1 ||
       selected?.parentId !== null || selected.start === null || selected.end === null || Boolean(selected.linkGroup);
-    splitButton.disabled = state.busy || splittable() === null;
-    deleteButton.disabled = state.busy || deletable() === null;
-    closeGapButton.disabled = state.busy || state.selectedIds.size !== 1 || deletable() === null;
+    splitButton.disabled = state.busy || locked || splittable() === null;
+    deleteButton.disabled = state.busy || locked || deletable() === null;
+    closeGapButton.disabled = state.busy || locked || state.selectedIds.size !== 1 || deletable() === null;
     const selectedClips = [...state.selectedIds].map(findClip);
     for (const id of ["moveFrameLeft", "moveFrameRight"]) document.getElementById(id).disabled = state.busy || !state.markerRevision || !selectedClips.length || selectedClips.some(clip => !clip || !clip.editable || clip.parentId !== null || clip.start === null);
     document.getElementById("moveToPlayhead").disabled = state.busy || !state.markerRevision || selectedClips.length !== 1 || selectedClips.some(clip => !clip || !clip.editable || clip.parentId !== null || clip.start === null);
     linkButton.disabled = state.busy || selectedClips.length < 2 || selectedClips.some((clip) => !clip || !clip.editable || clip.isSubComposition);
     unlinkButton.disabled = state.busy || !selectedClips.some((clip) => clip && clip.linkGroup);
-    duplicateButton.disabled = state.busy || deletable() === null;
+    duplicateButton.disabled = state.busy || locked || deletable() === null;
     duplicateButton.textContent = selected?.linkGroup ? "Duplicar grupo" : "Duplicar";
     importButton.disabled = state.busy;
     insertTextButton.disabled = state.busy;
@@ -3566,12 +3568,18 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     return zone;
   }
 
+  function isTrackLocked(clip) {
+    return clip != null && state.trackLocks?.has(clip.kind + ":" + (clip.track ?? 0)) === true;
+  }
+
   function trackRowElement(row) {
     const rowEl = document.createElement("div");
     rowEl.className = "timeline-row";
     rowEl.dataset.rowKey = row.key;
     rowEl.dataset.group = row.group;
     rowEl.dataset.track = String(row.track);
+    const locked = state.trackLocks.has(row.key);
+    rowEl.classList.toggle("is-locked", locked);
 
     const label = document.createElement("div");
     label.className = "row-label";
@@ -3581,7 +3589,24 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     const name = document.createElement("span");
     name.className = "row-name";
     name.textContent = row.kind === "audio" ? "áudio" : row.kind === "video" ? "vídeo" : "texto";
-    label.append(tag, name);
+    const lock = document.createElement("button");
+    lock.type = "button";
+    lock.className = "track-lock";
+    lock.setAttribute("aria-label", "Bloquear faixa " + row.label);
+    lock.setAttribute("aria-pressed", String(locked));
+    lock.title = (locked ? "Desbloquear" : "Bloquear") + " faixa " + row.label;
+    lock.textContent = locked ? "🔒" : "🔓";
+    lock.addEventListener("click", () => runTool(async () => {
+      const result = await mutate("POST", "/api/tracks/lock", {
+        kind: row.kind, track: row.track, locked: !state.trackLocks.has(row.key), revision: state.markerRevision,
+      });
+      if (result.payload?.history) applyHistory(result.payload.history);
+      if (!result.ok) { renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
+      await refreshComposition();
+      timelineRows.querySelector(`[data-row-key="${row.key}"] .track-lock`)?.focus();
+      renderDiagnostics(toolDiagnostics, []);
+    }));
+    label.append(tag, name, lock);
 
     const lane = document.createElement("div");
     lane.className = "lane";
@@ -3850,7 +3875,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     const handle = event.target instanceof Element ? event.target.closest(".resize-handle") : null;
     const startHandle = event.target instanceof Element ? event.target.closest(".resize-handle-start") : null;
     if (handle || startHandle || !state.selectedIds.has(clip.id)) selectClip(clip.id);
-    if (clip.start === null || state.total <= 0) {
+    if (clip.start === null || state.total <= 0 || isTrackLocked(clip) ||
+        (clip.linkGroup && state.clips.some(item => item.linkGroup === clip.linkGroup && isTrackLocked(item)))) {
       seekTimeline(event.clientX);
       return;
     }
@@ -4719,7 +4745,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   shortcutsDialog.addEventListener("keydown", (event) => event.stopPropagation());
 
   document.addEventListener("keydown", (event) => {
-    if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && event.target !== document.getElementById("guidesToggle") && event.target !== document.getElementById("shortcutsButton")) {
+    if (!event.defaultPrevented && event.code === "Space" && !isTyping(event) && !event.target?.closest?.(".track-lock") &&
+        event.target !== document.getElementById("guidesToggle") && event.target !== document.getElementById("shortcutsButton")) {
       event.preventDefault();
       togglePlayback();
       return;
