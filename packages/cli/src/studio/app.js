@@ -177,6 +177,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const generationVariables = document.getElementById("generationVariables");
   const generationVariants = document.getElementById("generationVariants");
   const generationVariantSets = document.getElementById("generationVariantSets");
+  const generationInspections = document.getElementById("generationInspections");
   let generationSelection = null;
   let generationTimer = null;
   async function refreshGeneration() {
@@ -186,6 +187,39 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const response = await fetch("/api/generation", { cache: "no-store" });
       if (!response.ok) throw new Error("Não foi possível consultar as gerações.");
       const { jobs } = await response.json();
+      const inspectionResponse = await fetch("/api/generation-inspections", { cache: "no-store" });
+      if (!inspectionResponse.ok) throw new Error("Não foi possível consultar as inspeções.");
+      const inspections = (await inspectionResponse.json()).jobs;
+      generationInspections.replaceChildren();
+      for (const job of inspections.filter(item => item.generationId === generationSelection?.id)) {
+        const row = document.createElement("div");
+        const status = document.createElement("p");
+        status.textContent = job.status === "queued" || job.status === "running" ? "Inspeção: " + job.stage + " · " + Math.round(job.percent) + "%" :
+          job.status === "done" ? "Inspeção concluída · " + (job.result?.videoRoute || "rota não informada") : (job.message || job.status);
+        row.append(status);
+        if (job.status === "running" || job.status === "queued") {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.textContent = "Cancelar inspeção";
+          cancel.addEventListener("click", async () => {
+            cancel.disabled = true;
+            const result = await mutate("POST", "/api/generation-inspections/" + encodeURIComponent(job.id) + "/cancel", {});
+            if (!result.ok) renderDiagnostics(generationErrors, result.diagnostics);
+            await refreshGeneration();
+          });
+          row.append(cancel);
+        }
+        if (job.result?.frames) {
+          const list = document.createElement("ul");
+          for (const frame of job.result.frames) {
+            const item = document.createElement("li");
+            item.textContent = frame.t + " s: " + (frame.uniform ? "quadro uniforme — confira a cena" : "variação visual detectada");
+            list.append(item);
+          }
+          row.append(list);
+        }
+        generationInspections.append(row);
+      }
       generationJobs.replaceChildren();
       for (const job of jobs) {
         const row = document.createElement("div");
@@ -216,6 +250,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
               generationVariables.append(label);
             }
             generationReview.hidden = false;
+            generationInspections.replaceChildren();
             generationVariantSets.replaceChildren();
             generationVariants.hidden = !data.variables.length;
             renderDiagnostics(generationErrors, []);
@@ -290,6 +325,18 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const result = await mutate("POST", "/api/generation/" + encodeURIComponent(generationSelection.id) + "/variants", { sets });
       if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }
       generationVariantSets.replaceChildren();
+      renderDiagnostics(generationErrors, []);
+      await refreshGeneration();
+    } finally { button.disabled = false; }
+  });
+  document.getElementById("generationInspect").addEventListener("click", async event => {
+    if (!generationSelection) return;
+    const button = event.currentTarget;
+    const variables = Object.fromEntries(Array.from(generationVariables.querySelectorAll("[data-variable]"), input => [input.dataset.variable, input.value]));
+    button.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/generation/" + encodeURIComponent(generationSelection.id) + "/inspect", { variables });
+      if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }
       renderDiagnostics(generationErrors, []);
       await refreshGeneration();
     } finally { button.disabled = false; }

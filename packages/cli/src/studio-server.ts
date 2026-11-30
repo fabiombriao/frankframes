@@ -5,6 +5,7 @@ import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioPro
 import { changedLockedTrack, clipKind, clipTrackKey } from "./studio-track-locks.ts";
 import { adjustTimeline } from "./studio-timeline-adjust.ts";
 import { createGenerationJobs } from "./studio-generate-jobs.ts";
+import { createGenerationInspections } from "./studio-generation-inspection.ts";
 import { outputFormat } from "./generate-context.ts";
 import type { GenerateOptions } from "./generate.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
@@ -133,6 +134,7 @@ export interface StudioOptions {
   generateRun?: typeof import("./generate.ts").runGenerate;
   generateAgent?: GenerateOptions["agent"];
   generateRoot?: string;
+  generationInspection?: Omit<Parameters<typeof createGenerationInspections>[0], "entry" | "readSource">;
   exportOptions?: Omit<import("./studio-export.ts").ExporterOptions, "entry" | "onEvent">;
   port?: number;
   /** Cache dos mixes de preview; padrão `cache/preview-audio` do FRANKFRAMES_HOME. */
@@ -532,6 +534,8 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   function readLocked(file: string, encoding?: "utf8"): Promise<string | Buffer> {
     return fileSerial<string | Buffer>(file, () => encoding ? readFile(file, encoding) : readFile(file));
   }
+
+  const generationInspections = createGenerationInspections({ ...options.generationInspection, entry: entryPath, readSource: file => readLocked(file, "utf8") });
 
   const ffmpegPair = (): Promise<FfmpegPair> => {
     const pending = ffmpegPending ?? resolveFfmpeg();
@@ -3427,6 +3431,10 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, { jobs: generation.list() });
         return;
       }
+      if (pathname === "/api/generation-inspections") {
+        sendJson(res, 200, { jobs: generationInspections.list() });
+        return;
+      }
       const generationInfo = /^\/api\/generation\/([0-9a-f-]+)$/.exec(pathname);
       if (generationInfo) {
         if (!generation.list().some(job => job.id === generationInfo[1] && job.status === "done")) {
@@ -3632,6 +3640,33 @@ data: ${JSON.stringify(job)}
     }
 
     if (method === "POST") {
+      const inspectionCancel = /^\/api\/generation-inspections\/([0-9a-f-]+)\/cancel$/.exec(pathname);
+      if (inspectionCancel) {
+        if (!generationInspections.list().some(job => job.id === inspectionCancel[1])) throw new ReplyError(404, "E_GENERATION_MISSING", "Inspeção não encontrada.");
+        await generationInspections.cancel(inspectionCancel[1]!);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      const inspectionStart = /^\/api\/generation\/([0-9a-f-]+)\/inspect$/.exec(pathname);
+      if (inspectionStart) {
+        if (!generation.list().some(job => job.id === inspectionStart[1] && job.status === "done")) throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
+        const body = objectBody(await bodyJson(req));
+        const values = objectBody(body.variables ?? {});
+        if (Object.values(values).some(value => typeof value !== "string")) throw new ReplyError(400, "E_BODY_INVALID", "Os valores das variáveis devem ser textos.");
+        let source: string;
+        try { source = applyVariables(await generation.html(inspectionStart[1]!), values as Record<string, string>).html; }
+        catch (error) { if (error instanceof VariableError) throw new ReplyError(400, error.code, error.message); throw error; }
+        const composition = await validatedTree(source, "A composição gerada é inválida.");
+        for (const { clip } of flattenClips(composition.clips)) {
+          if (!clip.mediaSrc) continue;
+          const file = subCompositionPath(clip.mediaSrc);
+          if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
+          await safeProjectFile(file);
+          if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
+        }
+        sendJson(res, 202, { id: generationInspections.start(inspectionStart[1]!, source) });
+        return;
+      }
       const generationVariants = /^\/api\/generation\/([0-9a-f-]+)\/variants$/.exec(pathname);
       if (generationVariants) {
         if (!generation.list().some(job => job.id === generationVariants[1] && job.status === "done")) throw new ReplyError(404, "E_GENERATION_MISSING", "Geração concluída não encontrada.");
@@ -4455,6 +4490,7 @@ data: ${JSON.stringify(job)}
       server.closeAllConnections();
       // Fechar o Studio com export rodando aborta o render e espera a limpeza.
       await exporter.close();
+      await generationInspections.close();
       await generation.close();
       for (const client of clients) client.end();
       clients.clear();

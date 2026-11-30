@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio inspeciona rascunhos gerados em fila com progresso, cancelamento e análise de luminância pela GPU quando disponível (EDT-134).
+
 - A inspeção de quadros aceita cancelamento também durante a sondagem e os subprocessos Vulkan (EDT-134).
 
 - A revisão de gerações cria lotes de variantes com valores independentes, sem alterar o projeto até a aplicação (EDT-134).

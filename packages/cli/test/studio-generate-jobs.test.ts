@@ -4,9 +4,12 @@ import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createGenerationJobs } from "../src/studio-generate-jobs.ts";
+import { createGenerationInspections } from "../src/studio-generation-inspection.ts";
 import type { GenerateOptions, GenerateReport } from "../src/generate.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { startStudio } from "../src/studio-server.ts";
+import type { StudioOptions } from "../src/studio-server.ts";
+import type { RenderResult } from "@frankframes/producer";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 
@@ -85,6 +88,40 @@ test("lote mantém fila ao cancelar uma versão aguardando", async t => {
     assert.equal(await jobs.html(first), "primeira");
     assert.equal(await jobs.html(third), "terceira");
   } finally { release.resolve(); await jobs.close(); }
+});
+
+test("cancelar inspeção na fila não inicia outra antes da tarefa ativa terminar", async () => {
+  const begun = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const inspections = createGenerationInspections({
+    entry: "entrada.html", readSource: async () => "",
+    policy: async () => "nvidia", pair: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }),
+    primary: async task => task(),
+    render: async opts => {
+      const source = await opts.readSource!("entrada.html");
+      calls.push(source);
+      if (source === "primeira") { begun.resolve(); await release.promise; }
+      return { outPath: opts.outPath, videoRoute: "cef-vulkan" } as RenderResult;
+    },
+    inspect: (async opts => ({ file: opts.input, durationSeconds: 1, frames: [], processing: { route: "vulkan", analysisReadbackBytes: 0 } })) as NonNullable<StudioOptions["generationInspection"]>["inspect"],
+  });
+  try {
+    inspections.start("um", "primeira");
+    await begun.promise;
+    const second = inspections.start("dois", "segunda");
+    const third = inspections.start("três", "terceira");
+    await inspections.cancel(second);
+    assert.deepEqual(calls, ["primeira"]);
+    assert.equal(inspections.list().find(job => job.id === second)?.status, "canceled");
+    release.resolve();
+    const deadline = Date.now() + 5000;
+    while (inspections.list().find(job => job.id === third)?.status !== "done") {
+      assert.ok(Date.now() < deadline);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(calls, ["primeira", "terceira"]);
+  } finally { release.resolve(); await inspections.close(); }
 });
 
 test("API do Studio acompanha e cancela uma geração sem afetar outra", async t => {
@@ -255,6 +292,60 @@ test("Studio cria variantes isoladas e rejeita lote inválido sem alterar o proj
   } finally { await browser.close(); await studio.close(); }
 });
 
+test("inspeção no Studio pode ser cancelada e repetida sem modificar a composição", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-generation-inspection-ui-");
+  const entry = join(dir, "index.html");
+  const original = '<main data-composition-id="original" data-width="640" data-height="360" data-fps="30" data-duration="2"></main>';
+  const generated = '<main data-composition-id="nova" data-width="640" data-height="360" data-fps="30" data-duration="2"><div data-clip-id="titulo" data-start="0" data-duration="2" data-var="nome">Original</div></main>';
+  await writeFile(entry, original);
+  let calls = 0;
+  const begun = Promise.withResolvers<void>();
+  const inspection: NonNullable<StudioOptions["generationInspection"]> = {
+    policy: async () => "nvidia",
+    pair: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }),
+    primary: async task => task(),
+    render: async opts => {
+      calls++;
+      assert.equal(opts.strictVram, true);
+      assert.equal(opts.gpu, "hardware");
+      assert.match(await opts.readSource!(entry), />Ana<\/div>/);
+      if (calls === 1) {
+        begun.resolve();
+        await new Promise<void>((_resolve, reject) => opts.signal!.addEventListener("abort", () => reject(opts.signal!.reason), { once: true }));
+      }
+      await writeFile(opts.outPath, "rascunho");
+      return { outPath: opts.outPath, videoRoute: "cef-vulkan" } as RenderResult;
+    },
+    inspect: (async opts => ({ file: opts.input, durationSeconds: 2, frames: [{ t: 0.2, meanLuma: 0, stdLuma: 0, uniform: true }], processing: { route: "vulkan", analysisReadbackBytes: 16 } })) as NonNullable<StudioOptions["generationInspection"]>["inspect"],
+  };
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: async options => { await writeFile(join(options.outDir, "index.html"), generated); return {} as GenerateReport; }, generationInspection: inspection });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage();
+    await page.goto(studio.url);
+    await page.click("#generationButton");
+    await page.type("#generationRequest", "Gerar título");
+    await page.click('#generationForm button[type="submit"]');
+    await page.waitForFunction(() => document.querySelector("#generationJobs button")?.textContent === "Revisar");
+    await page.click("#generationJobs button");
+    await page.waitForSelector('#generationVariables [data-variable="nome"]');
+    await page.type('#generationVariables [data-variable="nome"]', "Ana");
+    await page.click("#generationInspect");
+    await begun.promise;
+    await page.waitForSelector("#generationInspections button");
+    await page.click("#generationInspections button");
+    await page.waitForFunction(() => document.querySelector("#generationInspections")?.textContent?.includes("Inspeção cancelada"));
+    assert.equal(await readFile(entry, "utf8"), original);
+    await page.click("#generationInspect");
+    await page.waitForFunction(() => document.querySelector("#generationInspections")?.textContent?.includes("quadro uniforme"));
+    assert.match(await page.$eval("#generationInspections", el => el.textContent ?? ""), /cef-vulkan/);
+    assert.equal(await readFile(entry, "utf8"), original);
+    assert.equal(calls, 2);
+  } finally { await browser.close(); await studio.close(); }
+});
+
 test("prévia da geração carrega vídeo e áudio do projeto", { timeout: 120000 }, async t => {
   const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
   if (!media || process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
@@ -292,4 +383,45 @@ test("prévia da geração carrega vídeo e áudio do projeto", { timeout: 12000
     assert.ok(await frame.evaluate(() => Boolean((window as unknown as { __ffPreviewAudio?: { src?: string } }).__ffPreviewAudio?.src)));
     assert.equal(await readFile(entry, "utf8"), original);
   } finally { await browser.close(); await studio.close(); }
+});
+
+test("inspeção de geração renderiza e analisa vídeo real pela GPU", { timeout: 120000 }, async t => {
+  const media = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (!media || process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_TEST_VIDEO e FRANKFRAMES_GPU_ACCEPTANCE");
+  const dir = await tempDir(t, "ff-generation-inspection-gpu-");
+  const entry = join(dir, "index.html");
+  const original = '<main data-composition-id="original" data-width="640" data-height="360" data-fps="30" data-duration="1"></main>';
+  const generated = '<!doctype html><html><head></head><body><main data-composition-id="nova" data-width="640" data-height="360" data-fps="30" data-duration="1"><video data-clip-id="v" data-start="0" data-duration="1" src="video.mp4" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main></body></html>';
+  await writeFile(entry, original);
+  await copyFile(media, join(dir, "video.mp4"));
+  const studio = await startStudio({ entry, rememberProject: false, generateRun: async options => { await writeFile(join(options.outDir, "index.html"), generated); return {} as GenerateReport; } });
+  const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const response = await post("/api/generation", { request: "Vídeo", format: "16:9" });
+    const { id } = await response.json() as { id: string };
+    const deadline = Date.now() + 100000;
+    for (;;) {
+      const list = await (await fetch(new URL("/api/generation", studio.url))).json() as { jobs: Array<{ id: string; status: string }> };
+      if (list.jobs.find(job => job.id === id)?.status === "done") break;
+      assert.ok(Date.now() < deadline, "geração não terminou");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const started = await post(`/api/generation/${id}/inspect`, { variables: {} });
+    assert.equal(started.status, 202, await started.clone().text());
+    const inspectionId = (await started.json() as { id: string }).id;
+    for (;;) {
+      const list = await (await fetch(new URL("/api/generation-inspections", studio.url))).json() as { jobs: Array<{ id: string; status: string; message?: string; result?: { videoRoute?: string; processing?: { route?: string }; frames: unknown[] } }> };
+      const job = list.jobs.find(item => item.id === inspectionId)!;
+      if (job.status !== "running" && job.status !== "queued") {
+        assert.equal(job.status, "done", job.message ?? "Inspeção falhou");
+        assert.equal(job.result?.videoRoute, "cef-vulkan");
+        assert.equal(job.result?.processing?.route, "vulkan");
+        assert.equal(job.result?.frames.length, 3);
+        break;
+      }
+      assert.ok(Date.now() < deadline, "inspeção não terminou");
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(await readFile(entry, "utf8"), original);
+  } finally { await studio.close(); }
 });
