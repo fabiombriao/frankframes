@@ -729,6 +729,17 @@ Aceite no Windows com RTX 4060 e FFmpeg vendorizado. As entradas de vídeo foram
 | Interpolação (EDT-153) | Fluxo óptico Vulkan no cruzamento de objetos, com verificação de cadência, emenda e áudio. O CEF entregou 72 frames com zero callbacks em software nos casos repetido e interpolado. |
 | Identidade (EDT-154) | Kit aplicado a outro projeto. Verificadas a fonte local, a procedência e a edição independente das cópias. |
 
+Em 2026-11-30, repetição local dos três testes de efeitos e seus controles: 10 testes passaram na
+RTX 4060. No A001, a diferença média da máscara entre seleção e quadros equivalentes do vídeo completo
+foi 0,61 na amostragem reduzida; o áudio manteve hash igual. Uma execução adicional do teste de máscara
+amostrou a VRAM **global** com `nvidia-smi` aproximadamente a cada 500 ms: 1.265 MiB antes e máximo
+observado de 1.616 MiB em 41 amostras. Os valores incluem outros processos, não isolam a memória do
+FrankFrames nem garantem capturar o pico entre amostras. A prévia normal continua sem os três efeitos;
+oclusão e estabilidade temporal de segmentação em cenas variadas ainda exigem aceite específico.
+Com as variáveis de GPU e mídia descritas abaixo, a rodada usou `node --test --test-concurrency=1`
+com `packages/cli/test/studio-stabilization.test.ts`, `studio-denoise.test.ts` e
+`studio-person-matte.test.ts` (os dois últimos no mesmo diretório).
+
 A suíte de pós-produção passou em 27 testes, em 142,6 s. A VRAM do dispositivo começou em
 1.205 MiB e atingiu 2.131 MiB em 549 amostras de `nvidia-smi` a cada 250 ms. Essa leitura inclui
 o desktop e demais processos, e representa o pico amostrado da rodada.
