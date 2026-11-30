@@ -29,9 +29,16 @@ export async function expandCssImports(css: string, source: string, target: stri
       const components = item.prelude.children.toArray();
       const url = components[0];
       const options = components.slice(1);
+      const layer = options.find(part => (part.type === "Function" || part.type === "Identifier") && part.name.toLowerCase() === "layer");
       const support = options.find(part => part.type === "Function" && part.name.toLowerCase() === "supports");
       const media = options.find(part => part.type === "MediaQueryList");
-      if (!url || (url.type !== "String" && url.type !== "Url") || options.length > 2 || options.some(part => part !== support && part !== media) || (support && options.indexOf(support) !== 0) || (media && options.indexOf(media) !== options.length - 1)) throw new Error("opções de @import não suportadas");
+      if (!url || (url.type !== "String" && url.type !== "Url") || options.length > 3 || options.some(part => part !== layer && part !== support && part !== media) || (layer && options.indexOf(layer) !== 0) || (support && options.indexOf(support) !== (layer ? 1 : 0)) || (media && options.indexOf(media) !== options.length - 1)) throw new Error("opções de @import não suportadas");
+      let layerName: string | undefined;
+      if (layer?.type === "Function") {
+        const parts = layer.children.toArray();
+        if (parts.length !== 1 || (parts[0] as unknown as { type: string })?.type !== "Layer") throw new Error("camada de @import inválida");
+        layerName = generate(parts[0]!);
+      }
       let condition: string | undefined;
       if (support?.type === "Function") {
         const parts = support.children.toArray();
@@ -45,6 +52,7 @@ export async function expandCssImports(css: string, source: string, target: stri
       if (stack.includes(resolved)) throw new Error("ciclo de @import");
       output += relocateStylesheetUrls(text.slice(cursor, item.loc.start.offset), file, target);
       let imported = await expand(await read(resolved), resolved, [...stack, resolved]);
+      if (layer) imported = `@layer${layerName ? ` ${layerName}` : ""}{${imported}}`;
       if (media) imported = `@media ${generate(media)}{${imported}}`;
       if (condition) imported = `@supports ${condition}{${imported}}`;
       output += imported;

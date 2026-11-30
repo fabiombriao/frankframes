@@ -21,6 +21,32 @@ test("importações supports e mídia preservam condições no Chrome", { timeou
   } finally { await browser.close(); }
 });
 
-test("importações com camadas continuam recusadas", async () => {
-  await assert.rejects(() => expandCssImports('@import "a.css" layer(theme);', 'main.css', 'index.html', async () => '.x{color:red}'), /opções de @import/);
+test("camadas de importação preservam ordem independente entre instâncias", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const first = await expandCssImports('@import "a.css" layer(base);@import "b.css" layer(theme);', 'main.css', 'index.html', async path => path === 'a.css' ? '.x{color:red}' : '.x{color:blue}');
+  const second = await expandCssImports('@import "b.css" layer(theme);@import "a.css" layer(base);', 'main.css', 'index.html', async path => path === 'a.css' ? '.x{color:red}' : '.x{color:blue}');
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${isolateBlockCss(first, 'first')}${isolateBlockCss(second, 'second')}</style><div data-ff-css-scope="first"><span class="x">A</span></div><div data-ff-css-scope="second"><span class="x">B</span></div>`);
+    assert.deepEqual(await page.$$eval('.x', nodes => nodes.map(node => getComputedStyle(node).color)), ['rgb(0, 0, 255)', 'rgb(255, 0, 0)']);
+  } finally { await browser.close(); }
+  assert.throws(() => isolateBlockCss('@layer outer{@layer inner{.x{color:red}}}', 'scope'), /aninhadas/);
+});
+
+test("camada condicional segue a ordem nativa do Chrome", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    for (const condition of ['supports(display:invalid-value)', 'print']) {
+      const css = `@import "a.css" layer(first) ${condition};@import "b.css" layer(second);@layer first{.x{color:red}}`;
+      const expanded = await expandCssImports(css, 'main.css', 'index.html', async path => path === 'a.css' ? '.x{color:green}' : '.x{color:blue}');
+      const native = `@import url("data:text/css,.x%7Bcolor:green%7D") layer(first) ${condition};@import url("data:text/css,.x%7Bcolor:blue%7D") layer(second);@layer first{.x{color:red}}`;
+      await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<style>${native}</style><span class="x">A</span>`)}`, { waitUntil: 'networkidle0', timeout: 8_000 });
+      const expected = await page.$eval('.x', node => getComputedStyle(node).color);
+      await page.setContent(`<style>${isolateBlockCss(expanded, 'disabled')}</style><div data-ff-css-scope="disabled"><span class="x">A</span></div>`);
+      assert.equal(await page.$eval('.x', node => getComputedStyle(node).color), expected, condition);
+    }
+  } finally { await browser.close(); }
 });

@@ -70,8 +70,22 @@ export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], 
       const key = value.toLowerCase();
       if (!key || ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "initial", "inherit", "unset", "revert"].includes(key)) throw new Error("nome de fonte ambíguo");
       fonts.set(key, `ff-${scopeId}-font-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`);
-    } else if (name !== "media" && name !== "supports") throw new Error(`regra @${name} ainda não suportada`);
+    } else if (name !== "media" && name !== "supports" && name !== "layer") throw new Error(`regra @${name} ainda não suportada`);
   });
+  for (const ast of stylesheets) {
+    let layerDepth = 0;
+    walk(ast, {
+      enter(node: CssNode) {
+        if (node.type === "Atrule" && node.name.toLowerCase() === "layer") {
+          if (layerDepth > 0) throw new Error("camadas CSS aninhadas ainda não suportadas");
+          layerDepth++;
+        }
+        const layer = node as unknown as { type: string; name: string };
+        if (layer.type === "Layer") layer.name = `ff-${scopeId}-${layer.name}`;
+      },
+      leave(node: CssNode) { if (node.type === "Atrule" && node.name.toLowerCase() === "layer") layerDepth--; },
+    });
+  }
   for (const ast of [...stylesheets, ...inline]) walk(ast, node => {
     if (node.type === "Raw") throw new Error("CSS contém sintaxe não analisada");
     if (node.type === "Atrule" && ["keyframes", "-webkit-keyframes"].includes(node.name.toLowerCase()) && node.prelude?.type === "AtrulePrelude") {
