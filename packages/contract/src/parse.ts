@@ -446,6 +446,15 @@ function buildClip(
       clip.transitionElapsed = transitionElapsed;
     }
   }
+  const partnerTrimRaw = attr(node, "data-transition-partner-trim-offset");
+  if (partnerTrimRaw !== undefined) {
+    const partnerTrimOffset = num(partnerTrimRaw);
+    if (clip.transitionDuration === undefined || partnerTrimOffset === undefined || partnerTrimOffset < 0) {
+      diagnostics.push(diag(CODES.ANIMATION_ANCHOR_INVALID, "error", `âncora de aparo da transição inválida em "${id}"`, {
+        clipId: id, hint: "declare a janela original e uma distância de aparo não negativa",
+      }));
+    } else clip.transitionPartnerTrimOffset = partnerTrimOffset;
+  }
   if (volume !== undefined) clip.volume = volume;
   if (keyframes !== undefined) clip.keyframes = keyframes;
   if (role === "voice" || role === "music" || role === "sfx") clip.audioRole = role;

@@ -47,6 +47,8 @@ export interface RawClip {
   /** Janela original da transição no clip de entrada. */
   transitionDuration?: number;
   transitionElapsed?: number;
+  /** Distância entre o início da entrada e o início da saída aparada. */
+  transitionPartnerTrimOffset?: number;
   /** `data-offset`: onde a mídia começa dentro da fonte. */
   offset: number;
   playbackRate: number;

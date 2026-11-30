@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, setPlaybackDirection, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, duplicateLinkedClips, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, setPlaybackDirection, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
@@ -1158,11 +1158,63 @@ test("aparo dos parceiros preserva janela, mídia e referências", () => {
       assert.equal(clipsOf(reopened).get("b")!.offset, 1);
     } else assert.equal(trimError(out, "b", 3).code, "E_TRIM_UNSUPPORTED");
   }
-  const error = trimError(source, "a", 3.5);
-  assert.equal(error.code, "E_TRIM_UNSUPPORTED");
-  assert.match(error.message, /sobreposição.*b/);
+  assert.equal(clipsOf(trimClipStart(source, { clipId: "a", start: 3.5 })).get("b")!.start, 3);
   assert.equal(clipsOf(trimClipStart(source, {clipId: "a", start: 2})).get("b")!.start, 3);
   assert.equal(trimError(source, "b", 4.1).code, "E_TRIM_UNSUPPORTED");
+});
+
+test("aparo da saída dentro da transição preserva curvas e posição da entrada", () => {
+  for (const preset of ["empurrar", "dissolver", "cortina", "zoom", "iris"]) {
+    const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="a.mp4" data-start="0" data-duration="4" data-offset="1"></video><div data-clip-id="b" data-start="a - 1" data-duration="3" data-transition="${preset}"></div></main>`;
+    const before = loadComposition(source);
+    const after = loadComposition(trimClipStart(source, { clipId: "a", start: 3.5 }));
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    assert.equal(after.clips.find(c => c.id === "b")!.start, 3);
+    assert.equal(after.clips.find(c => c.id === "a")!.offset, 4.5);
+    const trimmed = trimClipStart(source, { clipId: "a", start: 3.5 });
+    assert.equal(trimClipStart(trimmed, { clipId: "a", start: 3.5 }), trimmed);
+    const trimmedBoth = trimClipStart(trimmed, { clipId: "b", start: 3.25 });
+    assert.equal(loadComposition(trimmedBoth).ok, true);
+    assert.match(trimmedBoth, /data-transition-partner-trim-offset="0.25"/);
+    const extended = trimClipStart(trimmed, { clipId: "a", start: 2.5 });
+    assert.equal(loadComposition(extended).ok, true);
+    assert.doesNotMatch(extended, /data-transition-partner-trim-offset/);
+    assert.equal(loadComposition(trimmed.replace('data-transition-partner-trim-offset="0.5"', 'data-transition-partner-trim-offset="0.4"')).ok, false);
+    for (const id of ["a", "b"]) {
+      const oldClip = before.clips.find(c => c.id === id)!;
+      const newClip = after.clips.find(c => c.id === id)!;
+      for (const time of [3.5, 3.75, 3.99]) {
+        if (!before.motion[id]) { assert.equal(after.motion[id], undefined); continue; }
+        assert.deepEqual(sampleTracks(after.motion[id]![0]!, time - newClip.start! + (newClip.animationElapsed ?? 0)), sampleTracks(before.motion[id]![0]!, time - oldClip.start!), `${preset} ${id} ${time}`);
+      }
+    }
+  }
+});
+
+test("duplicar grupo preserva âncora relativa de transição após aparo", () => {
+  const source = `<main data-composition-id="main" data-duration="20"><div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4"></div><div data-clip-id="b" data-ff-link-group="g" data-start="a - 1" data-duration="3" data-transition="empurrar"></div></main>`;
+  const trimmed = trimClipStart(source, { clipId: "a", start: 3.5 });
+  const copied = duplicateLinkedClips(trimmed, { groupId: "g", newGroupId: "g2", newIds: new Map([["a", "a2"], ["b", "b2"]]) }).source;
+  const composition = loadComposition(copied);
+  assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+  assert.equal(composition.clips.find(c => c.id === "b2")!.transitionPartnerTrimOffset, 0.5);
+  assert.equal(composition.clips.find(c => c.id === "a2")!.start! - composition.clips.find(c => c.id === "b2")!.start!, 0.5);
+});
+
+test("divisões após aparo da saída preservam as janelas da transição", () => {
+  const source = `<main data-composition-id="main" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="4"></div><div data-clip-id="b" data-start="a - 1" data-duration="3" data-transition="empurrar"></div></main>`;
+  const trimmed = trimClipStart(source, { clipId: "a", start: 3.5 });
+  const expected = loadComposition(trimmed);
+  for (const id of ["a", "b"]) {
+    const at = id === "a" ? 3.75 : 3.25;
+    const actual = loadComposition(splitClip(trimmed, { clipId: id, at, newId: `${id}2` }));
+    assert.equal(actual.ok, true, JSON.stringify(actual.diagnostics));
+    for (const time of [3.5, 3.6, 3.8, 3.95]) for (const originalId of ["a", "b"]) {
+      const original = expected.clips.find(c => c.id === originalId)!;
+      const part = actual.clips.find(c => (c.id === originalId || c.id === `${originalId}2`) && c.start! <= time && time < c.end!)!;
+      assert.deepEqual(sampleTracks(actual.motion[part.id]![0]!, time - part.start! + (part.animationElapsed ?? 0)), sampleTracks(expected.motion[originalId]![0]!, time - original.start! + (original.animationElapsed ?? 0)), `${id} ${originalId} ${time}`);
+    }
+  }
 });
 
 test("edição de transição descarta referências de janela anterior", () => {
@@ -1174,12 +1226,21 @@ test("edição de transição descarta referências de janela anterior", () => {
   }
 });
 
-test("aparo protege todas as transições que referenciam o mesmo vizinho", () => {
+test("aparo preserva todas as transições que referenciam o mesmo vizinho", () => {
   const source = `<div data-composition-id="main" data-root="true" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="4"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="2" data-transition="empurrar"></div><div data-clip-id="c" data-start="a - 1" data-duration="2" data-transition="dissolver"></div></div>`;
   assert.equal(loadComposition(source).ok, true);
-  const error = trimError(source, "a", 3.25);
-  assert.equal(error.code, "E_TRIM_UNSUPPORTED");
-  assert.match(error.message, /sobreposição.*c/);
+  const before = loadComposition(source);
+  const after = loadComposition(trimClipStart(source, { clipId: "a", start: 3.25 }));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const id of ["a", "b", "c"]) {
+    const oldClip = before.clips.find(clip => clip.id === id)!;
+    const newClip = after.clips.find(clip => clip.id === id)!;
+    for (const time of [3.5, 3.75, 3.9]) {
+      for (let index = 0; index < (before.motion[id]?.length ?? 0); index++) {
+        assert.deepEqual(sampleTracks(after.motion[id]![index]!, time - newClip.start! + (newClip.animationElapsed ?? 0)), sampleTracks(before.motion[id]![index]!, time - oldClip.start!), `${id} ${index} ${time}`);
+      }
+    }
+  }
 });
 
 test("aparo preserva transição e automação de volume no mesmo vídeo", () => {

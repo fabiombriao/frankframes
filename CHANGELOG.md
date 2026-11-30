@@ -4,6 +4,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O aparo da saída durante uma transição mantém a fase das curvas, a posição da entrada e o histórico (EDT-121).
+- Ao excluir o último clip sem duração definida na composição, o Studio volta a informar o erro de contrato sem gravar a alteração (EDT-121).
+
 - O editor de camadas oferece comandos para trazer à frente ou enviar para trás entre irmãos, com histórico e validação de CSS (EDT-117).
 
 - Instâncias permitem restaurar cor, tamanho e opacidade da composição compartilhada sem afetar as demais (EDT-115).

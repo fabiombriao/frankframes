@@ -673,6 +673,10 @@ function planTransition(
   }
   const dB = clip.end - clip.start;
   const dA = partner.end - partner.start;
+  if (clip.transitionPartnerTrimOffset !== undefined && Math.abs(clip.transitionPartnerTrimOffset - (partner.start - clip.start)) > EPS) {
+    error(CODES.ANIMATION_ANCHOR_INVALID, `âncora de aparo não corresponde ao parceiro em ${where}`, "restaure o início do parceiro ou ajuste a transição");
+    return "failed";
+  }
   const smallest = Math.min(dA, dB);
   const partnerParts = [partner];
   if (preset.buildPartner !== undefined && overlap > dA + EPS && clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined) {
@@ -697,7 +701,14 @@ function planTransition(
   // da parte final de A: as partes anteriores continuam visíveis normalmente.
   const passivePartnerWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && preset.buildPartner === undefined;
   const continuousPartnerWindow = partnerParts.length > 1 && partnerParts[partnerParts.length - 1]!.start! <= clip.start + EPS;
-  if ((overlap > dA + EPS && !passivePartnerWindow && !continuousPartnerWindow) || (overlap > dB + EPS && !truncatedWindow)) {
+  // Um aparo da saída pode revelar apenas o fim da transição. A âncora comprova
+  // que a curva começou antes do novo início, sem deslocar a entrada.
+  const trimmedPartnerWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined &&
+    clip.transitionPartnerTrimOffset !== undefined && Math.abs(clip.transitionPartnerTrimOffset - (partner.start - clip.start)) <= EPS &&
+    partner.animationDuration !== undefined && partner.animationElapsed !== undefined &&
+    partner.animationElapsed + EPS >= partner.start - clip.start &&
+    partner.animationElapsed + dA <= partner.animationDuration + EPS;
+  if ((overlap > dA + EPS && !passivePartnerWindow && !continuousPartnerWindow && !trimmedPartnerWindow) || (overlap > dB + EPS && !truncatedWindow)) {
     error(
       CODES.MOTION_OUT_OF_RANGE,
       `a sobreposição de ${overlap} s em ${where} passa da duração do menor clip (${round6(smallest)} s)`,

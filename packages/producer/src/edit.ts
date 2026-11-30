@@ -1030,6 +1030,7 @@ export function splitClip(source: string, request: SplitRequest): string {
     "data-transition": null,
     "data-transition-duration": null,
     "data-transition-elapsed": null,
+    "data-transition-partner-trim-offset": null,
   };
   if (splitIncoming && partnerId !== undefined && partner?.end !== undefined) {
     const overlap = partner.end - clip.start;
@@ -1038,6 +1039,9 @@ export function splitClip(source: string, request: SplitRequest): string {
     copyAttributes["data-transition"] = attr(originalNode, "data-transition")!;
     copyAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? overlap);
     copyAttributes["data-transition-elapsed"] = seconds(transitionElapsed + first);
+    if (clip.transitionPartnerTrimOffset !== undefined && clip.transitionPartnerTrimOffset > first) {
+      copyAttributes["data-transition-partner-trim-offset"] = seconds(clip.transitionPartnerTrimOffset - first);
+    }
   }
   if (anchored) {
     copyAttributes["data-fade-in"] = attr(originalNode, "data-fade-in") ?? null;
@@ -1090,6 +1094,9 @@ export function splitClip(source: string, request: SplitRequest): string {
     if (splitOutgoing.includes(referrer)) {
       attributes["data-transition-duration"] = seconds(referrer.transitionDuration ?? -offset);
       attributes["data-transition-elapsed"] = seconds(referrer.transitionElapsed ?? 0);
+      if (referrer.transitionPartnerTrimOffset !== undefined && referrer.start !== undefined) {
+        attributes["data-transition-partner-trim-offset"] = seconds(at - referrer.start);
+      }
     }
     patches.push({ clipId: referrer.id, attributes });
   }
@@ -1194,6 +1201,7 @@ function copyClipMarkup(source: string, request: DuplicateRequest, group?: {
         replaceAttribute(node, "data-transition", null);
         replaceAttribute(node, "data-transition-duration", null);
         replaceAttribute(node, "data-transition-elapsed", null);
+        replaceAttribute(node, "data-transition-partner-trim-offset", null);
         warnings.push("transição não copiada");
       }
       continue;
@@ -1251,6 +1259,7 @@ export function deleteClip(source: string, request: DeleteRequest): string {
       attributes["data-transition"] = null;
       attributes["data-transition-duration"] = null;
       attributes["data-transition-elapsed"] = null;
+      attributes["data-transition-partner-trim-offset"] = null;
     }
     patches.push({ clipId: referrer.id, attributes });
   }
@@ -1258,7 +1267,10 @@ export function deleteClip(source: string, request: DeleteRequest): string {
   const patched = patches.length > 0 ? applyPatches(source, patches) : source;
   const location = locateClip(patched, clipId);
   const result = removeRange(patched, location.start, location.end);
-  if (composition.ok && !loadComposition(result).ok) throw new EditError("E_DELETE_UNSUPPORTED", "exclusão invalidaria uma transição ou referência dependente");
+  const remaining = loadComposition(result);
+  if (composition.ok && remaining.diagnostics.some(d => d.severity === "error" && d.code !== "E_DURATION_UNRESOLVED")) {
+    throw new EditError("E_DELETE_UNSUPPORTED", "exclusão invalidaria uma transição ou referência dependente");
+  }
   return result;
 }
 
@@ -1293,9 +1305,10 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
       ? attr(locateClip(source, other.id).node, "data-transition") !== undefined
       : other.startExpr.offset < 0 && (composition.motion[other.id] ?? []).some(target => target.layer === true)),
   );
-  const invadedPartner = transitionPartners.find(other => other.start !== undefined && start > other.start);
-  if (invadedPartner) {
-    throw new EditError("E_TRIM_UNSUPPORTED", `corte invade a sobreposição com "${invadedPartner.id}"; ajuste a transição antes de aparar`);
+  const invadedPartners = transitionPartners.filter(other => other.start !== undefined && start > other.start);
+  const anonymousPartner = invadedPartners.find(other => !explicitIds.has(other.id));
+  if (anonymousPartner) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `transição de "${anonymousPartner.id}" precisa de data-clip-id para preservar a janela`);
   }
   const isTransition = attr(location.node, "data-transition") !== undefined;
   if (isTransition && clip.startExpr.kind !== "reference") {
@@ -1310,6 +1323,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     );
   }
   const delta = start - clip.start;
+  if (delta === 0) return source;
   if (delta !== 0 && clip.keyframes !== undefined) {
     if ((clip.volumeElapsed ?? 0) + delta < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a automação de volume`);
     source = migrateVolumeKeyframes(source, clipId, "separate");
@@ -1358,6 +1372,10 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     }
     attributes["data-transition-duration"] = preciseSeconds(original);
     attributes["data-transition-elapsed"] = preciseSeconds(Math.max(0, elapsed));
+    if (clip.transitionPartnerTrimOffset !== undefined) {
+      const trimOffset = clip.transitionPartnerTrimOffset - delta;
+      attributes["data-transition-partner-trim-offset"] = trimOffset > 0 ? preciseSeconds(trimOffset) : null;
+    }
   }
   if (media) {
     if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
@@ -1372,7 +1390,15 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     attributes["data-offset"] = preciseSeconds(Math.max(0, offset));
     if (clip.speedCurve && delta !== 0) attributes["data-speed-curve"] = JSON.stringify({ ...clip.speedCurve, elapsed: clip.speedCurve.elapsed + delta });
   }
-  const result = applyPatches(source, [{ clipId, attributes, ...(attributes["data-speed-curve"] ? { singleQuoted: ["data-speed-curve"] } : {}) }]);
+  const transitionPatches = transitionPartners.filter(other => explicitIds.has(other.id) && other.start !== undefined &&
+    (start > other.start || other.transitionPartnerTrimOffset !== undefined)).map(other => ({ clipId: other.id, attributes: {
+    ...(start > other.start! ? {
+      "data-transition-duration": preciseSeconds(other.transitionDuration ?? (clip.end! - other.start!)),
+      "data-transition-elapsed": preciseSeconds(other.transitionElapsed ?? 0),
+    } : {}),
+    "data-transition-partner-trim-offset": start > other.start! ? preciseSeconds(start - other.start!) : null,
+  } }));
+  const result = applyPatches(source, [{ clipId, attributes, ...(attributes["data-speed-curve"] ? { singleQuoted: ["data-speed-curve"] } : {}) }, ...transitionPatches]);
   if (!loadComposition(result).ok) {
     throw new EditError("E_TRIM_UNSUPPORTED", "corte resultaria em composição inválida");
   }
@@ -1495,10 +1521,10 @@ export function applyTransition(source: string, request: TransitionRequest): str
   }
 
   if (preset === null) {
-    return applyPatches(named, [{ clipId, attributes: { "data-transition": null, "data-transition-duration": null, "data-transition-elapsed": null, "data-start": reference } }]);
+    return applyPatches(named, [{ clipId, attributes: { "data-transition": null, "data-transition-duration": null, "data-transition-elapsed": null, "data-transition-partner-trim-offset": null, "data-start": reference } }]);
   }
   return applyPatches(named, [
-    { clipId, attributes: { "data-start": `${reference}${refSuffix(-request.dur!)}`, "data-transition": value!, "data-transition-duration": null, "data-transition-elapsed": null } },
+    { clipId, attributes: { "data-start": `${reference}${refSuffix(-request.dur!)}`, "data-transition": value!, "data-transition-duration": null, "data-transition-elapsed": null, "data-transition-partner-trim-offset": null } },
   ]);
 }
 
