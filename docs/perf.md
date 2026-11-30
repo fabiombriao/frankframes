@@ -69,6 +69,12 @@ valores finitos e pico; não limita o sinal. Os testes cobrem origem alterada, d
 inválida, limpeza, cancelamento e helper CUDA real. A execução direta do binário continua sujeita à
 limitação de saída parcial acima. A API ainda não participa do preview, render, CLI ou interface.
 
+`experimentalCudaEqMedia` acrescenta decodificação de mídia para PCM e conversão para WAV float,
+ambas em FFmpeg, ao redor da API de EQ. O teste com helper CUDA real preservou integralmente as amostras
+neutras de uma senoide estéreo de 96.001 quadros e do áudio real de um vídeo de 39,448 s; ganho de
+graves alterou o áudio e preservou o número de amostras. A cópia de entrada não foi alterada. Isso não
+comprova paridade com o mixer para mídia com timestamps descontínuos ou deslocamento inicial.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,
