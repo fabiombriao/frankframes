@@ -1844,6 +1844,8 @@ A divisão simultânea de mídia simples vinculada preserva keyframes visuais, v
 
 Transições de mídia vinculada são preservadas quando o corte ocorre fora da sobreposição; a validação do corte individual continua recusando o corte dentro dela. Amostras da animação, tempos, offsets e histórico foram verificados; o corte dentro da sobreposição ainda precisa de implementação e validação audiovisual.
 
+O aceite opt-in do Vídeo 3 copia os arquivos, altera o fundo pela API do Studio e exporta um quadro antes e depois com CEF/Vulkan. A comparação decodifica e recorta na GPU duas regiões de 2×2 pixels, verificando mudança no fundo e estabilidade fora do cartão; hashes conferem os originais. Essa amostragem não prova fidelidade em todo o quadro, o movimento completo ou a reprodução no iPhone.
+
 Aceite local de revisão pelo Studio: em 2026-11-29, `FRANKFRAMES_IPHONE_MASTER=out/a001/a001-cef-vram.mp4 node --test packages/cli/test/studio-iphone-acceptance.test.ts`, com FFmpeg LGPL do projeto e RTX 4060, passou. O teste usa a interface, exige opt-in, confere H.264/AAC e hash do master. Não comprova reprodução em iPhone físico.
 
 A mixagem reconcilia lacunas e sobreposições nos timestamps de áudio antes da velocidade e dos efeitos: lacunas produzem silêncio e sobreposições descartam amostras. Diferenças inferiores a 1 ms ficam sujeitas à precisão do resampler. A chave do cache de prévia muda quando o grafo é atualizado.
