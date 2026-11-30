@@ -9,6 +9,7 @@ import { annotateMotion } from "./motion.ts";
 import { STUDIO_LAYER_ATTR } from "./edit.ts";
 import { validateReservedVariableTargets } from "./variables.ts";
 import { isolateBlockCssBundle } from "./isolated-css.ts";
+import { expandCssImports } from "./css-imports.ts";
 
 interface P5Node {
   nodeName: string;
@@ -162,29 +163,38 @@ async function inlineNode(node: P5Node, ctx: MergeContext): Promise<void> {
     const descendants = [...walk(inlined)];
     if (descendants.some(child => child.nodeName === "script" || attr(child, "data-composition-src") !== undefined)) throw new Error("isolamento CSS não suporta scripts ou subcomposições aninhadas");
     const origins = new Map<P5Node, string>();
+    const readCss = async (file: string): Promise<string> => {
+      const overridden = ctx.files.get(file);
+      let content = overridden;
+      if (content === undefined) {
+        const realRoot = await realpath(ctx.entryDir);
+        const realFile = await realpath(file);
+        const actual = relative(realRoot, realFile);
+        if (!actual || actual === ".." || actual.startsWith(`..${sep}`) || isAbsolute(actual)) throw new Error("folha CSS fora da composição");
+        content = await ctx.readSource(file);
+      }
+      if (/<\/style/i.test(content)) throw new Error("folha CSS contém fechamento de estilo incompatível");
+      return content;
+    };
     for (const child of descendants.filter(item => item.nodeName === "link")) {
       const href = attr(child, "href");
       if (attr(child, "rel")?.toLowerCase() !== "stylesheet" || !href || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(href) || /[?#\\]/.test(href) || (child.attrs ?? []).some(a => !["rel", "href", "media", "type", "data-ff-origin-node"].includes(a.name)) || (attr(child, "type") && attr(child, "type") !== "text/css")) throw new Error("folha externa ou link CSS não suportado");
       const cssFile = resolve(dirname(absolute), href);
       const cssRelative = relative(ctx.entryDir, cssFile);
       if (!cssRelative || cssRelative === ".." || cssRelative.startsWith(`..${sep}`) || isAbsolute(cssRelative)) throw new Error("folha CSS fora da composição");
-      let content = ctx.files.get(cssFile);
-      if (content === undefined) {
-        const realRoot = await realpath(ctx.entryDir);
-        const realFile = await realpath(cssFile);
-        const actual = relative(realRoot, realFile);
-        if (!actual || actual === ".." || actual.startsWith(`..${sep}`) || isAbsolute(actual)) throw new Error("folha CSS fora da composição");
-        content = await ctx.readSource(cssFile);
-      }
+      const content = await expandCssImports(await readCss(cssFile), cssRelative.split(sep).join("/"), relativePath.split(sep).join("/"), path => readCss(resolve(ctx.entryDir, path)));
       child.nodeName = "style"; child.tagName = "style";
       child.attrs = (child.attrs ?? []).filter(a => a.name === "media" || a.name === "type");
       child.childNodes = [{ nodeName: "#text", value: content, parentNode: child }];
-      origins.set(child, cssRelative.split(sep).join("/"));
+      origins.set(child, relativePath.split(sep).join("/"));
     }
     const prefix = relative(ctx.entryDir, dirname(absolute)).split(sep).join("/");
     rewriteUrls(inlined, prefix === "" ? "" : `${prefix}/`);
     const styleNodes = descendants.filter(child => child.nodeName === "style");
-    const sheets = styleNodes.map(style => (style.childNodes ?? []).map(child => child.value ?? "").join(""));
+    const sheets = await Promise.all(styleNodes.map(async style => {
+      const css = (style.childNodes ?? []).map(child => child.value ?? "").join("");
+      return origins.has(style) ? css : expandCssImports(css, relativePath.split(sep).join("/"), relativePath.split(sep).join("/"), path => readCss(resolve(ctx.entryDir, path)));
+    }));
     const styledNodes = [node, ...descendants].filter(child => attr(child, "style") !== undefined);
     const scopeId = `instance-${ctx.cssScopes.next++}`;
     const isolated = isolateBlockCssBundle(sheets, styledNodes.map(child => attr(child, "style")!), scopeId, styleNodes.map(style => origins.get(style) ?? relativePath.split(sep).join("/")));

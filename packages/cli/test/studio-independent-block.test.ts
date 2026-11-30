@@ -8,6 +8,7 @@ import { startStudio } from "../src/studio-server.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
+import { inlineCopyStyles } from "../src/studio-copy-styles.ts";
 
 test("API duplica bloco em arquivo independente e desfaz/refaz", async t => {
   const dir = await tempDir(t, "ff-independent-api-");
@@ -138,21 +139,71 @@ test("Studio incorpora folha local na cópia e preserva sua independência", { t
   } finally { await studio.close(); }
 });
 
-test("duplicação recusa importação CSS sem alterar o projeto", async t => {
+test("duplicação recusa ciclo de importação CSS sem alterar o projeto", async t => {
   const dir = await tempDir(t, 'ff-independent-import-');
   const entry = join(dir, 'index.html'), blockPath = join(dir, 'block.html'), cssPath = join(dir, 'block.css');
   const root = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
   const block = '<link rel="stylesheet" href="block.css"><main data-composition-id="sub" data-duration="3"><div data-start="0" data-duration="3">Olá</div></main>';
-  const css = '@import "outra.css"; .card{color:red}';
+  const css = '@import "block.css"; .card{color:red}';
   await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(cssPath, css);
   const studio = await startStudio({ entry });
   try {
     const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:'{}' });
     assert.equal(response.status, 400);
     const error = await response.json() as { code:string; message:string };
-    assert.equal(error.code, 'E_COPY_UNSUPPORTED'); assert.match(error.message, /@import/);
+    assert.equal(error.code, 'E_COPY_UNSUPPORTED'); assert.match(error.message, /ciclo de @import/);
     assert.equal(await readFile(entry, 'utf8'), root); assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(cssPath, 'utf8'), css);
   } finally { await studio.close(); }
+});
+
+test("duplicação incorpora importações locais e preserva mídia e URLs", async t => {
+  const dir = await tempDir(t, 'ff-independent-css-import-');
+  await mkdir(join(dir, 'css', 'nested'), { recursive: true });
+  const entry = join(dir, 'index.html'), blockPath = join(dir, 'block.html');
+  const sheet = join(dir, 'css', 'base.css'), nested = join(dir, 'css', 'nested', 'theme.css');
+  const root = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<link rel="stylesheet" href="css/base.css"><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="item" data-start="0" data-duration="3">Olá</div></main>';
+  const css = '@import "nested/theme.css" screen; .card{color:red}';
+  const imported = '.card{background:url(img/fundo.png)}';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(sheet, css); await writeFile(nested, imported);
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:'{}' });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { id } = await response.json() as { id: string };
+    const copySrc = loadComposition(await readFile(entry, 'utf8')).clips.find(clip => clip.id === id)?.src; assert.ok(copySrc);
+    const copied = await readFile(join(dir, copySrc), 'utf8');
+    assert.match(copied, /@media screen/); assert.match(copied, /url\(css\/nested\/img\/fundo.png\)/);
+    assert.doesNotMatch(copied, /@import/);
+    assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(sheet, 'utf8'), css); assert.equal(await readFile(nested, 'utf8'), imported);
+  } finally { await studio.close(); }
+});
+
+test("duplicação incorpora @import de uma folha inline", async t => {
+  const dir = await tempDir(t, 'ff-independent-inline-import-');
+  await mkdir(join(dir, 'css'));
+  const entry = join(dir, 'index.html'), blockPath = join(dir, 'block.html'), sheet = join(dir, 'css', 'theme.css');
+  const root = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<style>@import "css/theme.css"; .card{color:red}</style><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="item" data-start="0" data-duration="3">Olá</div></main>';
+  const css = '.card{background:url(img/fundo.png)}';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(sheet, css);
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:'{}' });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { id } = await response.json() as { id:string };
+    const copySrc = loadComposition(await readFile(entry, 'utf8')).clips.find(clip => clip.id === id)?.src; assert.ok(copySrc);
+    const copied = await readFile(join(dir, copySrc), 'utf8');
+    assert.doesNotMatch(copied, /@import/); assert.match(copied, /url\(css\/img\/fundo.png\)/);
+    assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(sheet, 'utf8'), css);
+  } finally { await studio.close(); }
+});
+
+test("cópia rejeita folha alterada entre leituras", async t => {
+  const dir = await tempDir(t, 'ff-independent-changing-css-');
+  const html = '<link rel="stylesheet" href="a.css"><link rel="stylesheet" href="a.css"><main data-composition-id="sub" data-duration="1"></main>';
+  let reads = 0;
+  await assert.rejects(() => inlineCopyStyles(dir, join(dir, 'block.html'), html, async () => ++reads === 1 ? '.x{color:red}' : '.x{color:blue}'), /mudou durante a cópia/);
 });
 
 test("Studio duplica bloco pela timeline e desfaz/refaz pela interface", { timeout: 30_000 }, async t => {
