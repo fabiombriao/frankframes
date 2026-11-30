@@ -50,6 +50,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       outputFps?: { num: number; den: number };
       outputColorProfile?: "rec709";
       coverFrame?: number;
+      targetVideoBitrate?: number;
     } = {}) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
@@ -58,9 +59,10 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       });
       const body = await response.json();
       assert.equal(response.status, 202, JSON.stringify(body));
+      return body as { id: string; output: string };
     };
     try {
-      await start("master.mp4");
+      await start("master.mp4", { targetVideoBitrate: 900_000 });
       await start("trecho.mp4", { frameRange: { startFrame: 6, endFrame: 10 }, omitCaptions: true, outputSize: { width: 384, height: 256 }, outputFps: { num: 15, den: 1 } });
       await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
       await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 }, outputColorProfile: "rec709" });
@@ -75,7 +77,12 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       const batch = await batchResponse.json();
       assert.equal(batchResponse.status, 202, JSON.stringify(batch));
       assert.ok(batch.results.every((item: { id?: string }) => item.id), JSON.stringify(batch));
-      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued", "queued", "queued", "queued"]);
+      await start("paridade.mp4", { frameRange: { startFrame: 6, endFrame: 10 } });
+      const canceled = await start("cancelada.mp4", { frameRange: { startFrame: 6, endFrame: 7 } });
+      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued", "queued", "queued", "queued", "queued", "queued"]);
+      const cancel = await fetch(new URL("/api/export/cancel", server.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: canceled.id }) });
+      assert.equal(cancel.status, 200, await cancel.text());
+      assert.equal((await state()).at(-1)?.status, "canceled");
       release.resolve();
       const deadline = Date.now() + 120_000;
       let jobs = await state();
@@ -84,7 +91,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
         await setTimeout(250);
         jobs = await state();
       }
-      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done", "done", "done", "done"], JSON.stringify(jobs));
+      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done", "done", "done", "done", "done", "canceled"], JSON.stringify(jobs));
       assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 5]]);
       assert.equal(jobs[1]?.omitCaptions, true);
       assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
@@ -96,11 +103,13 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(jobs[3]?.result?.videoRoute, "cef-vulkan");
       assert.equal(jobs[3]?.result?.outputColorProfile, "rec709");
       assert.deepEqual([jobs[4]?.kind, jobs[4]?.coverFrame, jobs[4]?.result?.videoRoute, jobs[4]?.result?.frames, jobs[4]?.result?.hasAudio], ["cover", 6, "cef-vulkan", 1, false]);
-      assert.deepEqual(jobs.slice(5).map(job => [job.sequence, job.result?.videoRoute, job.result?.frames]), [["alternativa.html", "cef-vulkan", 1], ["index.html", "cef-vulkan", 1]]);
+      assert.deepEqual(jobs.slice(5, 7).map(job => [job.sequence, job.result?.videoRoute, job.result?.frames]), [["alternativa.html", "cef-vulkan", 1], ["index.html", "cef-vulkan", 1]]);
+      assert.deepEqual([jobs[7]?.result?.videoRoute, jobs[7]?.result?.frames], ["cef-vulkan", 4]);
+      assert.equal(jobs.at(-1)?.result, null);
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), withColor);
       assert.equal(await readFile(join(dir, "alternativa.html"), "utf8"), alternate);
-      assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
+      assert.equal((await readdir(dir)).some(name => name.includes(".partial") || name === "cancelada.mp4"), false);
       const tracks = (name: string): Array<Record<string, number | string>> => JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
         "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames,color_space,color_transfer,color_primaries,color_range", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;
       const video = tracks("trecho.mp4").find(stream => stream.codec_type === "video")!;
@@ -157,6 +166,27 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       const orange = sample("um.mp4", "0", 30, 30, true);
       const blue = sample("dois.mp4", "0", 30, 30, true);
       assert.ok(orange[0]! > orange[2]! + 60 && blue[2]! > blue[0]! + 60, `saídas de sequências distintas: ${[...orange]} × ${[...blue]}`);
+      for (const [master, excerpt] of [["0.5", "0"], ["0.75", "0.25"]] as const) {
+        for (const [x, y] of [[30, 30], [118, 108], [196, 174]]) {
+          const reference = sample("master.mp4", master, x!, y!, true);
+          const exported = sample("paridade.mp4", excerpt, x!, y!, true);
+          assert.equal(reference.length, 16);
+          assert.equal(exported.length, 16);
+          assert.ok(reference.every((value, i) => Math.abs(value - exported[i]!) <= 15), JSON.stringify({ master, excerpt, x, y, reference: [...reference], exported: [...exported] }));
+        }
+      }
+      const pcmOf = (name: string) => execFileSync(ffmpeg, ["-v", "error", "-nofind_stream_info", "-i", join(dir, name), "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { maxBuffer: 1 << 20 });
+      const masterAudio = pcmOf("master.mp4"), excerptAudio = pcmOf("paridade.mp4");
+      const rangeTracks = tracks("paridade.mp4");
+      assert.ok(Math.abs(Number(rangeTracks.find(track => track.codec_type === "audio")?.duration) - 1 / 3) < 0.002);
+      for (const first of [256, 13440]) {
+        let cross = 0, inputPower = 0, outputPower = 0;
+        for (let i = first; i < first + 2048; i++) {
+          const input = masterAudio.readFloatLE((24000 + i) * 4), output = excerptAudio.readFloatLE(i * 4);
+          cross += input * output; inputPower += input ** 2; outputPower += output ** 2;
+        }
+        assert.ok(cross / Math.sqrt(inputPower * outputPower) > 0.98, `sincronismo do trecho na amostra ${first}`);
+      }
     } finally { release.resolve(); await server.close(); }
   });
 });
