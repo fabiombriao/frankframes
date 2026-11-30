@@ -816,7 +816,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
-  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-audio-role", "data-track"];
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-preserve-pitch", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-audio-role", "data-track"];
   const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
   const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;

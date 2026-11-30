@@ -1372,6 +1372,7 @@ data: ${JSON.stringify(job)}
         end: clip.end ?? null,
         offset: clip.offset,
         playbackRate: clip.playbackRate,
+        preservePitch: clip.preservePitch !== false,
         frameInterpolation: clip.frameInterpolation ?? null,
         videoDenoise: clip.videoDenoise ?? 0,
         videoStabilize: clip.videoStabilize ?? 0,

@@ -67,6 +67,17 @@ test("fades rápidos pela interface mudam o áudio e desfazem sem mover o clip",
       assert.equal(energy(after, 1.2, 1.4), energy(before, 1.2, 1.4));
       assert.equal((await post('/api/undo')).status, 200); assert.equal(await readFile(entry, 'utf8'), original); assert.deepEqual(await audio(), before);
       assert.equal((await post('/api/redo')).status, 200); assert.equal(await readFile(entry, 'utf8'), changed); assert.deepEqual(await audio(), after);
+      await page.waitForFunction(() => (document.querySelector("#fieldFadeIn") as HTMLInputElement)?.value === "0.5");
+      await page.waitForSelector("#fieldPreservePitch", { visible: true });
+      assert.equal(await page.$eval("#fieldPreservePitch", element => (element as HTMLInputElement).checked), true);
+      await page.locator("#fieldPreservePitch").click();
+      const savedPitch = page.waitForResponse(reply => reply.url().endsWith("/api/clips/a") &&
+        reply.request().postData()?.includes("data-preserve-pitch") === true);
+      await page.locator("#applyButton").click();
+      assert.equal((await savedPitch).status(), 200);
+      assert.match(await readFile(entry, "utf8"), /data-preserve-pitch="false"/);
+      assert.equal((await post("/api/undo")).status, 200);
+      assert.equal(await readFile(entry, "utf8"), changed);
     } finally { await browser.close(); await studio.close(); }
   });
 });

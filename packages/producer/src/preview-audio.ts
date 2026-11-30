@@ -42,6 +42,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       duration: clip.authoredDuration ?? Math.max(0, prepared.seconds - start),
       offset: clip.offset,
       playbackRate: clip.playbackRate,
+      ...(clip.preservePitch === false ? { preservePitch: false } : {}),
       volume: (clip.volume ?? 1) * (track?.mute || (anySolo && !track?.solo) ? 0 : (track?.gain ?? 1)),
       ...(track !== undefined ? { mixerTrack: { gain: track.gain, mute: track.mute } } : {}),
       ...(clip.audioRole !== undefined ? { role: clip.audioRole } : {}),

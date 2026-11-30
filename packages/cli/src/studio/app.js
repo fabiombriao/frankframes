@@ -62,6 +62,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   const fieldFadeOut = document.getElementById("fieldFadeOut");
   const fieldRole = document.getElementById("fieldRole");
   const fieldRate = document.getElementById("fieldRate");
+  const fieldPreservePitch = document.getElementById("fieldPreservePitch");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -354,6 +355,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       volume: asNumber(raw.volume),
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
+      preservePitch: raw.preservePitch !== false,
       frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
       videoDenoise: asNumber(raw.videoDenoise) ?? 0,
       videoStabilize: asNumber(raw.videoStabilize) ?? 0,
@@ -846,6 +848,8 @@ import { setupTranscriptReview } from "/transcript-review.js";
     document.getElementById("silenceClip").hidden = !clip.editable || !clip.hasAudio;
     fieldRole.value = clip.role ?? "";
     showField(fieldRate, formatNumber(clip.playbackRate));
+    document.getElementById("pitchField").hidden = !clip.hasAudio || !clip.editable;
+    fieldPreservePitch.checked = clip.preservePitch;
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
     document.getElementById("interpolationField").hidden = hideVideoEffects;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
@@ -2803,6 +2807,9 @@ import { setupTranscriptReview } from "/transcript-review.js";
       })),
     );
     const attributes = changes.attributes;
+    if (!document.getElementById("pitchField").hidden && fieldPreservePitch.checked !== clip.preservePitch) {
+      attributes["data-preserve-pitch"] = fieldPreservePitch.checked ? null : "false";
+    }
     if (fieldInterpolation.value !== fieldInterpolation.dataset.shown) attributes["data-frame-interpolation"] = fieldInterpolation.value || null;
     if (fieldLabel.value !== fieldLabel.defaultValue) attributes["data-ff-label"] = fieldLabel.value || null;
     if (fieldGainDb.value !== fieldGainDb.dataset.shown) {

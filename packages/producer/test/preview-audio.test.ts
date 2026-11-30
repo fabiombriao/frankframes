@@ -23,6 +23,44 @@ import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
 
+test("EDT-142 preview e exportação mantêm a duração com tom fixo ou proporcional à velocidade", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-pitch-preview-");
+  const sampleRate = 48_000;
+  await run(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4", join(dir, "tone.wav")]);
+  const pcm = async (file: string) => (await run(pair.ffmpeg, ["-v", "error", "-i", file, "-f", "s16le", "-ac", "1", "-ar", String(sampleRate), "pipe:1"], { encoding: "buffer", maxBuffer: 1_000_000 })).stdout;
+  const keys = new Set<string>();
+  for (const rate of [0.5, 2]) for (const preserve of [true, false]) {
+    const html = `<main data-composition-id="x" data-duration="1.5" data-audio-normalization="false"><audio data-clip-id="a" src="tone.wav" data-start="0.25" data-duration="1" data-offset="0.5" data-playback-rate="${rate}"${preserve ? "" : ' data-preserve-pitch="false"'}></audio></main>`;
+    const composition = loadComposition(html);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const prepared = { composition, entryDir: dir, seconds: 1.5 };
+    const clips = audioClipsFor(prepared);
+    assert.equal(clips[0]?.preservePitch, preserve ? undefined : false);
+    const preview = await renderPreviewAudio({ prepared, ffmpeg: pair.ffmpeg, cacheDir: join(dir, "cache") });
+    assert.ok(preview && "key" in preview);
+    assert.equal(preview.cached, false);
+    keys.add(preview.key);
+    const output = join(dir, `output-${rate}-${preserve}.wav`);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 1.5, outPath: output, format: "wav", loudness: false });
+    const [previewPcm, exportPcm] = await Promise.all([pcm(preview.file), pcm(output)]);
+    assert.deepEqual(previewPcm, exportPcm);
+    assert.equal(exportPcm.length, 1.5 * sampleRate * 2);
+    assert.ok(exportPcm.subarray(0, 0.24 * sampleRate * 2).every(value => value === 0));
+    assert.ok(exportPcm.subarray(1.26 * sampleRate * 2).every(value => value === 0));
+    let rising = 0;
+    for (let sample = 0.5 * sampleRate; sample < sampleRate; sample++) {
+      if (exportPcm.readInt16LE(sample * 2 - 2) < 0 && exportPcm.readInt16LE(sample * 2) >= 0) rising++;
+    }
+    const measuredHz = rising * 2;
+    const expectedHz = 440 * (preserve ? 1 : rate);
+    assert.ok(Math.abs(measuredHz - expectedHz) < 8, `${measuredHz} Hz para taxa ${rate}, preservar=${preserve}`);
+  }
+  assert.equal(keys.size, 4);
+  const invalid = loadComposition('<main data-composition-id="x" data-duration="1"><div data-clip-id="a" data-start="0" data-duration="1" data-preserve-pitch="false"></div></main>');
+  assert.ok(invalid.diagnostics.some(item => item.code === "E_AUDIO_PITCH_INVALID"));
+});
+
 test("cortes com velocidade alterada preservam áudio, fade e ducking", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;
   const dir = await tempDir(t, "ff-speed-split-audio-");

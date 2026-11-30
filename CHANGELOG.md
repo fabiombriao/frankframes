@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O Studio permite manter ou alterar o tom com a velocidade do clipe. Preview e exportação usam a mesma escolha (EDT-142).
+
 - A galeria de transições do Studio mostra previews e aceita arrastar um preset para o clipe que entra, com validação da composição e Desfazer (EDT-141).
 - O inspetor mostra a curva de interpolação entre keyframes, edita Bézier pelo gráfico e copia movimento visual entre clipes com um único Desfazer (EDT-141).
 

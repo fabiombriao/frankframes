@@ -37,8 +37,9 @@ export interface AudioClip {
   duration: number;
   /** Quanto cortar do início da fonte, em segundos. */
   offset: number;
-  /** 0.5 a 2.0; fora disso, clampar e registrar warning. */
+  /** 0.1 a 10; fora disso, clampar e registrar warning. */
   playbackRate: number;
+  preservePitch?: boolean;
   /** Ganho linear, 1 = 0 dB. */
   volume: number;
   fadeIn?: number;
@@ -313,7 +314,11 @@ export function buildAudioGraph(
       // Preserva descontinuidades da fonte antes de reconstruir timestamps por amostra.
       `aresample=${sampleRate}:async=1:min_hard_comp=0.001`,
     ];
-    chain.push(...atempoChain(rate));
+    if (clip.preservePitch === false && Math.abs(rate - 1) > 1e-9) {
+      chain.push(`asetrate=${Math.round(sampleRate * rate)}`, `aresample=${sampleRate}`, "asetpts=N/SR/TB");
+    } else {
+      chain.push(...atempoChain(rate));
+    }
     chain.push(`volume=${fmt(clip.volume)}`);
 
     if (clip.keyframes !== undefined && clip.keyframes.length > 0) {

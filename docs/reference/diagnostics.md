@@ -8,6 +8,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_ANIMATION_ANCHOR_INVALID` | erro | contrato |
 | `E_ATTRIBUTE_INVALID` | erro | edição |
 | `E_AUDIO_MIXER_INVALID` | erro | contrato |
+| `E_AUDIO_PITCH_INVALID` | erro | contrato |
 | `E_AUDIO_TRUE_PEAK` | erro | render |
 | `E_AUTHORING` | erro | render |
 | `E_BACKGROUND_UNSUPPORTED` | erro | edição |

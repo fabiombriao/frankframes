@@ -71,6 +71,7 @@ um clip comum não cria outro clip e avisa (`W_NESTED_START_IGNORED`, §7b.2).
 | `data-animation-elapsed` / `data-animation-duration` | Segundos finitos não negativos: tempo decorrido no início visível e duração original do motion. Decorrido positivo exige duração explícita; o intervalo visível deve caber nela, inclusive após probe. Valores inválidos geram `E_ANIMATION_ANCHOR_INVALID`. O motion usa a duração original e sua origem antecede o início visível pelo tempo decorrido. |
 | `data-offset` | instante dentro da fonte, segundos ≥ 0. **Nome único** para esse conceito |
 | `data-playback-rate` | `[0.1, 10]`; fora da faixa é aviso + clamp |
+| `data-preserve-pitch` | Áudio ou vídeo. `true` (padrão) conserva o tom ao mudar velocidade. `false` deixa a frequência acompanhar a taxa. |
 | `data-frame-interpolation` | Em `<video>` com velocidade de `0.25` até menos de `1`, aceita `fast`, `medium` e `slow`. Ausente desliga a interpolação. |
 | `data-video-denoise` | Intensidade de `0` a `10` em `<video src>`. Zero ou ausência desliga. |
 | `data-video-stabilize` | Intensidade de `0` a `100` em `<video src>`. Zero ou ausência desliga. |
@@ -1090,7 +1091,7 @@ restaurando instante e estado de play como descrito acima; só a abertura é pau
 Vídeos sem `data-has-audio="false"` são sondados na preparação: apenas streams de áudio existentes entram no mix do preview e da exportação. O atributo é opcional; `false` desativa o áudio mesmo quando existe. Falhas de sondagem e mídia ausente continuam sendo erros.
 
 **Áudio no preview** é o mesmo mix do render (mesmo grafo: volume, fades, `data-offset`,
-`data-playback-rate` com tom preservado, `data-keyframes`, ducking de `music` sob `voice` e loudnorm de
+`data-playback-rate`, controle **Preservar tom** (`data-preserve-pitch`), `data-keyframes`, ducking de `music` sob `voice` e loudnorm de
 entrega), feito pelo FFmpeg em WAV e guardado em `cache/preview-audio/<sha256>.wav`. A publicação é atômica e exclusiva: mixes concorrentes nunca sobrescrevem um WAV existente; o arquivo reutilizado deve ser WAV regular e completo, senão o erro é informado. A chave só muda quando
 muda algo que entra no mix (faixas, tempos, arquivos de mídia), então editar texto ou layout não refaz o
 áudio. O navegador toca o WAV pelo Web Audio, sincronizado com o relógio ao vivo, e recomeça o som quando a
