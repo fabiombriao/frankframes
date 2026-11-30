@@ -101,6 +101,7 @@ export function resolveMotion(
   // Transições (§7b.10): o plano de B diz também o que A faz, e A pode ser processado antes de B.
   const transitions = new Map<MotionSource, TransitionPlan>();
   const partnerPlans = new Map<string, Planned[]>();
+  const partnerWindows = new Map<string, Array<{ plan: string; start: number; end: number }>>();
   for (const source of sources) {
     if (source.attrs.transition === undefined || !source.own || source.split !== undefined || source.tag === "audio") continue;
     const clip = byId.get(source.clipId);
@@ -109,7 +110,15 @@ export function resolveMotion(
     transitions.set(source, found);
     if (typeof found === "object" && found.partner !== undefined) {
       const list = partnerPlans.get(found.partner.id) ?? [];
-      list.push(found.partner.plan);
+      // Janelas não sobrepostas podem ser partes da mesma transição dividida.
+      // Janelas simultâneas continuam gerando conflito, mesmo com curvas iguais.
+      const signature = JSON.stringify(found.partner.plan);
+      const windows = partnerWindows.get(found.partner.id) ?? [];
+      const matching = windows.filter(window => window.plan === signature);
+      const start = clip.start!, end = clip.end!;
+      if (matching.length === 0 || matching.some(window => start < window.end - EPS && end > window.start + EPS)) list.push(found.partner.plan);
+      windows.push({ plan: signature, start, end });
+      partnerWindows.set(found.partner.id, windows);
       partnerPlans.set(found.partner.id, list);
     }
   }
@@ -665,7 +674,10 @@ function planTransition(
   const dB = clip.end - clip.start;
   const dA = partner.end - partner.start;
   const smallest = Math.min(dA, dB);
-  if (overlap > smallest + EPS) {
+  // Uma janela explícita pode terminar antes da transição original: o próximo
+  // clipe dividido continua a curva a partir de transitionElapsed.
+  const truncatedWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && dB < overlap;
+  if (overlap > dA + EPS || (overlap > dB + EPS && !truncatedWindow)) {
     error(
       CODES.MOTION_OUT_OF_RANGE,
       `a sobreposição de ${overlap} s em ${where} passa da duração do menor clip (${round6(smallest)} s)`,

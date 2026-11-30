@@ -614,6 +614,8 @@ gramática e `curve` são as de §7b.4; as curvas, as de §7b.11.
 
 **Janela original opcional.** B pode trazer juntos `data-transition-duration` (duração original positiva, em segundos) e `data-transition-elapsed` (tempo não negativo já decorrido no início da sobreposição visível). A soma deste tempo com a sobreposição atual não pode ultrapassar a duração original. Valores ausentes em par preservam o comportamento antigo; par incompleto, inválido ou sem `data-transition` produz `E_ANIMATION_ANCHOR_INVALID`. As curvas completas dos dois parceiros mantêm a duração original e são deslocadas para coincidir com a janela visível, inclusive com as âncoras `data-animation-elapsed` dos clips. O aparo da entrada conserva a janela original; aparar a saída dentro da sobreposição é recusado com diagnóstico identificando a entrada, que permanece intacta. Cortes que eliminam a sobreposição ou não preservam conteúdo são recusados. Alterar ou remover a transição descarta estas referências.
 
+Ao dividir o clip de entrada durante a transição, cada parte conserva a referência ao mesmo parceiro e uma janela da curva original. A primeira parte pode terminar antes do fim da sobreposição quando possui as duas referências de janela; a seguinte registra o tempo decorrido no ponto da divisão. Janelas consecutivas que representam a mesma curva compartilham o movimento do parceiro, enquanto transições simultâneas conflitantes continuam sendo rejeitadas. A divisão do clip de saída dentro da sobreposição ainda é recusada.
+
 **Validação** (`E_TRANSITION_PARTNER`, com `clipId` de B e hint `use data-start="<id-anterior> - 0.5"`):
 
 - o `data-start` de B não é uma referência com deslocamento negativo (`"a - 0.5"`);

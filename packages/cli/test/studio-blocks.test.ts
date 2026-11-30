@@ -74,6 +74,26 @@ test("divisão com transição e automação persiste no histórico e na reabert
     } finally { await reopened.close(); }
   }));
 
+test("divisão dentro da transição persiste no histórico do Studio", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = `<!doctype html><main data-composition-id="main" data-duration="8"><div data-clip-id="a" data-start="0" data-duration="3"></div><video data-clip-id="b" src="v.mp4" data-start="a - 1" data-duration="4" data-transition="empurrar"></video></main>`;
+    await writeFile(entry, source, "utf8");
+    const cut = await post(`${server.url}api/clips/b/split`, { at: 2.5 });
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-transition-elapsed="0\.5"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    const reopened = await startStudio({ entry });
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as { clips: Array<{ id: string }> };
+      assert.ok(data.clips.some(clip => clip.id === cut.json.id));
+      assert.equal(await readFile(entry, "utf8"), saved);
+    } finally { await reopened.close(); }
+  }));
+
 test("divisão com fade e volume preserva histórico do Studio", () =>
   withStudio(async (server, _dir, entry) => {
     const source = `<main data-composition-id="main" data-duration="6"><audio data-clip-id="a" src="a.wav" data-start="2" data-duration="4" data-fade-in="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":1,"volume":0.4},{"time":4,"volume":1}]'></audio></main>`;

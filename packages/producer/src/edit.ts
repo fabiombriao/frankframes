@@ -807,7 +807,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   }
   const partnerId = incoming && clip.startExpr.kind === "reference" ? clip.startExpr.refId : undefined;
   const partner = partnerId === undefined ? undefined : all.find(c => c.id === partnerId);
-  if ((incoming && (partner?.end === undefined || at < partner.end)) || outgoing.some(c => c.start === undefined || at > c.start)) {
+  if ((incoming && partner?.end === undefined) || outgoing.some(c => c.start === undefined || at > c.start)) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de transição ou parceiro não resolvido`);
   }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
@@ -835,6 +835,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   const referrers = referrersOf(all, new Set([clipId]), source, "E_SPLIT_UNSUPPORTED");
 
   const first = at - clip.start;
+  const splitIncoming = incoming && partner?.end !== undefined && at < partner.end;
   const copyAttributes: Record<string, string | null> = {
     "data-clip-id": newId,
     "data-start": clipId,
@@ -844,6 +845,14 @@ export function splitClip(source: string, request: SplitRequest): string {
     "data-transition-duration": null,
     "data-transition-elapsed": null,
   };
+  if (splitIncoming && partnerId !== undefined && partner?.end !== undefined) {
+    const overlap = partner.end - clip.start;
+    const transitionElapsed = clip.transitionElapsed ?? 0;
+    copyAttributes["data-start"] = `${partnerId}${refSuffix(-(partner.end - at))}`;
+    copyAttributes["data-transition"] = attr(originalNode, "data-transition")!;
+    copyAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? overlap);
+    copyAttributes["data-transition-elapsed"] = seconds(transitionElapsed + first);
+  }
   if (anchored) {
     copyAttributes["data-fade-in"] = attr(originalNode, "data-fade-in") ?? null;
     copyAttributes["data-fade-elapsed"] = seconds(elapsed + first);
@@ -867,6 +876,10 @@ export function splitClip(source: string, request: SplitRequest): string {
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
   const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
+  if (splitIncoming && partner?.end !== undefined) {
+    firstAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? (partner.end - clip.start));
+    firstAttributes["data-transition-elapsed"] = seconds(clip.transitionElapsed ?? 0);
+  }
   if (anchored) {
     firstAttributes["data-fade-out"] = attr(originalNode, "data-fade-out") ?? null;
     firstAttributes["data-fade-elapsed"] = seconds(elapsed);

@@ -111,7 +111,45 @@ test("split fora de transições preserva amostras e vizinhos", () => {
   for (const id of ["a", "c", "d"]) assert.equal(after.clips.find(c => c.id === id)!.start, before.clips.find(c => c.id === id)!.start);
   assert.match(result, /data-start="b2 - 1"/);
   for (const at of [3, 6]) assert.doesNotThrow(() => splitClip(source, {clipId:"b", at, newId:"b2"}));
-  for (const at of [2.5, 6.5]) assert.throws(() => splitClip(source, {clipId:"b", at, newId:"b2"}), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED");
+  assert.throws(() => splitClip(source, {clipId:"b", at: 6.5, newId:"b2"}), (e: unknown) => e instanceof EditError && e.code === "E_SPLIT_UNSUPPORTED");
+});
+
+test("split dentro da transição de entrada preserva curvas e parceiro", () => {
+  for (const preset of ["empurrar", "dissolver", "cortina", "zoom", "iris"]) {
+    const source = `<main data-composition-id="main" data-duration="10"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="${preset}"></div><div data-clip-id="c" data-start="b + 1" data-duration="1"></div></main>`;
+    const before = loadComposition(source);
+    assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+    const after = loadComposition(splitClip(source, { clipId: "b", at: 2.5, newId: "b2" }));
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    assert.equal(after.clips.find(clip => clip.id === "c")!.start, before.clips.find(clip => clip.id === "c")!.start);
+    for (const [oldId, newId, times] of [["a", "a", [2.1, 2.4, 2.6, 2.9]], ["b", "b", [2.1, 2.4]], ["b", "b2", [2.5, 2.6, 2.9, 3.1]]] as const) {
+      const oldClip = before.clips.find(clip => clip.id === oldId)!;
+      const newClip = after.clips.find(clip => clip.id === newId)!;
+      if (before.motion[oldId] === undefined) {
+        assert.equal(after.motion[newId], undefined);
+        continue;
+      }
+      for (const time of times) assert.deepEqual(sampleTracks(after.motion[newId]![0]!, time - newClip.start! + (newClip.animationElapsed ?? 0)), sampleTracks(before.motion[oldId]![0]!, time - oldClip.start! + (oldClip.animationElapsed ?? 0)), `${preset}, ${newId}, ${time}`);
+    }
+  }
+});
+
+test("divisões sucessivas na transição mantêm curvas e áudio vinculado", () => {
+  const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="p" src="p.mp4" data-start="0" data-duration="3"></video><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="p - 1" data-duration="4" data-offset="1" data-transition="empurrar"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="2" data-duration="4" data-offset="1"></audio></main>`;
+  const before = loadComposition(source);
+  const once = splitLinkedClips(source, { groupId: "g", at: 2.5, newGroupId: "h", newIds: { v: "v2", a: "a2" } });
+  const twice = splitLinkedClips(once, { groupId: "h", at: 2.75, newGroupId: "i", newIds: { v2: "v3", a2: "a3" } });
+  const after = loadComposition(twice);
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  for (const time of [2.1, 2.4, 2.5, 2.6, 2.75, 2.9, 3.1]) {
+    const video = after.clips.find(clip => ["v", "v2", "v3"].includes(clip.id) && clip.start! <= time && time < clip.end!)!;
+    const audio = after.clips.find(clip => ["a", "a2", "a3"].includes(clip.id) && clip.start! <= time && time < clip.end!)!;
+    assert.ok(video && audio, String(time));
+    assert.ok(Math.abs(video.offset + time - video.start! - (1 + time - 2)) < 1e-9);
+    assert.ok(Math.abs(audio.offset + time - audio.start! - (1 + time - 2)) < 1e-9);
+    assert.deepEqual(sampleTracks(after.motion[video.id]![0]!, time - video.start! + (video.animationElapsed ?? 0)), sampleTracks(before.motion.v![0]!, time - 2));
+    assert.deepEqual(sampleTracks(after.motion.p![0]!, time), sampleTracks(before.motion.p![0]!, time));
+  }
 });
 
 test("split divide o clip, ajusta offset de mídia e mantém o resto da timeline", () => {

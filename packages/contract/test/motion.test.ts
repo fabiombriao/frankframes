@@ -1217,6 +1217,12 @@ test("transição empurrar: data-exit em A sobreposto a [D_A−d, D_A] é E_MOTI
   assert.ok(codes(c).includes("E_MOTION_OVERLAP"), JSON.stringify(c.diagnostics));
 });
 
+test("transições simultâneas iguais sobre o mesmo parceiro continuam conflitantes", () => {
+  const c = loadComposition(root('<div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 1" data-duration="3" data-transition="empurrar"></div><div data-clip-id="c" data-start="a - 1" data-duration="3" data-transition="empurrar"></div>'));
+  assert.equal(c.ok, false);
+  assert.ok(codes(c).includes("E_MOTION_OVERLAP"), JSON.stringify(c.diagnostics));
+});
+
 test("transição empurrar: A com data-enter próprio convive (trilhas em intervalos diferentes)", () => {
   const c = pair('data-transition="empurrar"', "a - 0.5", 'data-enter="surgir"');
   assert.equal(c.ok, true, JSON.stringify(c.diagnostics));

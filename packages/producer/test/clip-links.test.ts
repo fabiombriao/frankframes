@@ -129,7 +129,12 @@ test("corte vinculado preserva referências entre membros sobrepostos", () => {
 test("corte conjunto recusa casos sem equivalência comprovada", () => {
   const base = linkClips(`<main data-composition-id="main" data-duration="10"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="5"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="5"></audio></main>`, ["v", "a"], "g");
   const req = { groupId: "g", at: 2, newGroupId: "g2", newIds: { v: "v2", a: "a2" } };
-  for (const input of [base.replace('</video>', '<source src="x"></video>'), base.replace('data-clip-id="v"', 'id="visual" data-clip-id="v"'), base.replace('data-clip-id="a"', 'data-fade-in="3" data-playback-rate="1.5" data-clip-id="a"'), base.replace('src="a.wav" data-start="0"', 'src="a.wav" data-start="v"')]) assert.throws(() => splitLinkedClips(input, req));
+  for (const input of [base.replace('</video>', '<source src="x"></video>'), base.replace('data-clip-id="v"', 'id="visual" data-clip-id="v"'), base.replace('src="a.wav" data-start="0"', 'src="a.wav" data-start="v"')]) assert.throws(() => splitLinkedClips(input, req));
+  const faded = base.replace('data-clip-id="a"', 'data-fade-in="3" data-playback-rate="1.5" data-clip-id="a"');
+  const second = loadComposition(splitLinkedClips(faded, req)).clips.find(clip => clip.id === "a2")!;
+  assert.equal(second.offset, 3);
+  assert.equal(second.fadeElapsed, 2);
+  assert.equal(second.fadeDuration, 5);
   assert.throws(() => splitLinkedClips(base, { ...req, at: 0 }));
   assert.throws(() => splitLinkedClips(base, { ...req, newIds: { v: "v2", a: "v2" } }));
 });
