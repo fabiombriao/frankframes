@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { searchAllIssues } from "./jira-search.ts";
+import { readIssueComments } from "./jira-comments.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const BACKLOG = `${ROOT}jira/backlog.json`;
@@ -269,6 +270,12 @@ async function main(): Promise<void> {
     if (description !== undefined) {
       const text = typeof description === "string" ? description : JSON.stringify(description, null, 2);
       process.stdout.write(`---\n${text}\n`);
+    }
+    const comments = await readIssueComments(key, api);
+    process.stdout.write(`---\nComentários (${comments.length}):\n`);
+    for (const comment of comments) {
+      const text = typeof comment.body === "string" ? comment.body : JSON.stringify(comment.body, null, 2);
+      process.stdout.write(`\n${comment.created}\n${text}\n`);
     }
     return;
   }
