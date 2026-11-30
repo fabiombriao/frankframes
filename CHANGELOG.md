@@ -4,6 +4,9 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A Biblioteca gera proxies e usa a versão leve na prévia de clipes compatíveis. O Studio reutiliza quadros prontos durante exportações e análises e retoma extrações interrompidas depois que a GPU é liberada. O master usa a mídia original (EDT-127).
+- A prévia mantém o quadro correto quando a conversão de milissegundos retorna um valor ligeiramente menor que o limite exato do quadro (EDT-127).
+
 - Proxies de vídeo limitam o lado maior a 960 px com proporção preservada, inclusive na orientação vertical (EDT-127).
 
 - A geração de proxies AV1 usa CUDA/NVENC quando a NVIDIA é exposta pelo WSL. A inspeção de quadros e cenas informa quando o ambiente expõe DXG e a rota exige Vulkan (EDT-113, EDT-127).

@@ -10,6 +10,8 @@ import type { ExtractOptions } from "./media.ts";
 
 /** Cache de frames extraídos, endereçado pelo conteúdo da fonte + janela. */
 export interface FrameCacheOptions {
+  /** Agenda somente a extração de uma chave ausente; hits e leitores concorrentes não abrem uma tarefa nova. */
+  scheduleExtraction?: (extract: (signal: AbortSignal | undefined) => Promise<CachedExtraction>, signal?: AbortSignal) => Promise<CachedExtraction>;
   /** Raiz do cache. Padrão: `<assetHome>/cache/frames`. */
   root?: string;
   /** Teto de disco; o mais antigo sai primeiro. Padrão: 2 GiB. */
@@ -148,6 +150,7 @@ async function extractInto(
     let frameCount: number;
     try {
       ({ frameCount } = await extractFrames({ ...options, outDir: temp }));
+      options.signal?.throwIfAborted();
       await writeFile(join(temp, ".complete"), String(frameCount), "utf8");
     } catch (error) {
       // missingOk: se a extração falhou antes de criar o diretório, o temporário nem existe. Falha de remoção vai
@@ -223,7 +226,8 @@ export async function extractFramesCached(
 
     const running = inFlight.get(dir);
     if (running === undefined) {
-      const promise = extractInto(options, root, dir);
+      const extract = (signal: AbortSignal | undefined) => extractInto({ ...options, signal }, root, dir);
+      const promise = options.scheduleExtraction ? options.scheduleExtraction(extract, options.signal) : extract(options.signal);
       const entry: InFlight = { promise, ownerAborted: () => options.signal?.aborted === true };
       inFlight.set(dir, entry);
       try {

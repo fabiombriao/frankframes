@@ -11,6 +11,7 @@ import { resolveFfmpeg } from "@frankframes/producer";
 import type { RenderResult } from "@frankframes/producer";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import { startStudio } from "../src/studio-server.ts";
+import { runStudioPreviewExtraction, runStudioPrimary } from "../src/studio-proxy.ts";
 
 const src = "assets/video.mov";
 const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"></head><body>
@@ -135,6 +136,44 @@ test("proxy em um projeto libera sua tarefa antes do export de outro projeto", {
       } finally { finish.resolve(); await exporter.close(); }
     } finally { await editor.close(); }
   }));
+
+test("timeline retoma extração preemptada e aguarda limpeza antes de liberar o export", { timeout: 5000 }, async () => {
+  const started = Promise.withResolvers<void>();
+  const rendering = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const lifetime = new AbortController();
+  const calls: string[] = [];
+  const extraction = runStudioPreviewExtraction(async signal => {
+    if (calls.length) {
+      calls.push("preview retomado");
+      return "quadros prontos";
+    }
+    calls.push("preview começou");
+    started.resolve();
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    calls.push("preview limpo");
+    signal.throwIfAborted();
+    assert.fail("a primeira extração deveria ceder lugar");
+  }, lifetime.signal);
+  await started.promise;
+  const exported = runStudioPrimary(async () => {
+    calls.push("export começou");
+    rendering.resolve();
+    await finish.promise;
+    calls.push("export terminou");
+  });
+  try {
+    await rendering.promise;
+    assert.deepEqual(calls, ["preview começou", "preview limpo", "export começou"]);
+    const revoked = new AbortController();
+    const waiting = runStudioPreviewExtraction(async () => assert.fail("preview cancelado abriu FFmpeg"), revoked.signal);
+    revoked.abort();
+    await assert.rejects(waiting, { name: "AbortError" });
+    finish.resolve();
+    assert.equal(await extraction, "quadros prontos");
+    assert.deepEqual(calls, ["preview começou", "preview limpo", "export começou", "export terminou", "preview retomado"]);
+  } finally { finish.resolve(); lifetime.abort(); await Promise.allSettled([exported, extraction]); }
+});
 
 test("interface da Biblioteca alterna o endereço da prévia pelo botão de proxy", { timeout: 30000 }, async t => {
   let executablePath: string;

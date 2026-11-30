@@ -2,11 +2,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { extractFrames } from "../src/media.ts";
-import { openSession, openSessionFor, resolveChrome, startServer } from "../src/index.ts";
+import { openSessionFor, resolveChrome, startServer } from "../src/index.ts";
 import { assetPath } from "../src/home.ts";
 import type { MediaManifest } from "../src/media.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
@@ -15,6 +15,31 @@ const run = promisify(execFile);
 const ffmpeg = assetPath("ffmpeg", "bin", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("seek no limite do quadro mostra o quadro exato mesmo com fração em milissegundos", { timeout: 30000 }, async t => {
+  try { await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
+  const dir = await tempDir(t, "ff-preview-exact-frame-");
+  const media = join(dir, "media");
+  await mkdir(join(media, "v"), { recursive: true });
+  // O teste verifica a seleção do endereço do quadro. O navegador reconhece a imagem pelos bytes.
+  const pixel = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+  for (const frame of [0, 12, 13]) await writeFile(join(media, "v", String(frame).padStart(6, "0") + ".jpg"), pixel);
+  await writeFile(join(dir, "index.html"), '<html><body><video data-clip-id="v" style="width:32px;height:32px"></video></body></html>');
+  const fps = { num: 30, den: 1 };
+  const manifest: MediaManifest = { fps, clips: [{ clipId: "v", start: 0, offset: 0, duration: 1, playbackRate: 1, dir: "v", frameCount: 30 }] };
+  const server = await startServer(dir, { mediaRoot: media, manifest, live: true, preview: { fps, frames: 30, autoplay: false } });
+  try {
+    const session = await openSessionFor(server, { url: server.url, viewport: { width: 64, height: 64 }, gpu: "software" });
+    try {
+      const frame = (ms: number) => session.evaluate<string>(`(async () => {
+        await window.__ff.seek(${ms});
+        return document.querySelector("img[data-ff-media]").src;
+      })()`);
+      assert.match(await frame(13 * 1000 / 30 - 0.25), /\/000012\.jpg$/);
+      assert.match(await frame(13 * 1000 / 30), /\/000013\.jpg$/);
+    } finally { await session.close(); }
+  } finally { await server.close(); }
+});
 
 test("preview toca o vídeo fora de banda em tempo real", { timeout: 300_000 }, async (t) => {
   try {

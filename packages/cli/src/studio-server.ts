@@ -1,7 +1,7 @@
 import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
 import { detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
 import type { ProxyResult } from "@frankframes/producer";
-import { runStudioPrimary, runStudioProxy, StudioProxies } from "./studio-proxy.ts";
+import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies } from "./studio-proxy.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
 import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
@@ -492,6 +492,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   const clients = new Set<ServerResponse>();
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
+  const previewLifetime = new AbortController();
   let preview: { mtimeMs: number; revision: number; proxyKey: string; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
@@ -723,6 +724,8 @@ data: ${JSON.stringify(job)}
     const prepared = await prepare({
       entry: entryPath,
       previewProxyFor: file => activeProxies.get(file),
+      schedulePreviewProxyExtraction: runStudioPreviewExtraction,
+      signal: previewLifetime.signal,
       readSource: (file) => readLocked(file, "utf8"),
       annotateSource: (source, file, host) => {
         if (file !== entryPath && host === undefined) return source;
@@ -4021,6 +4024,7 @@ data: ${JSON.stringify(job)}
   const studio: StudioServer = {
     url: `http://127.0.0.1:${address.port}/`,
     close: () => closing ??= (async () => {
+      previewLifetime.abort();
       if (debounce !== undefined) clearTimeout(debounce);
       debounce = undefined;
       watcher?.close();

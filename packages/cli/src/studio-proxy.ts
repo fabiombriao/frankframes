@@ -66,6 +66,28 @@ export class StudioProxies {
 // Os projetos abertos no mesmo processo compartilham a capacidade para proxies.
 let activeProxy: { abort: AbortController; done: Promise<void> } | undefined;
 let primaryJobs = 0;
+const slotWaiters = new Set<() => void>();
+
+function releaseSlot(): void {
+  if (primaryJobs || activeProxy) return;
+  for (const ready of slotWaiters) ready();
+}
+
+async function waitForSlot(signal: AbortSignal): Promise<void> {
+  while (primaryJobs || activeProxy) {
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        signal.removeEventListener("abort", abort);
+        slotWaiters.delete(ready);
+      };
+      const ready = () => { cleanup(); resolve(); };
+      const abort = () => { cleanup(); reject(signal.reason); };
+      slotWaiters.add(ready);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+  }
+}
 
 export async function runStudioProxy<T>(signal: AbortSignal, task: (signal: AbortSignal) => Promise<T>): Promise<T> {
   signal.throwIfAborted();
@@ -82,6 +104,18 @@ export async function runStudioProxy<T>(signal: AbortSignal, task: (signal: Abor
   } finally {
     activeProxy = undefined;
     resolve();
+    releaseSlot();
+  }
+}
+
+/** A timeline espera quando ocupada e retoma após uma preempção, mantendo os hits fora da fila. */
+export async function runStudioPreviewExtraction<T>(task: (signal: AbortSignal) => Promise<T>, signal = new AbortController().signal): Promise<T> {
+  for (;;) {
+    await waitForSlot(signal);
+    try { return await runStudioProxy(signal, task); }
+    catch (error) {
+      if (!(error instanceof ProxyError) || !["E_STUDIO_PROXY_BUSY", "E_STUDIO_PROXY_PREEMPTED"].includes(error.code)) throw error;
+    }
   }
 }
 
@@ -96,5 +130,6 @@ export async function runStudioPrimary<T>(task: () => Promise<T>): Promise<T> {
     return await task();
   } finally {
     primaryJobs--;
+    releaseSlot();
   }
 }

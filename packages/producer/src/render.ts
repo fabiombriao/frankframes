@@ -157,6 +157,7 @@ export interface PrepareOptions {
   probeVideoWithAudio?: typeof probeVideoWithAudio;
   /** O Studio pode escolher um derivado só para extrair os quadros do preview. */
   previewProxyFor?: (file: string) => ProxyResult | undefined;
+  schedulePreviewProxyExtraction?: Parameters<typeof extractFramesCached>[0]["scheduleExtraction"];
 }
 
 export interface PreparedComposition {
@@ -397,6 +398,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
             `libplacebo=${rgbVulkan}:custom_shader_path=preview-grade.hook`] : []),
         ] } : {}),
         ...(proxy?.route === "nvidia" ? { cudaFilters: direction ? [`transpose_cuda=dir=${direction}`] : [] } : {}),
+        ...(proxy ? { scheduleExtraction: options.schedulePreviewProxyExtraction } : {}),
         ...(grade === undefined ? {} : { colorGrade: { ...grade, mode: cpuGrade ? "cpu" : "vulkan" } }),
         expectDisplay: { width: media.displayWidth, height: media.displayHeight },
         ...(signal !== undefined ? { signal } : {}),

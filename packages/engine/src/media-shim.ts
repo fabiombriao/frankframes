@@ -203,7 +203,7 @@ export const MEDIA_SHIM_SOURCE = `(() => {
       const curve = entry.clip.speedCurve;
       const raw = entry.clip.freezeFrame ? 0 : curve ?
         Math.floor(sourceTimeAt(curve.elapsed + local, 1, curve.points) * fps + 1e-9) - entry.clip.advanceBefore :
-        Math.floor(local * entry.clip.playbackRate * fps);
+        Math.floor(local * entry.clip.playbackRate * fps + 1e-9);
       const index = entry.clip.reversePlayback ? entry.clip.frameCount - 1 - raw : raw;
       const frame = Math.max(0, Math.min(entry.clip.frameCount - 1, index));
       if (frame === entry.lastFrame) continue;

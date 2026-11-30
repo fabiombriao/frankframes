@@ -52,7 +52,10 @@ test("segunda extração do mesmo vídeo não chama o ffmpeg", { timeout: 300_00
   const cacheRoot = join(dir, "cache");
   await mkdir(cacheRoot, { recursive: true });
 
-  const options = { ffmpeg: pair.ffmpeg, input: clip, outDir: join(cacheRoot, "x"), fps: { num: 30, den: 1 }, offset: 0, duration: 1, root: cacheRoot };
+  let scheduled = 0;
+  const options: Parameters<typeof extractFramesCached>[0] = { ffmpeg: pair.ffmpeg, input: clip, outDir: join(cacheRoot, "x"),
+    fps: { num: 30, den: 1 }, offset: 0, duration: 1, root: cacheRoot,
+    scheduleExtraction: (extract, signal) => { scheduled++; return extract(signal); } };
   const first = await extractFramesCached(options);
   assert.equal(first.hit, false);
   assert.ok(first.frameCount >= 28);
@@ -64,6 +67,7 @@ test("segunda extração do mesmo vídeo não chama o ffmpeg", { timeout: 300_00
   assert.equal(second.hit, true);
   assert.equal(second.frameCount, first.frameCount);
   assert.equal(second.dir, first.dir);
+  assert.equal(scheduled, 1);
 });
 
 test("chave muda com janela e com conteúdo", () => {
