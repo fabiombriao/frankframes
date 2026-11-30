@@ -677,7 +677,10 @@ function planTransition(
   // Uma janela explícita pode terminar antes da transição original: o próximo
   // clipe dividido continua a curva a partir de transitionElapsed.
   const truncatedWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && dB < overlap;
-  if (overlap > dA + EPS || (overlap > dB + EPS && !truncatedWindow)) {
+  // Quando o preset não anima A, uma janela explícita de B pode começar antes
+  // da parte final de A: as partes anteriores continuam visíveis normalmente.
+  const passivePartnerWindow = clip.transitionDuration !== undefined && clip.transitionElapsed !== undefined && preset.buildPartner === undefined;
+  if ((overlap > dA + EPS && !passivePartnerWindow) || (overlap > dB + EPS && !truncatedWindow)) {
     error(
       CODES.MOTION_OUT_OF_RANGE,
       `a sobreposição de ${overlap} s em ${where} passa da duração do menor clip (${round6(smallest)} s)`,

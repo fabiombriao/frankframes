@@ -1194,6 +1194,14 @@ test("transição: d maior que a duração de um dos clips é E_MOTION_OUT_OF_RA
   assert.ok(codes(c).includes("E_MOTION_OUT_OF_RANGE"), JSON.stringify(c.diagnostics));
 });
 
+test("janela explícita só admite parceiro curto quando o preset não o anima", () => {
+  for (const [preset, expected] of [["dissolver", true], ["empurrar", false]] as const) {
+    const c = loadComposition(root(`<div data-clip-id="a" data-start="1" data-duration="0.5"></div><div data-clip-id="b" data-start="a - 1" data-duration="3" data-transition="${preset}" data-transition-duration="1" data-transition-elapsed="0"></div>`));
+    assert.equal(c.ok, expected, JSON.stringify(c.diagnostics));
+    if (!expected) assert.ok(codes(c).includes("E_MOTION_OUT_OF_RANGE"));
+  }
+});
+
 test("transição: dur e at não valem (a duração é a sobreposição)", () => {
   const dur = pair('data-transition="dissolver dur=1"');
   assert.equal(dur.ok, false);

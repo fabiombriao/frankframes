@@ -95,17 +95,22 @@ test("divisão durante transição preserva imagem CEF/Vulkan", { timeout: 180_0
       };
       const beforePath = await render(source, "before");
       const afterPath = await render(splitClip(source, { clipId: "b", at: 1, newId: "b2" }), "after");
+      const afterOutgoing = preset === "dissolver" ? await render(splitClip(source, { clipId: "a", at: 1, newId: "a2" }), "after-outgoing") : undefined;
       const { ffmpeg } = await resolveFfmpeg();
       const sample = (file: string, x: number, y: number) => execFileSync(ffmpeg, ["-hide_banner", "-v", "error", "-init_hw_device", "vulkan=vk:0", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_output_format", "vulkan", "-i", file, "-vf", `libplacebo=w=2:h=2:crop_x=${x}:crop_y=${y}:crop_w=2:crop_h=2:format=rgba,hwdownload,format=rgba`, "-frames:v", "3", "-f", "rawvideo", "pipe:1"], { maxBuffer: 1024 });
       for (const [x, y] of [[120, 100], [50, 150], [200, 80]]) {
-        const before = sample(beforePath, x!, y!), after = sample(afterPath, x!, y!);
-        assert.equal(before.length, 48); assert.equal(after.length, 48);
-        for (let frame = 0; frame < 3; frame++) {
-          let delta = 0;
-          for (let pixel = 0; pixel < 4; pixel++) for (let channel = 0; channel < 3; channel++) {
-            const index = frame * 16 + pixel * 4 + channel; delta += Math.abs(before[index]! - after[index]!);
+        const before = sample(beforePath, x!, y!);
+        assert.equal(before.length, 48);
+        for (const path of [afterPath, ...(afterOutgoing ? [afterOutgoing] : [])]) {
+          const after = sample(path, x!, y!);
+          assert.equal(after.length, 48);
+          for (let frame = 0; frame < 3; frame++) {
+            let delta = 0;
+            for (let pixel = 0; pixel < 4; pixel++) for (let channel = 0; channel < 3; channel++) {
+              const index = frame * 16 + pixel * 4 + channel; delta += Math.abs(before[index]! - after[index]!);
+            }
+            assert.ok(delta / 12 < 6, `${preset}, ${path}, quadro ${frame + 29}, ponto ${x},${y}: diferença média ${delta / 12}`);
           }
-          assert.ok(delta / 12 < 6, `${preset}, quadro ${frame + 29}, ponto ${x},${y}: diferença média ${delta / 12}`);
         }
       }
     }

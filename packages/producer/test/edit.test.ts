@@ -134,6 +134,25 @@ test("split dentro da transição de entrada preserva curvas e parceiro", () => 
   }
 });
 
+test("split da saída preserva transições que não a movimentam", () => {
+  for (const preset of ["dissolver", "cortina", "zoom", "iris"]) {
+    const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="a.mp4" data-start="0" data-duration="3" data-offset="1" data-camera="aproximar amount=1.1"></video><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="${preset}"></div><div data-clip-id="c" data-start="a + 1" data-duration="1"></div></main>`;
+    const before = loadComposition(source);
+    assert.equal(before.ok, true, JSON.stringify(before.diagnostics));
+    const once = splitClip(source, { clipId: "a", at: 2.5, newId: "a2" });
+    const after = loadComposition(splitClip(once, { clipId: "a2", at: 2.75, newId: "a3" }));
+    assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+    for (const id of ["b", "c"]) assert.equal(after.clips.find(c => c.id === id)!.start, before.clips.find(c => c.id === id)!.start);
+    for (const time of [2.1, 2.4, 2.5, 2.6, 2.75, 2.9]) {
+      const part = after.clips.find(c => ["a", "a2", "a3"].includes(c.id) && c.start! <= time && time < c.end!)!;
+      assert.ok(part, `${preset}, ${time}`);
+      assert.ok(Math.abs(part.offset + time - part.start! - (1 + time)) < 1e-9);
+      assert.deepEqual(sampleTracks(after.motion[part.id]![0]!, time - part.start! + (part.animationElapsed ?? 0)), sampleTracks(before.motion.a![0]!, time));
+      assert.deepEqual(sampleTracks(after.motion.b![0]!, time - 2), sampleTracks(before.motion.b![0]!, time - 2));
+    }
+  }
+});
+
 test("divisões sucessivas na transição mantêm curvas e áudio vinculado", () => {
   const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="p" src="p.mp4" data-start="0" data-duration="3"></video><video data-clip-id="v" data-ff-link-group="g" src="v.mp4" data-start="p - 1" data-duration="4" data-offset="1" data-transition="empurrar"></video><audio data-clip-id="a" data-ff-link-group="g" src="a.wav" data-start="2" data-duration="4" data-offset="1"></audio></main>`;
   const before = loadComposition(source);

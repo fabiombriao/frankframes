@@ -94,6 +94,25 @@ test("divisão dentro da transição persiste no histórico do Studio", () =>
     } finally { await reopened.close(); }
   }));
 
+test("divisão da saída durante dissolução persiste no histórico do Studio", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = `<main data-composition-id="main" data-duration="8"><video data-clip-id="a" src="v.mp4" data-start="0" data-duration="3"></video><div data-clip-id="b" data-start="a - 1" data-duration="4" data-transition="dissolver"></div></main>`;
+    await writeFile(entry, source, "utf8");
+    const cut = await post(`${server.url}api/clips/a/split`, { at: 2.5 });
+    assert.equal(cut.status, 200, JSON.stringify(cut.json));
+    const saved = await readFile(entry, "utf8");
+    assert.match(saved, /data-transition-duration="1"/);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+    const reopened = await startStudio({ entry });
+    try {
+      const data = await (await fetch(`${reopened.url}api/composition`)).json() as { clips: Array<{ id: string }> };
+      assert.ok(data.clips.some(clip => clip.id === cut.json.id));
+    } finally { await reopened.close(); }
+  }));
+
 test("divisão de camadas internas animadas persiste no Studio", () =>
   withStudio(async (server, _dir, entry) => {
     const source = `<main data-composition-id="main" data-duration="4"><div data-clip-id="card" data-start="0" data-duration="4"><span data-enter="surgir dur=2">Título</span><p data-split="word" data-enter="subir">Mais rápido agora</p></div></main>`;

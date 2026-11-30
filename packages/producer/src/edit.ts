@@ -813,7 +813,16 @@ export function splitClip(source: string, request: SplitRequest): string {
   }
   const partnerId = incoming && clip.startExpr.kind === "reference" ? clip.startExpr.refId : undefined;
   const partner = partnerId === undefined ? undefined : all.find(c => c.id === partnerId);
-  if ((incoming && partner?.end === undefined) || outgoing.some(c => c.start === undefined || at > c.start)) {
+  const splitOutgoing = outgoing.filter(c => c.start === undefined || at > c.start);
+  const movingOutgoing = splitOutgoing.some(c => {
+    if (c.start === undefined || !explicitClipIds(source).has(c.id)) return true;
+    const raw = attr(locateClip(source, c.id).node, "data-transition");
+    const parsed = parseMotionValue(raw ?? "");
+    if (!parsed.ok) return true;
+    const preset = listPresets("transition").find(item => item.name === parsed.preset);
+    return preset === undefined || preset.buildPartner !== undefined;
+  });
+  if ((incoming && partner?.end === undefined) || movingOutgoing) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de transição ou parceiro não resolvido`);
   }
   if (at <= clip.start + MIN_SPLIT_PIECE || at >= clip.end - MIN_SPLIT_PIECE) {
@@ -902,7 +911,12 @@ export function splitClip(source: string, request: SplitRequest): string {
   const patches: ClipPatch[] = [{ clipId, attributes: firstAttributes }];
   for (const referrer of referrers) {
     const offset = referrer.startExpr.kind === "reference" ? referrer.startExpr.offset : 0;
-    patches.push({ clipId: referrer.id, attributes: { "data-start": `${newId}${refSuffix(offset)}` } });
+    const attributes: Record<string, string | null> = { "data-start": `${newId}${refSuffix(offset)}` };
+    if (splitOutgoing.includes(referrer)) {
+      attributes["data-transition-duration"] = seconds(referrer.transitionDuration ?? -offset);
+      attributes["data-transition-elapsed"] = seconds(referrer.transitionElapsed ?? 0);
+    }
+    patches.push({ clipId: referrer.id, attributes });
   }
   const result = applyPatches(inserted, patches);
   if (!loadComposition(result).ok) throw new EditError("E_SPLIT_UNSUPPORTED", "divisão resultaria em composição inválida");
