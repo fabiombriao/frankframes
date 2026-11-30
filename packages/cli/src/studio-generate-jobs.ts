@@ -1,0 +1,76 @@
+// FrankFrames — proprietário. Ver LICENSE na raiz.
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { runGenerate } from "./generate.ts";
+import type { GenerateEvent, GenerateOptions } from "./generate.ts";
+import { codexAgent } from "./generate-codex.ts";
+
+export type GenerationStatus = "queued" | "running" | "done" | "failed" | "canceled";
+export interface GenerationJob {
+  id: string;
+  status: GenerationStatus;
+  event?: GenerateEvent;
+  message?: string;
+}
+
+/** Cada tarefa possui seu próprio diretório e controlador de cancelamento. */
+export function createGenerationJobs(options: {
+  root?: string;
+  run?: typeof runGenerate;
+  agent?: GenerateOptions["agent"];
+} = {}) {
+  const jobs = new Map<string, { state: GenerationJob; controller: AbortController; dir?: string; task: Promise<void> }>();
+  let closed = false;
+  const start = (input: { request: string; format: GenerateOptions["format"]; durationSeconds?: number }) => {
+    if (closed) throw new Error("A geração foi encerrada.");
+    const id = randomUUID();
+    const state: GenerationJob = { id, status: "queued" };
+    const controller = new AbortController();
+    const item = { state, controller, dir: undefined as string | undefined, task: Promise.resolve() };
+    jobs.set(id, item);
+    item.task = (async () => {
+      try {
+        const root = options.root ?? join(tmpdir(), "frankframes-studio-generation");
+        await mkdir(root, { recursive: true });
+        item.dir = await mkdtemp(join(root, "variant-"));
+        controller.signal.throwIfAborted();
+        state.status = "running";
+        await (options.run ?? runGenerate)({
+          request: input.request, outDir: item.dir, format: input.format, durationSeconds: input.durationSeconds,
+          attempts: 3, timeoutMs: 300_000, render: false, force: false, keepContext: false,
+          agent: options.agent ?? codexAgent(), signal: controller.signal,
+          onEvent: event => { state.event = event; },
+        });
+        controller.signal.throwIfAborted();
+        state.status = "done";
+      } catch (error) {
+        state.status = controller.signal.aborted ? "canceled" : "failed";
+        state.message = controller.signal.aborted ? "Geração cancelada." : (error instanceof Error ? error.message : "Falha na geração.");
+      }
+    })();
+    return id;
+  };
+  return {
+    start,
+    list: () => [...jobs.values()].map(({ state }) => structuredClone(state)),
+    async cancel(id: string) {
+      const item = jobs.get(id);
+      if (!item) throw new Error("Geração não encontrada.");
+      if (item.state.status === "queued" || item.state.status === "running") item.controller.abort();
+      await item.task;
+    },
+    async html(id: string) {
+      const item = jobs.get(id);
+      if (!item || item.state.status !== "done" || !item.dir) throw new Error("Geração concluída não encontrada.");
+      return readFile(join(item.dir, "index.html"), "utf8");
+    },
+    async close() {
+      closed = true;
+      for (const item of jobs.values()) if (item.state.status === "queued" || item.state.status === "running") item.controller.abort();
+      await Promise.all([...jobs.values()].map(item => item.task));
+      await Promise.all([...jobs.values()].map(item => item.dir ? rm(item.dir, { recursive: true, force: true }) : undefined));
+    },
+  };
+}
