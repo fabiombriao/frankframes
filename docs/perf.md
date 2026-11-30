@@ -33,6 +33,26 @@ O aceite opt-in do Studio para um trecho de 8 s também passou, incluindo geraç
 Esses testes não medem acurácia por palavra, tempo isolado de inferência ou uso máximo de VRAM, nem
 comparam com CPU ou outros modelos.
 
+### Protótipo de equalizador CUDA
+
+`scripts/bench/cuda-audio-eq.cu` é um experimento isolado de três bandas, PCM estéreo float32 a
+48 kHz, filtros FIR simétricos de 129 coeficientes e ganhos de −12 a +12 dB. O modo neutro preservou
+bit a bit 240.000 quadros sintéticos; o impulso permaneceu no quadro 96.000 e a diferença máxima
+contra convolução NumPy independente foi 9,81×10⁻⁸. Na RTX 4060, com 39,448 s de fala real,
+decodificar para PCM no FFmpeg levou 79 ms; o processo do protótipo levou 237 ms, incluindo
+inicialização, leitura e escrita. Os eventos CUDA reportaram upload 3,275 ms, kernel 2,022 ms e
+download 3,157 ms, com 15.149.200 bytes enviados e 15.148.168 recebidos. A execução neutra foi
+idêntica ao PCM de entrada. Uma única rodada não caracteriza desempenho sustentado, uso de CPU/RAM
+ou pico de VRAM; o áudio é decodificado e os arquivos trafegam pela memória do host.
+
+Com graves +6 dB e agudos −6 dB, o pico absoluto do exemplo subiu de 1,008 para 1,464. O protótipo
+não limita picos nem faz loudness, não implementa redução de ruído e não é usado no Studio. Antes de
+integrá-lo faltam processamento em blocos sem descontinuidade, aplicação não destrutiva por clip,
+preview e exportação equivalentes, tratamento de pico, cancelamento, distribuição do helper e testes
+de sincronismo com cortes, palavras e automação. A resposta de frequência é aproximada e não equivale
+a um equalizador paramétrico. A compilação exige CUDA Toolkit, MSVC e NumPy para o teste; depois de
+compilar o helper, rode `FF_TEST_CUDA_AUDIO_EQ=<executável> node --test packages/cli/test/cuda-audio-eq-experiment.test.ts`.
+
 ## A001 — três rodadas CEF em modo estrito (EDT-109)
 
 Em 2026-11-28, a composição `out/a001/index.html` foi renderizada três vezes na RTX 4060,
