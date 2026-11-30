@@ -992,6 +992,9 @@ test("relink mede cobertura e protege revisão durante a medição", async () =>
       assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_EDIT_CONFLICT");
       assert.equal(await readFile(entry, "utf8"), original);
       mode = "normal";
+      measured = 2.499999;
+      assert.equal((await relink("v", "assets/nova.mp4")).json.code, "E_MEDIA_TOO_SHORT");
+      measured = 2.4999995;
       assert.equal((await relink("v", "assets/nova.mp4")).status, 200);
       assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
       assert.equal(await readFile(entry, "utf8"), original);

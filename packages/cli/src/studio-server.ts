@@ -2373,7 +2373,9 @@ data: ${JSON.stringify(job)}
       if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
       const required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : clipSourceTimeAt(duration, clip.playbackRate, clip.speedCurve));
-      if (!Number.isFinite(required) || measured < required)
+      // O ffprobe serializa duração em microssegundos e a soma dos tempos é binária.
+      const tolerance = 0.5e-6 + Number.EPSILON * Math.max(measured, required);
+      if (!Number.isFinite(required) || required - measured > tolerance)
         throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `mídia ${src} tem ${measured} s; o clip precisa de ${required} s (offset ${clip.offset} s, duração ${duration} s, velocidade ${clip.playbackRate})`);
     }
     let next: string;
