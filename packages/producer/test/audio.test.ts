@@ -1049,6 +1049,29 @@ test("PCM: aparos sucessivos de fade ancorado mantêm volume e ducking", {timeou
   }
 });
 
+test("PCM: primeiro aparo dentro de fades preserva o trecho restante", {timeout:120_000}, async t => {
+  const { ffmpeg } = await resolveFfmpeg();
+  const dir = await tempDir(t, "ff-trim-initial-fade-");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6", "-y", join(dir, "source.wav")]);
+  const source = '<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="source.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-fade-in="1" data-fade-out="1"></audio></main>';
+  for (const cut of [0.75, 3.75]) {
+    const edited = trimClipStart(source, {clipId:"a", start:cut});
+    const buffers: Buffer[] = [];
+    for (const [i, html] of [source, edited].entries()) {
+      const clips = audioClipsFor({composition:loadComposition(html), entryDir:dir, seconds:5});
+      const out = join(dir, `${cut}-${i}.wav`), raw = join(dir, `${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg, clips, totalSeconds:5, outPath:out, format:"wav", loudness:false});
+      await run(ffmpeg, ["-v", "error", "-i", out, "-f", "s16le", "-ac", "1", "-y", raw]);
+      buffers.push(await readFile(raw));
+    }
+    for (let sample = Math.ceil((cut + .02) * 48000); sample < 4.48 * 48000; sample++) {
+      const delta = Math.abs(buffers[0]!.readInt16LE(sample * 2) - buffers[1]!.readInt16LE(sample * 2));
+      assert.ok(delta <= 2, `corte ${cut}, amostra ${sample}: diferença ${delta}`);
+    }
+    assert.equal(buffers[1]!.readInt16LE(Math.floor((cut - .05) * 48000) * 2), 0);
+  }
+});
+
 test("PCM do fade ancorado conserva alinhamento após aparo preciso e extensão", { timeout: 120_000 }, async (t) => {
   const {ffmpeg} = await resolveFfmpeg();
   const dir = await tempDir(t, "ff-fade-precision-");

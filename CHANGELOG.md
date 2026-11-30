@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O aparo dentro de fades simples preserva a janela e o som original no trecho restante, com histórico no Studio (EDT-121, parcial).
+
 - A inspeção Vulkan agrupa PNG e luminância para instantes próximos, reutilizando imagens do mesmo quadro (EDT-112).
 
 - Exportações e análises locais compartilham uma fila cancelável no Studio, limitando a concorrência por recursos de vídeo e IA (EDT-127).

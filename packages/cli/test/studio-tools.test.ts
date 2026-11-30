@@ -396,6 +396,21 @@ test("estúdio apara o início de um vídeo, mantém o fim e desfaz byte a byte"
     assert.equal(await readFile(entry, "utf8"), media, "falha não grava");
   }));
 
+test("Studio apara dentro de fade simples e preserva histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source = '<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><audio data-clip-id="a" src="source.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-fade-in="1" data-fade-out="1"></audio></main>';
+    await writeFile(entry, source, "utf8");
+    const result = await post(`${server.url}api/clips/a/trim`, {start:.75});
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    const saved = await readFile(entry, "utf8");
+    const clip = loadComposition(saved).clips.find(item => item.id === "a")!;
+    assert.deepEqual([clip.start, clip.end, clip.offset, clip.fadeElapsed, clip.fadeDuration, clip.fadeIn, clip.fadeOut], [.75, 4.5, .75, .25, 4, 1, 1]);
+    assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), source);
+    assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+    assert.equal(await readFile(entry, "utf8"), saved);
+  }));
+
 test("aparo repetido de keyframes visuais persiste e desfaz cada edição", () =>
   withStudio(async (server, _dir, entry) => {
     const source = HTML.replace('data-duration="2">', 'data-duration="4">').replace(

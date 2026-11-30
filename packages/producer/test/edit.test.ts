@@ -1125,6 +1125,21 @@ test("aparo preserva fades de áudio ou recusa trechos sem equivalência", () =>
   assert.equal(clip.fadeOut, 1);
 });
 
+test("primeiro aparo dentro de fade cria janela recuperável e recusa casos não comprovados", () => {
+  const source = '<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="a.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-fade-in="1" data-fade-out="1"></audio></main>';
+  for (const start of [0.75, 3.75]) {
+    const cut = trimClipStart(source, {clipId:"a", start});
+    const clip = clipsOf(cut).get("a")!;
+    assert.equal(clip.fadeDuration, 4); assert.equal(clip.fadeElapsed, start - .5);
+    assert.equal(clip.fadeIn, 1); assert.equal(clip.fadeOut, 1); assert.equal(clip.offset, start);
+    const restored = clipsOf(trimClipStart(cut, {clipId:"a", start:.5})).get("a")!;
+    assert.equal(restored.fadeElapsed, 0); assert.equal(restored.offset, .5);
+  }
+  for (const addition of ['data-playback-rate="2"', 'data-audio-role="music"', 'data-audio-role="voice"', 'data-volume-keyframes=\'[{"time":0,"volume":1}]\'']) {
+    assert.throws(() => trimClipStart(source.replace('data-start="0.5"', `data-start="0.5" ${addition}`), {clipId:"a", start:.75}), {code:"E_TRIM_UNSUPPORTED"}, addition);
+  }
+});
+
 test("aparo com motion não é bloqueado por transição entre outros clips", () => {
   const source = `<div data-composition-id="main" data-root="true" data-duration="12"><div data-clip-id="a" data-start="0" data-duration="3"></div><div data-clip-id="b" data-start="a - 0.5" data-duration="3" data-transition="empurrar"></div><div data-clip-id="c" data-start="b + 1" data-duration="3" data-enter="surgir dur=2"></div></div>`;
   const before = loadComposition(source);

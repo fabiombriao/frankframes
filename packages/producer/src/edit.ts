@@ -1424,13 +1424,20 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     if (elapsed < -1e-9) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há âncora para estender a animação além do início original`);
   }
   const media = clip.tag === "video" || clip.tag === "audio";
-  if (media && clip.fadeDuration === undefined && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && (delta < clip.fadeIn)) ||
-      (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)))) {
+  const crossesFade = media && clip.fadeDuration === undefined && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && delta < clip.fadeIn) ||
+      (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)));
+  const anchorNewFade = crossesFade && delta > 0 && clip.playbackRate === 1 && !clip.speedCurve && !clip.reversePlayback && !clip.freezeFrame &&
+    clip.keyframes === undefined && !clip.volumeExtensionKeyframes?.length && clip.audioRole !== "music" && clip.audioRole !== "voice";
+  if (crossesFade && !anchorNewFade) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
   const preciseSeconds = (value: number) => value.toFixed(12).replace(/\.?0+$/, "");
   const attributes: Record<string, string | null> = { "data-duration": preciseSeconds(clip.end - start) };
   if (delta !== 0 && clip.fadeDuration !== undefined) attributes["data-fade-elapsed"] = preciseSeconds(Math.max(0, fadeElapsed));
+  if (anchorNewFade) {
+    attributes["data-fade-elapsed"] = preciseSeconds(delta);
+    attributes["data-fade-duration"] = preciseSeconds(clip.end - clip.start);
+  }
   if (delta !== 0 && clip.keyframes !== undefined) {
     attributes["data-volume-elapsed"] = preciseSeconds(Math.max(0, (clip.volumeElapsed ?? 0) + delta));
     attributes["data-volume-window-start"] = preciseSeconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
@@ -1462,7 +1469,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
     }
   }
   if (media) {
-    if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
+    if (clip.fadeDuration === undefined && !anchorNewFade && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
     const offset = clip.freezeFrame || clip.reversePlayback ? clip.offset : clip.offset + clipSourceTimeAt(delta, clip.playbackRate, clip.speedCurve);
     if (offset < -1e-9) {
       const earliest = clip.start + clipTimelineTimeAt(-clip.offset, clip.playbackRate, clip.speedCurve);

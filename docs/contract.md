@@ -2023,7 +2023,7 @@ O botão **Limpar busca** remove o filtro de legendas, mostra todas as linhas e 
 
 **Limitação conhecida:** as operações de separar/duplicar fundo e editar camada ainda podem iniciar `loadPreview` dentro da fila de edições, aguardando preparação e mixagem quando o cache não está pronto. A trava por arquivo não elimina essa espera. O teste de concorrência do Windows não prova ausência de EPERM causado por leitores externos, exportação ou aliases de caminho.
 
-**Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. Cortes dentro de qualquer fade, extensão que deslocaria um fade de entrada e alteração de fade de saída maior que a duração original são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico. Keyframes de volume continuam sujeitos às restrições anteriores.
+**Aparo e fades de mídia (EDT-120).** Ao aparar a borda esquerda, um fade de entrada concluído é removido; o fade de saída permanece ancorado ao fim. O primeiro corte dentro de um fade cria uma janela que conserva a duração e a fase originais quando a mídia está em velocidade 1, sem curva de velocidade, reversão, congelamento, automação de volume ou papel de voz/música. O trecho restante preserva o áudio e a janela pode ser estendida até seu início original. Demais cortes dentro do fade sem âncora compatível e extensões sem referência são recusados com `E_TRIM_UNSUPPORTED`. Em grupo vinculado, a recusa preserva todos os membros e o histórico. Keyframes de volume continuam sujeitos às restrições anteriores.
 
 ### Equalização CUDA experimental
 
