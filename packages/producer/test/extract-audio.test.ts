@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadComposition } from "@frankframes/contract";
-import { extractClipAudio } from "../src/edit.ts";
+import { editMulticam, extractClipAudio } from "../src/edit.ts";
 import { audioClipsFor } from "../src/preview-audio.ts";
 import { buildAudioGraph } from "../src/audio.ts";
 
@@ -49,4 +49,23 @@ test("extração preserva janela de fade de vídeo dividido", () => {
   const before = audioClipsFor({composition: loadComposition(input), entryDir: '.', seconds: 2});
   const after = audioClipsFor({composition: loadComposition(extractClipAudio(input, {clipId:'v', newId:'a'})), entryDir: '.', seconds: 2});
   assert.equal(buildAudioGraph(before, 2).filter, buildAudioGraph(after, 2).filter);
+});
+
+test("trocas multicâmera mantêm a fala contínua, referências e offsets em velocidade alterada", () => {
+  const authored = source.replace("</video>", '</video><div data-clip-id="next" data-start="v" data-duration="1"></div>');
+  const v = { clipId: "v", audioId: "speech", startWithAlternate: false, alternate: { src: "other.mp4", shift: -0.41, duration: 10 },
+    cuts: [{ time: 3, id: "v-2" }, { time: 4.5, id: "v-3" }] };
+  const before = loadComposition(authored);
+  const after = loadComposition(editMulticam(authored, v));
+  assert.equal(after.ok, true, JSON.stringify(after.diagnostics));
+  assert.deepEqual(after.clips.filter(c => c.tag === "video").map(c => [c.mediaSrc, c.start, c.end, c.offset, c.hasAudio]), [
+    ["media/a&b.mp4", 2, 3, 2, false],
+    ["other.mp4", 3, 4.5, 3.09, false],
+    ["media/a&b.mp4", 4.5, 6, 5.75, false],
+  ]);
+  assert.equal(after.clips.find(c => c.id === "next")?.start, 6);
+  const mix = (composition: typeof before) => audioClipsFor({ composition, entryDir: ".", seconds: 10 });
+  assert.deepEqual(mix(after).map(audio => ({ ...audio, clipId: "v" })), mix(before));
+  assert.throws(() => editMulticam(authored, { ...v, alternate: { ...v.alternate, duration: 4 } }), /não cobre/);
+  assert.throws(() => editMulticam(authored, { ...v, cuts: v.cuts.toReversed() }), /em ordem/);
 });

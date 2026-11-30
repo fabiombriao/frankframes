@@ -204,17 +204,21 @@ textarea {
   overflow-y: auto;
 }
 
-#sceneReviewList {
+#sceneReviewList, .switch-list {
   list-style: none;
   padding: 0;
 }
 
-#sceneReviewList li {
+#sceneReviewList li, .switch-list li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 5px 0;
+}
+
+#multicamSync, #multicamAdd, #multicamImport {
+  margin-top: 8px;
 }
 
 #exportBatchFields, .export-batch-item {

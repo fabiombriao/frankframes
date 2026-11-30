@@ -1706,6 +1706,8 @@ import { createLayerEditor } from "/layers.js";
     document.getElementById("detectScenes").disabled = state.busy || state.selectedIds.size !== 1 || !selected || selected.tag.toLowerCase() !== "video" || selected.start === null || selected.end === null || !state.markerRevision;
     document.getElementById("reframeButton").disabled = state.busy || !reframeSelection();
     extractAudioButton.disabled = state.busy || !selected || selected.tag.toLowerCase() !== "video" || !selected.hasAudio || !selected.editable || !state.markerRevision;
+    document.getElementById("multicamButton").disabled = extractAudioButton.disabled || state.selectedIds.size !== 1 ||
+      selected?.parentId !== null || selected.start === null || selected.end === null || Boolean(selected.linkGroup);
     splitButton.disabled = state.busy || splittable() === null;
     deleteButton.disabled = state.busy || deletable() === null;
     closeGapButton.disabled = state.busy || state.selectedIds.size !== 1 || deletable() === null;
@@ -4515,6 +4517,209 @@ import { createLayerEditor } from "/layers.js";
   insertTextButton.addEventListener("click", () => insertText());
   insertRectangleButton.addEventListener("click", () => insertRectangle());
   extractAudioButton.addEventListener("click", extractSelectedAudio);
+  const multicamDialog = document.getElementById("multicamDialog");
+  const multicamAlternate = document.getElementById("multicamAlternate");
+  const multicamImport = document.getElementById("multicamImport");
+  const multicamFile = document.getElementById("multicamFile");
+  const multicamShift = document.getElementById("multicamShift");
+  const multicamInitial = document.getElementById("multicamInitial");
+  const multicamSync = document.getElementById("multicamSync");
+  const multicamAdd = document.getElementById("multicamAdd");
+  const multicamStatus = document.getElementById("multicamStatus");
+  const multicamCuts = document.getElementById("multicamCuts");
+  const multicamDiagnostics = document.getElementById("multicamDiagnostics");
+  const multicamClose = document.getElementById("multicamClose");
+  const multicamApply = document.getElementById("multicamApply");
+  let multicamReview = null;
+
+  function updateMulticam() {
+    const applying = !multicamReview || multicamReview.applying;
+    const pending = applying || multicamReview.uploading;
+    const syncing = Boolean(multicamReview?.scan);
+    multicamAlternate.disabled = pending;
+    multicamImport.disabled = pending || syncing;
+    multicamShift.disabled = pending || syncing;
+    multicamInitial.disabled = pending;
+    multicamSync.disabled = pending || syncing || !multicamAlternate.value;
+    multicamAdd.disabled = pending;
+    multicamClose.disabled = applying;
+    multicamApply.disabled = pending || syncing || !multicamAlternate.value || !Number.isFinite(multicamShift.valueAsNumber) ||
+      (multicamInitial.value === "main" && !multicamReview.frames.length);
+    multicamCuts.replaceChildren();
+    if (!multicamReview) return;
+    let alternate = multicamInitial.value === "alt";
+    for (const frame of multicamReview.frames) {
+      alternate = !alternate;
+      const row = document.createElement("li");
+      const preview = document.createElement("button");
+      preview.className = "tool-button";
+      preview.type = "button";
+      preview.textContent = formatTimecode(frame) + " · " + (alternate ? "Segunda câmera" : "Principal");
+      preview.onclick = () => seekPreview(frame / state.fps, true);
+      const remove = document.createElement("button");
+      remove.className = "tool-button";
+      remove.type = "button";
+      remove.textContent = "Remover";
+      remove.setAttribute("aria-label", "Remover troca em " + formatTimecode(frame));
+      remove.disabled = pending;
+      remove.onclick = () => {
+        multicamReview.frames = multicamReview.frames.filter(value => value !== frame);
+        updateMulticam();
+      };
+      row.append(preview, remove);
+      multicamCuts.append(row);
+    }
+  }
+
+  document.getElementById("multicamButton").addEventListener("click", async () => {
+    if (multicamDialog.open) return;
+    const clip = findClip(state.selectedId);
+    const review = { clip, revision: state.markerRevision, frames: [], applying: false, scan: null, uploading: false, mediaRevision: undefined };
+    multicamReview = review;
+    document.getElementById("multicamMain").textContent = "Imagem e fala da câmera principal · " + clip.mediaSrc;
+    multicamAlternate.replaceChildren(new Option("Escolha um vídeo", ""));
+    multicamShift.value = "";
+    multicamInitial.value = "main";
+    multicamStatus.textContent = "Carregando câmeras da biblioteca…";
+    renderDiagnostics(multicamDiagnostics, []);
+    updateMulticam();
+    multicamDialog.show();
+    try {
+      const res = await fetch("/api/library", { cache: "no-store" });
+      const entries = await readJson(res);
+      if (multicamReview !== review || !multicamDialog.open) return;
+      if (!res.ok) throw new Error(entries.message || "Falha ao ler biblioteca.");
+      for (const entry of entries) {
+        if (entry.available && entry.kind === "video" && entry.src !== clip.mediaSrc && ![...multicamAlternate.options].some(option => option.value === entry.src)) {
+          multicamAlternate.append(new Option(entry.src, entry.src));
+        }
+      }
+      multicamStatus.textContent = multicamAlternate.length < 2
+        ? "Importe ou adicione à biblioteca o arquivo da segunda câmera."
+        : "Sincronize pelo áudio ou digite um deslocamento. Valor positivo indica que a fala aparece mais tarde no arquivo da segunda câmera.";
+    } catch (error) {
+      if (multicamReview === review) renderDiagnostics(multicamDiagnostics, [{ severity: "error", message: error.message }]);
+    }
+  });
+  multicamDialog.addEventListener("close", () => {
+    if (multicamDialog.open) return;
+    multicamReview?.scan?.abort();
+    multicamReview = null;
+  });
+  multicamDialog.addEventListener("cancel", event => { if (multicamReview?.applying) event.preventDefault(); });
+  multicamClose.onclick = () => multicamDialog.close();
+  function resetMulticamAlignment() {
+    multicamReview.scan?.abort();
+    multicamReview.scan = null;
+    multicamReview.mediaRevision = undefined;
+    multicamShift.value = "";
+    multicamStatus.textContent = "Sincronize pelo áudio ou digite o deslocamento. Valor positivo indica que a fala aparece mais tarde na segunda câmera.";
+    renderDiagnostics(multicamDiagnostics, []);
+    updateMulticam();
+  }
+  multicamAlternate.onchange = resetMulticamAlignment;
+  multicamImport.onclick = () => multicamFile.click();
+  multicamFile.onchange = async () => {
+    const review = multicamReview;
+    const file = multicamFile.files?.[0];
+    multicamFile.value = "";
+    if (!review || !file) return;
+    review.uploading = true;
+    multicamStatus.textContent = "Importando " + file.name + "…";
+    renderDiagnostics(multicamDiagnostics, []);
+    updateMulticam();
+    try {
+      const res = await fetch("/api/media?libraryOnly=1&name=" + encodeURIComponent(file.name), { method: "POST", body: file });
+      const result = await readJson(res);
+      if (multicamReview !== review || !multicamDialog.open) return;
+      if (!res.ok) throw new Error(result.message || "Falha ao importar a segunda câmera.");
+      if (result.src === review.clip.mediaSrc) throw new Error("Escolha um arquivo diferente da câmera principal.");
+      if (![...multicamAlternate.options].some(option => option.value === result.src)) multicamAlternate.append(new Option(result.src, result.src));
+      multicamAlternate.value = result.src;
+      resetMulticamAlignment();
+      if (!libraryPanel.hidden) void refreshLibrary();
+    } catch (error) {
+      if (multicamReview === review) {
+        multicamStatus.textContent = "";
+        renderDiagnostics(multicamDiagnostics, [{ severity: "error", message: error.message }]);
+      }
+    } finally {
+      review.uploading = false;
+      if (multicamReview === review && multicamDialog.open) updateMulticam();
+    }
+  };
+  multicamShift.oninput = updateMulticam;
+  multicamInitial.onchange = updateMulticam;
+  multicamAdd.onclick = () => {
+    const review = multicamReview;
+    const frame = Math.round((readPlayerTime() ?? state.playhead * 1000) * state.fps / 1000);
+    const time = frame / state.fps;
+    if (time <= review.clip.start || time >= review.clip.end) {
+      renderDiagnostics(multicamDiagnostics, [{ severity: "error", message: "Posicione o playhead dentro do vídeo principal." }]);
+      return;
+    }
+    if (!review.frames.includes(frame)) review.frames.push(frame);
+    review.frames.sort((a, b) => a - b);
+    renderDiagnostics(multicamDiagnostics, []);
+    updateMulticam();
+  };
+  multicamSync.onclick = async () => {
+    const review = multicamReview;
+    const scan = new AbortController();
+    review.scan = scan;
+    multicamStatus.textContent = "Comparando o áudio das câmeras…";
+    renderDiagnostics(multicamDiagnostics, []);
+    updateMulticam();
+    try {
+      const res = await fetch("/api/multicam/sync", { method: "POST", signal: scan.signal,
+        headers: { "content-type": "application/json" }, body: JSON.stringify({
+          clipId: review.clip.id, alternate: multicamAlternate.value, revision: review.revision,
+        }) });
+      const result = await readJson(res);
+      if (multicamReview !== review || review.scan !== scan || !multicamDialog.open) return;
+      if (!res.ok) throw new Error(result.message || "Falha ao sincronizar áudio.");
+      review.mediaRevision = result.mediaRevision;
+      if (result.alignment) {
+        multicamShift.value = String(result.alignment.shift);
+        multicamStatus.textContent = "Deslocamento sugerido pelo áudio. Confira o quadro da troca ao revisar a montagem.";
+      } else multicamStatus.textContent = "O áudio não indicou um deslocamento confiável. Digite o deslocamento manualmente.";
+    } catch (error) {
+      if (multicamReview === review && !scan.signal.aborted) {
+        multicamStatus.textContent = "";
+        renderDiagnostics(multicamDiagnostics, [{ severity: "error", message: error.message }]);
+      }
+    } finally {
+      if (multicamReview === review && review.scan === scan) {
+        review.scan = null;
+        updateMulticam();
+      }
+    }
+  };
+  multicamApply.onclick = () => {
+    const review = multicamReview;
+    if (!review || multicamApply.disabled) return;
+    const body = { clipId: review.clip.id, alternate: multicamAlternate.value, revision: review.revision, mediaRevision: review.mediaRevision,
+      shift: multicamShift.valueAsNumber, frames: review.frames, startWithAlternate: multicamInitial.value === "alt" };
+    review.applying = true;
+    updateMulticam();
+    runTool(async () => {
+      try {
+        const result = await mutate("POST", "/api/multicam/apply", body);
+        if (!result.ok) {
+          renderDiagnostics(multicamDiagnostics, result.diagnostics);
+          return;
+        }
+        applyHistory(result.payload.history);
+        await refreshComposition();
+        multicamDialog.close();
+        renderDiagnostics(toolDiagnostics, [{ severity: "info", message: "Trocas de câmera aplicadas com uma única faixa de fala." }]);
+      } finally {
+        review.applying = false;
+        if (multicamReview === review && multicamDialog.open) updateMulticam();
+      }
+    });
+  };
+
   const sceneReviewDialog = document.getElementById("sceneReviewDialog");
   const sceneReviewStatus = document.getElementById("sceneReviewStatus");
   const sceneReviewDiagnostics = document.getElementById("sceneReviewDiagnostics");

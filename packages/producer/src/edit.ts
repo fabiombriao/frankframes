@@ -58,6 +58,7 @@ export const EDIT_ERROR_CODES = [
   "E_COPY_UNSUPPORTED",
   "E_COPY_OUT_OF_RANGE",
   "E_EXTRACT_AUDIO_UNSUPPORTED",
+  "E_MULTICAM_RANGE",
   "E_TRANSITION_GAP",
   "E_KEYFRAME_NOT_FOUND",
   "E_KEYFRAME_EXISTS",
@@ -735,6 +736,49 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const result = applyPatches(inserted, [{ clipId, attributes: { "data-has-audio": "false" } }]);
   if (!loadComposition(result).ok) return fail("separação resultaria em composição inválida");
   return result;
+}
+
+export interface MulticamEdit {
+  clipId: string;
+  audioId: string;
+  alternate: { src: string; duration: number; shift: number };
+  startWithAlternate: boolean;
+  cuts: ReadonlyArray<{ time: number; id: string }>;
+}
+
+/** Cria cortes de imagem no vídeo mestre e mantém a fala em um único clip. */
+export function editMulticam(source: string, request: MulticamEdit): string {
+  const { clipId, audioId, alternate, startWithAlternate, cuts } = request;
+  const fail = (message: string): never => { throw new EditError("E_MULTICAM_RANGE", message); };
+  const { start, end, offset, playbackRate, mediaSrc } = topLevelClip(loadComposition(source), clipId, "E_EXTRACT_AUDIO_UNSUPPORTED");
+  if (start === undefined || end === undefined || !alternate.src || alternate.src === mediaSrc || !Number.isFinite(alternate.shift) ||
+    !Number.isFinite(alternate.duration) || alternate.duration <= 0 || (!startWithAlternate && cuts.length === 0)) {
+    return fail("selecione outra câmera e defina ao menos um trecho para ela");
+  }
+
+  const edges = [{ time: start, id: clipId }, ...cuts];
+  const edits: ClipPatch[] = [];
+  let useAlternate = startWithAlternate;
+  for (let i = 0; i < edges.length; i++) {
+    const from = edges[i]!;
+    const to = edges[i + 1]?.time ?? end;
+    if (!Number.isFinite(to) || to - from.time <= MIN_SPLIT_PIECE) return fail("as trocas precisam estar em ordem e dentro do vídeo");
+    if (useAlternate) {
+      const inPoint = offset + (from.time - start) * playbackRate + alternate.shift;
+      const outPoint = offset + (to - start) * playbackRate + alternate.shift;
+      if (inPoint < -0.000001 || outPoint > alternate.duration + 0.000001) return fail(`a segunda câmera não cobre o trecho de ${seconds(from.time)} s a ${seconds(to)} s`);
+      edits.push({ clipId: from.id, attributes: { src: alternate.src, "data-offset": seconds(Math.max(0, inPoint)) } });
+    }
+    useAlternate = !useAlternate;
+  }
+
+  let result = extractClipAudio(source, { clipId, newId: audioId });
+  let previousId = clipId;
+  for (const { time, id } of cuts) {
+    result = splitClip(result, { clipId: previousId, at: time, newId: id });
+    previousId = id;
+  }
+  return applyPatches(result, edits);
 }
 
 /** Aplica os mesmos fades a todos os clips de áudio seguros de uma faixa. */

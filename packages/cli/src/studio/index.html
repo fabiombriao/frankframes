@@ -22,6 +22,7 @@
       <button id="layersButton" type="button" class="tool-button" aria-controls="layerPanel" aria-pressed="false"
         title="Selecionar, mover e redimensionar camadas no preview">Camadas</button>
       <button id="detectScenes" type="button" class="tool-button" disabled>Detectar cenas</button>
+      <button id="multicamButton" type="button" class="tool-button" aria-haspopup="dialog" disabled>Multicâmera</button>
       <button id="extractAudioButton" type="button" class="tool-button" title="Separar o áudio do vídeo selecionado" disabled>Separar áudio</button>
       <button id="splitButton" type="button" class="tool-button" title="Dividir o clip selecionado no playhead (S)" disabled>Dividir</button>
       <button id="linkButton" type="button" class="tool-button" title="Vincular clips selecionados" disabled>Vincular</button>
@@ -76,6 +77,28 @@
     <div class="export-actions">
       <button id="sceneReviewClose" class="tool-button" type="button">Fechar</button>
       <button id="sceneReviewApply" class="primary-button" type="button" disabled>Adicionar marcadores</button>
+    </div>
+  </dialog>
+  <dialog id="multicamDialog" class="export-dialog scene-review-dialog" aria-labelledby="multicamTitle">
+    <h2 id="multicamTitle">Multicâmera</h2>
+    <p id="multicamMain"></p>
+    <label class="text-field">Segunda câmera <select id="multicamAlternate"></select></label>
+    <button id="multicamImport" class="tool-button" type="button">Importar segunda câmera</button>
+    <input id="multicamFile" type="file" accept="video/*,.mov,.mkv" hidden>
+    <label class="text-field">Deslocamento da segunda câmera (s)
+      <input id="multicamShift" type="number" step="any" placeholder="0,000">
+    </label>
+    <button id="multicamSync" class="tool-button" type="button">Sincronizar pelo áudio</button>
+    <p id="multicamStatus" role="status"></p>
+    <label class="text-field">Câmera inicial
+      <select id="multicamInitial"><option value="main">Principal</option><option value="alt">Segunda câmera</option></select>
+    </label>
+    <button id="multicamAdd" class="tool-button" type="button">Adicionar troca no playhead</button>
+    <ul id="multicamCuts" class="switch-list" aria-label="Trocas de câmera"></ul>
+    <div id="multicamDiagnostics" class="diagnostics" aria-live="polite"></div>
+    <div class="export-actions">
+      <button id="multicamClose" class="tool-button" type="button">Fechar</button>
+      <button id="multicamApply" class="primary-button" type="button" disabled>Aplicar trocas</button>
     </div>
   </dialog>
   <dialog id="shortcutsDialog" class="export-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">

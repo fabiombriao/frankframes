@@ -41,6 +41,8 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_CONTRACT_INVALID` | erro | studio |
 | `E_COPY_OUT_OF_RANGE` | erro | edição |
 | `E_COPY_UNSUPPORTED` | erro | edição |
+| `E_COVER_FRAME` | erro | render |
+| `E_COVER_MUX` | erro | render |
 | `E_CURVE_INVALID` | erro | contrato |
 | `E_DELETE_UNSUPPORTED` | erro | edição |
 | `E_DUPLICATE_ID` | erro | contrato |
@@ -117,11 +119,15 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_MOTION_SYNTAX` | erro | contrato |
 | `E_MOTION_TARGET` | erro | contrato |
 | `E_MOVE_RELATIVE` | erro | studio |
+| `E_MULTICAM_RANGE` | erro | edição |
 | `E_NO_ROOT` | erro | contrato |
 | `E_NUMBER_INVALID` | erro | contrato |
 | `E_OFFSET_INVALID` | erro | contrato |
 | `E_OPENAI_HTTP` | erro | transcrição |
 | `E_OPENAI_RESPONSE` | erro | transcrição |
+| `E_OUTPUT_COLOR_PROFILE` | erro | render |
+| `E_OUTPUT_FPS` | erro | render |
+| `E_OUTPUT_SIZE` | erro | render |
 | `E_PATH_UNSAFE` | erro | studio |
 | `E_PREPARE` | erro | cli |
 | `E_PREVIEW_AUDIO` | erro | preview |
@@ -162,6 +168,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_VAR_MISSING` | erro | render |
 | `E_VAR_UNKNOWN` | erro | render |
 | `E_VERSION_UNREADABLE` | erro | cli |
+| `E_VIDEO_BITRATE` | erro | render |
 | `E_VIDEO_BLEND_ALPHA` | erro | render |
 | `E_VIDEO_BLEND_GEOMETRY` | erro | render |
 | `E_VIDEO_BLEND_INTEROP` | erro | render |

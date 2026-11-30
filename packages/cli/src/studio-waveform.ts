@@ -172,9 +172,11 @@ async function writeCache(path: string, waveform: Waveform): Promise<void> {
   }
 }
 
-function analyze(ffmpeg: string, file: string, spawnImpl: Spawner): Promise<{ peaks: number[]; samples: number }> {
+function analyze(ffmpeg: string, file: string, spawnImpl: Spawner, window?: { start: number; duration: number }): Promise<{ peaks: number[]; samples: number }> {
   return new Promise((resolve, reject) => {
-    const args = ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"];
+    const args = ["-v", "error", "-nostdin", ...(window ? ["-ss", String(window.start)] : []), "-i", file, "-map", "0:a:0",
+      ...(window ? ["-af", `aresample=${SAMPLE_RATE}:async=1:first_pts=0`, "-t", String(window.duration)] : []),
+      "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"];
     const child = spawnImpl(ffmpeg, args);
     const accumulator = new PeakAccumulator(SAMPLES_PER_PEAK);
     let stderr = "";
@@ -202,6 +204,16 @@ function analyze(ffmpeg: string, file: string, spawnImpl: Spawner): Promise<{ pe
       }
       resolve({ peaks, samples: accumulator.samples });
     });
+  });
+}
+
+/** Lê somente o áudio necessário ao sincronismo, sem criar arquivo intermediário ou decodificar vídeo. */
+export async function audioPeaksInWindow(ffmpeg: string, file: string, start: number, duration: number, signal: AbortSignal): Promise<number[]> {
+  return withSlot(async () => {
+    signal.throwIfAborted();
+    const startProcess: Spawner = (command, args) => spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
+    const result = await analyze(ffmpeg, file, startProcess, { start, duration });
+    return result.peaks;
   });
 }
 

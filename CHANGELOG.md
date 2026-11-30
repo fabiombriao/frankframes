@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio monta duas câmeras com sincronização pelo áudio, troca de ângulo no quadro escolhido e uma trilha contínua de fala da câmera principal.
+
 - Studio permite revisar as sugestões de corte na prévia e escolher quais viram marcadores. A análise Vulkan sinaliza mudanças breves que retornam ao plano anterior como prováveis flashes.
 
 - CEF/Vulkan exporta composições gráficas e capas sem fonte de vídeo em um passe. A sondagem Vulkan escala a textura de teste na GPU.

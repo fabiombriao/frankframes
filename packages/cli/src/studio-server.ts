@@ -61,6 +61,7 @@ import {
   readCaptionFile,
   renderPreviewAudio,
   resolveFfmpeg,
+  editMulticam,
   extractClipAudio,
   fadeAudioTrack,
   frameCountFor,
@@ -88,6 +89,7 @@ import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
 import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
 import { WaveformError, waveformFor } from "./studio-waveform.ts";
+import { syncMulticamAudio } from "./studio-multicam.ts";
 import {
   BLOCKS_DIR,
   COMPOSITIONS_DIR,
@@ -1677,6 +1679,8 @@ data: ${JSON.stringify(job)}
 
   const importMedia = async (url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const name = url.searchParams.get("name") ?? "";
+    const libraryOnly = url.searchParams.get("libraryOnly") === "1";
+    if (libraryOnly && mediaKind(name) !== "video") throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A segunda câmera precisa ser um arquivo de vídeo.");
     if (extname(name).toLowerCase() === ".srt") {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -1768,6 +1772,10 @@ data: ${JSON.stringify(job)}
       }
     }
 
+    if (libraryOnly) {
+      sendJson(res, 200, { ok: true, src: stored.src, kind, duration, orientation, reused: !stored.created });
+      return;
+    }
     const id = nextClipId(source);
     const markup = `\n  ${mediaMarkup(kind, id, stored.src, start, duration).replace("<audio ", volume === null ? "<audio " : `<audio data-volume="${volume}" `)}\n`;
     const next = source.slice(0, root.index) + markup + source.slice(root.index);
@@ -1952,6 +1960,91 @@ data: ${JSON.stringify(job)}
     if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; recarregue");
     await commit(`separar áudio ${clipId}`, source, next);
     sendJson(res, 200, { ok: true, id, revision: sourceRevision(next), duration: durationOf(composition), history: history.state() });
+  };
+
+  const multicam = async (req: IncomingMessage, res: ServerResponse, apply: boolean, signal: AbortSignal): Promise<void> => {
+    const body = objectBody(await bodyJson(req));
+    const { clipId, alternate, revision, mediaRevision } = body;
+    if (typeof clipId !== "string" || typeof alternate !== "string" || typeof revision !== "string") {
+      throw new ReplyError(400, "E_BODY_INVALID", "Selecione um vídeo principal e outra câmera.");
+    }
+    const source = await readLocked(entryPath, "utf8");
+    if (revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Abra a multicâmera novamente.");
+    refuseLinkedTiming(source, [clipId]);
+    const composition = loadComposition(source);
+    const clip = composition.clips.find(item => item.id === clipId);
+    if (!clip || clip.tag !== "video" || !clip.hasAudio || !clip.mediaSrc ||
+      clip.start === undefined || clip.end === undefined || !explicitClipIds(source).has(clipId)) {
+      throw new ReplyError(400, "E_EXTRACT_AUDIO_UNSUPPORTED", "Selecione um vídeo editável da composição principal com áudio habilitado.");
+    }
+    const primaryPath = subCompositionPath(clip.mediaSrc);
+    const alternatePath = subCompositionPath(alternate);
+    if (!primaryPath || !alternatePath || mediaKind(alternate) !== "video") {
+      throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "As duas câmeras precisam ser arquivos de vídeo locais do projeto.");
+    }
+    const snapshot = async (path: string) => {
+      await safeProjectFile(path);
+      const file = await realpath(path).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new ReplyError(404, "E_MEDIA_MISSING", "Um dos arquivos de câmera está ausente.");
+        throw error;
+      });
+      const info = await stat(file);
+      if (!info.isFile()) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "As fontes das câmeras precisam ser arquivos.");
+      return { file, size: info.size, mtime: info.mtimeMs, ctime: info.ctimeMs };
+    };
+    const files = () => Promise.all([snapshot(primaryPath), snapshot(alternatePath)]);
+    const initial = await files();
+    const [primary, secondary] = initial;
+    if (primary.file === secondary.file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "Escolha dois arquivos de câmera distintos.");
+    const fingerprint = (value: typeof initial) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    const cameraRevision = fingerprint(initial);
+    const verify = async () => {
+      signal.throwIfAborted();
+      if (await readLocked(entryPath, "utf8") !== source || fingerprint(await files()) !== cameraRevision) {
+        throw new ReplyError(409, "E_EDIT_CONFLICT", "A composição ou os arquivos mudaram. Abra a multicâmera novamente.");
+      }
+      signal.throwIfAborted();
+    };
+    if (!apply) {
+      const { ffmpeg } = await ffmpegPair();
+      const result = await syncMulticamAudio(ffmpeg, primary.file, secondary.file, clip.offset, (clip.end - clip.start) * clip.playbackRate, signal)
+        .catch(error => {
+          if (error instanceof WaveformError) throw new ReplyError(422, error.code, error.message);
+          throw error;
+        });
+      await verify();
+      sendJson(res, 200, { alignment: result, mediaRevision: cameraRevision });
+      return;
+    }
+    if (mediaRevision !== undefined && mediaRevision !== cameraRevision) throw new ReplyError(409, "E_EDIT_CONFLICT", "A mídia mudou desde a sincronização. Analise novamente.");
+    const { frames, startWithAlternate } = body;
+    const shift = numeric(body, "shift");
+    if (!Array.isArray(frames) || frames.length > 500 || !frames.every(frame => Number.isSafeInteger(frame) && frame >= 0) || typeof startWithAlternate !== "boolean") {
+      throw new ReplyError(400, "E_BODY_INVALID", "Informe os quadros das trocas e a câmera inicial.");
+    }
+    const ffprobe = await ffprobePath();
+    const [{ duration }, { stdout }] = await Promise.all([
+      measureMedia(ffprobe, secondary.file, "video", signal),
+      promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", "--", primary.file], { signal }),
+    ]).catch(error => { throw new ReplyError(422, "E_MEDIA_PROBE", "Falha ao ler as câmeras: " + (error as Error).message); });
+    if (!stdout.trim()) throw new ReplyError(422, "E_EXTRACT_AUDIO_NO_STREAM", "A câmera principal precisa ter áudio para preservar a fala.");
+    const audioId = nextClipId(source);
+    let reserved = source + ' data-clip-id="' + audioId + '"';
+    const cuts = frames.map(frame => {
+      const id = nextClipId(reserved);
+      reserved += ' data-clip-id="' + id + '"';
+      return { time: frame * composition.fps.den / composition.fps.num, id };
+    });
+    let next: string;
+    try { next = editMulticam(source, { clipId, audioId, alternate: { src: alternate, duration, shift }, startWithAlternate, cuts }); }
+    catch (error) {
+      if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+      throw error;
+    }
+    await validatedTree(next, "a montagem multicâmera deixaria o contrato inválido");
+    await verify();
+    await commit("montar multicâmera", source, next);
+    sendJson(res, 200, { ok: true, audioId, revision: sourceRevision(next), history: history.state() });
   };
 
   const split = async (clipId: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -3048,6 +3141,17 @@ data: ${JSON.stringify(job)}
       }
       if (pathname === "/api/library/insert") {
         await serial(() => insertLibrary(req, res));
+        return;
+      }
+      if (pathname === "/api/multicam/sync" || pathname === "/api/multicam/apply") {
+        const controller = new AbortController();
+        const disconnected = () => { if (!res.writableFinished) controller.abort(); };
+        res.once("close", disconnected);
+        if (res.destroyed) disconnected();
+        try {
+          if (pathname.endsWith("/apply")) await serial(() => multicam(req, res, true, controller.signal));
+          else await multicam(req, res, false, controller.signal);
+        } finally { res.off("close", disconnected); }
         return;
       }
       if (pathname === "/api/media") {
