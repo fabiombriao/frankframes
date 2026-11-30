@@ -210,15 +210,21 @@ function buildClip(
   }
 
   const fadeElapsedRaw = attr(node, "data-fade-elapsed"), fadeDurationRaw = attr(node, "data-fade-duration");
+  const reversedWindow = attr(node, "data-playback-reverse") === "true";
+  const fadePadding = attr(node, "data-fade-source-padding");
   let fadeElapsed: number | undefined, fadeDuration: number | undefined;
   if (fadeElapsedRaw !== undefined || fadeDurationRaw !== undefined) {
     const elapsed = num(fadeElapsedRaw), duration = num(fadeDurationRaw);
     const authored = num(attr(node, "data-duration"));
     const offset = num(attr(node, "data-offset")) ?? 0;
     const offsetTolerance = (1 + Math.abs(rate)) * 0.00000051 + 1e-9;
-    if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 || offset + offsetTolerance < elapsed * rate) {
+    if (elapsed === undefined || elapsed < 0 || duration === undefined || duration <= 0 || authored === undefined || elapsed + authored > duration + 1e-9 ||
+        (!reversedWindow && fadePadding !== "true" && offset + offsetTolerance < elapsed * rate)) {
       diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `âncora de fade inválida em "${id}"`, { clipId: id, hint: "informe janela original válida e offset suficiente para a velocidade" }));
     } else { fadeElapsed = elapsed; fadeDuration = duration; }
+  }
+  if (fadePadding !== undefined && (fadePadding !== "true" || fadeDuration === undefined || (tag !== "video" && tag !== "audio"))) {
+    diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `data-fade-source-padding inválido em "${id}"`, { clipId: id }));
   }
 
   const rawTrack = attr(node, ATTRS.track);
@@ -390,6 +396,7 @@ function buildClip(
   if (fadeIn !== undefined && fadeIn > 0) clip.fadeIn = fadeIn;
   if (fadeOut !== undefined && fadeOut > 0) clip.fadeOut = fadeOut;
   if (fadeDuration !== undefined) { clip.fadeElapsed = fadeElapsed; clip.fadeDuration = fadeDuration; }
+  if (fadePadding === "true" && fadeDuration !== undefined) clip.fadeSourcePadding = true;
   const src = attr(node, ATTRS.src);
   if (src) clip.src = src;
   const mediaSrc = attr(node, "src");
@@ -452,6 +459,16 @@ function buildClip(
     }
   }
   const preservePitch = attr(node, "data-preserve-pitch");
+  const reverse = attr(node, "data-playback-reverse");
+  if (reverse !== undefined) {
+    if (reverse !== "true" || (tag !== "audio" && tag !== "video") || clip.freezeFrame || clip.authoredDuration === undefined) {
+      diagnostics.push(diag(CODES.MEDIA_REVERSE_INVALID, "error", `data-playback-reverse inválido em "${id}"`, {
+        clipId: id, hint: 'use "true" em um áudio ou vídeo com duração explícita e sem quadro congelado',
+      }));
+    } else {
+      clip.reversePlayback = true;
+    }
+  }
   if (preservePitch !== undefined) {
     if ((tag !== "audio" && tag !== "video") || (preservePitch !== "true" && preservePitch !== "false")) {
       diagnostics.push(diag(CODES.AUDIO_PITCH_INVALID, "error", `data-preserve-pitch inválido em "${id}"`, {

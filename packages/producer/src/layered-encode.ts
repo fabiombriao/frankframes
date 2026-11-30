@@ -7,7 +7,7 @@ import { buildMuxArgs, buildVideoArgs } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import type { LayeredMediaManifest, Viewport } from "@frankframes/engine";
 import type { Fps, RawClip } from "@frankframes/contract";
-import { planVideoFrames } from "./video-timing.ts";
+import { planVideoFrames, reverseWindowFrames } from "./video-timing.ts";
 import { experimentalVideoTranslationSequenceShader } from "./video-translation-shader.ts";
 import { measureCameraMotion, stabilizationShader, stabilizeTrajectory } from "./video-stabilization.ts";
 import { generatePersonMatte, matteCompositeShader } from "./video-person-matte.ts";
@@ -395,6 +395,7 @@ async function buildLayeredArgs(
   }) : [];
   // Um único decoder alimenta os dois recortes quando ambos mostram o mesmo trecho.
   const shared = topSource !== undefined && bottomSource !== undefined && topSource.input === bottomSource.input &&
+    !topSource.timing.reversePlayback && !bottomSource.timing.reversePlayback &&
     topSource.timing.start === bottomSource.timing.start && topSource.timing.duration === bottomSource.timing.duration &&
     topSource.timing.offset === bottomSource.timing.offset && topSource.timing.playbackRate === bottomSource.timing.playbackRate &&
     topSource.timing.freezeFrame === bottomSource.timing.freezeFrame;
@@ -402,24 +403,28 @@ async function buildLayeredArgs(
   let segment = 0;
   const videoLabels: string[] = [];
   const cameraMotion = new Map<string, Awaited<ReturnType<typeof measureCameraMotion>>>();
+  const sourcesById = new Map(sources.map(source => [source.timing.clipId, source]));
   for (const [panel, sequence] of sequences.entries()) {
     const segments: string[] = [];
     const paddingFrames: number[] = [];
-    const multiSegment = sequence.some((frame, index) => index > 0 && frame.clipId !== sequence[index - 1]!.clipId);
+    const multiSegment = sequence.some((frame, index) => index > 0 && frame.clipId !== sequence[index - 1]!.clipId) ||
+      sequence.some(frame => sourcesById.get(frame.clipId)?.timing.reversePlayback);
     const needsConcatPadding = blended || multiSegment;
     for (let first = 0; first < sequence.length;) {
       options.signal?.throwIfAborted();
       const initial = sequence[first]!;
-      const found = sources.find(({ timing }) => timing.clipId === initial.clipId);
+      const found = sourcesById.get(initial.clipId);
       if (found === undefined) throw new LayeredError(`vídeo sem fonte: ${initial.clipId}`);
       let source: LayeredSource = found;
       let end = first + 1;
       let tail = source;
-      while (end < sequence.length) {
+      const orientation = source.timing.orientation;
+      const limit = source.timing.reversePlayback ? first + reverseWindowFrames(orientation.displayWidth, orientation.displayHeight) : sequence.length;
+      while (end < sequence.length && end < limit) {
         const current = sequence[end]!;
         if (current.clipId === sequence[end - 1]!.clipId) { end += 1; continue; }
-        const next = sources.find(({ timing }) => timing.clipId === current.clipId);
-        if (!next || source.timing.freezeFrame || next.timing.freezeFrame || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
+        const next = sourcesById.get(current.clipId);
+        if (!next || source.timing.reversePlayback || next.timing.reversePlayback || source.timing.freezeFrame || next.timing.freezeFrame || source.frameInterpolation !== undefined || next.frameInterpolation !== undefined || next.input !== source.input || current.filter !== initial.filter ||
             next.videoDenoise !== source.videoDenoise || next.videoStabilize !== source.videoStabilize || next.videoMatte !== source.videoMatte ||
             next.timing.playbackRate !== source.timing.playbackRate ||
             JSON.stringify(next.timing.orientation) !== JSON.stringify(source.timing.orientation) ||
@@ -455,7 +460,7 @@ async function buildLayeredArgs(
       const interpolation = source.frameInterpolation;
       const sampleFps = interpolation === undefined ? undefined : { num: Math.ceil(fps.num / fps.den / source.timing.playbackRate - 1e-8), den: 1 };
       const sampling = sampleFps === undefined ? source.timing : { ...source.timing, offset: 0 };
-      const { seekFrame, sourceEnd, requested } = planVideoFrames(sampling, fps, first, end, options.startFrame ?? 0, options.videoClock, sampleFps);
+      const { seekFrame, sourceEnd, requested, reverseWindow } = planVideoFrames(sampling, fps, first, end, options.startFrame ?? 0, options.videoClock, sampleFps);
       const begin = requested[0]!.raw;
       // A extração de referência aplica fps antes de -ss. O trim preserva a fase dessa grade.
       const reuse = shared && panel === 1;
@@ -472,7 +477,8 @@ async function buildLayeredArgs(
       const label = `v${index}`;
       const count = end - first;
       const timing: string[] = [];
-      if (requested.some(({ raw }, index) => raw - begin !== index)) {
+      const sparse = requested.some(({ raw }, index) => raw - begin !== index);
+      if (!reverseWindow && sparse) {
         const select = frameExpression(requested, "n", ({ raw }) => raw - begin, ({ raw }) => `eq(n,${raw - begin})`);
         timing.push(`select='${select}'`);
       }
@@ -498,8 +504,17 @@ async function buildLayeredArgs(
         filters.push(`fps=${options.videoClock === undefined ? rate : `${options.videoClock.fps.num}/${options.videoClock.fps.den}`}`);
       }
       const segmentFrames = count + (needsConcatPadding && (first > 0 || end < sequence.length) ? 1 : 0);
+      filters.push(`trim=start_frame=${reverseWindow?.low ?? seekFrame + begin}:end_frame=${sourceEnd}`);
+      if (reverseWindow) {
+        if (!vram) throw new LayeredError("reversão de vídeo exige Vulkan");
+        if (sparse) {
+          const select = frameExpression(requested.toReversed(), "n", ({ raw }) => reverseWindow.last - raw - reverseWindow.low,
+            ({ raw }) => `eq(n,${reverseWindow.last - raw - reverseWindow.low})`);
+          filters.push(`select='${select}'`);
+        }
+        filters.push("reverse", "format=vulkan");
+      }
       filters.push(
-        `trim=start_frame=${seekFrame + begin}:end_frame=${sourceEnd}`,
         ...timing,
         `tpad=stop=${count + (needsConcatPadding ? 1 : 0)}:stop_mode=clone`, `trim=end_frame=${segmentFrames}`, "setsar=1",
       );
@@ -513,13 +528,13 @@ async function buildLayeredArgs(
         let at = 0;
         const positions = Array.from({ length: count }, (_, frame) => {
           while (requested[at + 1] !== undefined && requested[at + 1]!.output <= frame) at++;
-          const raw = seekFrame + requested[at]!.raw;
+          const raw = reverseWindow ? reverseWindow.last - requested[at]!.raw : seekFrame + requested[at]!.raw;
           return sampleFps === undefined ? raw : (source.timing.offset + raw * sampleFps.den / sampleFps.num) * perSecond;
         });
         const clipStart = Math.round(source.timing.offset * perSecond);
         const clipEnd = clipStart + Math.max(1, Math.ceil(source.timing.duration * source.timing.playbackRate * perSecond - 1e-9));
-        const start = Math.max(clipStart, Math.floor(positions[0]!) - radius);
-        const stop = Math.max(start + 1, Math.min(clipEnd, Math.ceil(positions.at(-1)!) + radius + 1));
+        const start = Math.max(clipStart, Math.floor(Math.min(positions[0]!, positions.at(-1)!)) - radius);
+        const stop = Math.max(start + 1, Math.min(clipEnd, Math.ceil(Math.max(positions[0]!, positions.at(-1)!)) + radius + 1));
         const key = JSON.stringify([source.input, inputFps.num, inputFps.den, start, stop]);
         let measured = cameraMotion.get(key);
         if (measured === undefined) {

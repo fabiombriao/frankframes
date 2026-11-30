@@ -50,7 +50,7 @@ export { analyzeFaces, identifyFaceSource } from "./face-analysis.ts";
 export { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 export { faceComposition, trackFaces } from "./face-tracks.ts";
 export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups } from "./edit.ts";
-export { splitLinkedClips, removeTimelineInterval, insertFreezeFrame } from "./edit.ts";
+export { splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection } from "./edit.ts";
 
 export { resolveCefExecutable, CefInstallationError } from "./cef-render.ts";
 export { detectVulkanScenes, parseVulkanSceneMetadata, vulkanSceneArgs } from "./video-scdet-vulkan.ts";

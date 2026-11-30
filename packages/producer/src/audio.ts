@@ -40,12 +40,14 @@ export interface AudioClip {
   /** 0.1 a 10; fora disso, clampar e registrar warning. */
   playbackRate: number;
   preservePitch?: boolean;
+  reversePlayback?: true;
   /** Ganho linear, 1 = 0 dB. */
   volume: number;
   fadeIn?: number;
   fadeOut?: number;
   fadeElapsed?: number;
   fadeDuration?: number;
+  fadeSourcePadding?: true;
   /** Configuração autoral da faixa, também identifica o cache do preview. */
   mixerTrack?: { gain: number; mute: boolean };
   /** Tempo decorrido da automação de volume. */
@@ -308,12 +310,24 @@ export function buildAudioGraph(
     const delaySamples = Math.round(Math.max(0, clip.start) * sampleRate);
 
     // `atrim` é no tempo da fonte: acelerar consome `duration * rate` segundos.
+    const anchorBefore = clip.reversePlayback ? Math.max(0, (clip.fadeDuration ?? duration) - duration - (clip.fadeElapsed ?? 0)) : clip.fadeElapsed ?? 0;
+    const inputStart = offset - anchorBefore * rate;
+    const inputDuration = (clip.fadeDuration ?? duration) * rate;
+    const missing = clip.reversePlayback || clip.fadeSourcePadding ? Math.max(0, -inputStart) : 0;
     const chain = [
-      `atrim=start=${fmt(Math.max(0, offset - (clip.fadeElapsed ?? 0) * rate))}:duration=${fmt((clip.fadeDuration ?? duration) * rate)}`,
+      `atrim=start=${fmt(Math.max(0, inputStart))}:duration=${fmt(inputDuration - missing)}`,
       "asetpts=PTS-STARTPTS",
       // Preserva descontinuidades da fonte antes de reconstruir timestamps por amostra.
       `aresample=${sampleRate}:async=1:min_hard_comp=0.001`,
     ];
+    if (missing > 0) chain.push(`adelay=${Math.round(missing * sampleRate)}S:all=1`);
+    if (clip.reversePlayback || clip.fadeSourcePadding) {
+      const samples = Math.round(inputDuration * sampleRate);
+      if (clip.fadeDuration !== undefined) chain.push(`apad=whole_len=${samples}`, `atrim=end_sample=${samples}`);
+    }
+    if (clip.reversePlayback) {
+      chain.push("areverse", "asetpts=N/SR/TB");
+    }
     if (clip.preservePitch === false && Math.abs(rate - 1) > 1e-9) {
       chain.push(`asetrate=${Math.round(sampleRate * rate)}`, `aresample=${sampleRate}`, "asetpts=N/SR/TB");
     } else {

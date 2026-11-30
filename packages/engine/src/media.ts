@@ -31,6 +31,7 @@ export interface VideoTiming {
   offset: number;
   playbackRate: number;
   freezeFrame?: true;
+  reversePlayback?: true;
   /** Orientação de exibição da fonte (EDT-86): a que o probe mediu e os frames extraídos já têm. */
   orientation?: VideoOrientation;
 }

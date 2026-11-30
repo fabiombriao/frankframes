@@ -21,7 +21,7 @@ import { FONT_CATALOG, fontFileName, MediaRotationError, assetPath, injectEngine
 import type { PreviewAudioConfig, VideoOrientation } from "@frankframes/engine";
 import {
   analyzeFaces, faceComposition, identifyFaceSource, trackFaces,
-  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame,
+  clipLinkGroups, linkClips, unlinkClips, linkedClipMembers, splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection,
   buildCaptionComposition,
   changeCaptionPreset,
   changeCaptionShadow,
@@ -1216,7 +1216,7 @@ data: ${JSON.stringify(job)}
       const composition = validated(source, "Corrija a composição antes de reenquadrar.");
       const [clip] = composition.clips;
       if (composition.clips.length !== 1 || !clip || clip.id !== clipId || clip.tag !== "video" || clip.children.length > 0 ||
-          clip.start === undefined || clip.end === undefined || clip.playbackRate !== 1 || !clip.mediaSrc) {
+          clip.start === undefined || clip.end === undefined || clip.playbackRate !== 1 || clip.freezeFrame || clip.reversePlayback || !clip.mediaSrc) {
         throw new ReplyError(400, "E_REFRAME_UNSUPPORTED", "Use uma composição com apenas um vídeo de velocidade normal.");
       }
       if (end > clip.end - clip.start + 1e-9) throw new ReplyError(400, "E_REFRAME_INTERVAL", "O fim escolhido ultrapassa o clipe.");
@@ -1374,6 +1374,7 @@ data: ${JSON.stringify(job)}
         offset: clip.offset,
         playbackRate: clip.playbackRate,
         freezeFrame: clip.freezeFrame === true,
+        reversePlayback: clip.reversePlayback === true,
         preservePitch: clip.preservePitch !== false,
         frameInterpolation: clip.frameInterpolation ?? null,
         videoDenoise: clip.videoDenoise ?? 0,
@@ -1527,6 +1528,7 @@ data: ${JSON.stringify(job)}
 
     const source = await readLocked(entryPath, "utf8");
     if (patch.attributes && Object.hasOwn(patch.attributes, TEXT_FORMAT_ATTR)) throw new ReplyError(400, "E_TEXT_FORMAT", "Use os controles de formatação por trecho.");
+    if (patch.attributes && Object.hasOwn(patch.attributes, "data-playback-reverse")) throw new ReplyError(400, "E_MEDIA_REVERSE_INVALID", "Use a edição vinculada de direção da reprodução.");
     if (body.textFormat !== undefined) {
       if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "O texto mudou. Reabra o clipe antes de formatar.");
       patch.textFormat = await checkedTextFormat(body.textFormat);
@@ -2578,7 +2580,7 @@ data: ${JSON.stringify(job)}
           const result = allAfter.find(item => item.id === c.id);
           const selected = members.includes(c.id);
           const close = (a: number | undefined, b: number | undefined, rounding = 0) => a === undefined || b === undefined ? a === b : Math.abs(a - b) <= rounding + 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
-          const offset = selected && !c.freezeFrame ? c.offset + ((result?.start ?? start) - c.start!) * c.playbackRate : c.offset;
+          const offset = selected && !c.freezeFrame && !c.reversePlayback ? c.offset + ((result?.start ?? start) - c.start!) * c.playbackRate : c.offset;
           if (!result || !close(result.start, selected ? start : c.start, 1e-12) || !close(result.end, c.end, 1e-12) || !close(result.offset, offset, selected ? 0.5e-12 : 0) || result.playbackRate !== c.playbackRate) throw new ReplyError(400, "E_LINKED_TIMING_UNSUPPORTED", "O aparo alteraria outros tempos ou perderia sincronismo.");
         }
       } else next = trimClipStart(source, { clipId, start });
@@ -2897,6 +2899,8 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(400, "E_SCENES_UNSUPPORTED", "Arquivo de vídeo inacessível; confira o caminho da fonte dentro da pasta da composição.");
     const ffmpeg = options.sceneTestHooks ? "test" : (await ffmpegPair()).ffmpeg;
     const end = clip.offset + (clip.end - clip.start) * clip.playbackRate;
+    const timelineAt = (fromOffset: number) => clip.reversePlayback
+      ? clip.end! - fromOffset / clip.playbackRate : clip.start! + fromOffset / clip.playbackRate;
     let policy: "nvidia" | "cpu";
     try { policy = options.sceneTestHooks ? await options.sceneTestHooks.policy() : await sceneGpuPolicy(undefined, undefined, signal); }
     catch (error) {
@@ -2911,10 +2915,10 @@ data: ${JSON.stringify(job)}
         const times: number[] = [];
         const flashTimes: number[] = [];
         for (const cut of cuts) {
-          const time = clip.start + cut.time / clip.playbackRate;
+          const time = timelineAt(cut.time);
           if (time > clip.start && time < clip.end) (cut.likelyFlash ? flashTimes : times).push(time);
         }
-        sendJson(res, 200, { times, flashTimes, revision, route: "NVIDIA Vulkan" });
+        sendJson(res, 200, { times: times.sort((a, b) => a - b), flashTimes: flashTimes.sort((a, b) => a - b), revision, route: "NVIDIA Vulkan" });
         return;
       } catch (error) {
         throw new ReplyError(422, "E_SCENES_VULKAN", `Falha na análise Vulkan. Confira se o codec é compatível com o driver e FFmpeg, ou converta a mídia para H.264: ${(error as Error).message}`);
@@ -2927,8 +2931,8 @@ data: ${JSON.stringify(job)}
       throw new ReplyError(500, "E_SCENES_FAILED", `Falha na análise de cenas: ${(error as Error).message}`);
     }
     signal.throwIfAborted();
-    const times = [...stderr.matchAll(/pts_time:([\d.]+)/g)].map((match) => clip.start! + Number(match[1]) / clip.playbackRate)
-      .filter((time) => time > clip.start! && time < clip.end!);
+    const times = [...stderr.matchAll(/pts_time:([\d.]+)/g)].map(match => timelineAt(Number(match[1])))
+      .filter(time => time > clip.start! && time < clip.end!).sort((a, b) => a - b);
     sendJson(res, 200, { times, flashTimes: [], revision, route: "CPU (FFmpeg)" });
   };
 
@@ -3204,6 +3208,7 @@ data: ${JSON.stringify(job)}
         const composition = loadComposition(transcriptionSource);
         const clip = flattenClips(composition.clips).find((item) => item.clip.id === clipId)?.clip;
         if (!clip) throw new ReplyError(404, "E_CLIP_NOT_FOUND", "Clip não encontrado.");
+        if (clip.reversePlayback) throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Coloque a fala na ordem normal antes de transcrever.");
         const src = clip.mediaSrc;
         if (!src || !clip.hasAudio || isAbsolute(src) || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.split(/[\\/]/).some((part) => part.startsWith("."))) {
           throw new ReplyError(400, "E_TRANSCRIBE_SOURCE", "Selecione áudio ou vídeo local dentro do projeto.");
@@ -3440,6 +3445,28 @@ data: ${JSON.stringify(job)}
         const extractMatch = /^([^/]+)\/extract-audio$/.exec(rest);
         if (extractMatch !== null) {
           await serial(() => extractAudio(extractMatch[1]!, req, res));
+          return;
+        }
+        const direction = /^([^/]+)\/direction$/.exec(rest);
+        if (direction !== null) {
+          await serial(async () => {
+            const clipId = direction[1]!;
+            const body = objectBody(await bodyJson(req));
+            if (typeof body.reverse !== "boolean" || typeof body.revision !== "string") {
+              throw new ReplyError(400, "E_BODY_INVALID", "Informe o sentido da reprodução e a revisão.");
+            }
+            const source = await readLocked(entryPath, "utf8");
+            if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
+            try {
+              const next = setPlaybackDirection(source, clipId, body.reverse);
+              await validatedTree(next, "O sentido da reprodução deixaria a composição inválida.");
+              if (next !== source) await commit(body.reverse ? `inverter ${clipId}` : `restaurar direção de ${clipId}`, source, next);
+              sendJson(res, 200, { ok: true, history: history.state() });
+            } catch (error) {
+              if (error instanceof EditError) throw new ReplyError(400, error.code, error.message);
+              throw error;
+            }
+          });
           return;
         }
         const freezeMatch = /^([^/]+)\/freeze$/.exec(rest);

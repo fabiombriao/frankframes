@@ -18,10 +18,39 @@ import {
   renderPreviewAudio,
 } from "../src/preview-audio.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
-import { fadeAudioTrack, trimClipStart, splitClip, splitLinkedClips } from "../src/edit.ts";
+import { fadeAudioTrack, setPlaybackDirection, trimClipStart, splitClip, splitLinkedClips } from "../src/edit.ts";
 import { editKeyframes } from "../src/keyframes-edit.ts";
 
 const run = promisify(execFile);
+
+test("EDT-142 divisão de áudio invertido preserva PCM com fades, automação e taxa alterada", async t => {
+  const pair = await ffmpegPair(t); if (!pair) return;
+  const dir = await tempDir(t, "ff-reverse-split-");
+  await run(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=6", join(dir, "tone.wav")]);
+  const source = `<main data-composition-id="c" data-duration="2.5"><audio data-clip-id="a" src="tone.wav" data-start="0.25" data-duration="2" data-offset="0.5" data-playback-rate="1.5" data-playback-reverse="true" data-audio-role="voice" data-fade-in="0.8" data-fade-out="0.8" data-volume-keyframes='[{"time":0,"volume":0.5},{"time":2,"volume":1}]'></audio></main>`;
+  const split = splitClip(source, { clipId: "a", at: 0.75, newId: "b" });
+  const pcm = async (html: string, file: string) => {
+    const composition = loadComposition(html);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const outPath = join(dir, file);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips: audioClipsFor({ composition, entryDir: dir, seconds: 2.5 }),
+      totalSeconds: 2.5, outPath, format: "wav", loudness: false });
+    return (await run(pair.ffmpeg, ["-v", "error", "-i", outPath, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"], { encoding: "buffer", maxBuffer: 1_000_000 })).stdout;
+  };
+  const [before, after] = await Promise.all([pcm(source, "antes.wav"), pcm(split, "depois.wav")]);
+  assert.equal(before.length, after.length);
+  for (let i = 0; i < before.length; i += 2) {
+    assert.ok(Math.abs(before.readInt16LE(i) - after.readInt16LE(i)) <= 2, `PCM diferente na amostra ${i / 2}`);
+  }
+  const forward = setPlaybackDirection(split, "b", false);
+  const parsed = loadComposition(forward);
+  assert.equal(parsed.ok, true, JSON.stringify(parsed.diagnostics));
+  assert.equal(parsed.clips.find(clip => clip.id === "b")?.fadeSourcePadding, true);
+  const changed = await pcm(forward, "frente.wav");
+  assert.equal(changed.length, after.length);
+  assert.deepEqual(changed.subarray(0, 0.75 * 48000 * 2), after.subarray(0, 0.75 * 48000 * 2));
+  assert.notDeepEqual(changed.subarray(0.76 * 48000 * 2), after.subarray(0.76 * 48000 * 2));
+});
 
 test("EDT-142 preview e exportação mantêm a duração com tom fixo ou proporcional à velocidade", async t => {
   const pair = await ffmpegPair(t); if (!pair) return;

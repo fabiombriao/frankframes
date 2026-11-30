@@ -286,9 +286,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   let mediaDir: string | undefined;
   let manifest: MediaManifest | undefined;
   const videos = timedClips(composition).filter((item) => item.clip.tag === "video" && item.clip.mediaSrc !== undefined);
-  const containsFreeze = videos.some(({ clip }) => clip.freezeFrame === true);
-  if (options.rejectGpuVideoEffects && containsFreeze && await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) !== "cpu") {
-    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "o congelamento de quadro em GPU exige exportação AV1 com CEF/Vulkan");
+  const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback);
+  if (options.rejectGpuVideoEffects && needsGpuTiming && await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) !== "cpu") {
+    throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "congelamento e reversão de vídeo em GPU exigem exportação AV1 com CEF/Vulkan");
   }
   if (options.rejectGpuVideoEffects && videos.some(({ clip }) => clip.frameInterpolation !== undefined)) {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "a câmera lenta interpolada exige exportação AV1 com CEF/Vulkan");
@@ -308,7 +308,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     mediaDir = assetPath("cache", "frames");
     manifest = { fps, clips: [] };
   }
-  const previewGpu = manifest !== undefined && containsFreeze &&
+  const previewGpu = manifest !== undefined && needsGpuTiming &&
     await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) === "nvidia";
   for (const { clip, start } of videos) {
     throwIfCanceled(signal, "extract");
@@ -322,6 +322,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       offset: clip.offset,
       playbackRate: clip.playbackRate,
       ...(clip.freezeFrame ? { freezeFrame: true as const } : {}),
+      ...(clip.reversePlayback ? { reversePlayback: true as const } : {}),
       orientation: { rotation: info.rotation, mirrored: info.mirrored, displayWidth: info.displayWidth, displayHeight: info.displayHeight },
     };
     const input = resolve(entryDir, clip.mediaSrc!);
@@ -343,7 +344,8 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         fps,
         offset: clip.offset,
         duration: clip.freezeFrame ? fps.den / fps.num : clipDuration * clip.playbackRate,
-        ...(clip.freezeFrame ? { frames: 1 } : {}),
+        ...(clip.freezeFrame ? { frames: 1 } : clip.reversePlayback ?
+          { frames: Math.max(1, Math.ceil(clipDuration * clip.playbackRate * fps.num / fps.den - 1e-9)) } : {}),
         ...(previewGpu ? { vulkanFilters: vulkanRotation(info.rotation, info.displayWidth, info.displayHeight) } : {}),
         expectDisplay: { width: info.displayWidth, height: info.displayHeight },
         ...(signal !== undefined ? { signal } : {}),
@@ -699,8 +701,8 @@ async function renderPipeline(
     if (cefExecutable === undefined && layered?.some(source => source.videoMatte !== undefined)) {
       throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "remoção de fundo requer o helper CEF/Vulkan");
     }
-    if (cefExecutable === undefined && layered?.some(source => source.timing.freezeFrame)) {
-      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento de quadro em GPU requer o helper CEF/Vulkan");
+    if (cefExecutable === undefined && layered?.some(source => source.timing.freezeFrame || source.timing.reversePlayback)) {
+      throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "congelamento e reversão de vídeo em GPU requerem o helper CEF/Vulkan");
     }
     if (range !== undefined && options.vram === true && cefExecutable === undefined) throw new RenderError("E_FRAME_RANGE_UNSUPPORTED", "capture", "intervalo VRAM exige CEF disponível");
     if (options.strictVram === true && cefExecutable === undefined) throw new RenderError("E_LAYERED_UNSUPPORTED", "capture", "rota CEF/Vulkan deixou de estar disponível");

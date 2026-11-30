@@ -65,6 +65,7 @@ export const EDIT_ERROR_CODES = [
   "E_COPY_UNSUPPORTED",
   "E_COPY_OUT_OF_RANGE",
   "E_EXTRACT_AUDIO_UNSUPPORTED",
+  "E_MEDIA_REVERSE_INVALID",
   "E_MULTICAM_RANGE",
   "E_TRANSITION_GAP",
   "E_KEYFRAME_NOT_FOUND",
@@ -816,7 +817,7 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
-  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-preserve-pitch", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-audio-role", "data-track"];
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-fade-source-padding", "data-audio-role", "data-track"];
   const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
   const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
@@ -1016,7 +1017,7 @@ export function splitClip(source: string, request: SplitRequest): string {
     copyAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
     copyAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
-  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame) copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
+  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame && !clip.reversePlayback) copyAttributes["data-offset"] = seconds(clip.offset + first * clip.playbackRate);
   const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes }]);
 
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
@@ -1025,6 +1026,7 @@ export function splitClip(source: string, request: SplitRequest): string {
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
   const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
+  if (clip.reversePlayback) firstAttributes["data-offset"] = seconds(clip.offset + (clip.end - at) * clip.playbackRate);
   if (splitIncoming && partner?.end !== undefined) {
     firstAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? (partner.end - clip.start));
     firstAttributes["data-transition-elapsed"] = seconds(clip.transitionElapsed ?? 0);
@@ -1302,7 +1304,7 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   if (media) {
     if (clip.fadeDuration === undefined && delta > 0 && clip.fadeIn !== undefined && clip.fadeIn > 0) attributes["data-fade-in"] = null;
-    const offset = clip.freezeFrame ? clip.offset : clip.offset + delta * clip.playbackRate;
+    const offset = clip.freezeFrame || clip.reversePlayback ? clip.offset : clip.offset + delta * clip.playbackRate;
     if (offset < -1e-9) {
       const earliest = clip.start - clip.offset / clip.playbackRate;
       throw new EditError(
@@ -1543,6 +1545,31 @@ export function splitLinkedClips(source: string, request: { groupId: string; at:
   return result;
 }
 
+/** Muda a direção de uma janela de mídia e de todos os seus membros sincronizados. */
+export function setPlaybackDirection(source: string, clipId: string, reverse: boolean): string {
+  const composition = loadComposition(source);
+  const selected = topLevelClip(composition, clipId, "E_MEDIA_REVERSE_INVALID");
+  const links = clipLinkGroups(source);
+  const group = links.get(clipId);
+  const members = group ? composition.clips.filter(clip => links.get(clip.id) === group) : [selected];
+  for (const clip of members) {
+    if ((clip.tag !== "audio" && clip.tag !== "video") || clip.freezeFrame || clip.isSubComposition || !clip.mediaSrc ||
+        clip.authoredDuration === undefined || clip.start === undefined || clip.end === undefined) {
+      throw new EditError("E_MEDIA_REVERSE_INVALID", `"${clip.id}" precisa ser mídia com duração explícita e sem congelamento`);
+    }
+    if (Math.abs(clip.start - selected.start!) > 1e-6 || Math.abs(clip.end - selected.end!) > 1e-6) {
+      throw new EditError("E_MEDIA_REVERSE_INVALID", `o vínculo de "${clip.id}" precisa usar o mesmo intervalo da timeline`);
+    }
+  }
+  return applyPatches(source, members.filter(clip => Boolean(clip.reversePlayback) !== reverse).map(clip => ({
+    clipId: clip.id, attributes: {
+      "data-playback-reverse": reverse ? "true" : null,
+      ...(!reverse && clip.fadeElapsed !== undefined && clip.offset < clip.fadeElapsed * clip.playbackRate ?
+        { "data-fade-source-padding": "true" } : {}),
+    },
+  })));
+}
+
 /** Insere uma pausa no relógio de uma fonte e conserva o offset do trecho que retoma. */
 export function insertFreezeFrame(source: string, clipId: string, frame: number, count: number, freshId: () => string,
   retimedHosts: ReadonlySet<string> = new Set(),
@@ -1637,12 +1664,18 @@ export function insertFreezeFrame(source: string, clipId: string, frame: number,
   }
   next = applyPatches(next, patches);
   const freezeId = freshId();
+  const resume = roots.get(resumeId)!;
+  const holdOffset = resume.reversePlayback ? seconds((Math.round(resume.offset / frameSeconds) +
+    Math.max(0, Math.ceil((resume.end! - resume.start!) * resume.playbackRate / frameSeconds - 1e-9) - 1)) * frameSeconds) : undefined;
   next = duplicateClip(next, { clipId: resumeId, at, newId: freezeId }).source;
   next = migrateVolumeKeyframes(next, freezeId, "separate");
   next = applyPatches(next, [{ clipId: freezeId, attributes: {
     "data-freeze-frame": "true", "data-duration": seconds(length), "data-has-audio": "false", "data-ff-link-group": null,
+    ...(holdOffset === undefined ? {} : { "data-offset": holdOffset }),
+    "data-playback-reverse": null,
     "data-frame-interpolation": null, "data-video-stabilize": null, "data-audio-role": null,
     "data-fade-in": null, "data-fade-out": null, "data-fade-elapsed": null, "data-fade-duration": null,
+    "data-fade-source-padding": null,
     "data-volume-keyframes": null, "data-volume-window-start": null, "data-volume-window-duration": null,
     "data-volume-elapsed": null, "data-volume-extension-keyframes": null,
     "data-ff-label": "Quadro congelado",
@@ -1658,7 +1691,7 @@ export function insertFreezeFrame(source: string, clipId: string, frame: number,
   if (Object.keys(properties).length) next = editComposition(next, properties);
   const after = loadComposition(next);
   const hold = after.clips.find(clip => clip.id === freezeId);
-  if (!after.ok || !hold?.freezeFrame || hold.hasAudio || hold.offset !== roots.get(resumeId)!.offset) {
+  if (!after.ok || !hold?.freezeFrame || hold.hasAudio || hold.offset !== (holdOffset === undefined ? resume.offset : Number(holdOffset))) {
     return fail("a pausa deixaria a composição inválida");
   }
   const afterGroups = clipLinkGroups(next);

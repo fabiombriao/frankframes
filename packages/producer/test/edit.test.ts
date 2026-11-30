@@ -1,12 +1,40 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, setPlaybackDirection, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
 import { annotateCompiled } from "../src/compile.ts";
-import { planVideoFrames } from "../src/video-timing.ts";
+import { planVideoFrames, reverseWindowFrames } from "../src/video-timing.ts";
+
+test("EDT-142 reverte a janela inteira e conserva seus limites em aparo, divisão e pausa", () => {
+  const source = '<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="2" data-offset="1" data-playback-rate="2" data-ff-link-group="take"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="2" data-offset="2" data-playback-rate="2" data-ff-link-group="take"></audio></main>';
+  const reversed = setPlaybackDirection(source, "a", true);
+  const clip = (html: string, id: string) => loadComposition(html).clips.find(value => value.id === id)!;
+  assert.equal(clip(reversed, "v").reversePlayback, true);
+  assert.equal(clip(reversed, "a").reversePlayback, true);
+  assert.equal(setPlaybackDirection(reversed, "v", false), source);
+  assert.throws(() => setPlaybackDirection(source.replace('src="a.wav" data-start="0" data-duration="2"', 'src="a.wav" data-start="0" data-duration="3"'), "v", true),
+    { code: "E_MEDIA_REVERSE_INVALID" });
+  const split = splitLinkedClips(reversed, { groupId: "take", at: 1, newGroupId: "second", newIds: { v: "vr", a: "ar" } });
+  assert.deepEqual(["v", "a", "vr", "ar"].map(id => clip(split, id).offset), [3, 4, 1, 2]);
+  assert.equal(clip(trimClipStart(reversed, { clipId: "v", start: 1 }), "v").offset, 1);
+  let cursor = 0;
+  const held = insertFreezeFrame(reversed, "v", 30, 15, () => "hold" + ++cursor);
+  assert.equal(clip(held.source, held.freezeId).offset, 2.966667);
+  assert.equal(clip(held.source, held.freezeId).reversePlayback, undefined);
+  assert.equal(clip(held.source, held.resumeId).reversePlayback, true);
+  assert.equal(clip(held.source, held.resumeId).offset, 1);
+});
+
+test("EDT-142 planeja janela física ascendente para amostras invertidas esparsas", () => {
+  const plan = planVideoFrames({ start: 0, offset: 0.5, duration: 2, playbackRate: 2, reversePlayback: true }, { num: 30, den: 1 }, 1, 4, 0);
+  assert.deepEqual(plan.reverseWindow, { first: 15, last: 134, low: 128, high: 133 });
+  assert.deepEqual(plan.requested, [{ raw: 2, output: 0 }, { raw: 4, output: 1 }, { raw: 6, output: 2 }]);
+  assert.equal(reverseWindowFrames(256, 256), 48);
+  assert.equal(reverseWindowFrames(3840, 2160), 2);
+});
 
 test("EDT-142 congela em um quadro silencioso e retoma áudio e vídeo vinculados no offset anterior", () => {
   const source = `<main data-composition-id="c" data-duration="6" data-fps="30" data-ff-markers="0.5,1,3" data-ff-frame-range='{"in":15,"out":120}'><video data-clip-id="v" src="v.mp4" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="1" data-playback-rate="2" data-has-audio="false"></video><audio data-clip-id="a" src="a.wav" data-ff-link-group="g" data-start="0" data-duration="3" data-offset="2" data-playback-rate="2"></audio><div data-clip-id="cue" data-start="v + 0.25" data-duration="1">Depois</div></main>`;

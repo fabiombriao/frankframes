@@ -5,6 +5,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 ## Próxima versão
 
 - O Studio permite manter ou alterar o tom com a velocidade do clipe. Preview e exportação usam a mesma escolha (EDT-142).
+- O Studio inverte áudio e vídeo vinculados na mesma edição. A exportação lê a janela invertida em blocos limitados na GPU e conserva o sincronismo na emenda (EDT-142).
 - O Studio insere um quadro congelado a partir do playhead, com retomada da mídia vinculada, ajuste de legendas e Desfazer. A exportação mantém a textura congelada em Vulkan (EDT-142).
 
 - A galeria de transições do Studio mostra previews e aceita arrastar um preset para o clipe que entra, com validação da composição e Desfazer (EDT-141).

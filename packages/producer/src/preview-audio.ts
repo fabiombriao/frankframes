@@ -43,6 +43,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       offset: clip.offset,
       playbackRate: clip.playbackRate,
       ...(clip.preservePitch === false ? { preservePitch: false } : {}),
+      ...(clip.reversePlayback ? { reversePlayback: true } : {}),
       volume: (clip.volume ?? 1) * (track?.mute || (anySolo && !track?.solo) ? 0 : (track?.gain ?? 1)),
       ...(track !== undefined ? { mixerTrack: { gain: track.gain, mute: track.mute } } : {}),
       ...(clip.audioRole !== undefined ? { role: clip.audioRole } : {}),
@@ -53,6 +54,7 @@ export function audioClipsFor(prepared: PreviewSource): AudioClip[] {
       ...(clip.fadeIn !== undefined ? { fadeIn: clip.fadeIn } : {}),
       ...(clip.fadeOut !== undefined ? { fadeOut: clip.fadeOut } : {}),
       ...(clip.fadeDuration !== undefined ? { fadeDuration: clip.fadeDuration, fadeElapsed: clip.fadeElapsed } : {}),
+      ...(clip.fadeSourcePadding ? { fadeSourcePadding: true } : {}),
     });
   }
   return clips;

@@ -42,8 +42,17 @@ test("cenas do trecho respeitam offset e velocidade e marcadores sobrevivem à r
       await fetch(url('/api/redo'), { method: 'POST' });
       await studio.close();
       studio = await startStudio({ entry });
-      const reopened = await (await fetch(url('/api/composition'))).json() as { markers: number[] };
+      const reopened = await (await fetch(url('/api/composition'))).json() as { markers: number[]; revision: string };
       assert.equal(reopened.markers.length, 1);
+      const reversed = await fetch(url('/api/clips/v/direction'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reverse: true, revision: reopened.revision }) });
+      assert.equal(reversed.status, 200, await reversed.text());
+      const reversedResponse = await fetch(url('/api/scenes/v'));
+      const reversedScenes = await reversedResponse.json() as typeof result;
+      assert.equal(reversedResponse.status, 200, reversedScenes.message ?? 'falha ao detectar cenas invertidas');
+      assert.match(reversedScenes.route, /NVIDIA Vulkan/);
+      assert.equal(reversedScenes.times.length, 1);
+      assert.ok(Math.abs(reversedScenes.times[0]! - 2) < 0.06, JSON.stringify(reversedScenes));
+      assert.deepEqual(reversedScenes.flashTimes, []);
     } finally { await studio.close(); }
   });
 });

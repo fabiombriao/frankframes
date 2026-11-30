@@ -4,11 +4,17 @@ import type { Fps } from "@frankframes/contract";
 
 /** Planeja a grade de uma fonte independentemente das demais fontes da cena. */
 export function planVideoFrames(
-  timing: { start: number; offset: number; duration: number; playbackRate: number; freezeFrame?: true },
+  timing: { start: number; offset: number; duration: number; playbackRate: number; freezeFrame?: true; reversePlayback?: true },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
   sampleFps?: Fps,
-): { seekFrame: number; sourceEnd: number; requested: Array<{ raw: number; output: number }> } {
+): {
+  seekFrame: number;
+  sourceEnd: number;
+  requested: Array<{ raw: number; output: number }>;
+  /** Faixa física ascendente, com limite superior exclusivo. `requested` continua na ordem da timeline. */
+  reverseWindow?: { first: number; last: number; low: number; high: number };
+} {
   const sourceFps = sampleFps ?? videoClock?.fps ?? fps;
   const sourceStartSeconds = videoClock?.sourceStartSeconds ?? 0;
   if (!Number.isInteger(first) || !Number.isInteger(end) || !Number.isInteger(startFrame) || first < 0 || end <= first || startFrame < 0 ||
@@ -29,5 +35,18 @@ export function planVideoFrames(
     const raw = Math.max(0, Math.min(maxFrame, Math.floor((seconds - timing.start) * timing.playbackRate * framesPerSecond + phaseTolerance)));
     if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });
   }
-  return { seekFrame, sourceEnd: seekFrame + requested.at(-1)!.raw + 1, requested };
+  const lastRaw = requested.at(-1)!.raw;
+  if (!timing.reversePlayback) return { seekFrame, sourceEnd: seekFrame + lastRaw + 1, requested };
+  const last = seekFrame + maxFrame;
+  const low = last - lastRaw;
+  const high = last - requested[0]!.raw + 1;
+  return { seekFrame, sourceEnd: high, requested, reverseWindow: { first: seekFrame, last, low, high } };
+}
+
+/** Teto conservador de trabalho por janela de reversão, em quadros retidos na VRAM. */
+export function reverseWindowFrames(width: number, height: number): number {
+  const fractionOfVram = 128 * 1024 * 1024;
+  // Estima uma textura de alta precisão por quadro. O teto em quadros evita buffers
+  // muito grandes em fontes pequenas e não conta superfícies internas do driver.
+  return Math.max(1, Math.min(48, Math.floor(fractionOfVram / (width * height * 8))));
 }

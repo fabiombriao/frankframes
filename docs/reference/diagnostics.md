@@ -109,6 +109,7 @@ Gerado por `node scripts/generate-reference.ts` a partir do código. Não edite 
 | `E_MEDIA_EMPTY` | erro | studio |
 | `E_MEDIA_MISSING` | erro | studio |
 | `E_MEDIA_PROBE` | erro | render |
+| `E_MEDIA_REVERSE_INVALID` | erro | edição |
 | `E_MEDIA_ROTATION` | erro | render |
 | `E_MEDIA_TOO_LARGE` | erro | studio |
 | `E_MEDIA_TOO_SHORT` | erro | studio |

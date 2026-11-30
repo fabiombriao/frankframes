@@ -66,6 +66,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   const freezeControls = document.getElementById("freezeControls");
   const freezeDuration = document.getElementById("freezeDuration");
   const freezeButton = document.getElementById("freezeAtPlayhead");
+  const reverseButton = document.getElementById("reversePlayback");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
   const fieldStabilize = document.getElementById("fieldStabilize");
@@ -359,6 +360,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       role: role === "voice" || role === "music" || role === "sfx" ? role : null,
       playbackRate: asNumber(raw.playbackRate) ?? 1,
       freezeFrame: raw.freezeFrame === true,
+      reversePlayback: raw.reversePlayback === true,
       preservePitch: raw.preservePitch !== false,
       frameInterpolation: typeof raw.frameInterpolation === "string" ? raw.frameInterpolation : "",
       videoDenoise: asNumber(raw.videoDenoise) ?? 0,
@@ -819,7 +821,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
       clearInspector();
       return;
     }
-    transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio;
+    transcribeSection.hidden = !["audio", "video"].includes(clip.tag.toLowerCase()) || !clip.hasAudio || clip.reversePlayback;
     if (transcribeSelection !== clip.id) {
       resetTranscription();
       cancelTranscription.hidden = true;
@@ -855,6 +857,8 @@ import { setupTranscriptReview } from "/transcript-review.js";
     document.getElementById("pitchField").hidden = !clip.hasAudio || !clip.editable;
     fieldPreservePitch.checked = clip.preservePitch;
     freezeControls.hidden = clip.tag !== "video" || !clip.editable || !clip.mediaSrc || clip.freezeFrame || clip.parentId !== null;
+    reverseButton.hidden = !["video", "audio"].includes(clip.tag) || !clip.editable || !clip.mediaSrc || clip.freezeFrame || clip.parentId !== null;
+    reverseButton.textContent = clip.reversePlayback ? "Reproduzir para frente" : "Inverter reprodução";
     const hideVideoEffects = clip.tag.toLowerCase() !== "video" || !clip.editable || !clip.mediaSrc;
     document.getElementById("interpolationField").hidden = hideVideoEffects;
     document.getElementById("denoiseField").hidden = hideVideoEffects;
@@ -2786,6 +2790,27 @@ import { setupTranscriptReview } from "/transcript-review.js";
     }
   }
 
+  reverseButton.addEventListener("click", async () => {
+    const clip = findClip(state.selectedId);
+    if (!clip || reverseButton.hidden || reverseButton.disabled) return;
+    if (state.inspectorDirty || layerEditor.dirty()) {
+      renderDiagnostics(inspectorDiagnostics, [{ severity: "info", message: "Aplique ou descarte a edição em curso primeiro." }]);
+      return;
+    }
+    reverseButton.disabled = true;
+    try {
+      const result = await mutate("POST", "/api/clips/" + encodeURIComponent(clip.id) + "/direction", {
+        reverse: !clip.reversePlayback, revision: state.markerRevision,
+      });
+      if (!result.ok) {
+        renderDiagnostics(inspectorDiagnostics, result.diagnostics);
+        return;
+      }
+      applyHistory(result.payload.history);
+      await refreshComposition();
+    } finally { reverseButton.disabled = false; }
+  });
+
   freezeButton.addEventListener("click", async () => {
     const clip = findClip(state.selectedId);
     if (!clip || freezeControls.hidden || freezeButton.disabled) return;
@@ -3187,17 +3212,20 @@ import { setupTranscriptReview } from "/transcript-review.js";
     const pps = state.pxPerSecond;
     const rate = clip.playbackRate > 0 ? clip.playbackRate : 1;
     const perSecond = waveform.peaksPerSecond;
-    /* Tempo da fonte nas bordas da parte visível: offset + (tempo na timeline - início) * rate. */
-    const sourceFrom = clip.offset + Math.max(0, left / pps - clip.start) * rate;
-    const sourceSpan = (width / pps) * rate;
-    const slice = peakSlice(waveform, sourceFrom, sourceSpan, 1);
+    const at = column => {
+      const local = clamp((left + column) / pps - clip.start, 0, clip.duration);
+      return clip.offset + (clip.reversePlayback ? clip.duration - local : local) * rate;
+    };
+    const from = Math.min(at(0), at(width));
+    const to = Math.max(at(0), at(width));
+    const slice = peakSlice(waveform, from, to - from, 1);
     if (slice.length === 0) return;
-    const base = Math.floor(sourceFrom * perSecond);
+    const base = Math.floor(from * perSecond);
     context.fillStyle = clip.id === state.selectedId ? "rgba(23, 10, 13, 0.75)" : "rgba(142, 203, 255, 0.85)";
     const middle = height / 2;
     for (let column = 0; column < width; column++) {
-      const t0 = sourceFrom + (column / pps) * rate;
-      const t1 = sourceFrom + ((column + 1) / pps) * rate;
+      const a = at(column), b = at(column + 1);
+      const t0 = Math.min(a, b), t1 = Math.max(a, b);
       const i0 = Math.floor(t0 * perSecond) - base;
       const i1 = Math.max(i0 + 1, Math.ceil(t1 * perSecond) - base);
       let peak = 0;
@@ -5188,7 +5216,7 @@ import { setupTranscriptReview } from "/transcript-review.js";
   function reframeSelection() {
     const clip = state.selectedId === null ? null : findClip(state.selectedId);
     return state.markerRevision && state.clips.length === 1 && clip?.tag.toLowerCase() === "video" &&
-      clip.start !== null && clip.end !== null && clip.end > clip.start && (clip.playbackRate ?? 1) === 1 ? clip : null;
+      clip.start !== null && clip.end !== null && clip.end > clip.start && !clip.reversePlayback && !clip.freezeFrame && (clip.playbackRate ?? 1) === 1 ? clip : null;
   }
 
   const reframeDialog = document.getElementById("reframeDialog");

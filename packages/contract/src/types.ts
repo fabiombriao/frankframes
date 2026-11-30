@@ -51,6 +51,8 @@ export interface RawClip {
   preservePitch?: boolean;
   /** Vídeo mantém apenas o quadro de data-offset e fica mudo. */
   freezeFrame?: true;
+  /** Lê a janela da mídia do fim para o começo, mantendo o offset como o limite inferior. */
+  reversePlayback?: true;
   /** Qualidade de fluxo óptico em câmera lenta. Ausente usa amostragem comum. */
   frameInterpolation?: "fast" | "medium" | "slow";
   /** Intensidade da redução de ruído de imagem em Vulkan. Ausente ou zero desliga. */
@@ -75,6 +77,8 @@ export interface RawClip {
   fadeOut?: number;
   fadeElapsed?: number;
   fadeDuration?: number;
+  /** Contexto fora da fonte pode ser completado com silêncio em edições de direção. */
+  fadeSourcePadding?: true;
   /** Faixa visual ou de áudio. */
   track: number;
   isMedia: boolean;
