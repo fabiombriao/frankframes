@@ -76,6 +76,67 @@ async function send(url: string, body: unknown): Promise<Reply> {
   return { status: response.status, json: (await response.json()) as Record<string, any> };
 }
 
+const SRT_CUT = "1\n00:00:00,000 --> 00:00:01,000\nessa é a legneda\n\n2\n00:00:01,000 --> 00:00:01,500\nagora vem outra\n";
+
+test("SRT de exportação usa o tempo do host, recorta a seleção e respeita a revisão", async () => {
+  await withStudio(async studio => {
+    const entry = await readFile(studio.entry, "utf8");
+    const captions = await readFile(studio.captions, "utf8");
+    const revision = (await get(studio.url + "api/composition")).json.revision;
+    const options = { hostId: "legendas", revision };
+    const srt = studio.url + "api/export/srt";
+    const full = await send(srt, options);
+    assert.equal(full.status, 200, JSON.stringify(full.json));
+    assert.match(full.json.srt, /00:00:00,500 --> 00:00:02,000/);
+    assert.match(full.json.srt, /00:00:03,500 --> 00:00:04,500/);
+    const partial = await send(srt, { ...options, frameRange: { startFrame: 10, endFrame: 25 } });
+    assert.equal(partial.status, 200, JSON.stringify(partial.json));
+    assert.deepEqual(partial.json, { srt: SRT_CUT, reimportable: true });
+    assert.equal((await send(srt, { ...options, frameRange: { startFrame: 49, endFrame: 54 } })).json.code, "E_CAPTIONS_EMPTY_RANGE");
+    assert.equal((await send(srt, { ...options, frameRange: { startFrame: 10, endFrame: 61 } })).json.code, "E_FRAME_RANGE");
+    assert.equal((await send(srt, { ...options, frameRange: { startFrame: 10, endFrame: 10 } })).json.code, "E_BODY_INVALID");
+    assert.equal((await send(srt, { ...options, hostId: "outro" })).status, 400);
+    assert.equal((await send(srt, { ...options, revision: "antiga" })).status, 409);
+    assert.equal((await get(studio.url + "api/export")).json.jobs.length, 0);
+    assert.equal(await readFile(studio.entry, "utf8"), entry);
+    assert.equal(await readFile(studio.captions, "utf8"), captions);
+  }, entryHtml().replace('data-duration="4.5" data-track="1"', 'data-duration="4" data-track="1"'));
+});
+
+test("SRT de exportação pode ser baixado no diálogo com as marcas I/O", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  const entry = entryHtml().replace('data-duration="6"', `data-duration="6" data-ff-frame-range='{"in":10,"out":24}'`);
+  await withStudio(async studio => {
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {
+          if (!this.download.endsWith(".srt")) { click.call(this); return; }
+          void fetch(this.href).then(response => response.text()).then(srt => {
+            document.body.dataset.testDownload = JSON.stringify({ name: this.download, srt });
+          });
+        };
+      });
+      await page.goto(studio.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+      await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
+      await page.click("#exportButton");
+      await page.select("#exportAcceleration", "standard");
+      await page.select("#exportRange", "selection");
+      await page.$eval("#exportOutput", input => { (input as HTMLInputElement).value = "out/corte.mp4"; });
+      await page.click("#exportCaptionDelivery summary");
+      assert.equal(await page.$eval("#exportCaptionTrack", el => (el as HTMLSelectElement).value), "legendas");
+      await page.click("#exportCaptionDownload");
+      await page.waitForFunction(() => Boolean(document.body.dataset.testDownload));
+      assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.testDownload!)), { name: "corte.srt", srt: SRT_CUT });
+      assert.equal((await get(studio.url + "api/export")).json.jobs.length, 0);
+    } finally { await browser.close(); }
+  }, entry);
+});
+
 const editCue = async (studio: Studio, host: string, cue: string, text: unknown): Promise<Reply> => {
   const info = await get(`${studio.url}api/captions/${host}`);
   return send(`${studio.url}api/captions/${host}/${cue}`, { text, revision: info.json.revision, compositionRevision: info.json.compositionRevision });

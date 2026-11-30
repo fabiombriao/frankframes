@@ -165,6 +165,10 @@ import { createLayerEditor } from "/layers.js";
   const exportForm = document.getElementById("exportForm");
   const exportQueue = document.getElementById("exportQueue");
   const exportQueuePanel = document.getElementById("exportQueuePanel");
+  const exportCaptionDelivery = document.getElementById("exportCaptionDelivery");
+  const exportCaptionTrack = document.getElementById("exportCaptionTrack");
+  const exportCaptionDownload = document.getElementById("exportCaptionDownload");
+  let exportCaptionPending = false;
   const exportSetup = document.getElementById("exportSetup");
   const exportPreset = document.getElementById("exportPreset");
   const exportCodec = document.getElementById("exportCodec");
@@ -1273,12 +1277,7 @@ import { createLayerEditor } from "/layers.js";
     }
     try {
       const srt = captionsSrt(panel.cues, host.start, host.duration);
-      const url = URL.createObjectURL(new Blob([srt], { type: "application/x-subrip;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "legendas.srt";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadCaptionFile(srt, "legendas.srt");
       renderDiagnostics(captionsDiagnostics, captionsSrtCanReimport(panel.cues, host.start, host.duration) ? [] : [{ severity: "warning", message: "SRT exportado. Algumas legendas estão sobrepostas ou fora de ordem: para reimportar no Studio, ajuste os tempos antes da exportação." }]);
     } catch (error) {
       renderDiagnostics(captionsDiagnostics, [{ severity: "error", message: error.message }]);
@@ -1801,6 +1800,19 @@ import { createLayerEditor } from "/layers.js";
     if (exportQueue.value !== selected) exportQueue.value = selected;
   }
 
+  function renderExportCaptions(review) {
+    const tracks = state.clips.filter(clip => clip.captions);
+    exportCaptionDelivery.hidden = review || tracks.length === 0;
+    if (exportCaptionDelivery.hidden) return;
+    const options = Array.from(exportCaptionTrack.options);
+    if (options.length !== tracks.length || tracks.some((clip, index) => options[index].value !== clip.id || options[index].text !== (clip.label || clip.id))) {
+      const previous = exportCaptionTrack.value;
+      exportCaptionTrack.replaceChildren(...tracks.map(clip => new Option(clip.label || clip.id, clip.id)));
+      if (tracks.some(clip => clip.id === previous)) exportCaptionTrack.value = previous;
+    }
+    exportCaptionDownload.disabled = exportCaptionPending;
+  }
+
   function renderExport() {
     updateExportButton();
     if (!exportDialog.open) return;
@@ -1809,6 +1821,7 @@ import { createLayerEditor } from "/layers.js";
     const showJob = state.exportView === "job" && job !== null;
     const running = exportRunning();
     const review = document.getElementById("exportKind").value === "review";
+    if (!showJob) renderExportCaptions(review);
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
@@ -1898,6 +1911,44 @@ import { createLayerEditor } from "/layers.js";
     if (!exportRunning()) updateExportCapability();
     if (!exportDialog.open) exportDialog.showModal();
     renderExport();
+  }
+
+  function downloadCaptionFile(srt, name) {
+    const url = URL.createObjectURL(new Blob([srt], { type: "application/x-subrip;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportCaptionFile() {
+    exportCaptionPending = true;
+    renderExport();
+    try {
+      await mutationQueue;
+      if (state.inspectorDirty || captionsDirty() || layerEditor.dirty()) {
+        renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Aplique as alterações antes de baixar as legendas." }]);
+        return;
+      }
+      const selected = document.getElementById("exportRange").value === "selection";
+      if (selected && (state.rangeIn === null || state.rangeOut === null)) {
+        renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de baixar as legendas do trecho." }]);
+        return;
+      }
+      const body = { hostId: exportCaptionTrack.value, revision: state.markerRevision };
+      if (selected) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
+      const name = baseName(exportOutput.value || "legendas.mp4").replace(/\.(mp4|webm)$/i, "") + ".srt";
+      const result = await mutate("POST", "/api/export/srt", body);
+      if (!result.ok) { renderDiagnostics(exportDiagnostics, result.diagnostics); return; }
+      downloadCaptionFile(result.payload.srt, name);
+      renderDiagnostics(exportDiagnostics, result.payload.reimportable ? [] : [
+        { severity: "warning", message: "SRT baixado. Há legendas sobrepostas ou fora de ordem. Ajuste os tempos se quiser reimportar no Studio." },
+      ]);
+    } finally {
+      exportCaptionPending = false;
+      renderExport();
+    }
   }
 
   async function submitExport(overwrite) {
@@ -4532,6 +4583,7 @@ import { createLayerEditor } from "/layers.js";
     submitExport(false);
   });
   exportCloseButton.addEventListener("click", () => exportDialog.close());
+  exportCaptionDownload.addEventListener("click", () => exportCaptionFile());
   exportQueue.addEventListener("change", () => {
     state.exportShownId = exportQueue.value || null;
     state.exportView = state.exportShownId === null ? "setup" : "job";

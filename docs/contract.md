@@ -1464,6 +1464,13 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   de destino e falha com `E_EXPORT_EXISTS` se outro processo ocupar o nome durante o render. Esse modo exige suporte
   a hard links no sistema de arquivos do destino, como NTFS.
 
+  **Legendas em arquivo separado (EDT-146).** No diálogo de exportação, escolha uma faixa editável de topo e baixe
+  seu SRT. `POST /api/export/srt` recebe `{hostId, revision, frameRange?}` e devolve `{srt, reimportable}`.
+  O SRT tem o nome-base do vídeo digitado no formulário e usa o texto salvo. Com o vídeo completo, os tempos seguem
+  a composição. Na seleção, o início do trecho vira zero e cada legenda é limitada à janela visível do host e da
+  composição. A saída usa precisão de milissegundos. Uma seleção sem legendas retorna `400 E_CAPTIONS_EMPTY_RANGE`;
+  uma revisão antiga retorna `409 E_SOURCE_STALE`. A operação lê HTML e gera texto, sem criar job de render.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda

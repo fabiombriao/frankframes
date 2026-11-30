@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O diálogo Exportar baixa a faixa de legendas escolhida em SRT, sincronizada à composição inteira ou às marcas de entrada e saída.
+
 - Studio ganhou fila de exportação com cancelamento por item e reabertura de resultados. A fila preserva as opções de GPU, os limites de quadro e a revisão dos arquivos de composição compilados.
 
 - O reenquadramento aceita trechos acima de 64 segundos quando a trajetória cabe no editor com a tolerância de foco definida. A leitura do vídeo comprimido agrupa pacotes próximos e mantém a decodificação na GPU.

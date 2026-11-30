@@ -185,6 +185,14 @@ textarea {
   font-size: 12px;
 }
 
+#exportCaptionDelivery {
+  margin-top: 12px;
+}
+
+#exportCaptionDownload {
+  margin-top: 6px;
+}
+
 .export-stages {
   display: flex;
   flex-wrap: wrap;

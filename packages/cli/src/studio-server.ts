@@ -63,6 +63,7 @@ import {
   resolveFfmpeg,
   extractClipAudio,
   fadeAudioTrack,
+  frameCountFor,
   splitClip,
   deleteClip,
   duplicateClip,
@@ -75,7 +76,8 @@ import {
 } from "@frankframes/producer";
 import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRequest, PreparedComposition } from "@frankframes/producer";
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
-import { ExportError, createExporter } from "./studio-export.ts";
+import { ExportError, createExporter, exportFrameRange } from "./studio-export.ts";
+import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { StudioMultiHistory } from "./studio-multi-history.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
@@ -740,8 +742,9 @@ data: ${JSON.stringify(job)}
     return ids;
   };
 
-  const captionsFile = async (hostId: string): Promise<{ src: string; file: string; html: string }> => {
-    const host = loadComposition(await readLocked(entryPath, "utf8")).clips.find((clip) => clip.id === hostId);
+  const captionsFile = async (hostId: string, composition?: ReturnType<typeof loadComposition>): Promise<{ src: string; file: string; html: string; host: ResolvedClip }> => {
+    const root = composition ?? loadComposition(await readLocked(entryPath, "utf8"));
+    const host = root.clips.find((clip) => clip.id === hostId);
     if (host === undefined) {
       throw hintedError(404, "E_CLIP_NOT_FOUND", `clip "${hostId}" não existe no topo da composição`, "recarregue a composição e escolha o host das legendas na timeline");
     }
@@ -754,7 +757,7 @@ data: ${JSON.stringify(job)}
     await safeProjectFile(file);
     const html = await readIfPresent(file);
     if (html === undefined) throw refuse(`arquivo de legendas não encontrado: ${src}`);
-    return { src, file, html };
+    return { src, file, html, host };
   };
 
   const fontAvailable = async (family: (typeof FONT_CATALOG)[number]): Promise<boolean> =>
@@ -766,6 +769,46 @@ data: ${JSON.stringify(job)}
     const fonts = await Promise.all(FONT_CATALOG.map(async family => ({ name: family.name, available: await fontAvailable(family) })));
     const currentFont = /^      font-family: "([^"\r\n]+)", sans-serif;$/m.exec(html)?.[1];
     sendJson(res, 200, { fonts, currentFont, src, revision: sourceRevision(html), compositionRevision: sourceRevision(await readLocked(entryPath, "utf8")), ...captionsStep(() => readCaptionFile(html)) });
+  };
+
+  const exportCaptions = async (body: Record<string, unknown>, res: ServerResponse): Promise<void> => {
+    if (typeof body.hostId !== "string" || body.hostId.trim() === "" || typeof body.revision !== "string") {
+      throw new ReplyError(400, "E_BODY_INVALID", "informe a faixa de legendas e a revisão da composição");
+    }
+    const range = exportFrameRange(body.frameRange);
+    const source = await readLocked(entryPath, "utf8");
+    if (sourceRevision(source) !== body.revision) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Reabra o export e confira a seleção.");
+    const composition = loadComposition(source);
+    const duration = durationOf(composition);
+    if (!composition.ok || duration === null || duration <= 0 || !composition.fps) {
+      throw new ExportError(400, "E_CONTRACT_INVALID", "A composição precisa de duração e FPS válidos para exportar legendas.", composition.diagnostics);
+    }
+    const fps = composition.fps;
+    if (range && range.endFrame > frameCountFor(duration, fps)) throw new ReplyError(400, "E_FRAME_RANGE", "O fim da seleção ultrapassa a composição.");
+    const start = range === undefined ? 0 : range.startFrame * fps.den / fps.num;
+    const end = range === undefined ? duration : Math.min(duration, range.endFrame * fps.den / fps.num);
+    const { host, html } = await captionsFile(body.hostId, composition);
+    if (host.start === undefined || host.end === undefined) {
+      throw new ReplyError(400, "E_CAPTIONS_HOST", "A faixa precisa ter início e fim resolvidos.");
+    }
+    const hostStart = host.start;
+    const hostEnd = host.end;
+    const { cues } = captionsStep(() => readCaptionFile(html));
+    const roundToMilliseconds = (seconds: number): number => Math.round(seconds * 1000) / 1000;
+    const visible = cues.flatMap(cue => {
+      const from = roundToMilliseconds(Math.max(start, hostStart + cue.start) - start);
+      const to = roundToMilliseconds(Math.min(end, hostStart + cue.end, hostEnd) - start);
+      return to > from ? [{ start: from, end: to, text: cue.text }] : [];
+    });
+    if (visible.length === 0) throw new ReplyError(400, "E_CAPTIONS_EMPTY_RANGE", "A faixa escolhida não tem legendas no trecho.");
+    if (source !== await readLocked(entryPath, "utf8")) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou. Reabra o export e confira a seleção.");
+    try {
+      const length = roundToMilliseconds(end - start);
+      const srt = captionsSrt(visible, 0, length);
+      sendJson(res, 200, { srt, reimportable: captionsSrtCanReimport(visible, 0, length) });
+    } catch (error) {
+      throw new ReplyError(400, "E_CAPTIONS_SRT", (error as Error).message);
+    }
   };
 
   /** Só aceita exclusividade demonstrável em toda a árvore de referências. */
@@ -2961,13 +3004,7 @@ data: ${JSON.stringify(job)}
         if (!["av1", "vp9", "h264"].includes(String(body.codec)) || !["draft", "standard", "high"].includes(String(body.preset))) {
           throw new ExportError(400, "E_BODY_INVALID", "codec ou preset inválido para sondagem");
         }
-        let frameRange: { startFrame: number; endFrame: number } | undefined;
-        if (body.frameRange !== undefined) {
-          const range = body.frameRange as Record<string, unknown> | null;
-          if (!range || typeof range !== "object" || !Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || (range.startFrame as number) < 0 || (range.endFrame as number) <= (range.startFrame as number))
-            throw new ExportError(400, "E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
-          frameRange = { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
-        }
+        const frameRange = exportFrameRange(body.frameRange);
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });
         let result;
@@ -2978,6 +3015,11 @@ data: ${JSON.stringify(job)}
           throw error;
         }
         if (!abort.signal.aborted) sendJson(res, 200, result);
+        return;
+      }
+      if (pathname === "/api/export/srt") {
+        const body = objectBody(await bodyJson(req));
+        await serial(() => exportCaptions(body, res));
         return;
       }
       // Export fora de `serial()`: o pipeline lê o arquivo uma vez no `prepare`; edições depois não o afetam.

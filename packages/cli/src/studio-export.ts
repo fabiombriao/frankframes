@@ -139,6 +139,15 @@ function fail(code: string, message: string, diagnostics?: unknown): never {
   throw new ExportError(400, code, message, diagnostics);
 }
 
+export function exportFrameRange(value: unknown): RenderOptions["frameRange"] {
+  if (value === undefined) return undefined;
+  const range = value as Record<string, unknown> | null;
+  if (!range || typeof range !== "object" || !Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || (range.startFrame as number) < 0 || (range.endFrame as number) <= (range.startFrame as number)) {
+    fail("E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
+  }
+  return { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
+}
+
 async function outputAvailable(output: string, overwrite: boolean): Promise<void> {
   const existing = await stat(output).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined;
@@ -297,14 +306,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     }
     if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
-    let frameRange: { startFrame: number; endFrame: number } | undefined;
-    if (request.frameRange !== undefined) {
-      const range = request.frameRange as Record<string, unknown> | null;
-      if (!range || typeof range !== "object" || !Number.isSafeInteger(range.startFrame) || !Number.isSafeInteger(range.endFrame) || (range.startFrame as number) < 0 || (range.endFrame as number) <= (range.startFrame as number)) {
-        fail("E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
-      }
-      frameRange = { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
-    }
+    const frameRange = exportFrameRange(request.frameRange);
     const container = containerFor(codec as VideoCodec);
     const requested = request.output;
     if (typeof requested !== "string" || requested.trim() === "") {
