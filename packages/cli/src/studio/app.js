@@ -5888,16 +5888,17 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   let instanceSaving = false;
   function setInstanceProperties(id) {
     const values = state.instanceProperties || {};
-    document.getElementById("instanceFontSize").value = (values[id + ":font-size"] || "16px").replace(/px$/, "");
+    document.getElementById("instanceColorState").textContent = state.instanceColors[id] ? "Cor definida nesta instância." : "Sem cor definida nesta instância; vale a cascata.";
+    document.getElementById("instanceFontSize").value = (values[id + ":font-size"] || "").replace(/px$/, "");
     document.getElementById("instanceBackground").value = values[id + ":background-color"] || "#000000";
     document.getElementById("instanceBackgroundState").textContent = values[id + ":background-color"] ? "Fundo definido nesta instância." : "Sem fundo definido nesta instância; vale a cascata.";
-    document.getElementById("instanceOpacity").value = values[id + ":opacity"] || "1";
+    document.getElementById("instanceOpacity").value = values[id + ":opacity"] ?? "";
   }
-  document.querySelectorAll("[data-instance-property], #instanceBackgroundReset").forEach(button => button.addEventListener("click", async () => {
+  document.querySelectorAll("[data-instance-property], [data-instance-reset], #instanceBackgroundReset").forEach(button => button.addEventListener("click", async () => {
     if (instanceSaving) return;
-    const property = button.id === "instanceBackgroundReset" ? "background-color" : button.dataset.instanceProperty;
+    const property = button.id === "instanceBackgroundReset" ? "background-color" : button.dataset.instanceReset || button.dataset.instanceProperty;
     const input = document.getElementById(({ "font-size": "instanceFontSize", "background-color": "instanceBackground", opacity: "instanceOpacity" })[property]);
-    const value = button.id === "instanceBackgroundReset" ? null : input.value + (property === "font-size" ? "px" : "");
+    const value = button.id === "instanceBackgroundReset" || button.dataset.instanceReset ? null : input.value + (property === "font-size" ? "px" : "");
     const selected = state.selectedInstance;
     const status = document.getElementById("instanceColorStatus");
     button.disabled = true;
@@ -5911,6 +5912,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (state.selectedInstance === selected && state.markerRevision === result.payload.revision && state.instanceRevision === result.payload.instanceRevision) {
         state.selectedInstanceRevision = state.instanceRevision;
         state.selectedInstanceCompositionRevision = state.markerRevision;
+        if (property === "color") document.getElementById("instanceColor").value = state.instanceColors[selected] || "#000000";
         setInstanceProperties(selected);
         status.textContent = "Propriedade salva. Confira o preview: estilos mais específicos ou animações podem prevalecer.";
       }
@@ -5936,6 +5938,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (state.selectedInstance === selected && state.markerRevision === result.payload.revision && state.instanceRevision === result.payload.instanceRevision) {
         state.selectedInstanceRevision = state.instanceRevision;
         state.selectedInstanceCompositionRevision = state.markerRevision;
+        document.getElementById("instanceColorState").textContent = "Cor definida nesta instância.";
         status.textContent = "Cor salva.";
       }
     } catch (error) { status.textContent = error.message; }

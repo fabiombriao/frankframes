@@ -3985,7 +3985,7 @@ data: ${JSON.stringify(job)}
           const body = objectBody(await bodyJson(req));
           const property = pathname.endsWith("/color") ? "color" : body.property;
           const value = pathname.endsWith("/color") ? body.color : body.value;
-          const valid = (property === "background-color" && value === null) || typeof value === "string" && (property === "color" || property === "background-color" ? /^#[0-9a-fA-F]{6}$/.test(value) : property === "font-size" ? /^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value) && Number.parseFloat(value) > 0 && Number.parseFloat(value) <= 1000 : property === "opacity" ? /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(value) : false);
+          const valid = (value === null && ["color", "background-color", "font-size", "opacity"].includes(property as string)) || typeof value === "string" && (property === "color" || property === "background-color" ? /^#[0-9a-fA-F]{6}$/.test(value) : property === "font-size" ? /^(?:\d+(?:\.\d+)?|\.\d+)px$/.test(value) && Number.parseFloat(value) > 0 && Number.parseFloat(value) <= 1000 : property === "opacity" ? /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/.test(value) : false);
           if (typeof body.instanceId !== "string" || !valid || typeof body.revision !== "string" || typeof body.instanceRevision !== "string") throw new ReplyError(400, "E_BODY_INVALID", "Informe instância, propriedade, valor válido e revisões.");
           const source = await readLocked(entryPath, "utf8");
           if (body.revision !== sourceRevision(source)) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; recarregue.");
@@ -3997,6 +3997,10 @@ data: ${JSON.stringify(job)}
           const key = Buffer.from(body.instanceId).toString("base64url");
           const marker = `ff-instance-${property}-${key}`;
           const pattern = new RegExp(`<style data-${marker}>[^<]*</style>`, "g");
+          if (value === null && !source.match(pattern)) {
+            sendJson(res, 200, { ok: true, revision: sourceRevision(source), instanceRevision: payload.instanceRevision, history: history.state() });
+            return;
+          }
           const cssId = body.instanceId.replace(/[\\"<>\x00-\x1f\x7f]/g, char => `\\${char.codePointAt(0)!.toString(16)} `);
           const rule = value === null ? "" : `<style data-${marker}>[data-ff-public-instance-id="${cssId}"]{${property}:${(value as string).toLowerCase()}}</style>`;
           const next = source.replace(pattern, "") + "\n" + rule + "\n";

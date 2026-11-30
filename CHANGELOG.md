@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Instâncias permitem restaurar cor, tamanho e opacidade da composição compartilhada sem afetar as demais (EDT-115).
+
 - Os atalhos de mute e solo também funcionam com foco na prévia, preservando campos editáveis (EDT-123).
 
 - Atalhos M e Shift+M alternam mute e solo da faixa do clipe selecionado, com histórico (EDT-123).

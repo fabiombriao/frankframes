@@ -506,6 +506,64 @@ test("interface mantém cor e histórico coerentes durante salvamento de ID espe
 });
 
 
+test("instância restaura cor, tamanho e opacidade da cascata com histórico", { timeout: 60000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-instance-reset-", async dir => {
+    const entry = join(dir, "index.html"), sub = join(dir, "sub.html");
+    const source = '<main data-composition-id="sub"><style>.base { color:rgb(20,30,40);font-size:31px;opacity:0.8 }</style><div class="base" data-clip-id="text" data-start="0" data-duration="1">Texto</div></main>';
+    await writeFile(entry, '<main data-composition-id="root" data-duration="2"><div data-clip-id="a" data-composition-src="sub.html" data-duration="1"></div><div data-clip-id="b" data-composition-src="sub.html" data-duration="1"></div></main>');
+    await writeFile(sub, source);
+    const studio = await startStudio({ entry });
+    const post = (path: string, body: object = {}) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const revisions = async () => await (await fetch(new URL('/api/composition', studio.url))).json() as { revision: string; instanceRevision: string };
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+    try {
+      for (const [property, value] of [['color', '#ff0000'], ['font-size', '24px'], ['opacity', '0.5']]) {
+        assert.equal((await post('/api/instances/property', { instanceId: 'a/text', property, value, ...(await revisions()) })).status, 200);
+      }
+      const originalOverrides = await readFile(entry, 'utf8');
+      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 });
+      const visual = async () => {
+        await page.setContent((await prepare({ entry })).compiledHtml);
+        return page.evaluate(() => ['a/text', 'b/text'].map(id => {
+          const el = Array.from(document.querySelectorAll('[data-ff-public-instance-id]')).find(node => node.getAttribute('data-ff-public-instance-id') === id)!;
+          const style = getComputedStyle(el); return [style.color, style.fontSize, style.opacity];
+        }));
+      };
+      assert.deepEqual(await visual(), [['rgb(255, 0, 0)', '24px', '0.5'], ['rgb(20, 30, 40)', '31px', '0.8']]);
+      await page.goto(studio.url);
+      await page.waitForSelector('[data-instance-id="a/text"]');
+      await page.$eval('[data-instance-id="a/text"]', el => (el as HTMLElement).click());
+      assert.match(await page.$eval('#instanceColorState', el => el.textContent || ''), /Cor definida/);
+      for (const id of ['instanceColorReset', 'instanceFontSizeReset', 'instanceOpacityReset']) {
+        const response = page.waitForResponse(r => r.url().endsWith('/api/instances/property') && r.request().method() === 'POST');
+        await page.click('#' + id); assert.equal((await response).status(), 200);
+        await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent?.includes('Propriedade salva'));
+      }
+      const reset = await readFile(entry, 'utf8');
+      assert.match(await page.$eval('#instanceColorState', el => el.textContent || ''), /Sem cor/);
+      assert.doesNotMatch(reset, /data-ff-instance-(color|font-size|opacity)-/);
+      assert.equal(await readFile(sub, 'utf8'), source);
+      const historyBefore = await (await fetch(new URL('/api/history', studio.url))).json();
+      assert.equal((await post('/api/instances/property', { instanceId: 'a/text', property: 'opacity', value: null, ...(await revisions()) })).status, 200);
+      assert.equal(await readFile(entry, 'utf8'), reset);
+      assert.deepEqual(await (await fetch(new URL('/api/history', studio.url))).json(), historyBefore);
+      assert.deepEqual(await visual(), [['rgb(20, 30, 40)', '31px', '0.8'], ['rgb(20, 30, 40)', '31px', '0.8']]);
+      for (let i = 0; i < 3; i++) assert.equal((await post('/api/undo')).status, 200);
+      assert.equal(await readFile(entry, 'utf8'), originalOverrides);
+      for (let i = 0; i < 3; i++) assert.equal((await post('/api/redo')).status, 200);
+      assert.equal(await readFile(entry, 'utf8'), reset);
+      await studio.close();
+      const reopened = await startStudio({ entry });
+      try {
+        const data = await (await fetch(new URL('/api/composition', reopened.url))).json() as { instanceProperties: object; instanceColors: object };
+        assert.deepEqual(data.instanceColors, {}); assert.deepEqual(data.instanceProperties, {});
+        assert.equal(await readFile(sub, 'utf8'), source);
+      } finally { await reopened.close(); }
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
 test("propriedades independentes preservam instâncias compartilhadas e cascata", async t => {
   let chrome;
   try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
