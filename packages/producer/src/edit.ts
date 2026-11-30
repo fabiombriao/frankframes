@@ -225,6 +225,7 @@ export interface AuthoredLayer {
   name: string;
   positionLocked: boolean;
   clipId: string | null;
+  authoredTiming?: true;
   style: string;
   text: ClipTextPart[];
   surface?: "image" | "canvas";
@@ -277,19 +278,24 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
   const layers = Array.from(layerNodes(root), ({ node, depth }, ordinal): AuthoredLayer => {
     const id = prefix + ordinal;
     const clipId = attr(node, "data-clip-id") ?? null;
+    const authoredTiming = attr(node, "data-start") !== undefined || attr(node, "data-duration") !== undefined ||
+      attr(node, "data-composition-src") !== undefined;
     const style = attr(node, "style") ?? "";
     const text = presentTextParts(clipTextRanges(node, false));
     const summary = text.map((part) => part.text.trim()).filter(Boolean).join(" ").slice(0, 65);
     const className = attr(node, "class")?.trim().split(/\s+/).filter(Boolean).join(".");
     const name = attr(node, "data-ff-label") ?? "";
-    const background = !summary && node.nodeName === "div" && className?.split(".").includes("fundo");
-    const label = name || clipId || (summary || (background ? "Fundo" : className ? node.nodeName + "." + className : node.nodeName));
+    const background = !summary && node.nodeName === "div" && className?.split(".").some(part => /(?:^|[-_])fundo(?:$|[-_])/.test(part));
+    const untimedBackground = background && attr(node, "aria-hidden") === "true" && !authoredTiming;
+    const label = name || (untimedBackground ? "Fundo" : clipId) ||
+      summary || (background ? "Fundo" : className ? node.nodeName + "." + className : node.nodeName);
     const location = node.sourceCodeLocation!;
     replacements.push(...attributeReplacements(source, location.startTag!, location.attrs, {
       clipId: "", attributes: { [STUDIO_LAYER_ATTR]: id },
     }));
     const surface = node.nodeName === "img" ? "image" : node.nodeName === "canvas" ? "canvas" : undefined;
-    return { id, ordinal, depth: startDepth + depth, label, name, positionLocked: attr(node, "data-ff-position-locked") === "true", clipId, style, text, ...(surface && { surface }) };
+    return { id, ordinal, depth: startDepth + depth, label, name, positionLocked: attr(node, "data-ff-position-locked") === "true", clipId, style, text,
+      ...(authoredTiming && { authoredTiming: true }), ...(surface && { surface }) };
   });
   return { html: applyReplacements(source, replacements), layers };
 }

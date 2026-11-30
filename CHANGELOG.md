@@ -4,6 +4,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- A timeline volta a listar componentes sem tempo próprio com IDs legados. O fundo do cartão “Folha de pagamento” pode ser movido e redimensionado sob a escala animada do cartão (EDT-116).
 - O relink de mídia aceita cortes que terminam no último quadro da fonte, considerando a precisão da duração reportada pelo FFmpeg (EDT-126).
 - A Biblioteca e os clipes visíveis na timeline carregam miniaturas de vídeo sob demanda, com redução em CUDA e cache por versão da fonte (EDT-127).
 - A Biblioteca gera proxies e usa a versão leve na prévia de clipes compatíveis. O Studio reutiliza quadros prontos durante exportações e análises e retoma extrações interrompidas depois que a GPU é liberada. O master usa a mídia original (EDT-127).

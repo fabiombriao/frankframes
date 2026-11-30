@@ -13,7 +13,7 @@ test("EDT-116: camadas de clip legado na timeline selecionam o editor e desfazem
   if (!chrome) { t.skip("Chrome indisponível"); return; }
   await withTempDir("ff-layers-timeline-", async (dir) => {
     const entry = join(dir, "index.html");
-    const original = '<!doctype html><html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><div data-clip-id="card" data-start="0" data-duration="3"><div class="fundo"></div><h1>Folha de pagamento</h1><span>+</span><p>Custo fixo</p></div></main></body></html>';
+    const original = '<!doctype html><html><body><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><div data-clip-id="card" data-start="0" data-duration="3"><div class="folha-fundo" data-clip-id="folha-fundo" aria-hidden="true"></div><h1>Folha de pagamento</h1><span>+</span><p>Custo fixo</p></div></main></body></html>';
     await writeFile(entry, original);
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });

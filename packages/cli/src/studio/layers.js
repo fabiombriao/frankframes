@@ -395,10 +395,13 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     for (let parent = element.parentElement; parent; parent = parent.parentElement) {
       const css = player.contentWindow.getComputedStyle(parent);
       const matrix = new DOMMatrixReadOnly(css.transform === "none" ? undefined : css.transform);
+      const axes = css.scale === "none" ? [1] : css.scale.trim().split(/\s+/)
+        .map(value => value.endsWith("%") ? Number(value.slice(0, -1)) / 100 : Number(value));
+      const [horizontal, vertical = horizontal, depth = 1] = axes;
       if (!matrix.is2D || matrix.b !== 0 || matrix.c !== 0 || matrix.a <= 0 || matrix.d <= 0 ||
-          css.rotate !== "none" || css.scale !== "none" || css.perspective !== "none" ||
+          css.rotate !== "none" || depth !== 1 || !(horizontal > 0) || !(vertical > 0) || css.perspective !== "none" ||
           (css.zoom !== "normal" && css.zoom !== "1")) unsupported = true;
-      scaleX *= matrix.a; scaleY *= matrix.d;
+      scaleX *= matrix.a * horizontal; scaleY *= matrix.d * vertical;
     }
     const ownMatrix = new DOMMatrixReadOnly(computed.transform === "none" ? undefined : computed.transform);
     const animations = element.getAnimations();
@@ -501,8 +504,8 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     }
     if (drag.positionedMove && drag.corner !== null) {
       const west = drag.corner.includes("w"), north = drag.corner.includes("n");
-      let dw = (west ? -sx : sx) / (drag.x * drag.resizeProbe.ww);
-      let dh = (north ? -sy : sy) / (drag.y * drag.resizeProbe.hh);
+      let dw = (west ? -dx : dx) * drag.parentScaleX / drag.resizeProbe.ww;
+      let dh = (north ? -dy : dy) * drag.parentScaleY / drag.resizeProbe.hh;
       if (panel.querySelector("#layerAspectLock").checked) {
         const factor = Math.max(1 / drag.width, 1 / drag.height, 1 + (Math.abs(dw / drag.width) >= Math.abs(dh / drag.height) ? dw / drag.width : dh / drag.height));
         dw = drag.width * (factor - 1); dh = drag.height * (factor - 1);

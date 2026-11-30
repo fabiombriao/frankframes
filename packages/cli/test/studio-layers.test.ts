@@ -926,7 +926,7 @@ test("arrastar camada sob escala do pai preserva deslocamento visual e históric
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-scaled-layer-", async (dir) => {
     const entry = join(dir, "index.html");
-    const original = `<!doctype html><style>body{margin:0}.parent{position:absolute;left:100px;top:300px;transform:scale(2);transform-origin:top left}.child{position:absolute;width:100px;height:80px;background:red}</style><main data-composition-id="c" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="parent"><div class="child" data-clip-id="child" data-start="0" data-duration="5"></div></div></main>`;
+    const original = `<!doctype html><style>body{margin:0}.parent{position:absolute;left:100px;top:300px;transform:scale(1.6,2);scale:1.25 .75;transform-origin:top left}.child{position:absolute;width:100px;height:80px;background:red}</style><main data-composition-id="c" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="parent"><div class="child" data-clip-id="child" data-start="0" data-duration="5"></div></div></main>`;
     await writeFile(entry, original);
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
@@ -1029,7 +1029,7 @@ test("arrasto absoluto preserva transform animado", { timeout: 45_000 }, async (
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-animated-drag-", async (dir) => {
     const entry = join(dir, "index.html");
-    await writeFile(entry, `<!doctype html><style>body{margin:0}main{transform:scale(.8);transform-origin:0 0}.f{position:absolute;left:100px;top:800px;width:600px;height:240px;background:red;animation:move 5s linear infinite}@keyframes move{from{translate:0 0;scale:.9}to{translate:0 40px;scale:1}}</style><main data-composition-id="x" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="f" data-clip-id="fundo" data-start="0" data-duration="5"></div></main>`);
+    await writeFile(entry, `<!doctype html><style>body{margin:0}main{transform:scale(.64);scale:1.25;transform-origin:0 0}.f{position:absolute;left:100px;top:800px;width:600px;height:240px;background:red;animation:move 5s linear infinite}@keyframes move{from{translate:0 0;scale:.9}to{translate:0 40px;scale:1}}</style><main data-composition-id="x" data-width="1080" data-height="1920" data-fps="30" data-duration="5"><div class="f" data-clip-id="fundo" data-start="0" data-duration="5"></div></main>`);
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
@@ -1057,7 +1057,7 @@ test("arrasto absoluto preserva transform animado", { timeout: 45_000 }, async (
       await frame.waitForFunction(width => document.querySelector(".f")!.getBoundingClientRect().width > width + 5, {}, before.width);
       const after = await frame.$eval(".f", el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; });
       assert.ok(Math.abs(after.x - before.x) < 0.15 && Math.abs(after.y - before.y) < 0.15);
-      assert.ok(after.width > before.width + 5);
+      assert.ok(Math.abs(after.width - before.width - 20 * 1080 / overlay.width) < 1);
     } finally { await browser.close(); await studio.close(); }
   });
 });

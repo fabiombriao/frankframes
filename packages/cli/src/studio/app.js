@@ -3370,7 +3370,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (layer.depth <= parent.depth) break;
       if (skippedDepth !== null && layer.depth > skippedDepth) continue;
       skippedDepth = null;
-      if (layer.clipId !== null && layer.clipId !== undefined) { skippedDepth = layer.depth; continue; }
+      const independent = layer.clipId != null && (layer.authoredTiming || findClip(layer.clipId)?.parentId === id);
+      if (independent) { skippedDepth = layer.depth; continue; }
       children.push(layer);
     }
     return children;
