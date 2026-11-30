@@ -3672,11 +3672,13 @@ data: ${JSON.stringify(job)}
         const body = objectBody(await bodyJson(req));
         if (typeof body.request !== "string" || !body.request.trim() || body.request.length > 4000 ||
             (body.format !== "16:9" && body.format !== "9:16" && body.format !== "1:1") ||
-            (body.duration !== undefined && (typeof body.duration !== "number" || !Number.isFinite(body.duration) || body.duration <= 0))) {
+            (body.duration !== undefined && (typeof body.duration !== "number" || !Number.isFinite(body.duration) || body.duration <= 0)) ||
+            (body.count !== undefined && (typeof body.count !== "number" || !Number.isInteger(body.count) || body.count < 1 || body.count > 8))) {
           throw new ReplyError(400, "E_BODY_INVALID", "Informe o pedido, o formato e uma duração válida.");
         }
-        const id = generation.start({ request: body.request, format: outputFormat(body.format), durationSeconds: body.duration as number | undefined });
-        sendJson(res, 202, { id });
+        const ids = Array.from({ length: (body.count as number | undefined) ?? 1 }, () =>
+          generation.start({ request: body.request as string, format: outputFormat(body.format as "16:9" | "9:16" | "1:1"), durationSeconds: body.duration as number | undefined }));
+        sendJson(res, 202, { id: ids[0], ids });
         return;
       }
       const generationCancel = /^\/api\/generation\/([0-9a-f-]+)\/cancel$/.exec(pathname);

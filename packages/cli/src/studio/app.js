@@ -273,6 +273,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     const result = await mutate("POST", "/api/generation", {
       request: document.getElementById("generationRequest").value,
       format: document.getElementById("generationFormat").value,
+      count: document.getElementById("generationCount").valueAsNumber,
       ...(Number.isFinite(duration) ? { duration } : {}),
     });
     if (!result.ok) { renderDiagnostics(generationErrors, result.diagnostics); return; }

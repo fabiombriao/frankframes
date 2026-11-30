@@ -54,6 +54,39 @@ test("cancelar variante preserva origem e variante concluída e permite nova ten
   } finally { await jobs.close(); }
 });
 
+test("lote mantém fila ao cancelar uma versão aguardando", async t => {
+  const dir = await tempDir(t, "ff-generation-queue-");
+  const begun = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const run = async (options: GenerateOptions): Promise<GenerateReport> => {
+    calls.push(options.request);
+    if (options.request === "primeira") { begun.resolve(); await release.promise; }
+    await writeFile(join(options.outDir, "index.html"), options.request);
+    return {} as GenerateReport;
+  };
+  const jobs = createGenerationJobs({ root: join(dir, "jobs"), run });
+  const format = { name: "16:9" as const, width: 640, height: 360, fps: 30 };
+  try {
+    const first = jobs.start({ request: "primeira", format });
+    await begun.promise;
+    const second = jobs.start({ request: "segunda", format });
+    const third = jobs.start({ request: "terceira", format });
+    await jobs.cancel(second);
+    assert.deepEqual(calls, ["primeira"]);
+    assert.equal(jobs.list().find(job => job.id === second)?.status, "canceled");
+    release.resolve();
+    const deadline = Date.now() + 5000;
+    while (jobs.list().find(job => job.id === third)?.status !== "done") {
+      assert.ok(Date.now() < deadline);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(calls, ["primeira", "terceira"]);
+    assert.equal(await jobs.html(first), "primeira");
+    assert.equal(await jobs.html(third), "terceira");
+  } finally { release.resolve(); await jobs.close(); }
+});
+
 test("API do Studio acompanha e cancela uma geração sem afetar outra", async t => {
   const dir = await tempDir(t, "ff-generation-api-");
   const entry = join(dir, "index.html");

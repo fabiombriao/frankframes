@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- O diálogo de geração aceita solicitar até oito versões em fila, com cancelamento individual (EDT-134).
+
 - O Studio inicia e cancela gerações independentes e permite revisar variáveis e aplicar o resultado com Desfazer (EDT-134).
 
 - O Studio oferece Excluir com ripple e ajustes roll, slip e slide em quadros. As operações preservam vínculos e bloqueios de faixa e são reversíveis. O mixer reaproveita o reamostrador em janelas contínuas da mesma fonte (EDT-122).

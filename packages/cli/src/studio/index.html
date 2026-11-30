@@ -202,6 +202,7 @@
       <label class="text-field"><span>Pedido</span><textarea id="generationRequest" required maxlength="4000" rows="4"></textarea></label>
       <label class="text-field"><span>Formato</span><select id="generationFormat"><option value="9:16">Vertical 9:16</option><option value="16:9">Horizontal 16:9</option><option value="1:1">Quadrado 1:1</option></select></label>
       <label class="text-field"><span>Duração em segundos, opcional</span><input id="generationDuration" type="number" min="0.1" step="0.1"></label>
+      <label class="text-field"><span>Quantidade de versões</span><input id="generationCount" type="number" min="1" max="8" step="1" value="1" required></label>
       <div class="export-actions"><button id="generationClose" type="button" class="tool-button">Fechar</button><button type="submit" class="primary-button">Gerar</button></div>
     </form>
     <div id="generationErrors" class="diagnostics" role="alert"></div>

@@ -23,6 +23,7 @@ export function createGenerationJobs(options: {
 } = {}) {
   const jobs = new Map<string, { state: GenerationJob; controller: AbortController; dir?: string; task: Promise<void> }>();
   let closed = false;
+  let tail = Promise.resolve();
   const start = (input: { request: string; format: GenerateOptions["format"]; durationSeconds?: number }) => {
     if (closed) throw new Error("A geração foi encerrada.");
     const id = randomUUID();
@@ -30,8 +31,21 @@ export function createGenerationJobs(options: {
     const controller = new AbortController();
     const item = { state, controller, dir: undefined as string | undefined, task: Promise.resolve() };
     jobs.set(id, item);
+    const previous = tail;
     item.task = (async () => {
       try {
+        if (!controller.signal.aborted) {
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => reject(controller.signal.reason);
+            controller.signal.addEventListener("abort", abort, { once: true });
+            previous.then(() => {
+              controller.signal.removeEventListener("abort", abort);
+              resolve();
+            });
+            if (controller.signal.aborted) abort();
+          });
+        }
+        controller.signal.throwIfAborted();
         const root = options.root ?? join(tmpdir(), "frankframes-studio-generation");
         await mkdir(root, { recursive: true });
         item.dir = await mkdtemp(join(root, "variant-"));
@@ -50,6 +64,8 @@ export function createGenerationJobs(options: {
         state.message = controller.signal.aborted ? "Geração cancelada." : (error instanceof Error ? error.message : "Falha na geração.");
       }
     })();
+    // Uma tarefa cancelada enquanto aguardava não libera as próximas antes da atual.
+    tail = previous.then(() => item.task);
     return id;
   };
   return {
