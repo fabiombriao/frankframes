@@ -19,8 +19,9 @@ test("EDT-117: reordena irmãos sobrepostos e desfaz sem alterar outras camadas"
     const studio = await startStudio({ entry, rememberProject: false });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const verifyRender = async (name: string, channel: number) => {
-        if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return;
+      const verifyRender = async (name: string, channel: number) => t.test(`aceite GPU: ${name}`, {
+        skip: process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" ? "defina FRANKFRAMES_GPU_ACCEPTANCE=1 em máquina com GPU compatível" : false,
+      }, async () => {
         const pair = await resolveFfmpeg(), output = join(dir, name + '.mp4'), messages: string[] = [];
         const result = await renderComposition({ entry, ...pair, outPath: output, gpu: 'hardware', vram: true, strictVram: true, codec: 'av1', preset: 'draft', workers: 1,
           frameRange: { startFrame: 0, endFrame: 1 }, onProgress: (_stage, _percent, message) => { if (message) messages.push(message); } });
@@ -31,7 +32,7 @@ test("EDT-117: reordena irmãos sobrepostos e desfaz sem alterar outras camadas"
           '-vf', 'libplacebo=w=2:h=2:crop_x=60:crop_y=60:crop_w=2:crop_h=2:format=rgba:colorspace=gbr:range=pc,hwdownload,format=rgba',
           '-frames:v', '1', '-f', 'rawvideo', '-'], { maxBuffer: 1024 });
         assert.ok(pixel[channel]! > pixel[channel === 0 ? 2 : 0]! + 80, `cor inesperada no MP4 ${name}`);
-      };
+      });
       const page = await browser.newPage(); await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="red"]');
       await page.click('.clip-bar[data-clip-id="red"]'); await page.click('#layersButton');
@@ -77,6 +78,10 @@ test("EDT-117: reordena irmãos sobrepostos e desfaz sem alterar outras camadas"
         const doc = (document.querySelector('#player') as HTMLIFrameElement)?.contentDocument;
         return doc?.elementsFromPoint(60, 60).find(el => el.hasAttribute('data-clip-id'))?.getAttribute('data-clip-id') === 'blue';
       });
+      await page.reload();
+      await page.waitForSelector('.clip-bar[data-clip-id="red"]');
+      await page.click('.clip-bar[data-clip-id="red"]'); await page.click('#layersButton');
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.trim() === 'static'));
       await select('static');
       const staticFrame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(staticFrame);
       assert.equal(await staticFrame.$eval('[data-clip-id="static"]', el => getComputedStyle(el).position), 'static');
