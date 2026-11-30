@@ -13,9 +13,28 @@ test("CSS isolado renomeia keyframes e recusa dependências globais ambíguas", 
   assert.match(out, /@scope/);
   assert.match(out, /animation:ff-copy-1-spin/);
   assert.match(out, /@keyframes ff-copy-1-spin/);
-  for (const css of ['@import "a.css";', ':root{color:red}', 'body .card{color:red}', '.card{animation:var(--motion)}', '@font-face{font-family:x;src:url(x)}']) {
+  for (const css of ['@import "a.css";', ':root{color:red}', 'body .card{color:red}', '.card{animation:var(--motion)}', '@font-face{font-family:sans-serif;src:url(x)}']) {
     assert.throws(() => isolateBlockCss(css, 'copy-1'));
   }
+});
+
+test("fontes incorporadas recebem nomes exclusivos, inclusive em estilos inline", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const first = isolateBlockCssBundle(['@font-face{font-family:"My Font";src:local("Arial")} .card{font-family:"My Font",sans-serif}'], [], 'font-a');
+  const second = isolateBlockCssBundle(['@font-face{font-family:"My Font";src:local("Arial")}'], ['font-family:"My Font",sans-serif'], 'font-b');
+  assert.throws(() => isolateBlockCssBundle(['@font-face{font-family:Demo;src:local(Arial)} .card{font:12px Demo}'], [], 'font-a'), /abreviação/);
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${first.sheets[0]}${second.sheets[0]}</style><div data-ff-css-scope="font-a"><span class="card">A</span></div><div data-ff-css-scope="font-b"><span class="card" style='${second.inlineStyles[0]}'>B</span></div>`);
+    const families = await page.$$eval('.card', nodes => nodes.map(node => getComputedStyle(node).fontFamily));
+    assert.match(families[0]!, /ff-font-a-font-/);
+    assert.match(families[1]!, /ff-font-b-font-/);
+    assert.notEqual(families[0], families[1]);
+    const registered = await page.evaluate(() => { const names: string[] = []; document.fonts.forEach(font => names.push(font.family)); return names; });
+    assert.ok(registered.some(name => name.startsWith('ff-font-a-font-')));
+    assert.ok(registered.some(name => name.startsWith('ff-font-b-font-')));
+  } finally { await browser.close(); }
 });
 
 test("compilador isola CSS e animações de subcomposições marcadas", { timeout: 30_000 }, async t => {
