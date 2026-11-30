@@ -2,6 +2,29 @@
 import { generate, lexer, parse, walk } from "css-tree";
 import type { CssNode } from "css-tree";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
+
+/** Ajusta URLs de uma folha local que será incorporada a outro HTML do projeto. */
+export function relocateStylesheetUrls(css: string, stylesheetPath: string, htmlPath: string): string {
+  const origin = new URL("https://frankframes.invalid/");
+  const safeBase = (path: string): URL => {
+    const url = new URL(path, origin);
+    if (!path || path.startsWith("/") || path.includes("\\") || url.origin !== origin.origin || url.search || url.hash) throw new Error("origem de folha CSS inválida");
+    return url;
+  };
+  const from = safeBase(stylesheetPath), to = safeBase(htmlPath);
+  const ast = parse(css, { onParseError: () => { throw new Error("CSS inválido"); } });
+  walk(ast, node => {
+    if (node.type === "Raw") throw new Error("CSS contém sintaxe não analisada");
+    if (node.type === "Atrule" && node.name.toLowerCase() === "import") throw new Error("@import ainda não suportado");
+    if (node.type !== "Url" || !node.value || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(node.value)) return;
+    const destination = new URL(node.value, from);
+    if (destination.origin !== origin.origin) throw new Error("URL CSS inválida");
+    const relativePath = posix.relative(posix.dirname(to.pathname), destination.pathname) || posix.basename(destination.pathname);
+    node.value = relativePath + destination.search + destination.hash;
+  });
+  return generate(ast);
+}
 
 /** Transforma conjuntamente folhas e atributos style de uma instância, sem alterar os originais. */
 export function isolateBlockCssBundle(sheets: string[], inlineStyles: string[], scopeId: string, sourcePath?: string | string[]): { sheets: string[]; inlineStyles: string[] } {

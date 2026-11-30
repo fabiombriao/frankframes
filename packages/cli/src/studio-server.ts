@@ -78,6 +78,7 @@ import { ExportError, createExporter } from "./studio-export.ts";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { StudioMultiHistory } from "./studio-multi-history.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
+import { inlineCopyStyles } from "./studio-copy-styles.ts";
 import { readJournal, withJournalLock } from "./studio-transaction-journal.ts";
 import { recoverTransaction } from "./studio-transaction.ts";
 import { resolveProvider, TranscribeError, wordsToTimeline } from "@frankframes/transcribe";
@@ -1881,23 +1882,32 @@ data: ${JSON.stringify(job)}
       await safeProjectFile(blockFile);
       const block = await readLocked(blockFile, "utf8");
       const isolated = (locateClip(source, clipId).node as { attrs?: Array<{ name: string; value: string }> }).attrs?.some(a => a.name === "data-ff-isolate-css" && a.value === "true") === true;
-      if (/<(?:link|script)\b|data-composition-src\s*=/i.test(block) || (/<style\b/i.test(block) && !isolated)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "duplicação independente exige estilos isolados e ainda não suporta scripts, folhas compartilhadas ou subcomposições aninhadas");
+      if (/<(?:script|base)\b|data-composition-src\s*=/i.test(block) || (/<(?:style|link)\b/i.test(block) && !isolated)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "duplicação independente exige estilos isolados e ainda não suporta scripts ou subcomposições aninhadas");
+      let copiedBlock = block;
+      let styleSources = new Map<string, string>();
+      if (isolated) {
+        try {
+          const prepared = await inlineCopyStyles(entryDir, blockFile, block, async file => { await safeProjectFile(file); return readLocked(file, "utf8"); });
+          copiedBlock = prepared.html; styleSources = prepared.sources;
+        } catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", `não foi possível copiar os estilos: ${(error as Error).message}`); }
+      }
       const slash = host.src.lastIndexOf("/");
       const folder = slash < 0 ? "" : host.src.slice(0, slash + 1);
       const copySrc = `${folder}ff-copy-${crypto.randomUUID()}.html`;
       const copyFile = join(entryDir, copySrc);
       let planned: ReturnType<typeof planIndependentBlockCopy>;
-      try { planned = planIndependentBlockCopy({ entryPath: entryName, entry: source, block, copyPath: copySrc, clipId, newId, at }); }
+      try { planned = planIndependentBlockCopy({ entryPath: entryName, entry: source, block: copiedBlock, copyPath: copySrc, clipId, newId, at }); }
       catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", (error as Error).message); }
       const next = planned.manifest.changes.find(item => item.path === entryName)!.after!;
       let composition: ReturnType<typeof loadComposition>;
-      try { composition = await validatedTree(next, "a cópia deixaria o contrato inválido", new Map([[copyFile, block]])); }
+      try { composition = await validatedTree(next, "a cópia deixaria o contrato inválido", new Map([[copyFile, copiedBlock]])); }
       catch (error) {
         if (error instanceof ReplyError) throw error;
         throw new ReplyError(400, "E_COPY_UNSUPPORTED", `não foi possível isolar o CSS do bloco: ${(error as Error).message}`);
       }
       preserveLinkedTiming(source, next);
       if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== block) throw new ReplyError(409, "E_SOURCE_STALE", "a composição ou o bloco mudou; recarregue");
+      for (const [file, previous] of styleSources) if (await readLocked(file, "utf8") !== previous) throw new ReplyError(409, "E_SOURCE_STALE", "uma folha de estilo mudou; recarregue");
       multiHistory.commit(`${mode === "paste" ? "colar" : "duplicar"} ${clipId}`, planned.manifest);
       subCompositionChanged();
       sendJson(res, 200, { ok: true, id: newId, duration: durationOf(composition), warnings: planned.warnings, history: history.state() });

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
-import { isolateBlockCss, isolateBlockCssBundle } from "../src/isolated-css.ts";
+import { isolateBlockCss, isolateBlockCssBundle, relocateStylesheetUrls } from "../src/isolated-css.ts";
 import { compileComposition } from "../src/compile.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
@@ -102,6 +102,14 @@ test("folhas isoladas resolvem URLs em relação ao arquivo do bloco", () => {
   assert.match(result.sheets[0]!, /url\(https:\/\/example\.com\/a\.png\)/);
   assert.match(result.sheets[0]!, /url\(blocos\/exemplo\/index\.html\?v=2\)/);
   assert.match(result.inlineStyles[0]!, /url\(blocos\/exemplo\/local\.png\)/);
+});
+
+test("incorporar folha preserva URLs em relação ao novo HTML", () => {
+  const result = relocateStylesheetUrls('@font-face{font-family:Demo;src:url(../fonts/a.woff2)} .a{background:url(img/a.png?v=2#x)} .b{mask:url(#mark)}', 'cards/css/block.css', 'cards/copy.html');
+  assert.match(result, /url\(fonts\/a\.woff2\)/);
+  assert.match(result, /url\(css\/img\/a\.png\?v=2#x\)/);
+  assert.match(result, /url\(#mark\)/);
+  assert.throws(() => relocateStylesheetUrls('@import "other.css";', 'cards/a.css', 'cards/b.html'), /@import/);
 });
 
 test("dois CSS isolados não cruzam cores ou animações no navegador", { timeout: 30_000 }, async t => {

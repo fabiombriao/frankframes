@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile, access } from "node:fs/promises";
+import { readFile, writeFile, access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { loadComposition } from "@frankframes/contract";
@@ -105,6 +105,53 @@ test("Studio duplica bloco com CSS previamente isolado sem cruzar estilos e anim
     const denied = await post('/api/undo');
     assert.equal(denied.status, 409, 'alteração externa protege a cópia do desfazer');
     assert.match(await readFile(copyPath, 'utf8'), /color:blue/);
+  } finally { await studio.close(); }
+});
+
+test("Studio incorpora folha local na cópia e preserva sua independência", { timeout: 30_000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, 'ff-independent-linked-');
+  await mkdir(join(dir, 'cards', 'css'), { recursive: true });
+  const entry = join(dir, 'index.html'), blockPath = join(dir, 'cards', 'block.html'), cssPath = join(dir, 'cards', 'css', 'block.css');
+  const root = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="host" data-composition-src="cards/block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<html><head><link rel="stylesheet" href="css/block.css"></head><body><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="card" data-start="0" data-duration="3">Olá</div></main></body></html>';
+  const css = '.card{color:red;animation:pulse 5s linear;background-image:url(../img/a.png)}@keyframes pulse{from{opacity:0.1}to{opacity:0.2}}';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(cssPath, css);
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:'{}' });
+    assert.equal(response.status, 200, await response.clone().text());
+    const { id } = await response.json() as { id: string };
+    const copySrc = loadComposition(await readFile(entry, 'utf8')).clips.find(clip => clip.id === id)?.src; assert.ok(copySrc);
+    const copy = join(dir, copySrc), content = await readFile(copy, 'utf8');
+    assert.match(content, /<style>/); assert.match(content, /url\(img\/a.png\)/); assert.doesNotMatch(content, /<link/);
+    assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(cssPath, 'utf8'), css);
+    await writeFile(cssPath, css.replace('color:red', 'color:blue').replace('opacity:0.1', 'opacity:0.8').replace('opacity:0.2', 'opacity:0.9'));
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage(); await page.goto(studio.url);
+      const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
+      await frame.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+      const colors = await frame.$$eval('.card', nodes => nodes.map(node => getComputedStyle(node).color));
+      assert.deepEqual(colors, ['rgb(0, 0, 255)', 'rgb(255, 0, 0)']);
+    } finally { await browser.close(); }
+  } finally { await studio.close(); }
+});
+
+test("duplicação recusa importação CSS sem alterar o projeto", async t => {
+  const dir = await tempDir(t, 'ff-independent-import-');
+  const entry = join(dir, 'index.html'), blockPath = join(dir, 'block.html'), cssPath = join(dir, 'block.css');
+  const root = '<main data-composition-id="root" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<link rel="stylesheet" href="block.css"><main data-composition-id="sub" data-duration="3"><div data-start="0" data-duration="3">Olá</div></main>';
+  const css = '@import "outra.css"; .card{color:red}';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(cssPath, css);
+  const studio = await startStudio({ entry });
+  try {
+    const response = await fetch(new URL('/api/clips/host/duplicate', studio.url), { method:'POST', headers:{'content-type':'application/json'}, body:'{}' });
+    assert.equal(response.status, 400);
+    const error = await response.json() as { code:string; message:string };
+    assert.equal(error.code, 'E_COPY_UNSUPPORTED'); assert.match(error.message, /@import/);
+    assert.equal(await readFile(entry, 'utf8'), root); assert.equal(await readFile(blockPath, 'utf8'), block); assert.equal(await readFile(cssPath, 'utf8'), css);
   } finally { await studio.close(); }
 });
 

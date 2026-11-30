@@ -8,6 +8,7 @@ export type { GoldenBlock, GoldenFrame, GoldenManifest, GoldenSet } from "./gold
 export { resolveFfmpeg } from "./ffmpeg.ts";
 export type { FfmpegPair } from "./ffmpeg.ts";
 export { annotateCompiled, annotateTiming, mergeSubCompositions, compileComposition, MAX_DEPTH } from "./compile.ts";
+export { relocateStylesheetUrls } from "./isolated-css.ts";
 export { annotateMotion, toRuntimeSpec } from "./motion.ts";
 export type { MotionRuntimeSpec } from "./motion.ts";
 export { applyStudioClipPatch, applyPatches, applyTransition, authoredClipText, authoredClipLabels, deleteClip, duplicateClip, editComposition, readCompositionMarkers, readCompositionFrameRange, EDIT_ERROR_CODES, EditError, splitClip, trimClipStart, explicitClipIds, locateClip, topLevelClip, referrersOf, removeRange, refSuffix } from "./edit.ts";
