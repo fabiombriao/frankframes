@@ -4,6 +4,8 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
+- Studio seleciona composições salvas do projeto e enfileira um lote com destino e intervalo por sequência.
+
 - Studio exporta uma capa AVIF do quadro escolhido pela fila CEF/Vulkan estrita.
 
 - Studio oferece Rec.709 SDR na exportação AV1 CEF/Vulkan, com conversão de pixels na placa e sinalização no AV1 e no MP4.

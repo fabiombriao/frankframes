@@ -94,9 +94,12 @@ test("diálogo da capa exporta um AVIF com o quadro escolhido", { timeout: 60000
       assert.equal(await page.$eval("#exportCoverFrame", el => (el as HTMLInputElement).valueAsNumber), 0);
       assert.equal(await page.$eval("#exportCoverFrame", el => (el as HTMLInputElement).max), "149");
       assert.match(await page.$eval("#exportOutput", el => (el as HTMLInputElement).value), /\.avif$/);
+      await page.$eval("#exportOutput", el => { (el as HTMLInputElement).value = "capa-teste.avif"; });
       await page.$eval("#exportCoverFrame", el => { (el as HTMLInputElement).value = "7"; });
       await page.waitForFunction(() => !(document.querySelector("#exportStart") as HTMLButtonElement).disabled);
+      const response = page.waitForResponse(r => r.url().endsWith("/api/export") && r.request().method() === "POST");
       await page.click("#exportStart");
+      assert.equal((await response).status(), 202);
       await page.waitForFunction(() => /Capa exportada.*Quadro 7/.test(document.querySelector("#exportMessage")?.textContent ?? ""));
       assert.equal(await page.$eval("#exportOpen", el => el.textContent), "Abrir imagem");
     } finally { await browser.close(); await studio.close(); }

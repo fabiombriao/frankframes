@@ -76,7 +76,7 @@ import {
 } from "@frankframes/producer";
 import type { AuthoredLayer, ClipPatch, CompositionPatch, FfmpegPair, KeyframeRequest, PreparedComposition } from "@frankframes/producer";
 import { UnknownBlockError, installBlock, listBlocks, motionThumbPath } from "@frankframes/catalog";
-import { ExportError, createExporter, exportFrameRange, exportOutputColorProfile, exportOutputFps, exportOutputSize, exportTargetVideoBitrate } from "./studio-export.ts";
+import { ExportError, createExporter, exportFrameRange, exportOutputColorProfile, exportOutputFps, exportOutputSize, exportTargetVideoBitrate, savedExportFrameRange } from "./studio-export.ts";
 import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError, StudioHistory } from "./studio-history.ts";
 import { StudioMultiHistory } from "./studio-multi-history.ts";
@@ -729,6 +729,44 @@ data: ${JSON.stringify(job)}
       if (error.code === "ENOENT" || error.code === "EISDIR") return undefined;
       throw error;
     });
+
+  const exportSequences = async () => {
+    const directories = [entryDir];
+    const candidates = new Set([entryPath]);
+    const resourceDirs = new Set(["assets", "blocks", "compositions", "out", "node_modules"]);
+    for (const directory of directories) {
+      const files = await readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      });
+      for (const file of files) {
+        if (file.name.startsWith(".")) continue;
+        const absolute = join(directory, file.name);
+        if (file.isFile() && extname(file.name).toLowerCase() === ".html") candidates.add(absolute);
+        else if (file.isDirectory() && (directory === entryDir ? file.name === "sequences" : !resourceDirs.has(file.name.toLowerCase()))) {
+          await safeProjectFile(absolute);
+          directories.push(absolute);
+        }
+      }
+    }
+    const sequences = [];
+    for (const file of candidates) {
+      await safeProjectFile(file);
+      const html = await readIfPresent(file);
+      if (html === undefined) continue;
+      const composition = loadComposition(html);
+      if (!composition.id || composition.width === undefined || composition.height === undefined || hasCaptionMeta(html)) continue;
+      const id = relative(entryDir, file).replaceAll("\\", "/");
+      let selection;
+      try { selection = savedExportFrameRange(html); }
+      catch (error) { if (!(error instanceof EditError)) throw error; }
+      const duration = composition.duration.kind === "unresolved" ? null : composition.duration.seconds;
+      sequences.push({ file, id, name: composition.id, current: file === entryPath, revision: sourceRevision(html),
+        suggestedOutput: `out/${id.replace(/\.html$/i, "")}.mp4`, selection: selection ?? null, duration,
+        selectionDuration: selection === undefined ? null : (selection.endFrame - selection.startFrame) * composition.fps.den / composition.fps.num });
+    }
+    return sequences.sort((a, b) => Number(b.current) - Number(a.current) || a.id.localeCompare(b.id));
+  };
 
   /** Hosts de legendas (EDT-97): clips de topo cujo `data-composition-src` tem a meta do `captions`. */
   const captionHostIds = async (clips: ResolvedClip[]): Promise<Set<string>> => {
@@ -2586,6 +2624,11 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, { job: exporter.job(), jobs: exporter.jobs(), defaults: exporter.defaults() });
         return;
       }
+      if (pathname === "/api/export/sequences") {
+        const sequences = await exportSequences();
+        sendJson(res, 200, { sequences: sequences.map(({ file: _file, ...item }) => item) });
+        return;
+      }
       if (pathname === "/preview") {
         try {
           const loaded = await loadPreview();
@@ -3044,6 +3087,34 @@ data: ${JSON.stringify(job)}
         return;
       }
       // Export fora de `serial()`: o pipeline lê o arquivo uma vez no `prepare`; edições depois não o afetam.
+      if (pathname === "/api/export/batch") {
+        const body = objectBody(await bodyJson(req));
+        if (!Array.isArray(body.items) || body.items.length === 0) throw new ExportError(400, "E_BODY_INVALID", "escolha pelo menos uma sequência para o lote");
+        const options = objectBody(body.options ?? {});
+        const requested = body.items.map(raw => {
+          const item = objectBody(raw);
+          if (typeof item.sequence !== "string" || !item.sequence.trim() || typeof item.output !== "string" ||
+              (item.useSelection !== undefined && typeof item.useSelection !== "boolean") ||
+              (item.revision !== undefined && typeof item.revision !== "string")) {
+            throw new ExportError(400, "E_BODY_INVALID", "informe sequência, destino e, opcionalmente, o uso das marcas I/O");
+          }
+          return { sequence: item.sequence, output: item.output, useSelection: item.useSelection === true,
+            frameRange: item.frameRange, revision: item.revision };
+        });
+        const sequences = new Map((await exportSequences()).map(item => [item.id, item.file]));
+        const results = await exporter.startBatch(requested.map(item => {
+          const file = sequences.get(item.sequence);
+          return {
+            sequence: item.sequence,
+            ...(file === undefined ? {} : { entry: file }),
+            ...(item.revision === undefined ? {} : { revision: item.revision }),
+            useSelection: item.useSelection,
+            request: { preset: "standard", vram: true, strictVram: true, ...options, output: item.output, frameRange: item.frameRange },
+          };
+        }));
+        sendJson(res, 202, { results });
+        return;
+      }
       if (pathname === "/api/export") {
         const { id, output } = await exporter.start(objectBody(await bodyJson(req)));
         sendJson(res, 202, { id, output });

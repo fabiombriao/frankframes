@@ -24,3 +24,8 @@ O trecho a 30000/1001 também exercitou Rec.709 SDR. O grafo de saída contém a
 
 A capa enfileirada do quadro 6 gerou AVIF com um pacote AV1 de 256 × 256 e sem trilha de áudio. O relatório registrou `cef-vulkan`; uma amostra de 2 × 2 pixels decodificada em Vulkan confirmou o gráfico verde que só aparece nesse ponto da composição. O mux usou cópia do pacote comprimido.
 
+O lote enviou dois HTMLs distintos no mesmo POST enquanto o master estava em execução. Ambos renderizaram
+um quadro na rota `cef-vulkan`, um pelas marcas salvas e outro pelo intervalo explícito. As amostras 2 × 2
+em Vulkan distinguiram o gráfico azul da sequência alternativa e o laranja da principal. O teste também
+verificou os HTMLs autorais intactos, a serialização dos renders e a continuação após um conflito de publicação.
+

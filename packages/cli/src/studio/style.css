@@ -194,6 +194,20 @@ textarea {
   margin-top: 6px;
 }
 
+#exportBatchFields, .export-batch-item {
+  margin-top: 10px;
+}
+
+.export-batch-item {
+  border: 1px solid var(--border);
+  padding: 8px;
+  border-radius: 4px;
+}
+
+.export-batch-item span {
+  overflow-wrap: anywhere;
+}
+
 .export-stages {
   display: flex;
   flex-wrap: wrap;

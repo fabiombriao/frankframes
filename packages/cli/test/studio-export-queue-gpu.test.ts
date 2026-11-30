@@ -24,6 +24,8 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
     const html = `<main data-composition-id="test" data-width="256" data-height="256" data-fps="12" data-duration="2" data-audio-normalization="false"><video data-clip-id="video" src="source.mp4" data-start="0" data-duration="2" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><div data-clip-id="graphic" data-start="0.49" data-duration="0.025" data-track="1" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#00ff00;z-index:1"></div><div data-clip-id="captions" data-composition-src="captions.html" data-start="0" data-duration="2" data-track="2" style="position:absolute;left:90px;top:86px;width:64px;height:64px;background:#ff00ff;z-index:2"></div><audio data-clip-id="tone" src="tone.wav" data-start="0" data-duration="2" data-track="3"></audio></main>`;
     const withColor = html.replace("</main>", '<div data-clip-id="color" data-start="0" data-duration="2" data-track="4" style="position:absolute;left:20px;top:20px;width:30px;height:30px;background:#df5324;z-index:4"></div></main>');
     await writeFile(entry, withColor);
+    const alternate = withColor.replace('data-composition-id="test"', 'data-composition-id="alternate" data-ff-frame-range=\'{ "in": 6, "out": 6 }\'').replace("background:#df5324", "background:#226afd");
+    await writeFile(join(dir, "alternativa.html"), alternate);
     const release = Promise.withResolvers<void>();
     let running = 0;
     const server = await startStudio({ entry, exportOptions: {
@@ -63,7 +65,17 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
       await start("ntsc.mp4", { frameRange: { startFrame: 5, endFrame: 9 }, outputFps: { num: 30000, den: 1001 }, outputColorProfile: "rec709" });
       await start("capa.avif", { coverFrame: 6, omitCaptions: true });
-      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued", "queued"]);
+      const batchResponse = await fetch(new URL("/api/export/batch", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ options: { preset: "draft" }, items: [
+          { sequence: "alternativa.html", output: "dois.mp4", useSelection: true },
+          { sequence: "index.html", output: "um.mp4", frameRange: { startFrame: 6, endFrame: 7 } },
+        ] }),
+      });
+      const batch = await batchResponse.json();
+      assert.equal(batchResponse.status, 202, JSON.stringify(batch));
+      assert.ok(batch.results.every((item: { id?: string }) => item.id), JSON.stringify(batch));
+      assert.deepEqual((await state()).map(job => job.status), ["running", "queued", "queued", "queued", "queued", "queued", "queued"]);
       release.resolve();
       const deadline = Date.now() + 120_000;
       let jobs = await state();
@@ -72,7 +84,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
         await setTimeout(250);
         jobs = await state();
       }
-      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done", "done"], JSON.stringify(jobs));
+      assert.deepEqual(jobs.map(job => job.status), ["done", "done", "failed", "done", "done", "done", "done"], JSON.stringify(jobs));
       assert.deepEqual(jobs.slice(0, 2).map(job => [job.result?.videoRoute, job.result?.frames]), [["cef-vulkan", 24], ["cef-vulkan", 5]]);
       assert.equal(jobs[1]?.omitCaptions, true);
       assert.equal(jobs[1]?.targetVideoBitrate, 900_000);
@@ -84,8 +96,10 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(jobs[3]?.result?.videoRoute, "cef-vulkan");
       assert.equal(jobs[3]?.result?.outputColorProfile, "rec709");
       assert.deepEqual([jobs[4]?.kind, jobs[4]?.coverFrame, jobs[4]?.result?.videoRoute, jobs[4]?.result?.frames, jobs[4]?.result?.hasAudio], ["cover", 6, "cef-vulkan", 1, false]);
+      assert.deepEqual(jobs.slice(5).map(job => [job.sequence, job.result?.videoRoute, job.result?.frames]), [["alternativa.html", "cef-vulkan", 1], ["index.html", "cef-vulkan", 1]]);
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), withColor);
+      assert.equal(await readFile(join(dir, "alternativa.html"), "utf8"), alternate);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial")), false);
       const tracks = (name: string): Array<Record<string, number | string>> => JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
         "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames,color_space,color_transfer,color_primaries,color_range", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;
@@ -140,6 +154,9 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       const cover = sample("capa.avif", "0", 118);
       assert.equal(cover.length, 16);
       assert.ok(cover[1]! > 60 && Math.max(cover[0]!, cover[2]!) * 4 < cover[1]!, `quadro da capa: ${[...cover]}`);
+      const orange = sample("um.mp4", "0", 30, 30, true);
+      const blue = sample("dois.mp4", "0", 30, 30, true);
+      assert.ok(orange[0]! > orange[2]! + 60 && blue[2]! > blue[0]! + 60, `saídas de sequências distintas: ${[...orange]} × ${[...blue]}`);
     } finally { release.resolve(); await server.close(); }
   });
 });

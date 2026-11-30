@@ -165,6 +165,13 @@ import { createLayerEditor } from "/layers.js";
   const exportForm = document.getElementById("exportForm");
   const exportKind = document.getElementById("exportKind");
   const exportCoverFrame = document.getElementById("exportCoverFrame");
+  const exportBatchFields = document.getElementById("exportBatchFields");
+  const exportBatchList = document.getElementById("exportBatchList");
+  const exportBatchReport = document.getElementById("exportBatchReport");
+  const exportBatchRefresh = document.getElementById("exportBatchRefresh");
+  let exportBatchRows = [];
+  let exportBatchLoading = false;
+  let exportBatchRead = 0;
   const exportQueue = document.getElementById("exportQueue");
   const exportQueuePanel = document.getElementById("exportQueuePanel");
   const exportCaptionDelivery = document.getElementById("exportCaptionDelivery");
@@ -1778,6 +1785,65 @@ import { createLayerEditor } from "/layers.js";
   function syncExportExtension() {
     const wanted = exportKind.value === "cover" ? ".avif" : exportKind.value === "render" && exportCodec.value === "vp9" ? ".webm" : ".mp4";
     exportOutput.value = exportOutput.value.replace(/\.(mp4|webm|avif)$/i, wanted);
+    if (exportKind.value === "batch") {
+      for (const row of exportBatchRows) row.output.value = row.output.value.replace(/\.(mp4|webm)$/i, exportCodec.value === "vp9" ? ".webm" : ".mp4");
+    }
+  }
+
+  async function loadExportSequences() {
+    const version = ++exportBatchRead;
+    exportBatchLoading = true;
+    renderExport();
+    try {
+      const response = await fetch("/api/export/sequences", { cache: "no-store" });
+      const payload = await readJson(response);
+      if (version !== exportBatchRead) return;
+      if (!response.ok) throw new Error(payload.message || "Falha ao carregar as sequências.");
+      const previous = new Map(exportBatchRows.map(row => [row.sequence.id, row]));
+      exportBatchRows = payload.sequences.map(sequence => {
+        const former = previous.get(sequence.id);
+        const item = document.createElement("div");
+        item.className = "export-batch-item";
+        const heading = document.createElement("label");
+        const choice = document.createElement("input");
+        choice.type = "checkbox";
+        choice.checked = former ? former.choice.checked : sequence.current;
+        choice.addEventListener("change", renderExport);
+        const title = document.createElement("span");
+        title.textContent = " " + sequence.name + " · " + sequence.id;
+        heading.append(choice, title);
+        const output = document.createElement("input");
+        output.type = "text";
+        output.required = true;
+        output.value = former ? former.output.value : sequence.suggestedOutput;
+        output.setAttribute("aria-label", "Destino de " + sequence.name);
+        const destination = document.createElement("label");
+        destination.className = "text-field";
+        destination.append("Destino", output);
+        const range = document.createElement("select");
+        range.setAttribute("aria-label", "Trecho de " + sequence.name);
+        range.addEventListener("change", () => renderExportBitrate(false));
+        range.append(new Option("Sequência inteira", ""));
+        if (sequence.selection) range.append(new Option("Marcas I/O " + sequence.selection.startFrame + "–" + (sequence.selection.endFrame - 1), "selection"));
+        if (former?.range.value === "selection" && sequence.selection) range.value = "selection";
+        const interval = document.createElement("label");
+        interval.className = "text-field";
+        interval.hidden = !sequence.selection;
+        interval.append("Trecho", range);
+        item.append(heading, destination, interval);
+        return { sequence, choice, output, range, item };
+      });
+      exportBatchList.replaceChildren(...exportBatchRows.map(row => row.item));
+      syncExportExtension();
+      renderDiagnostics(exportBatchReport, exportBatchRows.length ? [] : [{ severity: "info", message: "Nenhuma sequência encontrada no projeto." }]);
+    } catch (error) {
+      if (version === exportBatchRead) renderDiagnostics(exportBatchReport, [{ severity: "error", message: error.message }]);
+    } finally {
+      if (version === exportBatchRead) {
+        exportBatchLoading = false;
+        renderExport();
+      }
+    }
   }
 
   function exportJobDiagnostics(job) {
@@ -1803,7 +1869,7 @@ import { createLayerEditor } from "/layers.js";
     exportQueuePanel.hidden = state.exportJobs.size === 0;
     const keep = new Set([""]);
     for (const job of state.exportJobs.values()) {
-      const label = labels[job.status] + " · " + job.output.split(/[\\/]/).pop();
+      const label = labels[job.status] + " · " + job.output.split(/[\\/]/).pop() + (job.sequence ? " · " + job.sequence : "");
       let option = exportQueue.options.namedItem(job.id);
       if (option === null) {
         option = new Option(label, job.id);
@@ -1818,10 +1884,10 @@ import { createLayerEditor } from "/layers.js";
     if (exportQueue.value !== selected) exportQueue.value = selected;
   }
 
-  function renderExportCaptions(review, cover) {
+  function renderExportCaptions(review, cover, batch) {
     const tracks = state.clips.filter(clip => clip.captions);
-    exportCaptionDelivery.hidden = review || (!state.exportHasCaptions && tracks.length === 0);
-    exportCaptionSrtFields.hidden = cover || tracks.length === 0;
+    exportCaptionDelivery.hidden = review || (!batch && !state.exportHasCaptions && tracks.length === 0);
+    exportCaptionSrtFields.hidden = cover || batch || tracks.length === 0;
     if (exportCaptionDelivery.hidden || exportCaptionSrtFields.hidden) return;
     const options = Array.from(exportCaptionTrack.options);
     if (options.length !== tracks.length || tracks.some((clip, index) => options[index].value !== clip.id || options[index].text !== (clip.label || clip.id))) {
@@ -1847,9 +1913,13 @@ import { createLayerEditor } from "/layers.js";
     if (exportBitrateFields.hidden) return;
     const rate = exportTargetRate();
     const selection = document.getElementById("exportRange").value === "selection";
-    const seconds = selection
-      ? state.rangeIn !== null && state.rangeOut !== null ? (state.rangeOut - state.rangeIn + 1) / state.fps : 0
-      : state.total;
+    let seconds = state.total;
+    if (exportKind.value === "batch") {
+      const durations = exportBatchRows.filter(row => row.choice.checked).map(row => row.range.value === "selection" ? row.sequence.selectionDuration : row.sequence.duration);
+      seconds = durations.every(value => Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : 0;
+    } else if (selection) {
+      seconds = state.rangeIn !== null && state.rangeOut !== null ? (state.rangeOut - state.rangeIn + 1) / state.fps : 0;
+    }
     const estimate = rate === undefined || seconds <= 0 ? undefined : ((rate + 192_000) * seconds) / 8_000_000;
     exportSizeEstimate.textContent = estimate === undefined ? "" : "Tamanho aproximado de " + estimate.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + " MB com áudio AAC. A taxa variável muda o tamanho real.";
   }
@@ -1880,21 +1950,27 @@ import { createLayerEditor } from "/layers.js";
     const running = exportRunning();
     const review = exportKind.value === "review";
     const cover = exportKind.value === "cover";
+    const batch = exportKind.value === "batch";
     if (!showJob) {
-      renderExportCaptions(review, cover);
+      renderExportCaptions(review, cover, batch);
       renderExportBitrate(review || cover);
+      exportBatchFields.hidden = !batch;
+      exportBatchRefresh.disabled = exportBatchLoading;
+      document.getElementById("exportOutputField").hidden = batch;
       document.getElementById("exportCoverField").hidden = !cover;
       for (const id of ["exportCodecField", "exportRangeField", "exportAccelerationField", "exportAccelerationNote", "exportFpsField"]) {
         document.getElementById(id).hidden = cover;
       }
+      document.getElementById("exportRangeField").hidden = cover || batch;
       exportResolution.hidden = review || !supportsVulkanDelivery();
       exportResolutionFields.hidden = !exportResize.checked;
     }
     exportSetup.hidden = showJob;
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
-    exportStartButton.textContent = running && !review ? "Adicionar à fila" : cover ? "Exportar capa" : "Exportar";
-    exportStartButton.disabled = state.exportSubmitting || (review ? running : exportProbePending && !running);
+    exportStartButton.textContent = batch ? "Adicionar lote à fila" : running && !review ? "Adicionar à fila" : cover ? "Exportar capa" : "Exportar";
+    exportStartButton.disabled = state.exportSubmitting || (review ? running : exportProbePending && !running) ||
+      (batch && (exportBatchLoading || !exportBatchRows.some(row => row.choice.checked)));
     exportCancelButton.hidden = !(showJob && (job.status === "running" || job.status === "queued"));
     exportCancelButton.disabled = state.exportCanceling;
     exportOpenButton.hidden = !(showJob && job.status === "done");
@@ -1948,6 +2024,12 @@ import { createLayerEditor } from "/layers.js";
   async function updateExportCapability() {
     if (exportProbe) exportProbe.abort();
     const cover = exportKind.value === "cover";
+    if (exportKind.value === "batch") {
+      exportProbePending = false;
+      exportCapability.textContent = "A rota será verificada para cada sequência quando começar.";
+      renderExport();
+      return;
+    }
     if (exportRunning()) {
       exportProbe = null;
       exportProbePending = false;
@@ -2002,6 +2084,7 @@ import { createLayerEditor } from "/layers.js";
     renderDiagnostics(exportDiagnostics, []);
     fillExportForm();
     if (exportKind.value === "cover") coverFromPlayhead();
+    if (exportKind.value === "batch" && !exportRunning()) void loadExportSequences();
     if (!exportRunning()) updateExportCapability();
     if (!exportDialog.open) exportDialog.showModal();
     renderExport();
@@ -2062,12 +2145,13 @@ import { createLayerEditor } from "/layers.js";
         state.exportShownId = result.payload.id; state.exportView = "job"; await loadExport(); return;
       }
       const cover = exportKind.value === "cover";
+      const batch = exportKind.value === "batch";
       if (cover && !exportCoverFrame.reportValidity()) return;
       if (supportsVulkanDelivery()) {
         if (!cover && !exportBitrate.reportValidity()) return;
         if (exportResize.checked && (!exportWidth.reportValidity() || !exportHeight.reportValidity())) return;
       }
-      const selectedRange = !cover && document.getElementById("exportRange").value === "selection";
+      const selectedRange = !cover && !batch && document.getElementById("exportRange").value === "selection";
       if (selectedRange && (state.rangeIn === null || state.rangeOut === null)) {
         renderDiagnostics(exportDiagnostics, [{ severity: "error", message: "Marque entrada (I) e saída (O) na timeline antes de exportar a seleção." }]);
         return;
@@ -2082,6 +2166,25 @@ import { createLayerEditor } from "/layers.js";
       if (outputFps !== undefined) body.outputFps = outputFps;
       if (supportsVulkanDelivery() && exportColorProfile.value) body.outputColorProfile = exportColorProfile.value;
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
+      if (batch) {
+        const rows = exportBatchRows.filter(row => row.choice.checked);
+        if (!rows.length || rows.some(row => !row.output.reportValidity())) return;
+        const { output: _output, ...options } = body;
+        const items = rows.map(row => ({ sequence: row.sequence.id, revision: row.sequence.revision, output: row.output.value, useSelection: row.range.value === "selection" }));
+        const result = await mutate("POST", "/api/export/batch", { options, items });
+        if (!result.ok) {
+          renderDiagnostics(exportBatchReport, result.diagnostics);
+          return;
+        }
+        const accepted = result.payload.results.filter(item => item.id);
+        const rejected = result.payload.results.filter(item => item.error);
+        renderDiagnostics(exportBatchReport, [
+          ...(accepted.length ? [{ severity: "info", message: accepted.length + " trabalho(s) adicionado(s) à fila." }] : []),
+          ...rejected.map(item => ({ severity: "error", message: item.sequence + " · " + item.error.message })),
+        ]);
+        if (accepted.length) { state.exportShownId = accepted[0].id; state.exportView = "job"; await loadExport(); }
+        return;
+      }
       if (exportRunning()) body.enqueue = true;
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (overwrite === true) body.overwrite = true;
@@ -4680,6 +4783,12 @@ import { createLayerEditor } from "/layers.js";
       if (!exportOutput.value.trim() || exportOutput.value === job.output || exportOutput.value === name) exportOutput.value = job.output.replace(/\.mp4$/i, "-iphone.mp4");
     }
     if (event.target.value === "cover") coverFromPlayhead();
+    if (event.target.value === "batch") void loadExportSequences();
+    else {
+      exportBatchRead++;
+      exportBatchLoading = false;
+      renderDiagnostics(exportBatchReport, []);
+    }
     syncExportExtension();
     updateExportCapability();
   });
@@ -4706,6 +4815,7 @@ import { createLayerEditor } from "/layers.js";
   });
   exportCloseButton.addEventListener("click", () => exportDialog.close());
   exportCaptionDownload.addEventListener("click", () => exportCaptionFile());
+  exportBatchRefresh.addEventListener("click", () => loadExportSequences());
   exportQueue.addEventListener("change", () => {
     state.exportShownId = exportQueue.value || null;
     state.exportView = state.exportShownId === null ? "setup" : "job";

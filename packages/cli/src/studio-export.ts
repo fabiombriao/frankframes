@@ -8,6 +8,7 @@ import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
+import { EditError, readCompositionFrameRange } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
 
 export const EXPORT_PRESETS: readonly Preset[] = ["draft", "standard", "high"];
@@ -19,6 +20,7 @@ export type ExportStatus = "queued" | "running" | "done" | "failed" | "canceled"
 export interface ExportJob {
   id: string;
   kind?: "review" | "cover";
+  sequence?: string;
   coverFrame?: number;
   omitCaptions?: boolean;
   targetVideoBitrate?: number;
@@ -88,6 +90,18 @@ export interface ExportDefaults {
   maxOutputEdge: number;
 }
 
+export interface ExportBatchItem {
+  sequence: string;
+  entry?: string;
+  revision?: string;
+  request: ExportRequest;
+  useSelection: boolean;
+}
+
+export type ExportBatchResult =
+  | { sequence: string; id: string; output: string }
+  | { sequence: string; error: { code: string; message: string } };
+
 export interface ExporterOptions {
   entry: string;
   review?: typeof createIphoneReview;
@@ -108,6 +122,7 @@ export interface Exporter {
   defaults: () => ExportDefaults;
   startReview: (request: { input?: unknown; output?: unknown; allowH264?: unknown }) => Promise<{ id: string; output: string }>;
   start: (request: ExportRequest) => Promise<{ id: string; output: string }>;
+  startBatch: (items: ExportBatchItem[]) => Promise<ExportBatchResult[]>;
   /** Remove da fila ou aborta o job ativo e espera a limpeza. */
   cancel: (id?: string) => Promise<void>;
   reveal: (id?: string) => Promise<void>;
@@ -166,6 +181,12 @@ export function exportFrameRange(value: unknown): RenderOptions["frameRange"] {
     fail("E_BODY_INVALID", '"frameRange" exige quadros inteiros com início inclusivo e fim exclusivo maior que o início');
   }
   return { startFrame: range.startFrame as number, endFrame: range.endFrame as number };
+}
+
+export function savedExportFrameRange(source: string): RenderOptions["frameRange"] {
+  const marks = readCompositionFrameRange(source);
+  if (marks === null || marks.in === null || marks.out === null || marks.out === Number.MAX_SAFE_INTEGER) return undefined;
+  return { startFrame: marks.in, endFrame: marks.out + 1 };
 }
 
 export function exportTargetVideoBitrate(value: unknown, supportsTarget: boolean): number | undefined {
@@ -328,7 +349,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     };
   };
 
-  const admit = async (queue: boolean, begin: () => Promise<{ id: string; output: string }>) => {
+  const admit = async <T>(queue: boolean, begin: () => Promise<T>): Promise<T> => {
     assertAvailable();
     if (reserved || (!queue && active)) throw new ExportError(409, "E_EXPORT_BUSY", "já existe um export em andamento ou em validação");
     reserved = true;
@@ -339,7 +360,9 @@ export function createExporter(options: ExporterOptions): Exporter {
     }
   };
 
-  const begin = async (request: ExportRequest): Promise<{ id: string; output: string }> => {
+  const begin = async (request: ExportRequest, batchItem?: ExportBatchItem): Promise<{ id: string; output: string }> => {
+    const sourceEntry = batchItem === undefined ? entry : batchItem.entry;
+    if (sourceEntry === undefined) throw new ExportError(404, "E_EXPORT_SEQUENCE", "A sequência não existe mais na lista do projeto.");
     const preset = request.preset;
     if (typeof preset !== "string" || !EXPORT_PRESETS.includes(preset as Preset)) {
       fail("E_BODY_INVALID", `"preset" precisa ser ${EXPORT_PRESETS.join(", ")}`);
@@ -364,7 +387,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       fail("E_COVER_FRAME", "informe um quadro da timeline para a capa AVIF com CEF/Vulkan estrito");
     }
     const cover = coverFrame !== undefined;
-    const frameRange = cover ? { startFrame: coverFrame, endFrame: coverFrame + 1 } : exportFrameRange(request.frameRange);
+    let frameRange = cover ? { startFrame: coverFrame, endFrame: coverFrame + 1 } : exportFrameRange(request.frameRange);
     const targetVideoBitrate = exportTargetVideoBitrate(request.targetVideoBitrate, strictAv1);
     const outputSize = exportOutputSize(request.outputSize, strictAv1);
     const outputFps = exportOutputFps(request.outputFps, strictAv1);
@@ -386,13 +409,16 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (extname(output).toLowerCase() !== `.${container}`) {
       fail("E_EXPORT_OUTPUT_INVALID", `o destino de ${cover ? "uma capa AVIF" : codec} precisa terminar em .${container}`);
     }
-    if (pathKey(output) === pathKey(entry)) fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode ser o próprio arquivo da composição");
+    if (pathKey(output) === pathKey(sourceEntry)) fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode ser o próprio arquivo da composição");
     if ([...jobs.values()].some(job => (job.status === "queued" || job.status === "running") && pathKey(job.output) === pathKey(output))) {
       throw new ExportError(409, "E_EXPORT_DESTINATION_RESERVED", `${basename(output)} já é o destino de um item ativo ou na fila. Escolha outro nome.`);
     }
 
     // O que está em disco agora: edição pendente no navegador não conta (o botão já bloqueia isso).
-    const source = await readFile(entry, "utf8");
+    const source = await readFile(sourceEntry, "utf8");
+    if (batchItem?.revision !== undefined && batchItem.revision !== fingerprint(source)) {
+      throw new ExportError(409, "E_EXPORT_STALE", "A sequência mudou. Atualize a lista e confira as opções de exportação.");
+    }
     const composition = loadComposition(source);
     if (!composition.ok) {
       throw new ExportError(
@@ -403,7 +429,12 @@ export function createExporter(options: ExporterOptions): Exporter {
       );
     }
 
-    const revision = request.enqueue === true || cover ? await captureRevision(entry, source) : undefined;
+    if (batchItem?.useSelection) {
+      if (frameRange !== undefined) fail("E_FRAME_RANGE", "escolha um intervalo explícito ou use as marcas salvas da sequência");
+      frameRange = savedExportFrameRange(source);
+      if (frameRange === undefined) fail("E_FRAME_RANGE", "a sequência precisa de marcas I/O salvas");
+    }
+    const revision = request.enqueue === true || cover ? await captureRevision(sourceEntry, source) : undefined;
     const pair = await ffmpegPair();
     // Avisos do FFmpeg e da licença que o CLI imprime no stderr aparecem aqui no job.
     const startWarnings: string[] = [...pair.warnings];
@@ -420,6 +451,7 @@ export function createExporter(options: ExporterOptions): Exporter {
     const id = randomUUID();
     const queued: ExportJob = {
       id,
+      ...(batchItem === undefined ? {} : { sequence: batchItem.sequence }),
       ...(cover ? { kind: "cover" as const, coverFrame } : {}),
       ...omitCaptions,
       ...delivery,
@@ -439,7 +471,7 @@ export function createExporter(options: ExporterOptions): Exporter {
       if (revision !== undefined) await outputAvailable(output, overwrite);
       signal.throwIfAborted();
       const result = await render({
-        entry,
+        entry: sourceEntry,
         ...omitCaptions,
         ...delivery,
         ...(cover ? { cover: true } : {}),
@@ -522,6 +554,26 @@ export function createExporter(options: ExporterOptions): Exporter {
       if (request.enqueue !== undefined && typeof request.enqueue !== "boolean") fail("E_BODY_INVALID", '"enqueue" precisa ser booleano');
       return admit(request.enqueue === true, () => begin(request));
     },
+    startBatch: async items => admit(true, async () => {
+      const results: ExportBatchResult[] = [];
+      const destinations = new Set<string>();
+      for (const item of items) {
+        try {
+          const output = item.request.output;
+          if (typeof output === "string" && destinations.has(pathKey(resolve(entryDir, output.trim())))) {
+            throw new ExportError(409, "E_EXPORT_DESTINATION_RESERVED", "O lote contém outro item com esse destino.");
+          }
+          const queued = await begin({ ...item.request, enqueue: true }, item);
+          destinations.add(pathKey(queued.output));
+          results.push({ sequence: item.sequence, ...queued });
+        } catch (error) {
+          const { code, message } = toErrorPayload(error);
+          const itemCode = error instanceof ExportError || error instanceof EditError ? error.code : code;
+          results.push({ sequence: item.sequence, error: { code: itemCode, message } });
+        }
+      }
+      return results;
+    }),
     cancel,
     reveal: async id => reveal(completedOutput(id)),
     open: async id => {

@@ -1514,6 +1514,17 @@ O aparo inicial do parceiro de saída é recusado quando invade a sobreposição
   usa a mesma fila, revisão, cancelamento e publicação atômica sem sobrescrita por padrão. O relatório mostra
   o quadro escolhido e abre a imagem pelo aplicativo associado ao AVIF no sistema.
 
+  **Lote de sequências (EDT-146).** `GET /api/export/sequences` lista as composições HTML na pasta da
+  entrada e em `sequences/`, com a revisão, sugestão de destino e marcas I/O quando salvas. A lista ignora
+  arquivos sem raiz de composição e subcomposições de legenda. Os destinos sugeridos preservam a hierarquia
+  dos arquivos em `out/`. `POST /api/export/batch` recebe `{options, items}` e usa a mesma fila serial.
+  Cada item contém `sequence` (ID da lista), `output`, `revision?` e, quando desejado, `useSelection: true`
+  ou `frameRange`. Sem intervalo, exporta a sequência inteira. Destinos relativos têm como base a pasta
+  da entrada aberta. As opções compartilhadas seguem o contrato de exportação e o padrão do lote é AV1
+  com CEF/Vulkan estrito. O retorno 202 contém `results` na ordem do pedido, com `{sequence, id, output}` ou
+  `{sequence, error}`. O lote recusa a reutilização de um destino entre itens admitidos. Cada sequência
+  conserva sua própria revisão de entrada. Cancelamento e erros comuns afetam apenas o item correspondente.
+
 As escritas são serializadas: duas edições nunca intercalam leitura e gravação do mesmo arquivo.
 
 ## 9e. Linha de comando: ajuda
@@ -1813,7 +1824,7 @@ A busca permite substituir todas as ocorrências literais, respeitando maiúscul
 
 Durante a gravação pendente de texto de legendas, os botões de desfazer e refazer ficam desativados e indicam a espera. Os atalhos globais entram na fila e operam sobre o histórico após a resposta, inclusive quando a gravação falha ou não há histórico. O desfazer nativo em campos de texto continua disponível e rascunhos não enviados são preservados.
 
-**Revisão da exportação (EDT-148).** O relatório concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa somente o último job concluído, verifica que o destino ainda é arquivo e informa falhas; a abertura não comprova reprodução, codec ou compatibilidade do dispositivo.
+**Revisão da exportação (EDT-148).** O relatório de um job concluído permite solicitar a abertura do arquivo no aplicativo associado pelo sistema. A ação usa o trabalho selecionado, verifica que o destino ainda é arquivo e informa falhas. A abertura confirma a chamada ao aplicativo associado. Reprodução, codec e compatibilidade no dispositivo exigem verificação própria.
 **Edição de camadas de subcomposição.** A gravação exige exclusividade demonstrável do arquivo na árvore da composição; referências compartilhadas, inseguras, ciclos ou links físicos adicionais são recusados com `E_LAYER_SHARED`, sem gravar. A seleção e a abertura não alteram arquivos.
 
 O Studio permite aplicar todos os textos em rascunho em uma operação atômica de histórico. `POST /api/captions/<host>/batch-text` recebe `edits` com IDs distintos e textos, além das duas revisões; valida todos antes de gravar e exige exclusividade. Os tempos dos cues são preservados; a edição de palavras segue as regras de redistribuição de `editCaptionText`. Rascunhos de tempos não são aplicados pelo botão.
