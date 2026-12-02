@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspectFrames, renderComposition, resolveFfmpeg } from "@frankframes/producer";
 import type { FramesMetricsReport, RenderOptions, RenderResult } from "@frankframes/producer";
-import { physicalVideoGpuPolicy } from "../../producer/src/video-gpu-policy.ts";
+import { physicalVideoGpuPolicy } from "@frankframes/producer/video-gpu-policy";
 import { runStudioPrimary } from "./studio-proxy.ts";
 
 export interface InspectionJob {
@@ -76,7 +76,7 @@ export function createGenerationInspections(options: {
             state.stage = "concluído";
             state.percent = 100;
             state.status = "done";
-          });
+          }, controller.signal);
         } catch (error) {
           state.status = controller.signal.aborted ? "canceled" : "failed";
           state.message = controller.signal.aborted ? "Inspeção cancelada." : (error instanceof Error ? error.message : "Falha na inspeção.");

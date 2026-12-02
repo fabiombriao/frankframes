@@ -7,6 +7,50 @@ import { join } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
+test("efeito mantém posição e volume do clique durante carregamento lento", {timeout:60000}, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-sound-click-snapshot-", async dir => {
+    const entry = join(dir, "index.html");
+    await writeFile(entry, '<!doctype html><html><body><div data-composition-id="main" data-root="true" data-width="1920" data-height="1080" data-fps="30" data-duration="4"></div></body></html>');
+    const server = await startStudio({entry, rememberProject:false});
+    const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(8000);
+      await page.evaluateOnNewDocument(() => {
+        const host = window as any, original = window.fetch.bind(window);
+        const gate = new Promise<void>(resolve => { host.releaseSound = resolve; });
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).includes('/sounds/clique-suave.wav')) { host.soundWaiting = true; return gate.then(() => original(input, init)); }
+          return original(input, init);
+        }) as typeof fetch;
+      });
+      await page.goto(server.url); await page.waitForSelector('#soundList li');
+      const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame); await frame.waitForSelector('[data-ff-scrub]');
+      const seek = async (seconds:number) => {
+        await frame.$eval('[data-ff-scrub]', (input, value) => { (input as HTMLInputElement).value=String(value*30); input.dispatchEvent(new Event('input',{bubbles:true})); }, seconds);
+        await page.waitForFunction(seconds => (document.querySelector<HTMLInputElement>('#timecode')?.value ?? '').includes(`:${String(seconds).padStart(2,'0')}:00`), {}, seconds);
+      };
+      await seek(1); await page.click('.blocks-panel > details:has(#soundList) > summary');
+      await page.type('#soundSearch', 'Clique suave');
+      await page.$eval('#soundVolume', input => { (input as HTMLInputElement).value='0.4'; input.dispatchEvent(new Event('input')); });
+      const geometry = await page.$eval('[aria-label="Inserir Clique suave no playhead"]', element => { element.scrollIntoView({block:'center'}); const r=element.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return {x:r.x,y:r.y,hit:hit?.outerHTML.slice(0,180)}; });
+      assert.match(geometry.hit ?? '', /Inserir Clique suave/, JSON.stringify(geometry));
+      await page.click('[aria-label="Inserir Clique suave no playhead"]');
+      await page.waitForFunction(() => (window as any).soundWaiting === true).catch(async error => {
+        const state = await page.evaluate(() => ({ status:document.querySelector('#soundStatus')?.textContent, sound:document.querySelector<HTMLAudioElement>('audio[aria-label="Pré-escutar Clique suave"]')?.src, fetch:String(window.fetch).slice(0,250), diagnostics:document.querySelector('#toolDiagnostics')?.textContent }));
+        throw new Error(JSON.stringify(state), {cause:error});
+      });
+      await seek(2);
+      await page.$eval('#soundVolume', input => { (input as HTMLInputElement).value='0.8'; input.dispatchEvent(new Event('input')); });
+      const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/media' && req.method() === 'POST');
+      await page.evaluate(() => (window as any).releaseSound()); const sent = new URL((await request).url());
+      assert.equal(sent.searchParams.get('start'), '1'); assert.equal(sent.searchParams.get('volume'), '0.4');
+      await page.waitForFunction(() => document.querySelector('#toolDiagnostics')?.textContent?.includes('clique-suave.wav →'));
+      const saved = await readFile(entry, 'utf8'); assert.match(saved, /data-start="1"/); assert.match(saved, /data-volume="0\.4"/);
+    } finally { await browser.close(); await server.close(); }
+  });
+});
+
 test("catálogo de sons lista e importa o WAV no playhead", () => withTempDir("ff-sounds-", async dir => {
   const entry = join(dir, "index.html");
   await writeFile(entry, '<!doctype html><html><body><div data-composition-id="main" data-root="true" data-width="1920" data-height="1080" data-fps="30" data-duration="4"></div></body></html>');
@@ -42,10 +86,10 @@ test("busca e inserção pela interface do Studio", async t => {
   let browser;
   try {
     browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--disable-gpu", "--no-sandbox"] });
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(server.url);
     await page.waitForSelector('#soundList li');
-    await page.click('.blocks-panel > details > summary');
+    await page.click('.blocks-panel > details:has(#soundList) > summary');
     assert.match(await page.$eval('#soundLicense', el => el.textContent), /uso livre, inclusive comercial/i);
     assert.equal(await page.$eval('#soundLoop', el => (el as HTMLInputElement).checked), false);
     await page.click('#soundLoop');
@@ -99,7 +143,7 @@ test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
     let browser;
     try {
       browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const wav = Buffer.alloc(44 + 8000 * 2 * 5);
       wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
       for (let i = 0; i < 40000; i++) wav.writeInt16LE(Math.round(10000 * Math.sin(i * 0.2)), 44 + i * 2);
@@ -121,9 +165,9 @@ test("prévia de efeitos é exclusiva e para ao filtrar", async t => {
         return { exclusive, stopped: second.paused };
       });
       assert.deepEqual(result, { exclusive: true, stopped: true });
-      await page.click('.blocks-panel > details > summary');
+      await page.click('.blocks-panel > details:has(#soundList) > summary');
       await page.evaluate(async () => { await document.querySelector<HTMLAudioElement>('#soundList audio')!.play(); });
-      await page.click('.blocks-panel > details > summary');
+      await page.click('.blocks-panel > details:has(#soundList) > summary');
       await page.waitForFunction(() => document.querySelector<HTMLAudioElement>('#soundList audio')!.paused);
       assert.equal(await page.$eval('#soundList audio', el => el.paused), true);
       assert.doesNotMatch(await readFile(entry, 'utf8'), /data-volume|<audio/);

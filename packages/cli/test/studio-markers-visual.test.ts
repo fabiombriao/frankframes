@@ -23,7 +23,7 @@ test("EDT-123: marcadores preservam preview e quadros renderizados com motion e 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 160, height: 90 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const capture = async (name: string) => {
         await page.goto(new URL("/preview", studio.url).href);
         await page.waitForSelector("[data-ff-scrub]");

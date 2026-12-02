@@ -20,7 +20,13 @@ test('descoberta e seleção de snapshots locais não expõem caminhos', async t
   assert.deepEqual((await discoverCachedModels(hub)).map(m => m.available), [true, false, false, false]);
   const entry = join(dir, 'index.html');
   await writeFile(entry, '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="1"><audio data-clip-id="a" data-start="0" data-duration="1" src="a.wav"></audio></div>');
-  await writeFile(join(dir, 'a.wav'), 'a');
+  // WAV PCM válido de 1 s: a rota mede e extrai a mídia antes de chamar o provedor injetado.
+  const pcm = Buffer.alloc(16044);
+  pcm.write('RIFF', 0); pcm.writeUInt32LE(16036, 4); pcm.write('WAVEfmt ', 8);
+  pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22);
+  pcm.writeUInt32LE(8000, 24); pcm.writeUInt32LE(16000, 28); pcm.writeUInt16LE(2, 32); pcm.writeUInt16LE(16, 34);
+  pcm.write('data', 36); pcm.writeUInt32LE(16000, 40);
+  await writeFile(join(dir, 'a.wav'), pcm);
   let calls = 0;
   const studio = await startStudio({ entry, modelCacheDir: hub, transcribeProvider: async config => {
     calls++; assert.equal(config?.fasterWhisper?.modelPath, await realpath(snapshot));

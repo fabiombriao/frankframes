@@ -77,6 +77,11 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const overlayButton = document.getElementById("editVideoOverlay");
   const fieldInterpolation = document.getElementById("fieldInterpolation");
   const fieldDenoise = document.getElementById("fieldDenoise");
+  const denoisePreviewStatus = document.getElementById("denoisePreviewStatus");
+  let denoisePreviewWindow = null;
+  let denoisePreviewReady = false;
+  let denoisePreviewFailed = false;
+  let denoisePreviewGeneration = 0;
   const fieldStabilize = document.getElementById("fieldStabilize");
   const fieldMatte = document.getElementById("fieldMatte");
   const clipTextFields = document.getElementById("clipTextFields");
@@ -407,6 +412,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   let exportBatchRows = [];
   let exportBatchLoading = false;
   let exportBatchRead = 0;
+  let exportBatchCoverageRequest;
+  let exportBatchCoveragePending = false;
   const exportQueue = document.getElementById("exportQueue");
   const exportQueuePanel = document.getElementById("exportQueuePanel");
   const exportCaptionDelivery = document.getElementById("exportCaptionDelivery");
@@ -431,6 +438,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const exportAcceleration = document.getElementById("exportAcceleration");
   const exportOutput = document.getElementById("exportOutput");
   const exportCapability = document.getElementById("exportCapability");
+  const exportCoverage = document.getElementById("exportCoverage");
+  let exportCoverageRequest;
+  let exportCoveragePending = false;
   let exportProbe;
   let exportProbePending = false;
   const exportProgress = document.getElementById("exportProgress");
@@ -991,7 +1001,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         transcribeResult.textContent = response.ok ? "Transcrição concluída:\n" + (result.text || "Nenhuma fala encontrada.") : "Falha na transcrição: " + (result.message || "Erro desconhecido.") + (result.diagnostics?.some(d => d.hint) ? "\n" + result.diagnostics.filter(d => d.hint).map(d => d.hint).join(" ") : "");
         if (response.ok) {
           const { token, revision, words, segments, canTranslate } = result;
-          transcription = { token, revision, clipId, segmentOnly: !words?.length && segments?.length > 0 };
+          transcription = { token, revision, clipId, segmentOnly: !words?.length && segments?.length > 0, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
+          if (transcription.warnings.length) transcribeResult.textContent += "\n" + transcription.warnings.join("\n");
           if (transcription.segmentOnly) transcribeResult.textContent += "\nSem tempos por palavra: o karaokê não terá destaque por palavra.";
           transcribeApply.hidden = false;
           translationSection.hidden = generate || !canTranslate || !(words?.length || segments?.length);
@@ -1024,8 +1035,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (transcription === session) resetTranscription();
       await refreshComposition();
       if (state.selectedId === session.clipId && !transcription) {
-        transcribeResult.textContent = translateTo ? "Legendas bilíngues aplicadas."
-          : "Legendas aplicadas." + (session.segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "");
+        transcribeResult.textContent = (translateTo ? "Legendas bilíngues aplicadas."
+          : "Legendas aplicadas." + (session.segmentOnly ? " Sem tempos por palavra: o karaokê não terá destaque por palavra." : "")) + (session.warnings?.length ? "\n" + session.warnings.join("\n") : "");
       }
     } catch (error) {
       if (state.selectedId === session.clipId) transcribeResult.textContent = "Falha ao aplicar: " + error.message;
@@ -1100,6 +1111,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     fieldInterpolation.value = clip.frameInterpolation;
     fieldInterpolation.dataset.shown = fieldInterpolation.value;
     showField(fieldDenoise, formatNumber(clip.videoDenoise));
+    updateDenoisePreviewStatus();
     showField(fieldStabilize, formatNumber(clip.videoStabilize));
     showField(fieldMatte, formatNumber(clip.videoMatte));
     clipTextFields.replaceChildren(...clip.textParts.map((part) => {
@@ -1691,10 +1703,20 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     const timingApply = document.createElement("button");
     timingApply.type = "button"; timingApply.className = "caption-timing-apply"; timingApply.textContent = "Aplicar tempos";
     timingApply.addEventListener("click", () => {
-      if (!panel.revision || !panel.compositionRevision || start.value === "" || end.value === "") return;
-      const body = { start: Number(start.value), end: Number(end.value), revision: panel.revision, compositionRevision: panel.compositionRevision };
+      if (start.value === "" || end.value === "") {
+        renderDiagnostics(diagnostics, [{ severity: "error", message: "Informe início e fim antes de aplicar os tempos." }]);
+        return;
+      }
+      const requested = { start: Number(start.value), end: Number(end.value) };
       pendingCaptionSaves++; updateToolbar();
       mutationQueue = mutationQueue.then(async () => {
+        // A releitura pode estar em curso quando o clique chega: espera, relê e só então desiste.
+        for (let attempt = 0; attempt < 3 && (!panel.revision || !panel.compositionRevision); attempt++) {
+          if (panel.loading) await panel.loading;
+          if ((!panel.revision || !panel.compositionRevision) && !panel.loading) await loadCaptions();
+        }
+        if (!panel.revision || !panel.compositionRevision) throw new Error("Recarregue as legendas antes de aplicar os tempos.");
+        const body = { ...requested, revision: panel.revision, compositionRevision: panel.compositionRevision };
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), body);
         if (result.payload && result.payload.history) applyHistory(result.payload.history);
         if (!result.ok) { renderDiagnostics(diagnostics, withCodes(result.diagnostics, result.payload)); return; }
@@ -1814,14 +1836,13 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     updateToolbar();
     mutationQueue = mutationQueue
       .then(async () => {
-        if (!chain.revision || !chain.compositionRevision) {
-          while (panel.loading) {
-            const loading = panel.loading;
-            await loading;
-            if (panel.loading === loading) break;
-          }
+        // A releitura pode estar em andamento ou começar enquanto o texto é aplicado: espere a última,
+        // releia uma vez se não houver leitura e só então desista. Tentativas limitadas para falhar alto.
+        for (let attempt = 0; attempt < 3 && (!chain.revision || !chain.compositionRevision); attempt++) {
+          if (panel.loading) await panel.loading;
           chain.revision = panel.revision;
           chain.compositionRevision = panel.compositionRevision;
+          if ((!chain.revision || !chain.compositionRevision) && !panel.loading) await loadCaptions();
         }
         if (!chain.revision || !chain.compositionRevision) throw new Error("Recarregue as legendas antes de aplicar o texto.");
         const result = await mutate("POST", "/api/captions/" + encodeURIComponent(panel.hostId) + "/" + encodeURIComponent(cueId), { text, revision: chain.revision, compositionRevision: chain.compositionRevision });
@@ -1833,6 +1854,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         chain.revision = result.payload.revision;
         chain.compositionRevision = result.payload.compositionRevision;
         renderDiagnostics(diagnostics, []);
+        /* Uma leitura iniciada antes da gravação não pode restaurar o texto antigo por cima do salvo. */
+        panel.request += 1;
         /* O que foi enviado deixa de ser rascunho: a releitura traz o texto como ficou no arquivo. */
         panel.revision = null;
         input.dataset.serverText = text;
@@ -2314,7 +2337,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         const choice = document.createElement("input");
         choice.type = "checkbox";
         choice.checked = former ? former.choice.checked : sequence.current;
-        choice.addEventListener("change", renderExport);
+        choice.addEventListener("change", () => { renderExport(); void updateBatchCoverage(); });
         const title = document.createElement("span");
         title.textContent = " " + sequence.name + " · " + sequence.id;
         heading.append(choice, title);
@@ -2328,7 +2351,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         destination.append("Destino", output);
         const range = document.createElement("select");
         range.setAttribute("aria-label", "Trecho de " + sequence.name);
-        range.addEventListener("change", () => renderExportBitrate(false));
+        range.addEventListener("change", () => { renderExportBitrate(false); void updateBatchCoverage(); });
         range.append(new Option("Sequência inteira", ""));
         if (sequence.selection) range.append(new Option("Marcas I/O " + sequence.selection.startFrame + "–" + (sequence.selection.endFrame - 1), "selection"));
         if (former?.range.value === "selection" && sequence.selection) range.value = "selection";
@@ -2336,12 +2359,17 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         interval.className = "text-field";
         interval.hidden = !sequence.selection;
         interval.append("Trecho", range);
-        item.append(heading, destination, interval);
-        return { sequence, choice, output, range, item };
+        const coverage = document.createElement("div");
+        coverage.className = "diagnostics";
+        coverage.setAttribute("role", "status");
+        coverage.setAttribute("aria-live", "polite");
+        item.append(heading, destination, interval, coverage);
+        return { sequence, choice, output, range, item, coverage, coverageRevision: null };
       });
       exportBatchList.replaceChildren(...exportBatchRows.map(row => row.item));
       syncExportExtension();
       renderDiagnostics(exportBatchReport, exportBatchRows.length ? [] : [{ severity: "info", message: "Nenhuma sequência encontrada no projeto." }]);
+      void updateBatchCoverage();
     } catch (error) {
       if (version === exportBatchRead) renderDiagnostics(exportBatchReport, [{ severity: "error", message: error.message }]);
     } finally {
@@ -2349,6 +2377,39 @@ import { setupOverlayEditor } from "/overlay-editor.js";
         exportBatchLoading = false;
         renderExport();
       }
+    }
+  }
+
+  async function updateBatchCoverage() {
+    if (exportBatchCoverageRequest) exportBatchCoverageRequest.abort();
+    exportBatchCoverageRequest = null;
+    if (exportKind.value !== "batch") { exportBatchCoveragePending = false; renderExport(); return; }
+    const pending = exportBatchRows.filter(row => row.choice.checked && row.coverageRevision !== row.sequence.revision + ":" + row.range.value);
+    if (!pending.length) { exportBatchCoveragePending = false; renderExport(); return; }
+    const controller = new AbortController();
+    exportBatchCoverageRequest = controller;
+    exportBatchCoveragePending = true;
+    for (const row of pending) renderDiagnostics(row.coverage, [{ severity: "info", message: "Verificando fontes…" }]);
+    renderExport();
+    try {
+      for (const row of pending) {
+        if (controller.signal.aborted) return;
+        try {
+          const coverageKey = row.sequence.revision + ":" + row.range.value;
+          const response = await fetch("/api/export/coverage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sequence: row.sequence.id, revision: row.sequence.revision, useSelection: row.range.value === "selection" }), signal: controller.signal });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || "verificação falhou");
+          if (result.revision !== row.sequence.revision) throw new Error("A sequência mudou; atualize a lista.");
+          const warnings = Array.isArray(result.warnings) ? result.warnings.filter(item => typeof item === "string") : [];
+          row.coverageRevision = coverageKey;
+          renderDiagnostics(row.coverage, warnings.length ? warnings.map(message => ({ severity: "warning", message })) : [{ severity: "info", message: "Nenhuma fonte curta identificada nos metadados." }]);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          renderDiagnostics(row.coverage, [{ severity: "warning", message: "Não foi possível verificar as fontes: " + error.message }]);
+        }
+      }
+    } finally {
+      if (exportBatchCoverageRequest === controller) { exportBatchCoverageRequest = null; exportBatchCoveragePending = false; renderExport(); }
     }
   }
 
@@ -2362,7 +2423,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       }
       return items;
     }
-    if (job.status === "done") return job.warnings.map((message) => ({ severity: "warning", message }));
+    if (["queued", "running", "done"].includes(job.status)) return job.warnings.map((message) => ({ severity: "warning", message }));
     return [];
   }
 
@@ -2475,8 +2536,8 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     exportProgress.hidden = !showJob;
     exportStartButton.hidden = showJob;
     exportStartButton.textContent = batch ? "Adicionar lote à fila" : running && !review ? "Adicionar à fila" : cover ? "Exportar capa" : "Exportar";
-    exportStartButton.disabled = state.exportSubmitting || (review ? running : exportProbePending && !running) ||
-      (batch && (exportBatchLoading || !exportBatchRows.some(row => row.choice.checked)));
+    exportStartButton.disabled = state.exportSubmitting || (!review && !batch && exportCoveragePending) || (review ? running : exportProbePending && !running) ||
+      (batch && (exportBatchLoading || exportBatchCoveragePending || !exportBatchRows.some(row => row.choice.checked)));
     exportCancelButton.hidden = !(showJob && (job.status === "running" || job.status === "queued"));
     exportCancelButton.disabled = state.exportCanceling;
     exportOpenButton.hidden = !(showJob && job.status === "done");
@@ -2568,6 +2629,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const outputSize = exportOutputSize();
       const outputFps = exportOutputFps();
       const body = { codec: cover ? "av1" : exportCodec.value, preset: exportPreset.value };
+      if (cover) body.cover = true;
       if (cover) body.frameRange = { startFrame: exportCoverFrame.valueAsNumber, endFrame: exportCoverFrame.valueAsNumber + 1 };
       if (selectedRange) body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
       if (!exportBurnCaptions.checked) body.omitCaptions = true;
@@ -2578,9 +2640,56 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const response = await fetch("/api/export/preflight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "sondagem falhou");
-      exportCapability.textContent = result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "CEF/Vulkan indisponível: " + result.reason;
+      exportCapability.textContent = result.route === "cpu" && result.available ? "Nenhuma GPU física detectada; exportação em CPU será verificada durante o render." : result.available ? "Pré-requisitos aprovados; captura em VRAM será verificada durante o render." : "Rota indisponível: " + result.reason + ". CPU só será usada se a ausência de GPU física for confirmada.";
     } catch (error) { if (!controller.signal.aborted) exportCapability.textContent = "Não foi possível sondar: " + error.message; }
     finally { if (exportProbe === controller) { exportProbePending = false; renderExport(); } }
+  }
+
+  async function updateExportCoverage() {
+    if (exportCoverageRequest) exportCoverageRequest.abort();
+    exportCoverageRequest = null;
+    if (["review", "batch"].includes(exportKind.value)) {
+      exportCoveragePending = false;
+      renderDiagnostics(exportCoverage, []);
+      renderExport();
+      return;
+    }
+    if (!state.markerRevision || state.inspectorDirty || captionsDirty() || layerEditor.dirty()) {
+      exportCoveragePending = false;
+      renderDiagnostics(exportCoverage, [{ severity: "warning", message: "Aplique as alterações e reabra a exportação para verificar as fontes." }]);
+      renderExport();
+      return;
+    }
+    const body = { revision: state.markerRevision };
+    if (exportKind.value === "cover") {
+      if (!exportCoverFrame.validity.valid || !Number.isSafeInteger(exportCoverFrame.valueAsNumber)) {
+        exportCoveragePending = false; renderDiagnostics(exportCoverage, [{ severity: "info", message: "Informe um quadro válido para verificar as fontes." }]); renderExport(); return;
+      }
+      body.frameRange = { startFrame: exportCoverFrame.valueAsNumber, endFrame: exportCoverFrame.valueAsNumber + 1 };
+      body.cover = true;
+    } else if (document.getElementById("exportRange").value === "selection") {
+      if (state.rangeIn === null || state.rangeOut === null) {
+        exportCoveragePending = false; renderDiagnostics(exportCoverage, [{ severity: "info", message: "Marque entrada e saída para verificar a seleção." }]); renderExport(); return;
+      }
+      body.frameRange = { startFrame: state.rangeIn, endFrame: state.rangeOut + 1 };
+    }
+    const controller = new AbortController(), revision = state.markerRevision;
+    exportCoverageRequest = controller;
+    exportCoveragePending = true;
+    renderDiagnostics(exportCoverage, [{ severity: "info", message: "Verificando duração das fontes da composição…" }]);
+    renderExport();
+    try {
+      const response = await fetch("/api/export/coverage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "verificação falhou");
+      if (state.markerRevision !== revision || result.revision !== revision) throw new Error("A composição mudou; reabra a exportação.");
+      const warnings = Array.isArray(result.warnings) ? result.warnings.filter(item => typeof item === "string") : [];
+      renderDiagnostics(exportCoverage, warnings.length ? warnings.map(message => ({ severity: "warning", message })) : [{ severity: "info", message: "Nenhuma fonte curta identificada nos metadados da composição." }]);
+    } catch (error) {
+      if (!controller.signal.aborted) renderDiagnostics(exportCoverage, [{ severity: "warning", message: "Não foi possível verificar as fontes: " + error.message }]);
+    } finally {
+      if (exportCoverageRequest === controller) { exportCoverageRequest = null; exportCoveragePending = false; renderExport(); }
+    }
   }
 
   function openExportDialog() {
@@ -2592,6 +2701,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     if (exportKind.value === "cover") coverFromPlayhead();
     if (exportKind.value === "batch" && !exportRunning()) void loadExportSequences();
     if (!exportRunning()) updateExportCapability();
+    if (!exportRunning()) void updateExportCoverage();
     if (!exportDialog.open) exportDialog.showModal();
     renderExport();
   }
@@ -2955,7 +3065,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     });
   }
 
-  /** Ctrl+C: guarda a referência do clip selecionado; nada muda no arquivo. */
+  /** Ctrl+C captura o clip selecionado quando possível; nada muda no arquivo. */
   function copySelected() {
     const clip = deletable();
     if (clip === null) {
@@ -2971,7 +3081,12 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       if (!result.ok) { clipboard.mode = "failed"; if (state.clipboard === clipboard) state.clipboard = null; renderDiagnostics(toolDiagnostics, result.diagnostics); return; }
       clipboard.mode = result.payload.mode;
       clipboard.token = result.payload.token;
-      renderDiagnostics(toolDiagnostics, [{ severity: "info", message: clipboard.mode === "snapshot" ? "copiado " + clip.id + " como snapshot independente." : "copiado " + clip.id + " por referência; alterações ou exclusão do original afetam a colagem." }]);
+      const sharedMedia = result.payload.sharedMedia === true;
+      const groupLabel = result.payload.count > 1 ? " e seu grupo de " + result.payload.count + " clips" : "";
+      const message = clipboard.mode === "snapshot"
+        ? "copiado " + clip.id + groupLabel + " como snapshot independente." + (sharedMedia ? " O arquivo de mídia continua compartilhado; alterações nele afetam os clips." : "")
+        : "copiado " + clip.id + " por referência; alterações ou exclusão do original afetam a colagem.";
+      renderDiagnostics(toolDiagnostics, [{ severity: "info", message }]);
     });
   }
 
@@ -2992,7 +3107,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       const warnings = Array.isArray(result.payload.warnings) ? result.payload.warnings : [];
       renderDiagnostics(toolDiagnostics, [
         { severity: "info", message: Array.isArray(result.payload.ids)
-          ? "Grupo duplicado com " + result.payload.ids.length + " clips."
+          ? "Grupo " + (mode === "paste" ? "colado" : "duplicado") + " com " + result.payload.ids.length + " clips."
           : (mode === "paste" ? "colado" : "duplicado") + " " + id + " como " + result.payload.id + "." },
         ...warnings.map((message) => ({ severity: "warning", message: String(message) })),
       ]);
@@ -3013,11 +3128,11 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     return copyClip("duplicate", clip.id);
   }
 
-  function importFiles(files, volume = null) {
+  function importFiles(files, volume = null, requestedStart = toFrame(Math.max(0, state.playhead))) {
     const list = Array.from(files);
     if (!list.length) return mutationQueue;
     return runTool(async () => {
-      let start = toFrame(Math.max(0, state.playhead));
+      let start = requestedStart;
       const notes = [];
       let lastId = null;
       for (const file of list) {
@@ -4552,10 +4667,12 @@ import { setupOverlayEditor } from "/overlay-editor.js";
           const button = document.createElement("button"); button.type = "button"; button.textContent = "Inserir"; button.setAttribute("aria-label", "Inserir " + sound.name + " no playhead");
           button.addEventListener("click", async () => {
             try {
+              const start = toFrame(Math.max(0, state.playhead));
+              const level = Number(volume.value);
               const response = await fetch(audio.src);
               if (!response.ok) throw new Error("HTTP " + response.status);
               const blob = await response.blob();
-              importFiles([new File([blob], sound.file, { type: "audio/wav" })], Number(volume.value));
+              importFiles([new File([blob], sound.file, { type: "audio/wav" })], level, start);
             } catch (error) { status.textContent = "Falha ao carregar som: " + error.message; }
           });
           item.append(label, audio, button); list.append(item);
@@ -4775,8 +4892,54 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   }
 
   /* O preview guarda e restaura o próprio instante e o estado de play (pagehide, em preview-ui): o Studio só recarrega. */
+  function updateDenoisePreviewStatus() {
+    const clip = state.selectedId === null ? null : findClip(state.selectedId);
+    if (!clip || clip.tag.toLowerCase() !== "video" || !(clip.videoDenoise > 0)) {
+      denoisePreviewStatus.textContent = "";
+      return;
+    }
+    if (!denoisePreviewReady || denoisePreviewWindow !== player.contentWindow) {
+      denoisePreviewStatus.textContent = "Aguardando a prévia para confirmar o efeito.";
+      return;
+    }
+    if (denoisePreviewFailed) {
+      denoisePreviewStatus.textContent = "Não foi possível confirmar o efeito nesta prévia.";
+      return;
+    }
+    const item = denoisePreviewWindow.__ffMedia?.clips?.find(entry => entry.clipId === clip.id);
+    denoisePreviewStatus.textContent = !item ? "Não foi possível confirmar o efeito nesta prévia."
+      : item.videoProxy ? "Redução de ruído aplicada na prévia."
+        : "A redução de ruído não aparece nesta prévia; confira o resultado exportado.";
+  }
+
+  async function updateDenoisePreviewReady() {
+    const view = player.contentWindow;
+    const generation = ++denoisePreviewGeneration;
+    denoisePreviewWindow = view;
+    denoisePreviewReady = false;
+    denoisePreviewFailed = false;
+    updateDenoisePreviewStatus();
+    try {
+      if (!view?.__ff?.ready || !view.__ffMedia) throw new Error("prévia indisponível");
+      await view.__ff.ready;
+      if (generation !== denoisePreviewGeneration || view !== player.contentWindow || view !== denoisePreviewWindow) return;
+      denoisePreviewReady = true;
+    } catch {
+      if (generation !== denoisePreviewGeneration) return;
+      denoisePreviewReady = true;
+      denoisePreviewFailed = true;
+    }
+    updateDenoisePreviewStatus();
+  }
+
+  player.addEventListener("load", updateDenoisePreviewReady);
+  if (player.contentDocument?.readyState === "complete") void updateDenoisePreviewReady();
+
   function reloadPreview() {
     reportedLiveError = 0;
+    denoisePreviewGeneration++;
+    denoisePreviewReady = false;
+    updateDenoisePreviewStatus();
     try {
       if (player.contentWindow) player.contentWindow.location.reload();
       else player.src = "/preview";
@@ -5804,9 +5967,11 @@ import { setupOverlayEditor } from "/overlay-editor.js";
   const reframeAnalyze = document.getElementById("reframeAnalyze");
   const reframeApply = document.getElementById("reframeApply");
   const reframeStatus = document.getElementById("reframeStatus");
+  const reframeGaps = document.getElementById("reframeGaps");
   const reframeClose = document.getElementById("reframeClose");
   const reframeSwap = document.getElementById("reframeSwap");
   let reframeInput = null;
+  let reframeClipStart = 0;
   let reframeController = null;
   let reframeToken = null;
   let reframeApplying = false;
@@ -5816,6 +5981,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     if (!clip) return;
     const length = clip.end - clip.start;
     reframeInput = { clipId: clip.id, revision: state.markerRevision };
+    reframeClipStart = clip.start;
     const hasRange = state.rangeIn !== null && state.rangeOut !== null;
     const markedStart = hasRange ? Math.max(0, state.rangeIn / state.fps - clip.start) : 0;
     const markedEnd = hasRange ? Math.min(length, (state.rangeOut + 1) / state.fps - clip.start) : length;
@@ -5826,6 +5992,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     reframeEnd.value = String(end);
     reframeSwap.checked = false;
     reframeStatus.textContent = "";
+    reframeGaps.replaceChildren(); reframeGaps.hidden = true;
     reframeToken = null;
     reframeApply.disabled = true;
     reframeDialog.showModal();
@@ -5835,6 +6002,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     reframeToken = null;
     reframeApply.disabled = true;
     reframeStatus.textContent = "";
+    reframeGaps.replaceChildren(); reframeGaps.hidden = true;
     reframeEnd.setCustomValidity("");
   });
 
@@ -5850,6 +6018,7 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     }
     reframeToken = null;
     reframeApply.disabled = true;
+    reframeGaps.replaceChildren(); reframeGaps.hidden = true;
     reframeAnalyze.disabled = reframeStart.disabled = reframeEnd.disabled = true;
     reframeClose.textContent = "Cancelar análise";
     reframeStatus.textContent = "Analisando rostos na GPU…";
@@ -5868,7 +6037,44 @@ import { setupOverlayEditor } from "/overlay-editor.js";
       }
       reframeToken = result.token;
       reframeApply.disabled = false;
-      reframeStatus.textContent = `Rostos encontrados em ${result.left} amostras à esquerda e ${result.right} à direita, de ${result.samples}. Revise o foco após aplicar.`;
+      const gaps = [
+        ...((result.missedRanges?.left ?? []).map(range => ({ ...range, side: "esquerda" }))),
+        ...((result.missedRanges?.right ?? []).map(range => ({ ...range, side: "direita" }))),
+      ];
+      const detail = gaps.slice(0, 4).map(range => {
+        const first = formatNumber(start + range.start), last = formatNumber(start + range.end);
+        return `${range.side} ${first}${first === last ? "" : "–" + last} s`;
+      }).join("; ");
+      const more = gaps.length > 4 ? `; mais ${gaps.length - 4} trecho(s)` : "";
+      reframeStatus.textContent = `Rostos encontrados em ${result.left} amostras à esquerda e ${result.right} à direita, de ${result.samples}. ${result.review ? "Houve perda ou retomada de detecção. " : ""}${detail ? `Amostras sem foco (tempo no clipe): ${detail}${more}. ` : ""}Revise o foco após aplicar.`;
+      let shown = 0;
+      const showMore = () => {
+        reframeGaps.querySelector("[data-reframe-more]")?.parentElement?.remove();
+        for (const range of gaps.slice(shown, shown + 4)) {
+          const item = document.createElement("li"), button = document.createElement("button");
+          const time = start + range.start;
+          button.type = "button"; button.className = "tool-button"; button.dataset.reframeGap = "";
+          button.textContent = `Revisar ${range.side} em ${formatNumber(time)} s`;
+          button.addEventListener("click", () => {
+            if (!reframeInput || reframeInput.revision !== state.markerRevision) {
+              reframeStatus.textContent = "O projeto mudou; analise o trecho novamente.";
+              reframeToken = null; reframeApply.disabled = true; reframeGaps.replaceChildren(); reframeGaps.hidden = true;
+              return;
+            }
+            seekPreview(reframeClipStart + time, true);
+          });
+          item.append(button); reframeGaps.append(item);
+        }
+        shown = Math.min(shown + 4, gaps.length);
+        if (shown < gaps.length) {
+          const item = document.createElement("li"), button = document.createElement("button");
+          button.type = "button"; button.className = "tool-button"; button.dataset.reframeMore = "";
+          button.textContent = `Mostrar próximos (${gaps.length - shown})`;
+          button.addEventListener("click", showMore); item.append(button); reframeGaps.append(item);
+        }
+      };
+      showMore();
+      reframeGaps.hidden = gaps.length === 0;
     } catch (error) {
       if (!controller.signal.aborted) reframeStatus.textContent = "Não foi possível concluir a análise.";
     } finally {
@@ -5998,10 +6204,14 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     else {
       exportBatchRead++;
       exportBatchLoading = false;
+      if (exportBatchCoverageRequest) exportBatchCoverageRequest.abort();
+      exportBatchCoverageRequest = null;
+      exportBatchCoveragePending = false;
       renderDiagnostics(exportBatchReport, []);
     }
     syncExportExtension();
     updateExportCapability();
+    void updateExportCoverage();
   });
   exportButton.addEventListener("click", () => openExportDialog());
   exportCodec.addEventListener("change", () => { syncExportExtension(); updateExportCapability(); });
@@ -6018,8 +6228,9 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     renderExport();
   });
   exportBitrate.addEventListener("input", () => renderExportBitrate(false));
-  document.getElementById("exportRange").addEventListener("change", updateExportCapability);
-  exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); });
+  document.getElementById("exportRange").addEventListener("change", () => { updateExportCapability(); void updateExportCoverage(); });
+  exportCoverFrame.addEventListener("input", () => { updateExportCapability(); void updateExportCoverage(); });
+  exportDialog.addEventListener("close", () => { if (exportProbe) exportProbe.abort(); if (exportCoverageRequest) exportCoverageRequest.abort(); if (exportBatchCoverageRequest) exportBatchCoverageRequest.abort(); exportBatchCoverageRequest = null; exportBatchCoveragePending = false; exportCoverageRequest = null; exportCoveragePending = false; });
   exportForm.addEventListener("submit", (event) => {
     event.preventDefault();
     submitExport(false);
@@ -6110,17 +6321,20 @@ import { setupOverlayEditor } from "/overlay-editor.js";
     if (drag === null) renderTimeline();
   }
   player.addEventListener("load", checkLayerEffect);
-  player.contentDocument?.addEventListener("keydown", historyShortcut);
-  player.contentDocument?.addEventListener("keydown", previewNavigationShortcut);
-  player.contentDocument?.addEventListener("keydown", mixerShortcut);
-  player.contentDocument?.addEventListener("keydown", trackLockShortcut);
-  player.addEventListener("load", () => {
+  function bindPreviewShortcuts() {
     const doc = player.contentDocument;
     if (!doc) return;
     doc.addEventListener("keydown", historyShortcut);
     doc.addEventListener("keydown", previewNavigationShortcut);
     doc.addEventListener("keydown", mixerShortcut);
     doc.addEventListener("keydown", trackLockShortcut);
+  }
+  bindPreviewShortcuts();
+  player.addEventListener("ff-preview-dom-ready", bindPreviewShortcuts);
+  player.addEventListener("load", () => {
+    const doc = player.contentDocument;
+    if (!doc) return;
+    bindPreviewShortcuts();
     doc.addEventListener("dragenter", (event) => {
       if (!hasFiles(event)) return;
       event.preventDefault();

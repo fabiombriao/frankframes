@@ -20,3 +20,8 @@ packages/*/LICENSE
 packages/*/THIRD-PARTY-NOTICES.md
 out/ci-suite.log
 vendor/cache/
+
+# Artefatos locais de aceite e cache do Studio
+cache/
+output/
+video-2/

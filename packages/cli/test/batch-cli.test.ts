@@ -96,7 +96,7 @@ test("lote de 2 jobs com data-var: um falta variável, sai 1, gera 1 MP4 e batch
     join(dir, "lote.json"),
     JSON.stringify({
       version: 1,
-      defaults: { preset: "draft", gpu: "software" },
+      defaults: { preset: "draft" },
       jobs: [
         { id: "cliente-a", entry: "promo.html", out: "out/cliente-a.mp4", vars: { titulo: "Oferta A", sub: "Só hoje" } },
         { id: "cliente-b", entry: "promo.html", out: "out/cliente-b.mp4", vars: { titulo: "Oferta B" } },
@@ -146,4 +146,30 @@ test("várias entradas com -o <pasta>: um MP4 por entrada e relatório na pasta"
   assert.equal(report.ok, true);
   assert.equal(report.succeeded, 2);
   assert.deepEqual((await readdir(outDir)).sort(), ["batch-report.json", "outro.mp4", "promo.mp4"]);
+});
+
+test("EDT-103: lote NVIDIA serializa renders mesmo com concorrência solicitada", { timeout: 120_000 }, async t => {
+  const video = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !video) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  const dir = await tempDir(t, "ff-batch-gpu-serial-");
+  const { copyFile } = await import("node:fs/promises");
+  await copyFile(video, join(dir, "source.mp4"));
+  const html = '<!doctype html><style>html,body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}</style><main data-composition-id="c" data-width="320" data-height="180" data-fps="30" data-duration="0.2"><video data-clip-id="v" src="source.mp4" data-duration="0.2" data-has-audio="false"></video></main>';
+  await writeFile(join(dir, "source.html"), html);
+  await writeFile(join(dir, "lote.json"), JSON.stringify({version:1, concurrency:2, defaults:{preset:"draft"}, jobs:[
+    {id:"primeiro",entry:"source.html",out:"primeiro.mp4"}, {id:"segundo",entry:"source.html",out:"segundo.mp4"},
+  ]}));
+  const result = await cli(["render", "--batch", join(dir, "lote.json"), "--workers", "1"]);
+  assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stderr, /concorrência solicitada foi limitada a 1/);
+  const firstDone = result.stderr.indexOf("[primeiro] pronto"), secondStarted = result.stderr.indexOf("[segundo] compile");
+  assert.ok(firstDone >= 0 && secondStarted > firstDone, result.stderr);
+  const report = JSON.parse(await readFile(join(dir, "batch-report.json"), "utf8"));
+  assert.deepEqual(report.jobs.map((job: {videoRoute?: string}) => job.videoRoute), ["cef-vulkan", "cef-vulkan"]);
+  await writeFile(join(dir, "source2.html"), html);
+  const positional = await cli(["render", join(dir, "source.html"), join(dir, "source2.html"), "-o", join(dir, "out"), "--concurrency", "2", "--preset", "draft", "--workers", "1", "--json"]);
+  assert.equal(positional.code, 0, `${positional.stdout}\n${positional.stderr}`);
+  assert.match(positional.stderr, /concorrência solicitada foi limitada a 1/);
+  const json = JSON.parse(positional.stdout);
+  assert.deepEqual(json.jobs.map((job: {videoRoute?: string}) => job.videoRoute), ["cef-vulkan", "cef-vulkan"]);
 });

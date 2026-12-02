@@ -2,6 +2,7 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import type { ProxyResult } from "@frankframes/producer";
 import { ProxyError } from "@frankframes/producer";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
 
 type ActiveProxy = ProxyResult & { stamp: string };
 
@@ -42,16 +43,21 @@ export class StudioProxies {
     return current;
   }
 
-  async enable(file: string, generate: () => Promise<ProxyResult>, signal: AbortSignal): Promise<ProxyResult> {
+  async enable(file: string, generate: (verifySource: () => Promise<void>) => Promise<ProxyResult>, signal: AbortSignal): Promise<ProxyResult> {
+    if (this.#generating.has(file)) throw new ProxyError("E_STUDIO_PROXY_BUSY", "Já existe uma geração para este vídeo.", "Aguarde a geração ou cancele no Studio que a solicitou.");
     this.#generating.add(file);
     try {
       const sourceStamp = await studioVideoStamp(file);
       if (sourceStamp === undefined) throw new ProxyError("E_PROXY_SOURCE", "Arquivo de vídeo ausente.", "Atualize a Biblioteca.");
       signal.throwIfAborted();
-      const result = await generate();
-      const current = await studioVideoStamp(file);
-      signal.throwIfAborted();
-      if (current !== sourceStamp) throw new ProxyError("E_PROXY_CHANGED", "O vídeo foi substituído durante a geração.", "Atualize a Biblioteca e gere de novo.");
+      const verifySource = async () => {
+        signal.throwIfAborted();
+        const current = await studioVideoStamp(file);
+        signal.throwIfAborted();
+        if (current !== sourceStamp) throw new ProxyError("E_PROXY_CHANGED", "O vídeo foi substituído durante a espera ou geração.", "Atualize a Biblioteca e gere de novo.");
+      };
+      const result = await generate(verifySource);
+      await verifySource();
       this.#active.set(file, { ...result, stamp: sourceStamp });
       return result;
     } finally { this.#generating.delete(file); }
@@ -98,7 +104,7 @@ export async function runStudioProxy<T>(signal: AbortSignal, task: (signal: Abor
   const { promise: done, resolve } = Promise.withResolvers<void>();
   activeProxy = { abort, done };
   try {
-    return await task(combined);
+    return await withStudioGpuSlot(() => task(combined), combined);
   } catch (error) {
     if (abort.signal.aborted && !signal.aborted) throw new ProxyError("E_STUDIO_PROXY_PREEMPTED", "A geração de proxy foi interrompida para liberar a GPU.", "Gere o proxy novamente depois da exportação ou análise.");
     throw error;
@@ -147,7 +153,7 @@ export async function runStudioPrimary<T>(task: () => Promise<T>, signal?: Abort
     }
     await waitPrimary(previous, signal);
     signal?.throwIfAborted();
-    return await task();
+    return await withStudioGpuSlot(task, signal);
   } finally {
     resolve();
     primaryJobs--;

@@ -75,6 +75,24 @@ test("measureMedia: imagem usa a duração padrão e áudio é medido pelo ffpro
   assert.ok(audio.duration > 0.9 && audio.duration < 1.1);
 });
 
+test("measureMedia usa duração da primeira faixa de áudio, não do contêiner", {timeout:30000}, async t => {
+  const pair=await ffmpegOrSkip(t); if(!pair) return;
+  const dir=await tempDir(t,"ff-audio-stream-duration-"),file=join(dir,"duas-faixas.m4a");
+  await run(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:duration=1","-f","lavfi","-i","sine=frequency=880:duration=3","-map","0:a:0","-map","1:a:0","-c:a","aac","-y",file]);
+  const measured=await measureMedia(pair.ffprobe,file,"audio");
+  assert.ok(measured.duration>=.99 && measured.duration<=1.01,`duração da primeira faixa: ${measured.duration}`);
+});
+
+test("measureMedia usa duração da faixa de vídeo real quando o áudio é mais longo", {timeout:30000}, async t => {
+  const source=process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if(!source || process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1") return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  const pair=await ffmpegOrSkip(t); if(!pair) return;
+  const dir=await tempDir(t,"ff-video-stream-duration-"),file=join(dir,"video-curto.mp4");
+  await run(pair.ffmpeg,["-v","error","-t","1","-i",source,"-f","lavfi","-i","sine=frequency=440:duration=3","-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-y",file]);
+  const measured=await measureMedia(pair.ffprobe,file,"video");
+  assert.ok(measured.duration>.8 && measured.duration<1.5,`duração da faixa de vídeo: ${measured.duration}`);
+});
+
 test("measureMedia aceita SVG válido e recusa SVG inválido", async (t) => {
   const pair = await ffmpegOrSkip(t);
   if (!pair) return;

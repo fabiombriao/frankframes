@@ -57,6 +57,24 @@ test("rastreio não adivinha um segundo participante ausente", () => {
   assert.throws(() => trackFaces([{ time: 0, faces: [face(0.15)] }], 16 / 9), /lado direita/);
 });
 
+test("perda temporária de rosto sinaliza revisão sem marcar rastreio contínuo", () => {
+  for (const missing of [0, 1, 3]) {
+    const samples = Array.from({length:4}, (_, index) => ({time:index*.25, faces:index === missing ? [face(.72)] : [face(.2),face(.72)]}));
+    const tracks = trackFaces(samples, 16/9);
+    assert.equal(tracks.left.recovered, false);
+    assert.match(faceComposition('source.mp4',0,1,tracks), /data-tracking-review="occlusion"/);
+  }
+  const complete = trackFaces(Array.from({length:4}, (_, index) => ({time:index*.25,faces:[face(.2),face(.72)]})),16/9);
+  assert.doesNotMatch(faceComposition('source.mp4',0,1,complete), /data-tracking-review/);
+});
+
+test("identifica blocos de amostras sem foco por lado", () => {
+  const rows = [[face(.2),face(.72)], [face(.72)], [face(.72)], [face(.2),face(.72)], [face(.2)], [face(.2),face(.72)]];
+  const tracked = trackFaces(rows.map((faces,index)=>({time:index*.25,faces})),16/9);
+  assert.deepEqual(tracked.left.missedRanges, [{start:.25,end:.5}]);
+  assert.deepEqual(tracked.right.missedRanges, [{start:1,end:1}]);
+});
+
 test("reframe gera um retrato válido com as duas trilhas e áudio único", () => {
   const tracks = trackFaces([{ time: 0, faces: [face(0.15), face(0.72)] }], 16 / 9);
   const html = faceComposition("assets/source.mp4", 15.25, 2, tracks, true);

@@ -46,7 +46,7 @@ test("EDT-122: ripple fecha a seleção, acompanha vínculos e respeita faixas b
 
     const before = await readFile(entry, "utf8");
     const initial = await timing();
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.waitForSelector('.clip-bar[data-clip-id="v1"]');
     await page.click('.clip-bar[data-clip-id="v1"]');

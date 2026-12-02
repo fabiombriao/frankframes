@@ -84,7 +84,7 @@ test("vídeo irmão inerte preserva HTML, pixels e histórico", async t => {
     assert.throws(() => duplicateStudioLayer(bad, 1), { code: "E_LAYER_COPY_UNSUPPORTED" });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 100, height: 100 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setContent(scene);
     const before = await page.screenshot();
     await page.setContent(copy);
@@ -121,7 +121,7 @@ test("Studio: duplicação pelo navegador preserva pixels e undo", { timeout: 60
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click('#layersButton');
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click('#layersButton');
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#layerPicker option')).some(o => o.textContent?.includes('Alvo')));
       const id = await page.$eval('#layerPicker', el => Array.from((el as HTMLSelectElement).options).find(o => o.textContent?.includes('Alvo'))!.value);
       await page.select('#layerPicker', id);

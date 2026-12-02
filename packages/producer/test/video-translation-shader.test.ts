@@ -147,6 +147,7 @@ test("sequência Vulkan combina duas fontes em quadros consecutivos e intervalo 
 
 test("sequência rejeita quadros e índices inválidos", () => {
   const valid = [{x: 0, y: 0, opacity: 1}];
+  assert.match(experimentalVideoTranslationSequenceShader(valid), /vec4 values\[2\]/, "o libplacebo exige vetor com mais de uma entrada");
   for (const frames of [[], [{x: NaN, y: 0, opacity: 1}], [{x: 0, y: 0, opacity: -1}], [{x: 0, y: 0, opacity: 2}]])
     assert.throws(() => experimentalVideoTranslationSequenceShader(frames), /E_VIDEO_TRANSLATION/);
   for (const start of [-1, 1, .5, NaN]) assert.throws(() => experimentalVideoTranslationSequenceShader(valid, start), /E_VIDEO_TRANSLATION/);

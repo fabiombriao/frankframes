@@ -47,7 +47,7 @@ test("EDT-118: seleção formata parte de uma palavra animada sem alterar a comp
       });
       assert.equal(palette.status, 200, await palette.text());
 
-      const sample = await browser.newPage();
+      const sample = await browser.newPage(); sample.setDefaultTimeout(60_000);
       const geometry = async () => {
         await sample.goto(new URL("/preview", studio.url).href);
         return sample.evaluate(async () => {
@@ -63,7 +63,7 @@ test("EDT-118: seleção formata parte de uma palavra animada sem alterar a comp
       };
       const baseline = await geometry();
       assert.ok(baseline.boxes.length >= 5);
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(12_000);
       await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="card"]');
@@ -158,7 +158,7 @@ test("EDT-118: caixas de destaque instaladas mantêm borda e texto quando se edi
   await withTempDir("ff-catalog-background-", async dir => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       for (const [slug, width, height] of [["callout-box", 1920, 1080], ["vertical-callout", 1080, 1920]] as const) {
         const entry = join(dir, slug + ".html");
         const original = readBlock(slug);

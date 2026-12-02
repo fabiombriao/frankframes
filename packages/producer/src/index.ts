@@ -1,5 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-export { renderComposition, prepare, probeVram, RenderError, timedClips, frameCountFor } from "./render.ts";
+export { prepare, probeVram, RenderError, timedClips, frameCountFor } from "./render.ts";
+export { withVideoGpuSlot } from "./gpu-slot.ts";
+export { renderComposition } from "./render-policy.ts";
 export { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate } from "./layered-vram.ts";
 export type { OutputColorProfile } from "./layered-vram.ts";
 export { RENDER_ERROR_CODES, sanitizeMessage, toErrorPayload } from "./errors.ts";
@@ -54,7 +56,7 @@ export { linkClips, unlinkClips, linkedClipMembers, clipLinkGroups, duplicateLin
 export { readCompositionTrackLocks } from "./edit.ts";
 export { splitLinkedClips, removeTimelineInterval, insertFreezeFrame, setPlaybackDirection, setSpeedCurve } from "./edit.ts";
 
-export { resolveCefExecutable, CefInstallationError } from "./cef-render.ts";
+export { resolveCefExecutable, cefSupportsIsolatedRoot, CefInstallationError } from "./cef-render.ts";
 export { detectVulkanScenes, parseVulkanSceneMetadata, vulkanSceneArgs } from "./video-scdet-vulkan.ts";
 export type { VulkanSceneOptions, VulkanSceneCut } from "./video-scdet-vulkan.ts";
 

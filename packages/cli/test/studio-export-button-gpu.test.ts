@@ -30,7 +30,7 @@ test("EDT-110: botão do Studio exporta vídeo em CEF/Vulkan estrito", { timeout
     }) } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
       await page.click("#exportButton");

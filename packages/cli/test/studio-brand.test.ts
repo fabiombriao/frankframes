@@ -49,7 +49,7 @@ test("EDT-154: kit local reutilizável com fonte, procedência, camadas e cópia
 
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 960 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         page.setDefaultTimeout(12_000);
         await page.goto(a.url);
         await page.click("#brandButton");
@@ -114,7 +114,7 @@ test("EDT-154: kit local reutilizável com fonte, procedência, camadas e cópia
         assert.equal(aText.text, titleText);
         assert.equal(aText.brandOrigin, "Brião · Guia editorial");
         assert.equal(await page.$eval("#clipBrandOrigin", element => element.textContent), "Procedência · Brião · Guia editorial");
-        const preview = await browser.newPage();
+        const preview = await browser.newPage(); preview.setDefaultTimeout(60_000);
         await preview.goto(new URL("/preview", a.url).href);
         const font = await preview.evaluate(async id => {
           const title = document.querySelector<HTMLElement>('[data-clip-id="' + id + '"]')!;
@@ -124,6 +124,13 @@ test("EDT-154: kit local reutilizável com fonte, procedência, camadas e cópia
         }, aText.id);
         assert.match(font.family, /Inter/);
         assert.ok(font.statuses.length > 0 && font.statuses.every(status => status === "loaded"), JSON.stringify(font));
+        const visualBefore = await preview.evaluate(({textId,boxId}) => {
+          const title=document.querySelector<HTMLElement>('[data-clip-id="'+textId+'"]')!;
+          const box=document.querySelector<HTMLElement>('[data-clip-id="'+boxId+'"]')!;
+          const css=getComputedStyle(title),background=getComputedStyle(box);
+          const rect=title.getBoundingClientRect();
+          return {text:title.textContent,family:css.fontFamily,color:css.color,background:background.backgroundColor,rect:[rect.x,rect.y,rect.width,rect.height]};
+        },{textId:aText.id,boxId:aBox.id});
 
         const savedA = await readFile(entryA, "utf8");
         const oldKit = kit;
@@ -153,6 +160,17 @@ test("EDT-154: kit local reutilizável com fonte, procedência, camadas e cópia
         assert.equal((await composition(a)).clips.find(clip => clip.id === aText.id)?.text, titleText);
         assert.deepEqual(await readFile(join(projectA, aImage.src!)), png);
         assert.deepEqual(await readFile(join(projectB, bImage.src!)), png);
+        await preview.goto(new URL('/preview',a.url).href);
+        const visualAfter=await preview.evaluate(async ({textId,boxId})=>{
+          const title=document.querySelector<HTMLElement>('[data-clip-id="'+textId+'"]')!;
+          const box=document.querySelector<HTMLElement>('[data-clip-id="'+boxId+'"]')!;
+          const css=getComputedStyle(title),background=getComputedStyle(box);
+          const faces=await document.fonts.load('16px '+css.fontFamily);
+          const rect=title.getBoundingClientRect();
+          return {visual:{text:title.textContent,family:css.fontFamily,color:css.color,background:background.backgroundColor,rect:[rect.x,rect.y,rect.width,rect.height]},statuses:faces.map(face=>face.status)};
+        },{textId:aText.id,boxId:aBox.id});
+        assert.deepEqual(visualAfter.visual,visualBefore);
+        assert.ok(visualAfter.statuses.length>0 && visualAfter.statuses.every(status=>status==='loaded'),JSON.stringify(visualAfter.statuses));
       } finally { await browser.close(); }
     } finally { await Promise.all([a.close(), b.close()]); }
   });

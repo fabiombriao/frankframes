@@ -14,7 +14,7 @@ test("importações supports e mídia preservam condições no Chrome", { timeou
   assert.match(expanded, /@media screen/);
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setContent(`<style>${isolateBlockCss(expanded, 'supports')}</style><div data-ff-css-scope="supports"><span class="card">Olá</span></div>`);
     const color = await page.$eval('.card', node => getComputedStyle(node).color);
     assert.equal(color, 'rgb(255, 0, 0)');
@@ -27,7 +27,7 @@ test("camadas de importação preservam ordem independente entre instâncias", {
   const second = await expandCssImports('@import "b.css" layer(theme);@import "a.css" layer(base);', 'main.css', 'index.html', async path => path === 'a.css' ? '.x{color:red}' : '.x{color:blue}');
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setContent(`<style>${isolateBlockCss(first, 'first')}${isolateBlockCss(second, 'second')}</style><div data-ff-css-scope="first"><span class="x">A</span></div><div data-ff-css-scope="second"><span class="x">B</span></div>`);
     assert.deepEqual(await page.$$eval('.x', nodes => nodes.map(node => getComputedStyle(node).color)), ['rgb(0, 0, 255)', 'rgb(255, 0, 0)']);
   } finally { await browser.close(); }
@@ -38,7 +38,7 @@ test("camadas aninhadas e pontuadas preservam a mesma prioridade", { timeout: 30
   const css = '@layer base{@layer one{.x{color:red}}@layer two{.x{color:blue}}}@layer base.one{.x{color:green}}';
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setContent(`<style>${css}</style><span class="x">A</span>`);
     const original = await page.$eval('.x', node => getComputedStyle(node).color);
     await page.setContent(`<style>${isolateBlockCss(css, 'nested')}</style><div data-ff-css-scope="nested"><span class="x">A</span></div>`);
@@ -51,7 +51,7 @@ test("camada condicional segue a ordem nativa do Chrome", { timeout: 30_000 }, a
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     for (const condition of ['supports(display:invalid-value)', 'print']) {
       const css = `@import "a.css" layer(first) ${condition};@import "b.css" layer(second);@layer first{.x{color:red}}`;
       const expanded = await expandCssImports(css, 'main.css', 'index.html', async path => path === 'a.css' ? '.x{color:green}' : '.x{color:blue}');

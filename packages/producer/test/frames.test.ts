@@ -11,9 +11,26 @@ import type { FramesReport } from "../src/frames.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { makeFrameFixture } from "../../../scripts/test-support/frame-fixture.ts";
-import { inspectVulkanLuma, writeFrameLumaShader } from "../src/frame-luma-vulkan.ts";
+import { inspectVulkanLuma, inspectVulkanLumaGroup, writeFrameLumaShader } from "../src/frame-luma-vulkan.ts";
+import { probeVideoDuration } from "@frankframes/engine";
 
 const run = promisify(execFile);
+
+test("inspeção Vulkan recusa erro de shader mesmo sem pacote de métricas", async t => {
+  const dir = await tempDir(t, "ff-frames-shader-");
+  const options = { ffmpeg: "fake", input: "video.mp4", directory: dir };
+  const gpuLog = "Device 0 selected: NVIDIA\nVulkan decoder initialization successful\npixfmt:vulkan\n";
+  const simulate = (message: string, bytes = Buffer.alloc(0)) => async () => ({ stdout: bytes, stderr: Buffer.from(gpuLog + message) });
+  const packet = Buffer.from([0, 0, 73, 255, 0, 0, 179, 255, 0, 0, 73, 255, 0, 0, 179, 255]);
+  for (const message of ["shaderc status error: invalid shader", "Failed executing hook"]) {
+    await assert.rejects(inspectVulkanLuma({ ...options, time: 0 }, simulate(message)), /shader/i);
+    await assert.rejects(inspectVulkanLumaGroup(options, [0, 0.2], simulate(message)), /shader/i);
+    await assert.rejects(inspectVulkanLuma({ ...options, time: 0 }, simulate(message, packet)), /shader/i);
+    await assert.rejects(inspectVulkanLumaGroup(options, [0, 0.2], simulate(message, packet)), /shader/i);
+  }
+  assert.equal(await inspectVulkanLuma({ ...options, time: 0 }, simulate("shaderc: 0 errors")), null);
+  assert.deepEqual(await inspectVulkanLumaGroup(options, [0, 0.2], simulate("shaderc: 0 errors")), { frames: [null, null], bytes: 0 });
+});
 
 test("inspeção cancelada antes da sondagem não cria arquivos nem mascara o cancelamento", async t => {
   const dir = await tempDir(t, "ff-frames-canceled-");
@@ -162,4 +179,38 @@ test("inspectFrames: arquivo inexistente ou que não é vídeo dá E_FRAMES_INPU
     inspectFrames({ ...pair, input: lixo, at: "50%", outDir: join(dir, "f") }),
     (error: FramesError) => error.code === "E_FRAMES_INPUT",
   );
+});
+
+test("EDT-112: percentuais usam duração do vídeo, mesmo com áudio mais longo", {timeout:60000}, async t => {
+  const pair=await ffmpegPair(); if(!pair) return t.skip("FFmpeg/FFprobe indisponível");
+  const dir=await tempDir(t,"ff-frames-audio-long-");
+  const {video,route}=await makeFrameFixture(pair.ffmpeg,dir), mixed=join(dir,"audio-longo.mp4");
+  await run(pair.ffmpeg,["-nostdin","-v","error","-i",video,"-f","lavfi","-i","sine=frequency=440:duration=4","-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-y",mixed],{windowsHide:true});
+  const report=await inspectFrames({...pair,input:mixed,at:"50%,90%",outDir:join(dir,"stats"),statsOnly:true});
+  assert.ok(Math.abs(report.durationSeconds-2)<0.05,`duração ${report.durationSeconds}`);
+  assert.deepEqual(report.frames.map(frame=>frame.t),[1,1.8]);
+  assert.equal(report.processing?.route,route === "nvidia" ? "vulkan" : "cpu");
+  assert.deepEqual(report.frames.map(frame=>frame.uniform),[false,false]);
+  if(route === "nvidia") assert.equal(report.processing?.analysisReadbackBytes,32);
+  await assert.rejects(inspectFrames({...pair,input:mixed,at:"2",outDir:join(dir,"bad"),statsOnly:true}),{code:"E_FRAMES_TIME"});
+});
+
+test("EDT-112: matriz não suportada mantém diagnóstico da rota Vulkan", {timeout:60000}, async t => {
+  const pair=await ffmpegPair(); if(!pair) return t.skip("FFmpeg/FFprobe indisponível");
+  const dir=await tempDir(t,"ff-frames-angle-"), fixture=await makeFrameFixture(pair.ffmpeg,dir);
+  if(fixture.route!=="nvidia") return t.skip("exige GPU NVIDIA para validar diagnóstico Vulkan");
+  const rotated=join(dir,"rotated.mp4");
+  await run(pair.ffmpeg,["-nostdin","-v","error","-display_rotation","45","-i",fixture.video,"-map","0:v:0","-c","copy","-y",rotated],{windowsHide:true});
+  await assert.rejects(inspectFrames({...pair,input:rotated,at:"0.5",outDir:join(dir,"frames"),statsOnly:true}),{code:"E_FRAMES_GPU"});
+});
+
+test("EDT-112: sonda usa contêiner quando a faixa não informa duração", {timeout:60000}, async t => {
+  const pair=await ffmpegPair(); if(!pair) return t.skip("FFmpeg/FFprobe indisponível");
+  const dir=await tempDir(t,"ff-frames-no-duration-"), fixture=await makeFrameFixture(pair.ffmpeg,dir), source=join(dir,"source.mkv");
+  await run(pair.ffmpeg,["-nostdin","-v","error","-i",fixture.video,"-map","0:v:0","-c","copy","-y",source],{windowsHide:true});
+  const {stdout}=await run(pair.ffprobe,["-v","error","-select_streams","v:0","-show_entries","stream=duration:format=duration","-of","json",source],{windowsHide:true});
+  const probe=JSON.parse(stdout) as {streams:Array<{duration?:string}>;format:{duration:string}};
+  assert.equal(probe.streams[0]?.duration,undefined);
+  assert.ok(Number(probe.format.duration)>0);
+  assert.equal(await probeVideoDuration(pair.ffprobe,source),Number(probe.format.duration));
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile, readFile, symlink } from "node:fs/promises";
+import { writeFile, readFile, readdir, symlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { startStudio } from "../src/studio-server.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -22,6 +22,28 @@ function testWave(seconds: number): Buffer {
   for (let i = 0; i < samples; i++) wave.writeInt16LE(Math.round(1000 * Math.sin(i * Math.PI / 20)), 44 + i * 2);
   return wave;
 }
+
+test("EDT-130 recusa aplicar legenda se mídia muda antes da fila", { timeout: 30000 }, async t => {
+  const dir = await tempDir(t, "ff-transcribe-queue-stale-"), entry = join(dir, "index.html"), audio = join(dir, "a.wav");
+  const html = '<main data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="4"><audio data-clip-id="a" data-start="0" data-duration="3" src="a.wav"></audio></main>';
+  const initial = testWave(4); await writeFile(entry, html); await writeFile(audio, initial);
+  const reached = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const studio = await testStudio({ entry, beforeTranscriptionQueue: async () => { reached.resolve(); await resume.promise; }, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "olá", segments: [], words: [{ word: "olá", start: .2, end: .5 }] }) }) });
+  const post = (path: string, body: object) => fetch(studio.url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const transcribed = await post("api/transcribe", { clipId: "a", provider: "local" }); assert.equal(transcribed.status, 200);
+    const token = await transcribed.json() as object, history = await (await fetch(studio.url + "api/history")).text();
+    const applying = post("api/transcribe/apply", token);
+    await reached.promise;
+    const changed = Buffer.from(initial); changed[50] = changed[50]! ^ 1; await writeFile(audio, changed);
+    resume.resolve();
+    const response = await applying;
+    assert.equal(response.status, 409, await response.clone().text()); assert.match(await response.text(), /E_SOURCE_STALE/);
+    assert.equal(await readFile(entry, "utf8"), html); assert.equal(await (await fetch(studio.url + "api/history")).text(), history);
+    assert.deepEqual(await readFile(audio), changed);
+    assert.deepEqual((await readdir(join(dir, "compositions"))).filter(name => name.startsWith("srt-")), []);
+  } finally { resume.resolve(); await studio.close(); }
+});
 
 test("EDT-131 legenda bilíngue mantém cues, escapa texto e só grava após tradução completa", { timeout: 30000 }, async t => {
   let studio: Awaited<ReturnType<typeof startStudio>> | undefined;
@@ -100,7 +122,7 @@ test("EDT-131 legenda bilíngue mantém cues, escapa texto e só grava após tra
 
   const chrome = await resolveChrome();
   browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox"] });
-  const page = await browser.newPage();
+  const page = await browser.newPage(); page.setDefaultTimeout(60_000);
   await page.goto(base);
   const bar = '.clip-bar[data-clip-id="a"]';
   await page.waitForSelector(bar);
@@ -204,6 +226,26 @@ test("EDT-131 recusa corte dentro de transição sem alterar arquivos ou histór
   assert.equal(await (await fetch(studio.url + "api/history")).text(), historyBefore);
 });
 
+test("EDT-131 recusa abrir revisão quando mídia foi substituída sem mudar nome", async t => {
+  const dir = await tempDir(t, "ff-transcript-stale-review-");
+  const entry = join(dir, "index.html"), audio = join(dir, "a.wav");
+  const html = '<div data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="3"><audio data-clip-id="a" data-start="0" data-duration="2" src="a.wav"></audio></div>';
+  await writeFile(entry, html); await writeFile(audio, Buffer.from("original"));
+  const studio = await testStudio({ entry, transcribeProvider: async () => ({ name: "fake", transcribe: async () => ({ provider: "fake", text: "fala", segments: [], words: [{ word: "fala", start: 0.2, end: 0.8 }] }) }) });
+  const post = (route: string, body: object) => fetch(studio.url + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const session = await (await post("api/transcribe", { clipId: "a", provider: "local" })).json() as object;
+    const history = await (await fetch(studio.url + "api/history")).text();
+    assert.equal((await post("api/transcribe/review", { ...session, selected: [] })).status, 200);
+    await writeFile(audio, Buffer.from("alterado"));
+    const review = await post("api/transcribe/review", { ...session, selected: [] });
+    assert.equal(review.status, 409, await review.clone().text());
+    assert.match(await review.text(), /E_SOURCE_STALE/);
+    assert.equal(await readFile(entry, "utf8"), html);
+    assert.equal(await (await fetch(studio.url + "api/history")).text(), history);
+  } finally { await studio.close(); }
+});
+
 test("EDT-131 revisão salta palavras no player e cancela sem gravar alterações", { timeout: 30000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
@@ -238,7 +280,7 @@ test("EDT-131 revisão salta palavras no player e cancela sem gravar alteraçõe
   assert.deepEqual((await projected.json() as { cuts: unknown }).cuts, [{ startFrame: 57, endFrame: 72 }]);
   assert.equal((await post("api/transcribe/review", { ...session, selected: [1, 1] })).status, 400);
 
-  const page = await browser.newPage();
+  const page = await browser.newPage(); page.setDefaultTimeout(60_000);
   await page.goto(studio.url);
   const clip = '.clip-bar[data-clip-id="a"]';
   await page.waitForSelector(clip);
@@ -385,7 +427,7 @@ test("EDT-130: escolha explícita, áudio e vídeo e interface durante troca", {
     assert.equal((await post({ clipId: "a" })).status, 400);
     assert.equal((await post({ clipId: "silent", provider: "local" })).status, 400);
     assert.equal(calls, 0);
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     await page.waitForSelector('.clip-bar[data-clip-id="a"]');
     await page.$eval('.clip-bar[data-clip-id="a"]', e => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await page.click('#transcribeButton');
@@ -631,7 +673,7 @@ test("mídia sintética: geração e preview respeitam offset e velocidade em am
         assert.doesNotMatch(await failure.text(), /detalhe privado/);
         assert.equal(await readFile(captionPath, "utf8"), editedHtml);
         assert.deepEqual(await readFile(join(dir, "tone.wav")), originalAudio);
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         try {
           await page.goto(studio.url + "preview", { waitUntil: "networkidle2" });
           const measure = async (ms: number) => page.evaluate(async (time) => {
@@ -807,7 +849,7 @@ test("EDT-130: modelos no navegador, padrão, erros e troca rápida", { timeout:
   const studio = await testStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setViewport({ width: 390, height: 844 });
     let mode = "available"; let release!: () => void; let seen: any[] = [];
     await page.setRequestInterception(true);
@@ -985,12 +1027,55 @@ test("recusa tempos fora da parte e palavras incompletas não descartam segmento
   const studio = await startStudio({ entry, transcribeMeasure: async () => 1000, transcribeExtract: async (source, _offset, _duration, _signal, run) => run(source), transcribeProvider: async () => ({ name: "fake", transcribe: async () => { calls++; return { provider: "fake", ...reply }; } }) });
   const post = () => fetch(studio.url + "api/transcribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clipId: "a", provider: "groq" }) });
   try {
-    for (const [start, end] of [[-1, 1], [0, 601]]) { reply = { text: "x", segments: [{ start, end, text: "x" }] }; calls = 0; assert.equal((await post()).status, 502); assert.equal(calls, 1); }
+    const original=await readFile(entry,"utf8"),history=await (await fetch(studio.url+"api/history")).text();
+    for (const [start, end] of [[-1, 1], [0, 601]]) { reply = { text: "x", segments: [{ start, end, text: "x" }] }; calls = 0; const result=await post(); assert.equal(result.status, 502); assert.match(await result.text(),/E_TRANSCRIBE_TIMING/); assert.equal(calls, 1); }
     reply = { text: "x", segments: [], words: [{ start: 1, end: 1, word: "x" }] }; calls = 0;
-    assert.equal((await post()).status, 502); assert.equal(calls, 1);
+    const invalid=await post();assert.equal(invalid.status, 502);assert.match(await invalid.text(),/E_TRANSCRIBE_TIMING/); assert.equal(calls, 1);
+    assert.equal(await readFile(entry,"utf8"),original);assert.equal(await (await fetch(studio.url+"api/history")).text(),history);
     reply = { text: "um dois", segments: [{ start: 1, end: 2, text: "um" }, { start: 3, end: 4, text: "dois" }], words: [{ start: 1, end: 2, word: "um" }] }; calls = 0;
     const response = await post(); assert.equal(response.status, 502); assert.match(await response.text(), /E_TRANSCRIBE/);
   } finally { await studio.close(); }
+});
+
+test("palavra final além do áudio é sinalizada e não pode orientar corte", async t => {
+  const dir=await tempDir(t,"ff-transcribe-boundary-");const entry=join(dir,"index.html"),media=join(dir,"a.wav");
+  const source='<main data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="2.6"><audio data-clip-id="a" data-duration="2.6" src="a.wav"></audio></main>';
+  await writeFile(entry,source);await writeFile(media,'audio');
+  const studio=await testStudio({entry,transcribeProvider:async()=>({name:'fake',transcribe:async()=>({provider:'fake',text:'início hã',segments:[{start:0,end:2.6,text:'início hã'}],words:[{word:'início',start:.4,end:.7},{word:'hã',start:1.72,end:3.08}]})})});
+  const post=(path:string,body:object)=>fetch(studio.url+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  try{
+    const response=await post('api/transcribe',{clipId:'a',provider:'groq'});assert.equal(response.status,200,await response.clone().text());
+    const session=await response.json() as {words:Array<{end:number}>;warnings:string[]};assert.equal(session.words.at(-1)?.end,2.6);assert.match(session.warnings.join(' '),/última palavra/);
+    const review=await post('api/transcribe/review',{...session,selected:[]});assert.equal(review.status,200);const result=await review.json() as {words:Array<{index:number;uncertain?:boolean;suggested:boolean}>};
+    assert.equal(result.words[1]?.uncertain,true);assert.equal(result.words[1]?.suggested,false);
+    const blocked=await post('api/transcribe/cuts',{...session,selected:[1]});assert.equal(blocked.status,400);assert.match(await blocked.text(),/E_TRANSCRIBE_TIMING/);
+    assert.equal(await readFile(entry,'utf8'),source);assert.equal(await readFile(media,'utf8'),'audio');
+    const safe=await post('api/transcribe/review',{...session,selected:[0]});assert.equal(safe.status,200,await safe.clone().text());
+    const applied=await post('api/transcribe/apply',{...session,style:'karaoke'});assert.equal(applied.status,200,await applied.clone().text());
+    const comp=loadComposition(await readFile(entry,'utf8'));const host=comp.clips.find(clip=>clip.isSubComposition&&clip.src);assert.ok(host?.src);
+    const captions=readCaptionFile(await readFile(join(dir,host.src),'utf8'));assert.equal(captions.cues.at(-1)?.end,2.6);
+  }finally{await studio.close();}
+});
+
+test("Studio mostra aviso de palavra final incerta e preserva aviso ao gerar legenda",{timeout:45000},async t=>{
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip('Chrome indisponível');
+  const dir=await tempDir(t,'ff-transcribe-boundary-ui-'),entry=join(dir,'index.html');
+  await writeFile(entry,'<main data-composition-id="x" data-width="640" data-height="360" data-fps="30" data-duration="2.6"><audio data-clip-id="a" data-duration="2.6" src="a.wav"></audio></main>');
+  await writeFile(join(dir,'a.wav'),testWave(3));
+  const studio=await testStudio({entry,transcribeProvider:async()=>({name:'fake',transcribe:async()=>({provider:'fake',text:'início hã',segments:[{start:0,end:2.6,text:'início hã'}],words:[{word:'início',start:.4,end:.7},{word:'hã',start:1.72,end:3.08}]})})});
+  const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,defaultViewport:{width:1600,height:900},args:['--no-sandbox']});
+  try{
+    const page=await browser.newPage(); page.setDefaultTimeout(60_000);await page.goto(studio.url);const clip='.clip-bar[data-clip-id="a"]';await page.waitForSelector(clip);
+    await page.$eval(clip,el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
+    await page.waitForSelector('#transcribeButton',{visible:true});await page.select('#transcribeProvider','local');await page.click('#transcribeButton');
+    await page.waitForFunction(()=>document.querySelector('#transcribeResult')?.textContent?.includes('última palavra'));
+    await page.click('#transcriptReviewButton');await page.waitForSelector('[data-word-index="1"]');
+    assert.equal(await page.$eval('[data-word-index="1"]',el=>(el as HTMLInputElement).disabled),true);
+    assert.match(await page.$eval('[data-word-index="1"]',el=>el.closest('li')!.textContent!),/Fim incerto/);
+    await page.click('#transcriptCancelReview');await page.click('#generateCaptionsButton');
+    await page.waitForFunction(()=>{const text=document.querySelector('#transcribeResult')?.textContent??'';return text.includes('Legendas aplicadas')&&text.includes('última palavra');});
+    assert.match(await readFile(entry,'utf8'),/data-composition-src/);
+  }finally{await browser.close();await studio.close();}
 });
 
 

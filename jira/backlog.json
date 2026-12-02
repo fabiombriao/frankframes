@@ -667,6 +667,28 @@
             "Testes em Chrome que falhariam sem a correção (regra por classe e regra por tipo video { ... }, conferindo o estilo computado da <img> e o pixel de um frame renderizado); A001 medido antes e depois; gate verde."
           ],
           "jiraKey": "EDT-100"
+        },
+        {
+          "summary": "Studio engole erro em promessas secundárias (`.catch` → undefined/null)",
+          "points": 2,
+          "labels": [
+            "studio",
+            "robustez",
+            "bug"
+          ],
+          "acceptance": "Visto em 2026-12-02 no gate: `packages/cli/src/studio-export.ts:247,250` e `packages/cli/src/studio-server.ts:1457,3923,3967,3997` usam `.catch(() => undefined/null)` e reprovam `swallowed-errors.test.ts`. Critério: tratar o erro (aviso com caminho/erro ao usuário ou rejeição), sem catch vazio; `swallowed-errors.test.ts` verde; export e preview sem regressão.",
+          "jiraKey": "EDT-158"
+        },
+        {
+          "summary": "Gate: esperas de Chrome instáveis sob carga em 2026-12-02",
+          "points": 3,
+          "labels": [
+            "gate",
+            "testes",
+            "bug"
+          ],
+          "acceptance": "Visto em 2026-12-02 na suíte sequencial: `studio-instance:443`, `studio-markers`, `studio-separate-background` (vidro transladado), `studio-player-fit:465` e `studio-links-ui:94` estouram espera e passam isolados. Critério: causa de cada espera diagnosticada; condição determinística (estado/rede) no lugar de tempo fixo, sem alargar asserção; duas rodadas sequenciais da suíte verdes; tempos registrados.",
+          "jiraKey": "EDT-159"
         }
       ],
       "jiraKey": "EDT-26"
@@ -1423,7 +1445,7 @@
             "etapa-4"
           ],
           "points": 8,
-          "acceptance": "Escolher trecho, idioma e provedor, corrigir tempos, buscar, unir/dividir frases e definir estilo por faixa.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Fazer ida e volta de SRT e comparar timestamps e destaque por palavra. Simular falha do provedor.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.\n\nRegressão obrigatória: Alterar uma palavra e verificar os tempos das palavras vizinhas e o destaque único no quadro da troca. Registrar cenário, comando ou roteiro, resultado e evidência no cartão. Em implementação, versionar cobertura automatizada repetível no gate local ou na suíte específica de hardware; para defeito, comprovar que o teste falha antes da correção e passa depois.",
+          "acceptance": "Escolher trecho, idioma e provedor, corrigir tempos, buscar, unir/dividir frases e definir estilo por faixa.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Fazer ida e volta de SRT e comparar timestamps e destaque por palavra. Simular falha do provedor.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.\n\nRegressão obrigatória: Alterar uma palavra e verificar os tempos das palavras vizinhas e o destaque único no quadro da troca. Registrar cenário, comando ou roteiro, resultado e evidência no cartão. Em implementação, versionar cobertura automatizada repetível no gate local ou na suíte específica de hardware; para defeito, comprovar que o teste falha antes da correção e passa depois.\n\nSolicitação adicional: oferecer geração de legendas pelo Studio com galeria de modelos editáveis, prévia, escolha de idioma e provedor, posicionamento responsivo e seguro, sincronismo por palavra e ajustes de texto, fonte, cor, tamanho, fundo e posição. Modelos próprios inspirados em estilos comuns: clássico, caixa, destaque por palavra, contorno e brilho sutil.\n\nTeste de regressão: gerar a partir de um clip com offset e velocidade alterados; comparar tempos e posição em vertical e horizontal, editar estilo e texto, desfazer, refazer, reabrir e comparar preview e exportação. Testar ausência de timestamps, erro de provedor e mídia ausente; não indicar sucesso sem legendas utilizáveis.",
           "jiraKey": "EDT-130"
         },
         {
@@ -1465,6 +1487,17 @@
           "points": 8,
           "acceptance": "Executar briefing, variáveis, variantes em lote e inspeção com progresso, prévia, cancelamento e aplicação reversível.\n\nDependências e bases: Etapas 0–2. EDT-59, EDT-97, EDT-98 e EDT-107.\n\nTeste previsto: Cancelar durante geração e repetir após erro. Conferir isolamento das variantes e preservação do projeto.\n\nDefinition of Done: anexar evidência do aceite e do teste acima. Para mudanças de comportamento, contrato, changelog e teste de regressão no mesmo commit, gate local completo verde e commit confirmado no main remoto. Para alterações no caminho de vídeo, identificar a rota efetiva e comparar fidelidade, tempo e transferências ao host. Para descoberta, registrar resultado, limitações e decisão no plano.\n\nRegressão obrigatória: Cancelar uma variante e comparar a composição de origem e as variantes concluídas antes e depois. Registrar cenário, comando ou roteiro, resultado e evidência no cartão. Em implementação, versionar cobertura automatizada repetível no gate local ou na suíte específica de hardware; para defeito, comprovar que o teste falha antes da correção e passa depois.",
           "jiraKey": "EDT-134"
+        },
+        {
+          "summary": "`/api/transcribe` devolve 502 com modelo faster-whisper descoberto no cache",
+          "points": 2,
+          "labels": [
+            "studio",
+            "transcrição",
+            "bug"
+          ],
+          "acceptance": "Visto em 2026-12-02: `studio-models.test.ts` cria snapshot `base` com model.bin/config.json/tokenizer.json/vocabulary.txt; `GET /api/transcribe/models` mostra `available:true`, mas `POST /api/transcribe` com `transcribeProvider` injetado devolve 502 antes de chamar o stub. Critério: causa diagnosticada (contrato de `transcribeProvider`/`modelPath`), correção no servidor ou teste, `studio-models.test.ts` verde e caminhos internos não expostos.",
+          "jiraKey": "EDT-160"
         }
       ],
       "jiraKey": "EDT-129"

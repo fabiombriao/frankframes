@@ -39,6 +39,9 @@ export const PREVIEW_UI_SOURCE = `(() => {
   const applyBounds = () => window.__ff.setLiveBounds({ endMs: durationMs, frameMs: frameMs(1), loop });
   applyBounds();
 
+  // A prévia já pode receber foco antes do evento load, que aguarda imagens e fontes.
+  window.frameElement?.dispatchEvent(new Event("ff-preview-dom-ready"));
+
   const bar = document.createElement("div");
   bar.setAttribute("data-ff-ui", "");
   bar.style.cssText =

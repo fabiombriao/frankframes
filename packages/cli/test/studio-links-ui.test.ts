@@ -16,7 +16,7 @@ test("EDT-120 seleção e indicação de vínculos na reabertura", async t => {
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.waitForSelector('.clip-bar[data-clip-id="a"]');
     await page.click('.clip-bar[data-clip-id="a"]');
@@ -40,7 +40,7 @@ test("EDT-120 corta e arrasta vínculo pelo Studio", async t => {
   const studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     const v = '.clip-bar[data-clip-id="v"]'; await page.waitForSelector(v);
     const box = await (await page.$(v))!.boundingBox(); assert.ok(box);
     const moved = page.waitForResponse(r => r.url().endsWith('/api/clips/move-batch'));
@@ -73,7 +73,7 @@ test("corte individual no Studio recusa mudança externa e mantém playhead", as
   const studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     await page.waitForSelector('.clip-bar[data-clip-id="a"]');
     await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"), {timeout: 20000});
     await page.locator('.clip-bar[data-clip-id="a"]').click();
@@ -100,7 +100,7 @@ test("EDT-120 aparo esquerdo vinculado pela timeline mantém offsets e históric
   const studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const bar = '.clip-bar[data-clip-id="v"]';
     const values = async () => {
       const data = await (await fetch(studio.url + "api/composition")).json() as {clips: {id: string; start: number; end: number; offset: number}[]};
@@ -108,7 +108,8 @@ test("EDT-120 aparo esquerdo vinculado pela timeline mantém offsets e históric
     };
     const original = [["v", 1, 5, 2], ["a", 1, 5, 1]];
     const trimmed = [["v", 2, 5, 4], ["a", 2, 5, 3]];
-    await page.goto(studio.url, {waitUntil: "networkidle2"});
+    // O Studio mantém EventSource/preview abertos: networkidle2 nunca chega.
+    await page.goto(studio.url, {waitUntil: "domcontentloaded"});
     await page.waitForSelector(bar + ' .resize-handle-start');
     const box = await (await page.$(bar))!.boundingBox();
     const handle = await (await page.$(bar + ' .resize-handle-start'))!.boundingBox();
@@ -150,7 +151,7 @@ test("interface divide automação, desfaz, refaz e reabre", async t => {
   const browser = await puppeteer.launch({executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: {width: 1600, height: 900}});
   const read = async () => (await import("node:fs/promises")).readFile(entry, "utf8");
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     await page.waitForSelector('.clip-bar[data-clip-id="a"]');
     await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"), {timeout: 20000});
     await page.locator('.clip-bar[data-clip-id="a"]').click();

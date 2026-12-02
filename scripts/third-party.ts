@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /** Licenças aceitas em dependência de produção (identificadores SPDX). */
-export const ALLOWED_LICENSES: readonly string[] = ["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "BlueOak-1.0.0"];
+/** CC0-1.0 é dedicação ao domínio público (mdn-data, dependência do css-tree): sem copyleft nem atribuição. */
+export const ALLOWED_LICENSES: readonly string[] = ["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "BlueOak-1.0.0", "CC0-1.0"];
 
 export interface DependencyEntry {
   name: string;

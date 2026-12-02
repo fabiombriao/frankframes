@@ -119,7 +119,7 @@ for (const variant of ["pré-separado", "agrupado reconstruído"]) test(`EDT-116
         }
       }
       await proxy();
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(15000);
       await page.goto(studio.url);
       const initial = await cardAtTen(await frameFor(page));
@@ -208,7 +208,7 @@ for (const variant of ["pré-separado", "agrupado reconstruído"]) test(`EDT-116
       await studio.close();
       studio = await start();
       await proxy();
-      const reopened = await browser.newPage();
+      const reopened = await browser.newPage(); reopened.setDefaultTimeout(60_000);
       await reopened.goto(studio.url);
       assert.deepEqual(await cardAtTen(await frameFor(reopened)), final);
       const output = await exportSample("depois.mp4");

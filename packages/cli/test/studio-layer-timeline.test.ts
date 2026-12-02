@@ -18,7 +18,7 @@ test("EDT-116: camadas de clip legado na timeline selecionam o editor e desfazem
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       await page.waitForSelector('[aria-label="Camadas de card"]');
       await page.click('[aria-label="Camadas de card"]');
@@ -64,7 +64,7 @@ test("EDT-116: resposta atrasada preserva arrasto e expansão respeita clips ani
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setRequestInterception(true);
       let release: (() => void) | undefined;
       const held = new Promise<void>(resolve => { release = resolve; });

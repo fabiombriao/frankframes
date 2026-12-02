@@ -162,13 +162,13 @@ export function stagePackageJson(source: PackageJson): PackageJson {
   return mapped;
 }
 
-/** Reescreve `from "@frankframes/<x>"` e `import "@frankframes/<x>"` para caminho relativo até o `index.js` do pacote. */
+/** Reescreve `@frankframes/<x>` (raiz ou subcaminho do `exports`) para o `src/*.js` relativo do pacote. */
 export function rewriteWorkspaceImports(code: string, fileDir: string, packagesDir: string, knownPackages: Set<string>): string {
-  return code.replace(/(\b(?:from|import)\s*)(["'])@frankframes\/([a-z0-9-]+)\2/g, (_whole, lead: string, quote: string, name: string) => {
+  return code.replace(/(\b(?:from|import)\s*)(["'])@frankframes\/([a-z0-9-]+)(\/[A-Za-z0-9._/-]+)?\2/g, (_whole, lead: string, quote: string, name: string, subpath: string | undefined) => {
     if (!knownPackages.has(name)) {
       throw new ReleaseError("E_RELEASE_UNKNOWN_PACKAGE", `import de @frankframes/${name}, que não existe em packages/`, "corrija o import ou crie o pacote");
     }
-    let target = posix(relative(fileDir, join(packagesDir, name, "src", "index.js")));
+    let target = posix(relative(fileDir, join(packagesDir, name, "src", subpath === undefined ? "index.js" : subpath.slice(1) + ".js")));
     if (!target.startsWith(".")) target = `./${target}`;
     return `${lead}${quote}${target}${quote}`;
   });

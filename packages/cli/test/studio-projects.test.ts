@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,47 @@ function post(url: string, route: string, body: unknown, origin?: string): Promi
 type Project = { entry: string; url: string };
 type Catalog = { current: string; recent: Array<{ entry: string; available: boolean }> };
 const catalog = async (url: string) => await (await fetch(new URL("/api/projects", url))).json() as Catalog;
+
+test("EDT-125: projeto renomeado recupera journal pendente e cópia é recusada", {timeout:30000}, async () => {
+  await withTempDir("ff-project-moved-pending-",async dir=>{
+    const project=join(dir,"original"),moved=join(dir,"movido"),copy=join(dir,"copia"),entry=join(project,"index.html");
+    await mkdir(project);const source=original.replace("</main>",'<div data-clip-id="a" data-duration="1"></div></main>');await writeFile(entry,source);
+    const studio=await startStudio({entry,rememberProject:false});
+    try{assert.equal((await post(studio.url,"/api/clips/a",{attributes:{"data-duration":"2"}})).status,200);}finally{await studio.close();}
+    const previous=await readFile(entry,"utf8"),canonical=await realpath(project);
+    const journal=join(tmpdir(),"frankframes-studio-transactions",createHash("sha256").update(canonical).digest("hex"),"journal.json");
+    const module=new URL("../src/studio-server.ts",import.meta.url).href;
+    const code=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';import {basename} from 'node:path';
+      const entry=process.argv[1],rename=fs.renameSync;fs.renameSync=(from,to)=>{rename(from,to);if(to===entry&&basename(from).startsWith('.ff-transaction-'))process.exit(23)};
+      syncBuiltinESMExports();const {startStudio}=await import(${JSON.stringify(module)});const studio=await startStudio({entry,rememberProject:false});
+      await fetch(new URL('/api/clips/a',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({attributes:{'data-duration':'3'}})});`;
+    const crashed=spawnSync(process.execPath,["--input-type=module","-e",code,entry],{encoding:"utf8",windowsHide:true,timeout:10000});assert.equal(crashed.status,23,crashed.stderr);
+    const edited=await readFile(entry,"utf8");assert.match(edited,/data-duration="3"/);await cp(project,copy,{recursive:true});
+    await assert.rejects(startStudio({entry:join(copy,"index.html"),rememberProject:false}),{code:"E_JOURNAL_PROJECT"});
+    assert.equal(await readFile(join(copy,"index.html"),"utf8"),edited);await rename(project,moved);
+    const recovered=await startStudio({entry:join(moved,"index.html"),rememberProject:false});
+    try{
+      await assert.rejects(stat(journal),{code:"ENOENT"});assert.equal(await readFile(join(moved,"index.html"),"utf8"),edited);
+      assert.equal((await post(recovered.url,"/api/undo",{})).status,200);assert.equal(await readFile(join(moved,"index.html"),"utf8"),previous);
+      assert.equal((await post(recovered.url,"/api/redo",{})).status,200);assert.equal(await readFile(join(moved,"index.html"),"utf8"),edited);
+      assert.equal(await readFile(join(copy,"index.html"),"utf8"),edited);
+    }finally{await recovered.close();}
+  });
+});
+
+for (const relocated of [false,true]) test(`EDT-125: Studio recupera identificador parcial após queda (renomeado=${relocated})`, {timeout:30000}, async () => {
+  await withTempDir("ff-project-partial-marker-",async dir=>{
+    const project=join(dir,"original"),moved=join(dir,"movido"),copy=join(dir,"copia");await mkdir(project);
+    const entry=join(project,"index.html"),source=original.replace("</main>",'<div data-clip-id="a" data-duration="1"></div></main>');await writeFile(entry,source);
+    const module=new URL("../src/studio-server.ts",import.meta.url).href;
+    const code=`import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';const write=fs.writeFileSync;fs.writeFileSync=(fd,data,...args)=>{if(typeof data==='string'&&data.includes('"journal":')&&data.includes('"transactionId":')){fs.writeSync(fd,Buffer.from(data).subarray(0,35));process.exit(23)}return write(fd,data,...args)};syncBuiltinESMExports();const {startStudio}=await import(${JSON.stringify(module)});const studio=await startStudio({entry:process.argv[1],rememberProject:false});await fetch(new URL('/api/clips/a',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({attributes:{'data-duration':'2'}})});`;
+    const child=spawnSync(process.execPath,["--input-type=module","-e",code,entry],{encoding:"utf8",windowsHide:true,timeout:10000});assert.equal(child.status,23,child.stderr);
+    assert.equal(await readFile(entry,"utf8"),source);
+    if(relocated){await cp(project,copy,{recursive:true});await assert.rejects(startStudio({entry:join(copy,"index.html"),rememberProject:false}));await rename(project,moved);}
+    const active=relocated?join(moved,"index.html"):entry,studio=await startStudio({entry:active,rememberProject:false});
+    try{assert.match(await readFile(active,"utf8"),/data-duration="2"/);assert.equal((await post(studio.url,"/api/undo",{})).status,200);assert.equal(await readFile(active,"utf8"),source);}finally{await studio.close();}
+  });
+});
 
 test("EDT-125: Projetos reabre um salvamento interrompido com mídia e histórico íntegros", { timeout: 30000 }, async () => {
   await withTempDir("ff-studio-restart-", async dir => {
@@ -137,7 +178,7 @@ test("EDT-125: Projetos cria três proporções, abre sessões existentes e reen
     try {
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 940 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         page.setDefaultTimeout(12_000);
         await page.goto(studio.url);
         await page.click("#projectsButton");

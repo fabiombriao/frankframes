@@ -99,7 +99,7 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
       Error("HTTP", status);
       return;
     }
-    const std::string wait = background_pending_ ? "" : "await window.__ffProbeComposition.__ff.ready;";
+    const std::string wait = background_pending_ ? "await (window.__ffCefBackgroundReady ?? Promise.resolve());" : "await window.__ffProbeComposition.__ff.ready;";
     frame->ExecuteJavaScript(
         "(async()=>{try{window.__ffProbeComposition=document.getElementById('composition').contentWindow;" + wait +
         "const mark=document.createElement('div');mark.id='ff-cef-probe-mark';"
@@ -366,21 +366,26 @@ class Probe : public CefClient, public CefRenderHandler, public CefLifeSpanHandl
           "window.__ffCefProbeSignature=state.signature;"
           "send((same?'ff:reuse:':'ff:seek:')+" + std::to_string(captured_) + ");";
     // O snapshot de estilos faz o flush de layout. Só a entrega de uma textura precisa do paint.
-    const char* paint = scan_ ? "" : "if(window.__ffCefSettleFrames!==0)await page.__ff.settle(window.__ffCefSettleFrames===1);";
+    const char* paint = scan_ ? "" : "if(!window.__ffCefDeferSettle&&window.__ffCefSettleFrames!==0)await page.__ff.settle(window.__ffCefSettleFrames===1);";
+    const char* deferred_paint = scan_ ? "" :
+        "if(window.__ffCefDeferSettle&&!(state.signature!==undefined&&state.signature===window.__ffCefProbeSignature)"
+        "&&window.__ffCefSettleFrames!==0)await page.__ff.settle(window.__ffCefSettleFrames===1);";
     // performance.now() da página é virtual. PerformanceMark mede o relógio nativo.
     const char* start = profiling_
         ? "const now=()=>{const ms=performance.mark('ff-cef-profile').startTime;"
           "performance.clearMarks('ff-cef-profile');return ms;};const start=now();" : "";
     const char* sought = profiling_ ? "const sought=now();" : "";
     const char* inspect = profiling_ ? "const inspect=now();" : "";
+    const char* deferred_start = profiling_ ? "const deferredStart=now();" : "";
+    const char* deferred_end = profiling_ ? "const deferredMs=now()-deferredStart;" : "";
     const char* send = profiling_
-        ? "const done=now();const prefix='ff:profile:'+(sought-start)+':'+(inspect-sought)+':'+(done-inspect)+';';"
+        ? "const done=now();const prefix='ff:profile:'+(sought-start)+':'+(inspect-sought+deferredMs)+':'+(done-inspect-deferredMs)+';';"
           "const send=(title)=>document.title=prefix+title;"
         : "const send=(title)=>document.title=title;";
     frame->ExecuteJavaScript(
         std::string("(async()=>{try{const page=window.__ffProbeComposition;await page.__ff.ready;") + start +
         "await page.__ff.seek(" + timestamp + ");" + sought + paint + inspect +
-        "const state=await page.__ffCefProbeInspect();if(state.error)throw Error(state.error);" + send + deliver +
+        "const state=await page.__ffCefProbeInspect();if(state.error)throw Error(state.error);" + deferred_start + deferred_paint + deferred_end + send + deliver +
         "}catch(e){document.title='ff:error:'+e.message;}})()", frame->GetURL(), 0);
   }
 
@@ -423,6 +428,9 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--ff-capabilities") {
     std::puts("FF_CEF_MARKER_RGB24_V1");
     std::puts("FF_CEF_HTML_ONLY_V1");
+    std::puts("FF_CEF_BACKGROUND_READY_V1");
+    std::puts("FF_CEF_DEFER_SETTLE_V1");
+    std::puts("FF_CEF_ISOLATED_ROOT_V1");
     return 0;
   }
   if (argc != 7 && argc != 8 && argc != 9) {
@@ -438,6 +446,21 @@ int main(int argc, char** argv) {
   std::printf("frame-inicial=%lld\n", static_cast<long long>(start_frame));
 
   CefSettings settings;
+  // Cada execução tem uma raiz própria; o diretório de trabalho é removido pelo produtor
+  // somente após o supervisor confirmar o encerramento dos processos CEF.
+  wchar_t current_directory[32768];
+  const DWORD current_length = GetCurrentDirectoryW(static_cast<DWORD>(_countof(current_directory)), current_directory);
+  if (current_length == 0 || current_length >= _countof(current_directory)) {
+    std::fprintf(stderr, "não foi possível resolver o diretório de trabalho do CEF\n");
+    return 3;
+  }
+  const std::wstring cache_root = std::wstring(current_directory, current_length) + L"\\cef-root-" +
+      std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+  if (!CreateDirectoryW(cache_root.c_str(), nullptr)) {
+    std::fprintf(stderr, "não foi possível criar raiz isolada do CEF: %lu\n", GetLastError());
+    return 3;
+  }
+  CefString(&settings.root_cache_path) = cache_root;
   settings.no_sandbox = true;
   settings.windowless_rendering_enabled = true;
   settings.background_color = 0;

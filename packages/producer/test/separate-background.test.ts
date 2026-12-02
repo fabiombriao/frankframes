@@ -23,7 +23,7 @@ test("separa pintura, permite mover e dimensionar sem mover texto e desfaz a tra
   try { chrome = await resolveChrome(); } catch { return t.skip("Chrome não encontrado"); }
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 300, height: 180, deviceScaleFactor: 1 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const snapshot = async (html: string) => {
       await page.setContent(html);
       const boxes = await page.evaluate(() => {
@@ -63,7 +63,7 @@ test("card de classe com filhos e irmão preserva pixels e permite mover fundo",
   const source = `<!doctype html><style>.card{position:absolute;z-index:0;left:20.5px;top:20.5px;width:150px;height:70px;padding:5px;background-color:#de4255;border:2px solid #112233;border-radius:12px;box-shadow:3px 4px 5px #000000;color:#ffffff;opacity:0.8}.label{font-size:20px}.sibling{position:absolute;left:210px;top:30px;background-color:#00ff00}</style><main data-composition-id="c"><div class="card"><span class="label">Gestão</span><b> do Vídeo</b></div><div class="sibling">irmão</div></main>`;
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 320, height: 180 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const snapshot = async (html: string) => { await page.setContent(html); return { pixels: Buffer.from(await page.screenshot()), boxes: await page.$$eval('.card,.label,.sibling', els => els.map(el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })) }; };
     const before = await snapshot(source);
     const separated = separateStudioBackground(source, 0);
@@ -97,7 +97,7 @@ test("cartão com duas classes, borda translúcida e sombra preserva pixels e te
   </style><main data-composition-id="c"><div class="panel cost" data-clip-id="folha"><small>Folha de pagamento</small><p><em>+</em> custo fixo</p></div></main>`;
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 360, height: 220 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const snapshot = async (html: string) => {
       await page.setContent(html);
       return { pixels: Buffer.from(await page.screenshot()), boxes: await page.$$eval('.panel small,.panel em,.panel p', elements => elements.map(el => { const r = el.getBoundingClientRect(); return [r.x,r.y,r.width,r.height]; })) };
@@ -136,6 +136,65 @@ test("painel sintético com vidro sobre imagem é recusado sem alterar a entrada
   assert.ok(!source.includes("data-ff-background"));
 });
 
+test("separa vidro e preserva texto e pintura dentro de um nível RGB", async t => {
+    const source='<!doctype html><style>.scene{position:relative;width:320px;height:200px;background:repeating-linear-gradient(45deg,#ffe000 0px,#ffe000 10px,#003fff 10px,#003fff 20px)}.panel.card{position:absolute;left:30px;top:30px;width:220px;height:110px;background:rgba(15,27,45,.6);backdrop-filter:blur(8px);border-radius:12px}.label{color:white;font-size:24px}</style><main data-composition-id="main" class="scene"><div class="panel card"><span class="label">Folha de pagamento</span></div></main>';
+    const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+    const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"],defaultViewport:{width:320,height:200}});
+    try {
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);
+      const snapshot=async (html:string)=>{await page.setContent(html);return {png:Buffer.from(await page.screenshot()).toString('base64'),box:await page.$eval('.label',el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})}};
+      const before=await snapshot(source),separated=separateStudioBackground(source,0),after=await snapshot(separated);
+      for (const css of ['opacity:.5;backdrop-filter:blur(8px)','transform:scale(1.2);backdrop-filter:blur(8px)','backdrop-filter:brightness(2)']) assert.throws(()=>separateStudioBackground(source.replace('backdrop-filter:blur(8px)',css),0),{code:'E_BACKGROUND_UNSUPPORTED'});
+      assert.deepEqual(after.box,before.box);
+      const diff=await page.evaluate(async images=>{const pixels=[];for(const b of images){const blob=await(await fetch('data:image/png;base64,'+b)).blob(),bitmap=await createImageBitmap(blob),canvas=document.createElement('canvas');canvas.width=320;canvas.height=200;const ctx=canvas.getContext('2d')!;ctx.drawImage(bitmap,0,0);pixels.push(ctx.getImageData(0,0,320,200).data);}let max=0,sum=0;for(let i=0;i<pixels[0]!.length;i+=4)for(let c=0;c<3;c++){const d=Math.abs(pixels[0]![i+c]!-pixels[1]![i+c]!);max=Math.max(max,d);sum+=d;}return {max,mean:sum/(320*200*3)};},[before.png,after.png]);
+      assert.ok(diff.max<=1,JSON.stringify(diff));
+      const layers=annotateStudioLayers(separated).layers,background=layers.find(layer=>layer.label==='Fundo');assert.ok(background);
+      const moved=editStudioLayer(separated,background.ordinal,{style:background.style.replace('left:-0px','left:20px')});
+      const changed=await snapshot(moved);assert.deepEqual(changed.box,before.box);assert.notEqual(changed.png,before.png);
+    } finally {await browser.close();}
+});
+
+test("separa vidro com translação estática preservando pixels e texto", async t => {
+  const source = '<!doctype html><style>.scene{position:relative;width:320px;height:200px;background:repeating-linear-gradient(45deg,#ffe000 0px,#ffe000 10px,#003fff 10px,#003fff 20px)}.panel.card{position:absolute;left:30px;top:30px;width:220px;height:110px;background:rgba(15,27,45,.6);backdrop-filter:blur(8px);border-radius:12px;transform:translateX(5px)}.label{color:white;font-size:24px}</style><main data-composition-id="main" class="scene"><div class="panel card"><span class="label">Folha de pagamento</span></div></main>';
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 320, height: 200 } });
+  try {
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
+    const capture = async (html: string) => { await page.setContent(html); return { png: Buffer.from(await page.screenshot()).toString('base64'), box: await page.$eval('.label', el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }) }; };
+    for (const translation of ['translateX(5px)', 'translateX(-5px)', 'translateY(5px)', 'translateY(-5px)', 'translate(5px,-5px)', 'translate(-5px,5px)']) {
+      const input = source.replace('translateX(5px)', translation);
+      const before = await capture(input), separated = separateStudioBackground(input, 0), after = await capture(separated);
+      assert.deepEqual(after.box, before.box);
+      const diff = await page.evaluate(async images => { const pixels = []; for (const image of images) { const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + image)).blob()); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200; const ctx = canvas.getContext('2d')!; ctx.drawImage(bitmap, 0, 0); pixels.push(ctx.getImageData(0, 0, 320, 200).data); } let max = 0, sum = 0; for (let i = 0; i < pixels[0]!.length; i += 4) for (let c = 0; c < 3; c++) { const d = Math.abs(pixels[0]![i+c]! - pixels[1]![i+c]!); max = Math.max(max, d); sum += d; } return { max, mean: sum / (320 * 200 * 3) }; }, [before.png, after.png]);
+      t.diagnostic(JSON.stringify({ translation, ...diff })); assert.ok(diff.max <= 1, JSON.stringify(diff));
+      const background = annotateStudioLayers(separated).layers.find(layer => layer.label === 'Fundo'); assert.ok(background);
+      const moved = editStudioLayer(separated, background.ordinal, { style: background.style.replace('left:-0px', 'left:20px') });
+      const changed = await capture(moved); assert.deepEqual(changed.box, before.box); assert.notEqual(changed.png, before.png);
+    }
+  } finally { await browser.close(); }
+});
+
+test("separa vidro com opacidade total explícita preservando pixels e texto", async t => {
+  const source = '<!doctype html><style>.scene{position:relative;width:320px;height:200px;background:repeating-linear-gradient(45deg,#ffe000 0px,#ffe000 10px,#003fff 10px,#003fff 20px)}.panel.card{position:absolute;left:30px;top:30px;width:220px;height:110px;background:rgba(15,27,45,.6);backdrop-filter:blur(8px);border-radius:12px;opacity:OPACITY}.label{color:white;font-size:24px}</style><main data-composition-id="main" class="scene"><div class="panel card"><span class="label">Folha de pagamento</span></div></main>';
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 320, height: 200 } });
+  try {
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
+    const capture = async (html: string) => { await page.setContent(html); return { png: Buffer.from(await page.screenshot()).toString('base64'), box: await page.$eval('.label', el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }) }; };
+    for (const opacity of ["1", "1.0", "1.00", "100%", "100.0%"]) {
+      const input = source.replace('OPACITY', opacity);
+      const before = await capture(input), separated = separateStudioBackground(input, 0), after = await capture(separated);
+      assert.deepEqual(after.box, before.box);
+      const diff = await page.evaluate(async images => { const pixels = []; for (const image of images) { const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + image)).blob()); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 200; const ctx = canvas.getContext('2d')!; ctx.drawImage(bitmap, 0, 0); pixels.push(ctx.getImageData(0, 0, 320, 200).data); } let max = 0, sum = 0; for (let i = 0; i < pixels[0]!.length; i += 4) for (let c = 0; c < 3; c++) { const d = Math.abs(pixels[0]![i+c]! - pixels[1]![i+c]!); max = Math.max(max, d); sum += d; } return { max, mean: sum / (320 * 200 * 3) }; }, [before.png, after.png]);
+      t.diagnostic(JSON.stringify({ opacity, ...diff })); assert.ok(diff.max <= 1, JSON.stringify(diff));
+      const background = annotateStudioLayers(separated).layers.find(layer => layer.label === 'Fundo'); assert.ok(background);
+      const moved = editStudioLayer(separated, background.ordinal, { style: background.style.replace('left:-0px', 'left:20px') });
+      assert.deepEqual((await capture(moved)).box, before.box);
+    }
+    for (const opacity of ["0.25", "0.5", "0.8", "var(--opacity)"]) assert.throws(() => separateStudioBackground(source.replace('OPACITY', opacity), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
+  } finally { await browser.close(); }
+});
+
 test("separa fundo inline de texto com marcação simples e recusa filhos estilizados", () => {
   const source = original;
   const result = separateStudioBackground(source, 0);
@@ -144,12 +203,21 @@ test("separa fundo inline de texto com marcação simples e recusa filhos estili
   assert.throws(() => separateStudioBackground(source.replace('<strong>', '<strong style="position:relative;z-index:-2">'), 0), { code: 'E_BACKGROUND_UNSUPPORTED' });
 });
 
+test("fundos separados recebem nome legível na lista de camadas", () => {
+  const inline = '<main data-composition-id="main"><div style="position:absolute;width:150px;height:70px;background-color:#de4255">Texto</div></main>';
+  const singleClass = '<style>.card{position:absolute;width:150px;height:70px;z-index:0;background-color:#de4255}</style><main data-composition-id="main"><div class="card">Texto</div></main>';
+  for (const source of [inline, singleClass]) {
+    const separated = separateStudioBackground(source, 0);
+    assert.ok(annotateStudioLayers(separated).layers.some(layer => layer.label === 'Fundo'));
+  }
+});
+
 test("fundo inline RGBA separado preserva pixels sobre o vídeo e permite mover só a pintura", async t => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const source = '<!doctype html><main data-composition-id="c" style="background-color:#71a9ca;width:320px;height:180px"><div style="position:absolute;left:20px;top:30px;width:150px;height:70px;background-color:rgba(15,27,45,0.92);color:#ffffff;font-size:24px">Folha <strong>pagamento</strong></div></main>';
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 320, height: 180 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const capture = async (html: string) => {
       await page.setContent(html);
       const text = await page.$eval('strong', el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });

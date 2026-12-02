@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { removeOrWarn } from "@frankframes/engine";
 import { analyzeFaces, faceComposition, trackFaces } from "@frankframes/producer";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
 
 const USAGE = "uso: frankframes reframe <vídeo> -o <pasta> [--start S] [--duration S] [--swap]";
 
@@ -39,7 +40,8 @@ export async function runReframeCommand(argv: string[]): Promise<number> {
     if (existsSync(folder)) throw new Error("a pasta de saída já existe: " + folder);
     if (!(await stat(input)).isFile()) throw new Error("a entrada precisa ser um arquivo de vídeo");
     process.stderr.write("Detectando rostos em " + basename(input) + "…\n");
-    const analysis = await analyzeFaces(input, start, duration);
+    process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+    const analysis = await withStudioGpuSlot(() => analyzeFaces(input, start, duration));
     const tracks = trackFaces(analysis.samples, analysis.aspect);
     const media = "source" + extname(input).toLowerCase();
     await mkdir(dirname(folder), { recursive: true });

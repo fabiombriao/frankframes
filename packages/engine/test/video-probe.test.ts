@@ -3,6 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MediaRotationError, jpegSize, parseDisplayMatrix, parseVideoProbe } from "../src/media.ts";
 
+test("sonda usa duração da faixa de vídeo quando o contêiner é mais longo", () => {
+  const json=JSON.stringify({streams:[{width:320,height:180,duration:"1.0"}],format:{duration:"3.0"}});
+  assert.equal(parseVideoProbe(json,"a.mp4").duration,1);
+});
+
 /** Matriz como o ffprobe imprime (campo `displaymatrix`): 3 linhas `índice: a b c`, ponto fixo 16.16. */
 const fixed = (value: number): string => String(Math.round(value * 65536)).padStart(12);
 const matrix = (a: number, b: number, c: number, d: number): string =>

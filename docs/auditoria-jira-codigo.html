@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auditoria Jira × Código — FrankFrames | Brião</title>
+<style>
+  :root {
+    color-scheme: light;
+    --navy: #0f1b2d; --navy-soft: #1d314d; --gold: #f2c66e; --gold-dark: #9c6a0c;
+    --paper: #f6f4ef; --card: #ffffff; --border: #d7dee6; --muted: #4b5a6b;
+    --ok-bg: #e7f6ed; --ok-ink: #115e34; --warn-bg: #fff5df; --warn-ink: #7d4e00;
+    --err-bg: #fdebec; --err-ink: #8f1d27; --info-bg: #eaf2fb; --info-ink: #13487a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--paper); color: var(--navy); line-height: 1.6; font-size: 16px; }
+  header { background: var(--navy); color: var(--paper); padding: 2.2rem 1.25rem; border-bottom: 4px solid var(--gold); }
+  header > div, main { max-width: 980px; margin: 0 auto; }
+  .brand { color: var(--gold); font-weight: 800; letter-spacing: 0.14em; font-size: 0.82rem; text-transform: uppercase; }
+  h1 { font-size: clamp(1.75rem, 4.5vw, 2.75rem); line-height: 1.15; margin: 0.55rem 0 0.5rem; }
+  header p { margin: 0; max-width: 68ch; color: #dce4ee; }
+  nav { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 1.2rem; }
+  nav a { color: #fff; background: var(--navy-soft); border: 1px solid #355075; padding: 0.45rem 0.85rem; border-radius: 8px; text-decoration: none; font-size: 0.92rem; font-weight: 600; }
+  main { padding: 1.5rem 1.25rem 3.5rem; }
+  section { margin-bottom: 2.2rem; }
+  h2 { font-size: 1.38rem; margin: 0 0 0.85rem; padding-bottom: 0.35rem; border-bottom: 2px solid var(--border); }
+  p { margin: 0.45rem 0; max-width: 78ch; }
+  ul, ol { margin: 0.45rem 0; padding-left: 1.3rem; }
+  li { margin: 0.45rem 0; max-width: 78ch; }
+  code { background: #ebeff4; padding: 0.1rem 0.35rem; border-radius: 4px; font-size: 0.88em; overflow-wrap: anywhere; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin-bottom: 1.25rem; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1rem; }
+  .stat strong { display: block; font-size: 1.9rem; line-height: 1.15; color: var(--navy); }
+  .stat span { display: block; font-size: 0.88rem; color: var(--muted); margin-top: 0.2rem; }
+  .callout { background: var(--card); border: 1px solid var(--border); border-left: 5px solid var(--gold-dark); border-radius: 12px; padding: 1rem 1.15rem; margin-bottom: 1rem; }
+  .callout.danger { border-left-color: var(--err-ink); }
+  .callout.ok { border-left-color: var(--ok-ink); }
+  .badge { display: inline-block; font-size: 0.76rem; font-weight: 700; padding: 0.14rem 0.5rem; border-radius: 999px; vertical-align: middle; margin-right: 0.35rem; }
+  .badge-ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn-ink); }
+  .badge-err { background: var(--err-bg); color: var(--err-ink); }
+  .badge-info { background: var(--info-bg); color: var(--info-ink); }
+  .card-grid { display: grid; grid-template-columns: 1fr; gap: 0.7rem; }
+  .item { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1.05rem; }
+  .item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.55rem; margin-bottom: 0.35rem; }
+  .item-key { font-weight: 800; color: var(--navy); }
+  .item-title { font-weight: 700; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-top: 0.45rem; }
+  .box { background: #f9fafb; border: 1px solid #e3e8ee; border-radius: 8px; padding: 0.6rem 0.75rem; font-size: 0.94rem; }
+  .box strong { display: block; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 0.25rem; }
+  details { background: var(--card); border: 1px solid var(--border); border-radius: 12px; margin: 0.75rem 0; padding: 0 1rem; }
+  summary { cursor: pointer; font-weight: 750; padding: 0.95rem 0; }
+  details[open] { padding-bottom: 0.9rem; }
+  @media (max-width: 700px) { .two-col { grid-template-columns: 1fr; } }
+  @media print {
+    body { background: #ffffff; font-size: 12.5px; }
+    header { padding: 1.1rem 1rem; }
+    nav { display: none; }
+    .item, details, .callout, .stat { break-inside: avoid; }
+    .box { background: #f8f9fa; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">BRIÃO · FRANKFRAMES</div>
+    <h1>Auditoria Completa: Jira × Código Real</h1>
+    <p>Cruzamento direto em 01/12/2026 dos 157 itens do Jira com os 564 commits locais, 137 arquivos alterados e testes executados na máquina.</p>
+    <nav aria-label="Navegação rápida">
+      <a href="#resumo">1. Resumo</a>
+      <a href="#feitos">2. Movidos p/ Feito (5)</a>
+      <a href="#quebras">3. Falhas locais (6)</a>
+      <a href="#abertos">4. O que falta (34 tarefas)</a>
+      <a href="#plano">5. Ordem prática</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <section id="resumo">
+    <h2>1. Resumo em 10 segundos</h2>
+    <div class="stats">
+      <div class="stat"><strong>110</strong><span>Feitos no Jira (+5 hoje)</span></div>
+      <div class="stat"><strong>34</strong><span>Tarefas em Fazendo</span></div>
+      <div class="stat"><strong>9</strong><span>Épicos em Fazendo</span></div>
+      <div class="stat"><strong>4</strong><span>Pós-1.0 (adiados)</span></div>
+      <div class="stat"><strong>7</strong><span>Testes quebrados hoje</span></div>
+    </div>
+    <div class="callout ok">
+      <strong>5 cartões movidos para Feito agora</strong>
+      <p><strong>EDT-123, EDT-125, EDT-146, EDT-150 e EDT-154</strong> já tinham implementação completa e passaram em todos os testes locais/GPU hoje, mas continuavam em <em>Fazendo</em>. Todos foram documentados no Jira e movidos para <strong>Feito</strong>.</p>
+    </div>
+    <div class="callout danger">
+      <strong>Por que parecia em loop e o que precisa ser corrigido antes do resto</strong>
+      <ul>
+        <li>Há <strong>564 commits locais</strong> não publicados no GitHub e <strong>137 arquivos modificados</strong> ainda sem commit.</li>
+        <li>A alteração local <code>simplePreview</code> em <code>render.ts</code> envia vídeos simples &lt; <code>192×128</code> para proxy <code>av1_vulkan</code>, causando erro 500 no <code>/preview</code> de 3 testes do Studio.</li>
+        <li>Outras 4 regressões locais surgiram nos diffs de <code>edit.ts</code>, <code>layered-capture.ts</code> e aceites GPU de <code>roll</code> e emenda descontínua.</li>
+        <li><strong>Gate completo e push no GitHub permanecem pendentes</strong> enquanto essas falhas não forem corrigidas.</li>
+      </ul>
+    </div>
+  </section>
+  <section id="feitos">
+    <h2>2. Cartões movidos para Feito nesta auditoria (5)</h2>
+    <div class="card-grid">
+  <div class="item">
+    <div class="item-head"><span class="badge badge-ok">FEITO</span><span class="item-key">EDT-123</span><span class="item-title">Controles de faixas e intervalos</span></div>
+    <p>Marcadores persistentes, entrada/saída (I/O) no limite exato de quadro, mute (M), solo (Shift+M), bloqueio (Shift+L) e atalhos no Studio e na prévia passaram hoje: <code>studio-markers</code> (6/6), <code>studio-markers-visual</code> (1/1), <code>studio-range</code> (3/3), <code>studio-track-locks</code> (4/4), <code>studio-shortcuts-help</code> (1/1) e atalhos M/Shift+M em <code>studio-mixer</code>.</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-ok">FEITO</span><span class="item-key">EDT-125</span><span class="item-title">Projetos recentes e recuperação de sessão</span></div>
+    <p>Criação/abertura em 16:9, 9:16 e 1:1, histórico persistente e recuperação após interrupção durante escrita (inclusive em projeto movido/renomeado) aprovados hoje em <strong>36/36</strong> testes locais (<code>studio-projects</code>, <code>studio-transaction</code>, <code>studio-transaction-journal</code>, <code>studio-multi-history</code>, <code>studio-relocated-journal</code>).</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-ok">FEITO</span><span class="item-key">EDT-146</span><span class="item-title">Exportação por intervalo, perfil e fila</span></div>
+    <p>Sequência, intervalo I/O, resolução, FPS, bitrate, Rec.709, estimativa de tamanho, capa AVIF, legenda gravada/SRT, fila, lote e proteção da mídia original aprovados hoje em <strong>58/58</strong> testes (incluindo GPU <code>cef-vulkan</code> em <code>studio-export-queue-gpu</code>).</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-ok">FEITO</span><span class="item-key">EDT-150</span><span class="item-title">Multicâmera sincronizada por áudio</span></div>
+    <p>Sincronismo por áudio nos dois sinais de atraso, alternância de câmeras mantendo trilha contínua única, suporte a velocidade/curva/reversão e fluxo completo no Studio aprovados hoje em <strong>4/4</strong> testes em <code>studio-multicam.test.ts</code> (3 aceites GPU <code>cef-vulkan</code>).</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-ok">FEITO</span><span class="item-key">EDT-154</span><span class="item-title">Biblioteca de identidade, modelos e stickers</span></div>
+    <p>Kit reutilizável entre projetos com procedência, cores, fontes locais (Inter), formas, stickers e modelos editáveis independentemente sem alterar o projeto anterior aprovado hoje em <code>studio-brand.test.ts</code> (1/1).</p>
+  </div></div>
+  </section>
+  <section id="quebras">
+    <h2>3. Falhas locais encontradas nos testes de hoje</h2>
+    <div class="card-grid">
+  <div class="item">
+    <div class="item-head"><span class="badge badge-err">REGRESSÃO LOCAL</span><span class="item-key">EDT-103 / 115 / 136 / 151</span><span class="item-title">3 testes quebrados por <code>simplePreview</code> &lt; 192×128</span></div>
+    <p>A alteração local em <code>packages/producer/src/render.ts</code> envia vídeo simples menor que <code>192×128</code> para proxy <code>av1_vulkan</code>. O encoder rejeita a resolução mínima e o <code>/preview</code> retorna HTTP 500 em <code>studio-instance.test.ts:79</code> (32×32), <code>studio-mixer.test.ts:316</code> (64×64) e <code>studio-scenes.test.ts:148</code> (160×90).</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-err">REGRESSÃO LOCAL</span><span class="item-key">EDT-116</span><span class="item-title">Separação de vidro estático em <code>edit.ts</code></span></div>
+    <p><code>separate-background.test.ts:157</code> falhou com <code>E_BACKGROUND_UNSUPPORTED</code> ao separar vidro com <code>translateX(5px)</code> após a edição local em <code>packages/producer/src/edit.ts</code>.</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-err">REGRESSÃO LOCAL</span><span class="item-key">EDT-144 / 103</span><span class="item-title">Inspeção de transformação incompatível</span></div>
+    <p><code>video-translation.test.ts:29</code> falhou na linha 48: a edição local de <code>packages/producer/src/layered-capture.ts</code> alterou ou deixou indefinida a mensagem de erro esperada com <code>/transformação/</code>.</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-err">FALHA GPU</span><span class="item-key">EDT-122</span><span class="item-title">Aceite GPU de <code>roll</code> divergiu após emenda</span></div>
+    <p><code>studio-timeline-adjust-gpu.test.ts:13</code> passou em <code>slip</code> e <code>slide</code>, mas <code>roll</code> exigia <code>PSNR = inf</code> contra a referência e mediu <code>35,34 dB</code> a partir do ponto da emenda.</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-err">FALHA GPU</span><span class="item-key">EDT-121 / 142</span><span class="item-title">Emenda descontínua acima do limite</span></div>
+    <p><code>studio-split-speed-gpu.test.ts:42</code> falhou: amostras nos quadros 30 e 31 tiveram diferença média de até <code>11</code> níveis RGB contra o limite <code>&lt; 6</code>.</p>
+  </div>
+  <div class="item">
+    <div class="item-head"><span class="badge badge-warn">CARGA PARALELA</span><span class="item-key">EDT-117 / 130 / 146</span><span class="item-title">Timeouts no <code>ci.ts --fast</code> com 1,43 GB livres</span></div>
+    <p><code>studio-export.test.ts</code>, <code>studio-separate-background.test.ts</code>, <code>studio-captions.test.ts</code> (SRT) e <code>studio-layer-order.test.ts</code> deram timeout rodando em paralelo sob pouca RAM livre, mas passaram 100% em execução sequencial/isolada.</p>
+  </div></div>
+  </section>
+  <section id="abertos">
+    <h2>4. As 34 tarefas que realmente faltam (por épico)</h2>
+    
+  <details open>
+    <summary>Etapa 0 e Base GPU — EDT-101 e EDT-108 (6 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">CORRIGIR</span><span class="item-key">EDT-103</span><span class="item-title">Caminho todo na placa (NVDEC, compositor GPU e CEF)</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>NVDEC + compositor Vulkan + CEF D3D11 compartilhado no Windows x64; política estrita <code>cef-vulkan</code>; opacidade/translação/fundo em GPU.</div>
+            <div class="box"><strong>O que falta</strong>Corrigir regressão local de <code>simplePreview</code> (&lt;192×128) e <code>video-translation.test.ts</code>; fechar binário/aviso CEF para <code>linux64</code> ou registrar decisão de escopo.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">MEDIÇÃO</span><span class="item-key">EDT-109</span><span class="item-title">Referência reproduzível do A001</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>3 rodadas em cache quente registradas em <code>docs/perf.md</code> (mediana 104,26 s, PSNR 44,45 dB, 0 software).</div>
+            <div class="box"><strong>O que falta</strong>Medir 3 rodadas em <strong>cache frio</strong>, picos de RAM/VRAM, tráfego host e fazer revisão perceptiva do áudio.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">ACEITE</span><span class="item-key">EDT-110</span><span class="item-title">Exportação acelerada pelo botão do Studio</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Sondagem unificada, <code>E_GPU_POLICY</code>, rota efetiva na UI e teste de botão <code>studio-export-button-gpu</code> aprovado hoje.</div>
+            <div class="box"><strong>O que falta</strong>Revalidar cancelamento sem <code>EBUSY</code> no A001 (pendência de <code>docs/aceite-edt108-a001.md</code>) com código atual e cobrir GPU ausente/VRAM esgotada.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">OTIMIZAÇÃO</span><span class="item-key">EDT-111</span><span class="item-title">Perfil e otimização de captura CEF</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Instrumentação das fases CEF e flag experimental <code>FF_CEF_DEFER_SETTLE_V1</code>.</div>
+            <div class="box"><strong>O que falta</strong>Repetir medições com cursor, texto animado e alfa; decidir padrão e avaliar reuso de geometria / superfícies em voo.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">ACEITE</span><span class="item-key">EDT-112</span><span class="item-title">Inspeção de quadros com uma decodificação</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Agrupamento Vulkan até 64 instantes, pacote de 16 bytes, rotação/espelhamento e vaga compartilhada.</div>
+            <div class="box"><strong>O que falta</strong>Testar em máquina sem GPU e consolidar o comparativo final de latência e transferências antes/depois.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">MATRIZ</span><span class="item-key">EDT-113</span><span class="item-title">Matriz de aceleração por adaptador e codec</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Windows x64 + RTX 4060 e WSL/CUDA qualificados.</div>
+            <div class="box"><strong>O que falta</strong>Qualificar <strong>Linux CEF, AMD (AMF) e Intel (QSV)</strong> em máquina real e formalizar política de H.264 acelerado.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 1 · Camadas Autorais — EDT-114 (4 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">INCOMPLETO + QUEBRA</span><span class="item-key">EDT-115</span><span class="item-title">Identidade de instâncias e edição transacional</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Identidade por instância, restauração de estilo herdado, conflito entre abas e proteção parcial de HTML legado.</div>
+            <div class="box"><strong>O que falta</strong>Corrigir <code>studio-instance.test.ts:79</code> e aprovar a suíte da matriz de ameaça/junctions de <code>docs/duplicacao-independente-transacao.md</code>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">QUEBRA + ACEITE</span><span class="item-key">EDT-116</span><span class="item-title">Quatro linhas editáveis no cartão Folha de pagamento</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Separação de fundo simples, múltiplas classes, RGBA e vidro em HTML compatível + edição no preview.</div>
+            <div class="box"><strong>O que falta</strong>Corrigir <code>separate-background.test.ts:157</code> e executar o aceite GPU <code>studio-folha-gpu.test.ts</code> + Vídeo 3 no estado atual.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-117</span><span class="item-title">Ferramentas de criação e organização de camadas</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Inserir retângulo e texto; renomear, trazer à frente/trás, travar posição no canvas, duplicar camada/grupo.</div>
+            <div class="box"><strong>O que falta</strong>Botão de <strong>inserir imagem</strong> como camada; controles rápidos para <strong>ocultar</strong>, <strong>bloquear camada</strong> e <strong>agrupar / desagrupar</strong>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-118</span><span class="item-title">Texto rico e camadas na geração e catálogo</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Edição por trecho no Studio (<code>text-format.js</code>), fontes locais, contorno, sombra e cores da marca; 2 blocos marcados.</div>
+            <div class="box"><strong>O que falta</strong>Atualizar os outros <strong>46 blocos do catálogo</strong> com camadas semânticas e fazer <code>generate.ts</code> emitir camadas e fundos independentes na origem.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 2 · Montagem Não Destrutiva — EDT-119 (3 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-120</span><span class="item-title">Multisseleção, vínculos e cópia independente</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Multisseleção, mover/excluir/aparar vinculados, Ctrl+C/Ctrl+V como snapshot independente de mídia/efeitos simples.</div>
+            <div class="box"><strong>O que falta</strong><strong>Copiar e colar atributos</strong> gerais (além de movimento) e <strong>abrir subcomposição</strong> para editar no Studio.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">FALTA + QUEBRA</span><span class="item-key">EDT-121</span><span class="item-title">Dividir e aparar clips com motion e rastreio</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Divisão/aparo com entrada/saída, câmera, velocidade, curvas, reversão, fades, ducking e podcast rastreado.</div>
+            <div class="box"><strong>O que falta</strong>Divisão de clipes com <code>data-keyframes</code> visuais (hoje recusada); corrigir <code>studio-split-speed-gpu.test.ts:42</code>; rodar <code>studio-split-podcast-gpu.test.ts</code>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">QUEBRA GPU</span><span class="item-key">EDT-122</span><span class="item-title">Ripple e aparos entre vizinhos</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Exclusão simples/ripple, fechar lacuna, roll, slip e slide aprovados nos testes locais.</div>
+            <div class="box"><strong>O que falta</strong>Resolver falha de hoje no aceite GPU de <code>roll</code> (<code>35,34 dB</code> vs <code>inf</code> em <code>studio-timeline-adjust-gpu.test.ts</code>).</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 3 · Biblioteca e Proxies — EDT-124 (2 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-126</span><span class="item-title">Biblioteca de mídia, prévia da fonte e relink</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Pastas, busca, metadados, prévia, marcas I/O, inserir trecho e relink com checagem de duração/áudio.</div>
+            <div class="box"><strong>O que falta</strong>Ação explícita na interface para <strong>substituir B-roll</strong> da timeline mantendo timing e efeitos.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">INSTABILIDADE</span><span class="item-key">EDT-127</span><span class="item-title">Proxies e miniaturas com orçamento de VRAM</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Proxies AV1 CUDA/Vulkan, miniaturas GPU, invalidação por fonte e vaga cooperativa.</div>
+            <div class="box"><strong>O que falta</strong>Resolver travamento intermitente na geração consecutiva Vulkan (<code>interpolation-proxy-gpu</code>) e medir <strong>p95 do seek / frames perdidos sob carga</strong>.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 4 · IA e Legendas — EDT-129 (5 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">ACEITE REAL</span><span class="item-key">EDT-130</span><span class="item-title">Transcrição, karaokê e SRT pelo Studio</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>5 modelos editáveis, escolha de provedor (local, Faster Whisper CUDA, Groq, OpenAI), karaokê, tempos, busca, dividir/unir e SRT.</div>
+            <div class="box"><strong>O que falta</strong>Estabilizar teste SRT sob carga paralela e rodar aceites reais GPU/Groq/Faster Whisper (<code>edt130-real</code>, <code>studio-captions-groq-gpu</code>) + conferência perceptiva.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA + ACEITE</span><span class="item-key">EDT-131</span><span class="item-title">Montagem por transcrição e legenda bilíngue</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Revisão por palavra com pré-escuta, cortes vinculados reversíveis e legenda bilíngue.</div>
+            <div class="box"><strong>O que falta</strong>Sugestão automática de <strong>vícios de fala</strong> e execução do aceite real <code>studio-transcript-real-gpu.test.ts</code>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">ACEITE REAL</span><span class="item-key">EDT-132</span><span class="item-title">Reenquadramento e revisão de dois rostos</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Diálogo no Studio, intervalo, inversão, aviso de oclusão, botões para navegar às perdas e keyframe de foco.</div>
+            <div class="box"><strong>O que falta</strong>Executar aceite real em vídeo com <strong>duas pessoas distintas e oclusão real</strong> (<code>edt132-two-people.test.ts</code>) e conferir sincronia.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">BENCHMARK</span><span class="item-key">EDT-133</span><span class="item-title">Otimização da amostragem do rastreio</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Cache persistente com 3 amostras, GOPs em streaming e benchmark comparando seek vs sequencial.</div>
+            <div class="box"><strong>O que falta</strong>Integrar/validar a leitura sequencial na produção com medição de decoder/delegado GPU e oclusão real.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">ACEITE FINAL</span><span class="item-key">EDT-134</span><span class="item-title">Geração, inspeção e variantes como jobs</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Briefing, variáveis, variantes em lote, inspeção GPU, cancelamento e histórico — 11/11 testes aprovados hoje (2 GPU reais).</div>
+            <div class="box"><strong>O que falta</strong>Validar repetição após erro real do Codex CLI pelo Studio e fechar no gate completo.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 5 · Produção e Mixagem de Áudio — EDT-135 (3 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-136</span><span class="item-title">Controles de mix, fades e loudness</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Ganho em dB, fades rápidos/numéricos, papéis, ducking e normalização −14 LUFS / −1 dBTP.</div>
+            <div class="box"><strong>O que falta</strong><strong>Medidores visuais (VU/LUFS)</strong> e <strong>editor visual de envelope</strong>; corrigir teste <code>studio-mixer.test.ts:316</code> (quebrado por <code>simplePreview</code>).</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-137</span><span class="item-title">Mixer de faixas, locução e sincronismo</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Mixer por faixa (ganho, mute, solo, fades), extração de áudio e pré-escuta de SFX.</div>
+            <div class="box"><strong>O que falta</strong><strong>Gravação de locução</strong> no Studio (microfone, cancelar/retomar e alinhamento sem duplicar áudio).</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-138</span><span class="item-title">Tratamento de voz, EQ e avaliação de aceleração</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>EQ 3 bandas CUDA experimental (preview + render) e protótipo WebGPU de waveform.</div>
+            <div class="box"><strong>O que falta</strong><strong>Redução de ruído / isolamento de voz</strong> no áudio; limite de picos no EQ; empacotamento do helper ou decisão de encerramento.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 6 · Motion, Velocidade e Acabamento — EDT-139 (4 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">FALTA FEATURE</span><span class="item-key">EDT-140</span><span class="item-title">Transformação e recorte no canvas</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Arrastar/redimensionar retângulo no canvas, trava de proporção e edição CSS no painel Camadas.</div>
+            <div class="box"><strong>O que falta</strong>Controles visuais no canvas para <strong>pivô</strong>, <strong>rotação</strong>, <strong>recorte (crop)</strong>, <strong>espelhar</strong>, <strong>alinhar</strong> e <strong>distribuir</strong>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">QUEBRA GPU</span><span class="item-key">EDT-142</span><span class="item-title">Remapeamento de tempo e tom</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Curvas de velocidade, congelamento, reversão e preservar/alterar tom em Vulkan e Studio.</div>
+            <div class="box"><strong>O que falta</strong>Corrigir <code>studio-split-speed-gpu.test.ts:42</code> e validar congelamento/retomada com voz e mídia real.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">ACEITE GPU</span><span class="item-key">EDT-143</span><span class="item-title">Correção de cor e LUT na GPU</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Básico, HSL, rodas, curvas, LUT <code>.cube</code>, 4 presets e aceite Studio aprovado hoje (<code>studio-color-grade</code>).</div>
+            <div class="box"><strong>O que falta</strong>Executar <code>packages/producer/test/video-grade.test.ts</code> na RTX e conferir metadados entre preview e exportação.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">QUEBRA + LIMITES</span><span class="item-key">EDT-144</span><span class="item-title">B-roll sobreposto, máscaras e mesclagem em VRAM</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Editor de sobreposição, opacidade, desfoque, mesclagem e máscara suave aprovado hoje em <code>studio-video-overlay</code>.</div>
+            <div class="box"><strong>O que falta</strong>Corrigir <code>video-translation.test.ts:29</code>; ampliar filtros reutilizáveis e remover restrições de camadas/scripts.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 7 · Revisão iPhone e Aceite Final — EDT-145 (2 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">TESTE FÍSICO</span><span class="item-key">EDT-147</span><span class="item-title">Prévia de revisão para iPhone</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Conversão CUDA/NVENC H.264/AAC com faststart, perfil AVC e aviso de rota no Studio e CLI.</div>
+            <div class="box"><strong>O que falta</strong>Teste em <strong>iPhone físico</strong> (play, áudio e busca) com o arquivo final + <code>studio-iphone-acceptance.test.ts</code>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">ACEITE HUMANO</span><span class="item-key">EDT-148</span><span class="item-title">Aceite integrado e instalação em segundo computador</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Mistura de trilhas da raiz e reabertura do relatório de exportação.</div>
+            <div class="box"><strong>O que falta</strong>Sessão humana completa de ponta a ponta no Studio e teste real de instalação da versão publicada no <strong>2º PC</strong>.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  <details open>
+    <summary>Etapa 8 · Pós-produção Avançada — EDT-149 (4 tarefas em aberto)</summary>
+    <div class="card-grid">
+      
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">ACEITE LONGO</span><span class="item-key">EDT-151</span><span class="item-title">Detecção de cenas e sugestões de cortes longos</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Detecção Vulkan, comparação de flash em <code>libplacebo</code> e marcadores na timeline.</div>
+            <div class="box"><strong>O que falta</strong>Medir falsos cortes em <strong>dissolves e vídeo longo real</strong>, ajustar limiar e corrigir teste afetado por <code>simplePreview</code>.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-warn">ACEITE + RETOQUE</span><span class="item-key">EDT-152</span><span class="item-title">Estabilização, segmentação e retoque</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Estabilização translacional Vulkan, remoção de fundo e denoise com intensidade editável.</div>
+            <div class="box"><strong>O que falta</strong>Executar os 12 testes GPU com vídeos reais, medir VRAM e definir/entregar <strong>retoque</strong> além do denoise.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-err">ESTABILIDADE</span><span class="item-key">EDT-153</span><span class="item-title">Câmera lenta interpolada na GPU</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Fluxo óptico Vulkan no render e proxy interpolado no Studio.</div>
+            <div class="box"><strong>O que falta</strong>Resolver travamento intermitente Vulkan em gerações seguidas e validar objeto cruzando + ausência de GPU.</div>
+          </div>
+        </div>
+        <div class="item">
+          <div class="item-head"><span class="badge badge-info">DECISÃO</span><span class="item-key">EDT-156</span><span class="item-title">Descoberta de avatares e geração externa</span></div>
+          <div class="two-col">
+            <div class="box"><strong>Já existe e funciona</strong>Requisitos documentados e protótipo local aprovado 3/3.</div>
+            <div class="box"><strong>O que falta</strong>Decisão de produto (provedor, custo, consentimento) e validação com amostra real autorizada.</div>
+          </div>
+        </div>
+    </div>
+  </details>
+  </section>
+  <section id="plano">
+    <h2>5. Ordem prática para destravar e concluir</h2>
+    <div class="item">
+      <ol>
+        <li><strong>Estancar as quebras locais de hoje:</strong> limitar <code>simplePreview</code> para dimensões mínimas do encoder (≥ 192×128), corrigir <code>separate-background</code> em <code>edit.ts</code>, alinhar <code>layered-capture.ts</code> e corrigir/avaliar <code>roll</code> e emenda descontínua em GPU.</li>
+        <li><strong>Fechar o pacote quase pronto:</strong> executar os aceites reais pendentes de <code>EDT-109, 110, 112, 116, 122, 130, 132, 134, 142, 143, 151, 152, 153</code> e mover cada cartão aprovado imediatamente para Feito.</li>
+        <li><strong>Implementar as features de UI que ainda não existem:</strong> criar imagem + ocultar + agrupar/desagrupar (<code>EDT-117</code>), 46 blocos + <code>generate.ts</code> em camadas (<code>EDT-118</code>), copiar atributos + abrir subcomposição (<code>EDT-120</code>), dividir com keyframes (<code>EDT-121</code>), substituir B-roll (<code>EDT-126</code>), vícios de fala (<code>EDT-131</code>), medidores VU/LUFS + gravação de voz + ruído de áudio (<code>EDT-136/137/138</code>) e pivô/rotação/crop/espelho/alinhar no canvas (<code>EDT-140</code>).</li>
+        <li><strong>Encerrar com gate e publicação:</strong> rodar <code>node scripts/ci.ts</code> uma vez com tudo verde, testar no iPhone físico (<code>EDT-147</code>) e no 2º PC (<code>EDT-148</code>), e enviar para o <code>main</code> do GitHub.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+</body>
+</html>

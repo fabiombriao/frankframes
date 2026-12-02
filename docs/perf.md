@@ -1,5 +1,28 @@
 # Desempenho de captura (EDT-62)
 
+## Aparo e divisão de estabilização normal (EDT-121, EDT-152)
+
+No A001, RTX 4060, reprodução 1,5× a 30000/1001 fps, offset 0,137 s, voz e música, cor e sem denoise,
+o aparo de 0,25 s manteve a amostra da prévia idêntica. O quadro exportado pela rota CEF/Vulkan diferiu
+4,14 níveis RGB em 64×36, contra 15,37 antes da preservação de fase; 12.000 amostras de áudio diferiram
+301,92 para sinal médio 5.772,39. A cena sintética teve diferenças de 0,19–0,22 após divisão e 0,22 após
+aparo. Amostras limitadas não comprovam audição, decoder do Chrome, cópias internas nem pico de VRAM.
+
+## Prévia interpolada com estabilização (EDT-152)
+
+Em 2026-12-01, RTX 4060, um clipe sintético com tremor foi estabilizado por análise e proxy Vulkan;
+cinco quadros da prévia comparados ao render CEF/Vulkan completo tiveram diferença média RGB entre
+1,92 e 2,11 em amostras 64×64. O controle sem estabilização diferiu 35,16. Render de quadro único
+versus quadro do render completo diferiu 0,215. O teste cobre desligamento e desfazer.
+
+No A001 com rotação, offset 0,5 s, velocidade 0,5×, estabilização 60%, denoise 4 e ajuste de cor,
+cinco amostras 64×36 tiveram diferença média RGB de 3,25–4,74; 12.000 amostras do áudio da prévia e
+do AAC exportado diferiram em média 33,47 para sinal médio 6.810,85, sem normalização. A análise
+de movimento devolve ao host 16 bytes por par de quadros; as comparações visuais leram 13.824 bytes
+por quadro. Não foi medido pico de VRAM nem carga; não se comprova ausência de cópias internas do
+driver, decoder efetivo do Chrome ou sincronismo perceptivo. Outros formatos, reversão e fades
+ancorados ainda precisam de suporte e validação.
+
 ## Waveform e avaliação inicial de GPU (EDT-138)
 
 Em 2026-11-30, `node scripts/bench-waveform.ts out/video-3/assets/fala.mp4` leu um vídeo local de
@@ -696,6 +719,23 @@ Medição local com FFmpeg vendorizado, seno de 30 s, 48 kHz, AAC: mix integral 
 
 ### Leitura de pacotes do rastreio facial (EDT-133)
 
+Em 2026-12-01, Windows/RTX 4060, a composição local AV1 horizontal `analysis-two-faces-72s.mp4`
+foi medida no trecho de 1 a 61 s, com duas execuções por rota e modelo BlazeFace full range.
+A rota antiga por seeks levou 13,39 e 13,29 s; a rota sequencial atual levou 4,38 e 4,33 s,
+com cache de análise frio por cópia da fonte. Cada execução teve 240 amostras e 480 caixas,
+sem diferença de contagem por instante; a diferença média de centro das caixas ordenadas por X
+foi aproximadamente zero. Ambas reportaram D3D11VideoDecoder e adaptador NVIDIA. Comando:
+`node scripts/bench/face-seek-vs-sequential.ts out/bench/proxy-video3-0c4ae2a3/analysis-two-faces-72s.mp4 1 60`.
+O resultado desta máquina está em `out/bench/face-seek-vs-sequential-20261201.json`.
+São duas rodadas na mesma fonte derivada, sem controle do cache do sistema, e não comprovam
+identidade de pessoas ou comportamento com oclusões reais. Os tempos não separam o custo do
+decoder do delegado GPU; o tempo da rota sequencial inclui fechamento do navegador e da antiga
+não, e não foram medidos picos de VRAM nem cópias internas. Pacotes comprimidos e resultados
+das caixas passam pelo host. A rota antiga confere a evidência do decoder antes da inferência;
+essa verificação posterior à primeira decodificação não garante a rota antes dela.
+
+Em 2026-12-01, a listagem do FFprobe passou a ser lida em fluxo, conservando apenas os GOPs selecionados e interrompendo após o segundo keyframe posterior. No vídeo AV1 local de 64,6 s, a listagem integral tinha 1.938 linhas e 97.788 bytes; três trechos de 0,75 s nos instantes 1, 30 e 60 s conservaram os mesmos pacotes da seleção integral. A listagem integral isolada levou 66,2 ms; as chamadas em fluxo, incluindo sondagem de metadados, levaram 76,4–95,1 ms. Esses tempos não são comparáveis diretamente e não comprovam aceleração nem pico de RAM. AVC real em quatro trechos também coincidiu com a seleção anterior, e análises AVC e AV1 em cópias novas confirmaram `D3D11VideoDecoder` e adaptador NVIDIA. Pacotes comprimidos e metadados passam pelo host; o índice selecionado tem limite de um milhão de pacotes. Não foram medidas cópias internas nem perdas em oclusão prolongada.
+
 Medição local em 2026-11-30, Windows e RTX 4060. O A001 foi remuxado com cópia de pacotes AVC e rotação de contêiner zerada. Em duas execuções com cache de análise frio, `analyzeFaces(mov, 1, 60)` levou 6,579 s com uma requisição por pacote e 6,402 s com requisições agrupadas. O índice do trecho listou 1.467 pacotes e o agrupamento os acomodou em 68 intervalos planejados. O analisador pode encerrar a leitura antes de consumir todo o índice. As duas execuções confirmaram `D3D11VideoDecoder` e produziram 240 amostras e 223 detecções com SHA-256 idêntico das amostras serializadas (`e5fa39fab0968e0d227d56e1cc8ecb369819bfa73e9bbb891093cd3c85e4e1cf`). Essa comparação mede o tempo de parede da rota sequencial antes e depois do agrupamento. Ela não isola os tempos de decodificação e inferência nem compara a antiga rota de buscas no player.
 
 ### Sobreposição em VRAM (EDT-144)
@@ -736,7 +776,7 @@ RTX 4060. No A001, a diferença média da máscara entre seleção e quadros equ
 foi 0,61 na amostragem reduzida; o áudio manteve hash igual. Uma execução adicional do teste de máscara
 amostrou a VRAM **global** com `nvidia-smi` aproximadamente a cada 500 ms: 1.265 MiB antes e máximo
 observado de 1.616 MiB em 41 amostras. Os valores incluem outros processos, não isolam a memória do
-FrankFrames nem garantem capturar o pico entre amostras. A prévia normal continua sem os três efeitos;
+FrankFrames nem garantem capturar o pico entre amostras. A prévia sem interpolação continua sem os três efeitos;
 oclusão e estabilidade temporal de segmentação em cenas variadas ainda exigem aceite específico.
 Com as variáveis de GPU e mídia descritas abaixo, a rodada usou `node --test --test-concurrency=1`
 com `packages/cli/test/studio-stabilization.test.ts`, `studio-denoise.test.ts` e
@@ -759,3 +799,60 @@ node --test --test-concurrency=1 --test-skip-pattern 'FFV1 real|preview distingu
 
 O filtro seleciona a rodada acelerada. Os dois casos excluídos usam fixtures de vídeo em software
 e pertencem à suíte de compatibilidade.
+
+## Proxy interpolado — reserva de superfícies, 2026-12-01
+
+Em RTX 4060, fonte A001 1920×1080 com rotação de exibição, o teste opt-in
+`packages/producer/test/interpolation-proxy-gpu.test.ts` executou três vezes cada grafo Vulkan,
+alternando zero e oito superfícies extras, amostrando `nvidia-smi` a cada 200 ms. Os tempos incluem
+processo e espera final do amostrador. A memória é **global**, inclui desktop/outros processos e não
+garante capturar o pico real; não atribui o delta exclusivamente ao FrankFrames.
+
+| Fonte processada | Filtro | Superfícies extras | Tempos observados | VRAM global inicial → pico amostrado |
+|---|---|---:|---|---|
+| 1 s, 60 fps | interpolação | 0 | 1,26–1,28 s | 1.534–1.543 → 2.132–2.143 MiB |
+| 1 s, 60 fps | interpolação | 8 | 1,25–1,29 s | 1.534–1.539 → 2.134 MiB |
+| 2 s, 60 fps | interpolação | 0 | 1,81–1,82 s | 1.523–1.578 → 2.127–2.181 MiB |
+| 2 s, 60 fps | interpolação | 8 | 1,79–1,86 s | 1.524–1.558 → 2.130–2.158 MiB |
+| 3 s, 60 fps | interpolação | 0 | 2,17–2,38 s | 1.525–1.558 → 2.126–2.160 MiB |
+| 3 s, 60 fps | interpolação | 8 | 2,33–2,36 s | 1.519–1.556 → 2.121–2.159 MiB |
+| 1 s, 60 fps | interpolação + ruído 10 | 0 | 2,35–2,42 s | 1.524–1.558 → 2.365–2.398 MiB |
+| 1 s, 60 fps | interpolação + ruído 10 | 8 | 2,35–2,40 s | 1.518–1.556 → 2.359–2.398 MiB |
+
+Nessas amostras não houve aumento global distinguível associado às oito superfícies; isso não prova
+ausência de custo nem generaliza para 4K, outros drivers ou pressão de VRAM. O teste sintético de
+256×144 reproduziu parada sem reserva e completou com oito. Permanecem medições por processo,
+carga concorrente, projetos longos e comparação de fidelidade e seeks no Studio.
+
+Para repetir, definir `FRANKFRAMES_GPU_ACCEPTANCE=1`, `FRANKFRAMES_VRAM_BENCHMARK=1` e
+`FRANKFRAMES_ACCEPTANCE_VIDEO` para A001. `FRANKFRAMES_VRAM_DURATION` seleciona até 3 segundos;
+`FRANKFRAMES_VRAM_DENOISE=10` ativa o filtro. Executar:
+
+```powershell
+node --test --test-name-pattern='mede VRAM global de proxy' packages/producer/test/interpolation-proxy-gpu.test.ts
+```
+
+No teste de player com `FRANKFRAMES_SEEK_BENCHMARK=1` e uma composição de 1 s com A001, 30 seeks
+sequenciais em ordem variada tiveram mediana 33,28 ms, p95 35,06 ms e máximo 35,10 ms, incluindo
+a espera de pintura e automação do navegador. O Chrome headless iniciou com `--enable-gpu`, identificou
+a RTX 4060 e reportou composição e decodificação habilitadas. Os eventos consultados não identificaram
+o decoder efetivo do AV1; isso não prova decodificação na GPU nem ausência de cópias internas. O teste
+não inclui projeto longo, carga adicional, reprodução contínua ou múltiplos vídeos. Antes dessa opção,
+o Chrome headless reportou SwiftShader e decodificação por software: medições antigas de player nesse
+navegador não demonstram aceleração do player, embora o render CEF/Vulkan tenha rota própria.
+
+### EDT-111 — espera condicional de paint, experiência isolada
+
+Em 01/12/2026 foi compilado um helper separado em `out/cef-probe/defer-settle-experiment`.
+Com `FRANKFRAMES_CEF_DEFER_SETTLE=1`, somente no modo esparso com duas esperas, a inspeção
+precede o paint e a espera é dispensada quando a assinatura visual não muda. O recurso exige
+helper com `FF_CEF_DEFER_SETTLE_V1`, falha se ele não existir e permanece desligado por padrão.
+
+O teste CEF/Vulkan de cursor e fundo animado passou com a experiência ligada (12 quadros,
+quatro texturas na rodada principal e zero callbacks em software). Em uma rodada do A001
+com 1.357 quadros, AV1 standard e um worker, ambos os arquivos resultantes informaram rota
+`cef-vulkan` e tiveram SHA-256 idêntico; o padrão levou 150,61 s e o experimental 145,63 s.
+São medições únicas, sujeitas à carga da máquina, e não demonstram ganho geral ou preservação
+de todas as composições. Falta testar projetos diferentes, scripts e seletores que observem
+mutações de estilo, repetição sob condições controladas e memória/transferências; não habilitar
+por padrão com base nesse resultado. CPU e RAM continuam utilizadas na coordenação e no áudio.

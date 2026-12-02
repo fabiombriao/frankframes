@@ -26,6 +26,7 @@ export const CLOCK_SOURCE = `(() => {
   const realNow = performance.now.bind(performance);
   const realRaf = window.requestAnimationFrame.bind(window);
   const realSetTimeout = window.setTimeout.bind(window);
+  const realClearTimeout = window.clearTimeout.bind(window);
   const RealDate = Date;
   class VirtualDate extends RealDate {
     constructor(...args) {
@@ -150,10 +151,18 @@ export const CLOCK_SOURCE = `(() => {
         (error) => readyDeferred.reject(error),
       );
   };
+  // Sem fill, uma animação desaparece de getAnimations() após o fim, embora
+  // precise continuar acessível para um seek de volta à janela em que atua.
+  const knownAnimations = new Set();
   const syncAnimations = () => {
-    for (const animation of document.getAnimations()) {
-      animation.pause();
+    for (const animation of document.getAnimations()) knownAnimations.add(animation);
+    for (const animation of knownAnimations) {
       const target = animation.effect ? animation.effect.target : null;
+      if (animation.playState === "idle" || (target && target.isConnected === false)) {
+        knownAnimations.delete(animation);
+        continue;
+      }
+      animation.pause();
       animation.currentTime = Math.max(0, nowMs - scopeStart(target));
     }
   };
@@ -169,7 +178,9 @@ export const CLOCK_SOURCE = `(() => {
       const rawEnd = element.getAttribute("data-ff-end");
       const end = rawEnd === null ? Infinity : Number(rawEnd);
       const prior = hiddenByClock.get(element);
-      if (nowMs >= start && nowMs < end) {
+      // Aritmética de FPS racional pode diferir da âncora por menos de 1 nanossegundo.
+      const boundaryTime = nowMs + 0.000001;
+      if (boundaryTime >= start && boundaryTime < end) {
         if (prior) {
           element.style.setProperty("visibility", prior.value, prior.priority);
           hiddenByClock.delete(element);
@@ -320,6 +331,10 @@ export const CLOCK_SOURCE = `(() => {
     settle: settlePaint,
     syncVisibility,
     syncAnimations,
+    animationsFor(element) {
+      for (const animation of document.getAnimations()) knownAnimations.add(animation);
+      return [...knownAnimations].filter(animation => animation.playState !== "idle" && animation.effect && animation.effect.target === element);
+    },
     startLive,
     stopLive,
     setLiveBounds,
@@ -327,6 +342,8 @@ export const CLOCK_SOURCE = `(() => {
     transportHooks,
     liveHooks,
     liveErrors,
+    realSetTimeout,
+    realClearTimeout,
     now: () => nowMs,
     stage,
     seek(requestedMs) {

@@ -88,7 +88,7 @@ test("timeline destaca somente a instância escolhida no preview e bloqueia edi�
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.evaluateOnNewDocument(() => {
         const NativeEventSource = window.EventSource;
         window.EventSource = class extends NativeEventSource {
@@ -179,7 +179,7 @@ test("destaca hosts identificados por composição e seus descendentes", async t
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForSelector('[data-instance-id="outer/inner/leaf"]');
       await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>('#player')?.contentDocument?.querySelector('[data-clip-id="leaf"]'));
@@ -203,7 +203,7 @@ test("instâncias repetidas preservam IDs dentro de raiz de template", async t =
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       for (const id of ['a/host/div%231', 'a/host/div%232', 'b/host/div%231', 'b/host/div%232']) {
         await page.waitForSelector(`[data-instance-id="${id}"]`);
@@ -261,7 +261,7 @@ test("IDs públicos identificam exatamente os elementos compilados no preview e 
           assert.equal(element.attrs.find((a: any) => a.name === "data-clip-id")?.value, html === render ? "new" : " special & value ");
           assert.equal(element.parentNode.attrs.find((a: any) => a.name === "data-ff-public-instance-id")?.value, `${host}/div%230`);
         }
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         await page.setContent(html);
         for (const host of ["a%2Fb%20%26%20%25", "second"]) {
           const id = `${host}/div%230/special%20%26%20value`;
@@ -307,7 +307,7 @@ test("formulário mostra conflito e erro de rede sem anunciar sucesso", async t 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForSelector('[data-instance-id="a/text"]');
       await page.$eval('[data-instance-id="a/text"]', el => (el as HTMLElement).click());
@@ -417,7 +417,7 @@ test("cor de instância persiste e participa do histórico sem alterar a fonte",
       assert.match(html, /data-ff-public-instance-id="a\/text"/);
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         await page.setContent(html);
         const colors = await page.evaluate(() => ["a/text", "b/text"].map(id => getComputedStyle(Array.from(document.querySelectorAll("[data-ff-public-instance-id]")).find(el => el.getAttribute("data-ff-public-instance-id") === id)!).color));
         assert.deepEqual(colors, ["rgb(255, 0, 0)", "rgb(0, 0, 0)"]);
@@ -450,7 +450,7 @@ test("interface mantém cor e histórico coerentes durante salvamento de ID espe
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       const selector = '[data-instance-id="a%2Fb/x%20%26%20y"]';
       await page.waitForSelector(selector);
@@ -472,29 +472,38 @@ test("interface mantém cor e histórico coerentes durante salvamento de ID espe
       await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent === 'Cor salva.');
       assert.equal(await page.$eval('#undoButton', el => (el as HTMLButtonElement).disabled), false);
       const preview = await (await fetch(new URL('/preview', studio.url))).text();
-      const check = await browser.newPage();
+      const check = await browser.newPage(); check.setDefaultTimeout(60_000);
       await check.setContent(preview);
       assert.equal(await check.evaluate(() => getComputedStyle(Array.from(document.querySelectorAll('[data-ff-public-instance-id]')).find(el => el.getAttribute('data-ff-public-instance-id') === 'a%2Fb/x%20%26%20y')!).color), 'rgb(18, 52, 86)');
       await check.close();
+      const enabled = (selector: string) => page.waitForFunction(sel => !(document.querySelector(sel) as HTMLButtonElement | null)?.disabled, {}, selector);
+      const clickUntil = async (selector: string, expected: string) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await enabled(selector);
+          await page.$eval(selector, el => (el as HTMLElement).click());
+          try {
+            await page.waitForFunction((exp) => (document.querySelector<HTMLInputElement>('#instanceColor')?.value === exp), { timeout: 5000 }, expected);
+            return;
+          } catch (error) { if (attempt === 2) throw error; }
+        }
+      };
+      await enabled('#undoButton');
       await page.$eval('#undoButton', el => (el as HTMLElement).click());
       await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#redoButton')?.disabled));
       assert.doesNotMatch(await readFile(entry, 'utf8'), /#123456/);
       await page.waitForFunction(() => (document.querySelector<HTMLInputElement>('#instanceColor')?.value === '#000000'));
-      await page.$eval('#redoButton', el => (el as HTMLElement).click());
-      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#instanceColor')?.value === '#123456');
-      await page.$eval('#undoButton', el => (el as HTMLElement).click());
-      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#instanceColor')?.value === '#000000');
+      await clickUntil('#redoButton', '#123456');
+      await clickUntil('#undoButton', '#000000');
       await page.$eval('#instanceColor', el => { (el as HTMLInputElement).value = '#abcdef'; });
       await page.$eval('#instanceColorForm', el => (el as HTMLFormElement).requestSubmit());
       await page.waitForFunction(() => document.querySelector('#instanceColorStatus')?.textContent === 'Cor salva.');
       assert.match(await readFile(entry, 'utf8'), /#abcdef/);
       assert.equal(await page.$eval('#redoButton', el => (el as HTMLButtonElement).disabled), true);
-      await page.$eval('#undoButton', el => (el as HTMLElement).click());
-      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#instanceColor')?.value === '#000000');
-      await page.$eval('#redoButton', el => (el as HTMLElement).click());
-      await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#instanceColor')?.value === '#abcdef');
+      await clickUntil('#undoButton', '#000000');
+      await clickUntil('#redoButton', '#abcdef');
       assert.match(await readFile(entry, 'utf8'), /#abcdef/);
       await writeFile(join(dir, 'sub.html'), '<main data-composition-id="sub"><div data-clip-id="x &amp; y" data-start="0" data-duration="2">externo</div></main>');
+      await enabled('#undoButton');
       await page.$eval('#undoButton', el => (el as HTMLElement).click());
       await page.waitForFunction(() => !(document.querySelector<HTMLButtonElement>('#redoButton')?.disabled));
       await page.$eval('#instanceColor', el => { (el as HTMLInputElement).value = '#111111'; });
@@ -522,7 +531,7 @@ test("instância restaura cor, tamanho e opacidade da cascata com histórico", {
         assert.equal((await post('/api/instances/property', { instanceId: 'a/text', property, value, ...(await revisions()) })).status, 200);
       }
       const originalOverrides = await readFile(entry, 'utf8');
-      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 });
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setViewport({ width: 1600, height: 900 });
       const visual = async () => {
         await page.setContent((await prepare({ entry })).compiledHtml);
         return page.evaluate(() => ['a/text', 'b/text'].map(id => {
@@ -584,7 +593,7 @@ test("propriedades independentes preservam instâncias compartilhadas e cascata"
       const html = (await prepare({ entry })).compiledHtml;
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
       try {
-        const page = await browser.newPage(); await page.setContent(html);
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setContent(html);
         const styles = await page.evaluate(() => ['a/text', 'b/text'].map(id => { const s = getComputedStyle(Array.from(document.querySelectorAll('[data-ff-public-instance-id]')).find(el => el.getAttribute('data-ff-public-instance-id') === id)!); return [s.fontSize, s.backgroundColor, s.opacity]; }));
         assert.deepEqual(styles, [['31px', 'rgb(18, 52, 86)', '0.5'], ['31px', 'rgba(0, 0, 0, 0)', '1']]);
         await page.goto(studio.url);

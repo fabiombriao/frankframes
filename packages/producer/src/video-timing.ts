@@ -2,6 +2,21 @@
 import { sourceTimeAt, timeOfFrame } from "@frankframes/contract";
 import type { Fps, SpeedCurve } from "@frankframes/contract";
 
+/** Quadros da grade da composição cujos instantes estão na janela do clipe. */
+export function visibleFrameSpan(start: number, duration: number, fps: Fps): { first: number; count: number } {
+  // O relógio da composição considera 1 ns de tolerância nas bordas de visibilidade.
+  const first = Math.max(0, Math.ceil((start - 1e-9) * fps.num / fps.den));
+  const end = Math.ceil((start + duration - 1e-9) * fps.num / fps.den);
+  return { first, count: Math.max(0, end - first) };
+}
+
+/** Fase visual independente do relógio de áudio de um vídeo aparado ou dividido. */
+export function visualSpeedCurve(timing: { playbackRate: number; speedCurve?: SpeedCurve; videoPhase?: { elapsed: number; duration: number } }): SpeedCurve | undefined {
+  if (timing.speedCurve) return timing.speedCurve;
+  if (!timing.videoPhase) return undefined;
+  return { elapsed: timing.videoPhase.elapsed, points: [{ time: 0, rate: timing.playbackRate }, { time: timing.videoPhase.duration, rate: timing.playbackRate }] };
+}
+
 /** Fase na grade original da curva, conservada quando um clip é dividido. */
 export function curveFrameWindow(duration: number, offset: number, curve: SpeedCurve, reverse: boolean, fps: Fps) {
   const perSecond = fps.num / fps.den;
@@ -18,7 +33,7 @@ export function curveFrameWindow(duration: number, offset: number, curve: SpeedC
 
 /** Planeja a grade de uma fonte independentemente das demais fontes da cena. */
 export function planVideoFrames(
-  timing: { start: number; offset: number; duration: number; playbackRate: number; speedCurve?: SpeedCurve; freezeFrame?: true; reversePlayback?: true },
+  timing: { start: number; offset: number; duration: number; playbackRate: number; speedCurve?: SpeedCurve; videoPhase?: { elapsed: number; duration: number }; freezeFrame?: true; reversePlayback?: true },
   fps: Fps, first: number, end: number, startFrame: number,
   videoClock?: { fps: Fps; sourceStartSeconds: number },
   sampleFps?: Fps,
@@ -39,7 +54,8 @@ export function planVideoFrames(
   }
   const frameSeconds = sourceFps.den / sourceFps.num;
   const framesPerSecond = sourceFps.num / sourceFps.den;
-  const window = timing.speedCurve && curveFrameWindow(timing.duration, timing.offset, timing.speedCurve, timing.reversePlayback === true, sourceFps);
+  const curve = visualSpeedCurve(timing);
+  const window = curve && curveFrameWindow(timing.duration, timing.offset, curve, timing.reversePlayback === true, sourceFps);
   const seekFrame = window?.first ?? Math.round(timing.offset / frameSeconds);
   if (timing.freezeFrame) return { seekFrame, sourceEnd: seekFrame + 1, requested: [{ raw: 0, output: 0 }] };
   const maxFrame = window ? window.last - window.first : Math.max(0, Math.ceil(timing.duration * timing.playbackRate / frameSeconds - 1e-9) - 1);
@@ -48,8 +64,8 @@ export function planVideoFrames(
   for (let frame = first; frame < end; frame += 1) {
     const seconds = sourceStartSeconds + timeOfFrame(frame + startFrame, fps);
     const local = seconds - timing.start;
-    const sample = timing.speedCurve && window ?
-      Math.floor(sourceTimeAt(timing.speedCurve.elapsed + local, 1, timing.speedCurve.points) * framesPerSecond + 1e-9) - window.advanceBefore :
+    const sample = curve && window ?
+      Math.floor(sourceTimeAt(curve.elapsed + local, 1, curve.points) * framesPerSecond + 1e-9) - window.advanceBefore :
       Math.floor(local * timing.playbackRate * framesPerSecond + phaseTolerance);
     const raw = Math.max(0, Math.min(maxFrame, sample));
     if (raw !== requested.at(-1)?.raw) requested.push({ raw, output: frame - first });

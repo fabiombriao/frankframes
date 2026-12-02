@@ -70,6 +70,8 @@ function explicit(config: ProviderConfig): Transcriber | undefined {
  * Só faz `stat` dos arquivos locais; nunca baixa nem chama installLocalModel.
  */
 export async function resolveProvider(config: ProviderConfig = {}): Promise<Transcriber> {
+  if (config.provider !== undefined && !["local", "faster-whisper", "groq", "openai-compatible"].includes(config.provider))
+    throw new TranscribeError("E_TRANSCRIBE_UNAVAILABLE", "Provedor de transcrição inválido.");
   if (config.provider === "faster-whisper") {
     if (!config.fasterWhisper) throw new TranscribeError("E_TRANSCRIBE_UNAVAILABLE", "Configure python, modelPath e cudaPaths para Faster Whisper.");
     return withLanguage(createFasterWhisper(config.fasterWhisper), config.language);

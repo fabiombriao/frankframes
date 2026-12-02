@@ -169,7 +169,7 @@ test("interface: curva densa com janela permite editar extensão e reabrir", {ti
   let studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="a"]');
     await page.focus('.clip-bar[data-clip-id="a"]'); await page.keyboard.press('Enter');
     await page.select('.kf-prop', 'volume');

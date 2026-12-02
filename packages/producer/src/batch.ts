@@ -6,7 +6,8 @@ import type { Preset, VideoCodec } from "@frankframes/encode";
 import { defaultWorkerCount } from "@frankframes/engine";
 import type { ErrorPayload } from "./errors.ts";
 import { toErrorPayload } from "./errors.ts";
-import { RenderError, renderComposition } from "./render.ts";
+import { RenderError } from "./render.ts";
+import { renderComposition } from "./render-policy.ts";
 import type { RenderOptions, RenderResult, RenderStage } from "./render.ts";
 import { VARIABLE_KEY } from "./variables.ts";
 
@@ -215,6 +216,7 @@ export interface BatchJobReport {
   elapsedMs: number;
   frames?: number;
   durationSeconds?: number;
+  videoRoute?: RenderResult["videoRoute"];
   warnings?: string[];
   error?: ErrorPayload;
 }
@@ -290,6 +292,7 @@ export async function runBatch(options: RunBatchOptions): Promise<BatchReport> {
         elapsedMs: Date.now() - jobStarted,
         frames: result.frames,
         durationSeconds: result.durationSeconds,
+        ...(result.videoRoute === undefined ? {} : { videoRoute: result.videoRoute }),
         warnings: result.warnings,
       };
     } catch (error) {

@@ -5,6 +5,7 @@ import { join, resolve as absolute } from "node:path";
 import { promisify } from "node:util";
 import type { SpeedCurve } from "@frankframes/contract";
 import { removeOrWarn } from "./cleanup.ts";
+import { hasShaderFailure } from "./shader-errors.ts";
 
 const run = promisify(execFile);
 
@@ -12,10 +13,10 @@ const run = promisify(execFile);
  * Como `execFile`, mas só resolve ou rejeita depois que o processo saiu. No abort o Node rejeita na hora do kill, com o filho
  * ainda vivo e com arquivos abertos; quem limpa a saída em seguida esbarra em EBUSY (Windows) ou em arquivo novo.
  */
-function runUntilExit(file: string, args: string[], options: { maxBuffer: number; cwd?: string; signal?: AbortSignal }, customShader = false): Promise<void> {
+export function runUntilExit(file: string, args: string[], options: { maxBuffer: number; cwd?: string; signal?: AbortSignal }, customShader = false): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = execFile(file, args, options, (error, _, stderr) => {
-      const failure = error ?? (customShader && /shaderc.*error|shader compilation failed|Failed parsing.*shader/i.test(stderr) ? new Error("O filtro de correção de cor falhou no preview Vulkan.") : null);
+      const failure = error ?? (customShader && hasShaderFailure(stderr) ? new Error("O filtro de correção de cor falhou no preview Vulkan.") : null);
       const settle = (): void => (failure === null ? resolve() : reject(failure));
       // Falha ao subir o processo (sem pid) ou já saiu: nada a esperar.
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) settle();
@@ -47,6 +48,8 @@ export interface MediaManifestEntry extends VideoTiming {
   frameCount: number;
   /** Deslocamento na grade da curva original. */
   advanceBefore?: number;
+  /** Derivado de vídeo sem áudio: FPS da fonte interpolada e fase em segundos da timeline. */
+  videoProxy?: { fps: number; elapsed: number; timelineClock?: true; firstTimelineFrame?: number };
 }
 
 export interface MediaManifest {
@@ -176,7 +179,8 @@ export function parseVideoProbe(json: string, file: string): VideoProbe {
   if (typeof width !== "number" || typeof height !== "number" || !(width > 0) || !(height > 0)) {
     throw new Error(`dimensões inválidas em ${file}: ${String(width)}x${String(height)}`);
   }
-  const rawDuration = raw.format?.duration ?? stream.duration;
+  const streamDuration = Number(stream.duration);
+  const rawDuration = Number.isFinite(streamDuration) && streamDuration > 0 ? stream.duration : raw.format?.duration;
   const duration = Number(rawDuration);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error(`duração inválida em ${file}: ${String(rawDuration)}`);
 
@@ -208,7 +212,7 @@ export async function probeVideo(ffprobe: string, file: string, signal?: AbortSi
     "-select_streams",
     "v:0",
     "-show_entries",
-    "stream=width,height:stream_side_data=side_data_type,displaymatrix:format=duration",
+    "stream=width,height,duration:stream_side_data=side_data_type,displaymatrix:format=duration",
     "-of",
     "json",
     "--",
@@ -217,8 +221,35 @@ export async function probeVideo(ffprobe: string, file: string, signal?: AbortSi
   return parseVideoProbe(stdout, file);
 }
 
+/** Duração da primeira faixa de vídeo, sem exigir que a matriz de orientação seja suportada. */
+export async function probeVideoDuration(ffprobe: string, file: string, signal?: AbortSignal): Promise<number> {
+  const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries",
+    "stream=duration:format=duration", "-of", "json", "--", file], signal !== undefined ? { signal } : {});
+  let raw: { streams?: Array<{duration?: unknown}>; format?: {duration?: unknown} };
+  try { raw = JSON.parse(stdout) as typeof raw; }
+  catch { throw new Error(`saída do ffprobe não é JSON em ${file}`); }
+  if (!Array.isArray(raw?.streams) || !raw.streams[0]) throw new Error(`sem trilha de vídeo em ${file}`);
+  const track = Number(raw.streams[0].duration);
+  const duration = Number.isFinite(track) && track > 0 ? track : Number(raw.format?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error(`duração inválida em ${file}`);
+  return duration;
+}
+
+/** Duração da primeira faixa de áudio; usa o contêiner se a faixa não informar duração. */
+export async function probeAudioDuration(ffprobe: string, file: string, signal?: AbortSignal): Promise<number> {
+  const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries",
+    "stream=duration:format=duration", "-of", "json", "--", file], signal !== undefined ? { signal } : {});
+  let raw: { streams?: Array<{duration?: unknown}>; format?: {duration?: unknown} };
+  try { raw = JSON.parse(stdout) as typeof raw; } catch { throw new Error(`saída do ffprobe não é JSON em ${file}`); }
+  if (!Array.isArray(raw?.streams) || !raw.streams[0]) throw new Error(`sem trilha de áudio em ${file}`);
+  const track = Number(raw.streams[0].duration);
+  const duration = Number.isFinite(track) && track > 0 ? track : Number(raw.format?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error(`duração inválida em ${file}`);
+  return duration;
+}
+
 /** Sonda vídeo e presença de áudio em uma única execução, preservando o parser público. */
-export async function probeVideoWithAudio(ffprobe: string, file: string, signal?: AbortSignal, containerMetadataOnly = false): Promise<{ video: VideoProbe; hasAudio: boolean }> {
+export async function probeVideoWithAudio(ffprobe: string, file: string, signal?: AbortSignal, containerMetadataOnly = false): Promise<{ video: VideoProbe; hasAudio: boolean; audioDuration?: number }> {
   const { stdout } = await run(ffprobe, [
     "-v", "error", ...(containerMetadataOnly ? ["-nofind_stream_info"] : []), "-show_entries",
     "stream=codec_type,width,height,duration:stream_side_data=side_data_type,displaymatrix:format=duration",
@@ -235,9 +266,12 @@ export async function probeVideoWithAudio(ffprobe: string, file: string, signal?
     throw new Error("resposta de streams inválida");
   }
   const video = raw.streams.find((stream: { codec_type: string }) => stream.codec_type === "video");
+  const audio = raw.streams.find((stream: { codec_type: string }) => stream.codec_type === "audio") as { duration?: unknown } | undefined;
+  const audioDuration = Number(audio?.duration);
   return {
     video: parseVideoProbe(JSON.stringify({ streams: video === undefined ? [] : [video], format: raw.format }), file),
-    hasAudio: raw.streams.some((stream: { codec_type: string }) => stream.codec_type === "audio"),
+    hasAudio: audio !== undefined,
+    ...(Number.isFinite(audioDuration) && audioDuration > 0 ? { audioDuration } : {}),
   };
 }
 
@@ -291,7 +325,7 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
   const cuda = options.cudaFilters !== undefined;
   const grade = options.colorGrade;
   const edge = options.thumbnailMaxEdge;
-  if (edge !== undefined && (!Number.isSafeInteger(edge) || edge < 2 || edge > 512 || grade || vulkan)) {
+  if (edge !== undefined && (!Number.isSafeInteger(edge) || edge < 2 || edge > 512 || grade)) {
     throw new Error("Configuração da miniatura inválida.");
   }
   if (cuda && (vulkan || grade)) throw new Error("O preview CUDA não combina os filtros de outra rota.");
@@ -303,7 +337,8 @@ export async function extractFrames(options: ExtractOptions): Promise<{ frameCou
     (options.duration === undefined ? "" : `:end_pts=${firstPtsAt(cudaWindow + options.duration)}`);
   const thumbnailScale = `w='min(${edge},iw)':h='min(${edge},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
   const filters = edge !== undefined
-    ? cuda ? ["format=cuda", ...options.cudaFilters!, `scale_cuda=${thumbnailScale}:format=nv12`, "hwdownload", "format=nv12"]
+    ? vulkan ? [...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"]
+      : cuda ? ["format=cuda", ...options.cudaFilters!, `scale_cuda=${thumbnailScale}:format=nv12`, "hwdownload", "format=nv12"]
       : [`scale=${thumbnailScale}`]
     : vulkan ? [`fps=${rate}`, `trim=start_frame=${offsetFrame}`, "setpts=PTS-STARTPTS",
     ...options.vulkanFilters!, "libplacebo=format=rgba", "hwdownload", "format=rgba"]

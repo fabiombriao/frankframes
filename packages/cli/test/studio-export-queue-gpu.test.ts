@@ -1,7 +1,8 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { createReadStream, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -54,7 +55,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
     } = {}) => {
       const response = await fetch(new URL("/api/export", server.url), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output, ...(settings.frameRange ? { enqueue: true, targetVideoBitrate: 900_000 } : {}),
+        body: JSON.stringify({ preset: "draft", strictVram: output !== "master.mp4", vram: output !== "master.mp4", output, ...(settings.frameRange ? { enqueue: true, targetVideoBitrate: 900_000 } : {}),
           ...(settings.coverFrame === undefined ? {} : { enqueue: true }), ...settings }),
       });
       const body = await response.json();
@@ -62,6 +63,12 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       return body as { id: string; output: string };
     };
     try {
+      const hashSource = async () => { const hash = createHash("sha256"); for await (const chunk of createReadStream(join(dir, "source.mp4"))) hash.update(chunk as Buffer); return hash.digest("hex"); };
+      const originalHash = await hashSource();
+      const sourceAttempt = await fetch(new URL("/api/export", server.url), { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ preset: "draft", strictVram: true, vram: true, output: "source.mp4", overwrite: true }) });
+      assert.equal(sourceAttempt.status, 400, await sourceAttempt.text());
+      assert.equal((await state()).length, 0);
       await start("master.mp4", { targetVideoBitrate: 900_000 });
       await start("trecho.mp4", { frameRange: { startFrame: 6, endFrame: 10 }, omitCaptions: true, outputSize: { width: 384, height: 256 }, outputFps: { num: 15, den: 1 } });
       await start("ocupado.mp4", { frameRange: { startFrame: 10, endFrame: 11 } });
@@ -109,6 +116,7 @@ test("fila do Studio exporta em CEF/Vulkan com legendas opcionais e preserva des
       assert.equal(await readFile(join(dir, "ocupado.mp4"), "utf8"), "publicado externamente");
       assert.equal(await readFile(entry, "utf8"), withColor);
       assert.equal(await readFile(join(dir, "alternativa.html"), "utf8"), alternate);
+      assert.equal(await hashSource(), originalHash);
       assert.equal((await readdir(dir)).some(name => name.includes(".partial") || name === "cancelada.mp4"), false);
       const tracks = (name: string): Array<Record<string, number | string>> => JSON.parse(execFileSync(ffprobe, ["-v", "error", "-nofind_stream_info", "-show_entries",
         "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,duration,nb_frames,color_space,color_transfer,color_primaries,color_range", "-of", "json", join(dir, name)], { encoding: "utf8" })).streams;

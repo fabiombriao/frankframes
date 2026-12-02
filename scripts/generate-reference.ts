@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CODES } from "@frankframes/contract";
 import { EDIT_ERROR_CODES, FRAMES_ERROR_CODES, GOLDEN_ERROR_CODES, PREVIEW_AUDIO_ERROR_CODES, RENDER_ERROR_CODES } from "@frankframes/producer";
-import { FAILURE_ERROR_CODES, PLATFORM_ERROR_CODES } from "@frankframes/engine";
+import { ENGINE_DIAGNOSTIC_CODES, FAILURE_ERROR_CODES, PLATFORM_ERROR_CODES } from "@frankframes/engine";
 import { TRANSCRIBE_ERROR_CODES } from "@frankframes/transcribe";
 import { POLICY_CODES } from "@frankframes/encode";
 import { PRODUCER_DIAGNOSTIC_CODES } from "../packages/producer/src/diagnostic-codes.ts";
@@ -22,6 +22,7 @@ export function renderReference(): string {
     ...FRAMES_ERROR_CODES.map((code): [string, string] => [code, "frames"]),
     ...[...GENERATE_ERROR_CODES, ...GENERATE_REPAIR_CODES].map((code): [string, string] => [code, "geração"]),
     ...FAILURE_ERROR_CODES.map((code): [string, string] => [code, "render"]),
+    ...ENGINE_DIAGNOSTIC_CODES.map((code): [string, string] => [code, "engine"]),
     ...PLATFORM_ERROR_CODES.map((code): [string, string] => [code, "plataforma"]),
     ...GOLDEN_ERROR_CODES.map((code): [string, string] => [code, "plataforma"]),
     ...EDIT_ERROR_CODES.map((code): [string, string] => [code, "edição"]),

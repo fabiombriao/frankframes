@@ -35,7 +35,7 @@ test("atalhos de mute e solo atuam só na faixa selecionada e são reversíveis"
     const studio = await startStudio({ entry, rememberProject: false });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setRequestInterception(true);
       page.on("request", request => { if (new URL(request.url()).pathname === "/preview") void request.respond({ status: 200, contentType: "text/html", body: "<!doctype html>" }); else void request.continue(); });
       await page.goto(studio.url);
@@ -158,7 +158,7 @@ test("interface edita ganho e mute e restaura valores ao reabrir", { timeout: 45
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setViewport({ width: 1600, height: 900 });
       await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks input[type=number]');
@@ -392,7 +392,7 @@ test("mute de voz no mixer restaura música na pré-escuta e participa do histó
       return level(1.4) / level(0.3);
     };
     try {
-      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks fieldset input[data-mixer-mute]');
       await page.click('details.mixer-panel summary');
       const before = await ratio(); assert.ok(before < 0.5, String(before));
@@ -424,7 +424,7 @@ test("fades da faixa visual verificam áudio, preservam clips e histórico", { t
     const get = async () => (await (await fetch(new URL('/api/composition', studio.url))).json()) as any;
     try {
       const rev = (await get()).revision;
-      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url);
       await page.click('details.mixer-panel summary'); await page.waitForSelector('[data-track-fade-in]');
       await page.type('[data-track-fade-in]', '0.5'); await page.type('[data-track-fade-out]', '0.5'); await page.click('#mixerTracks fieldset button');
       await page.waitForFunction(async () => (await (await fetch('/api/composition')).json()).clips?.some((c: any) => c.id === 'v' && c.fadeIn === 0.5));
@@ -466,7 +466,7 @@ test("limpar solos preserva o mixer e desfaz em uma operação", { timeout: 4500
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setViewport({ width: 1600, height: 900 });
       await page.goto(studio.url);
       await page.waitForSelector('#mixerTracks input[type=number]');
@@ -515,7 +515,7 @@ test("reativar faixas preserva mixer e amostras, histórico e reabertura", { tim
       return pcm16Level(data);
     };
     try {
-      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url); await page.click('details.mixer-panel summary');
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setViewport({ width: 1600, height: 900 }); await page.goto(studio.url); await page.click('details.mixer-panel summary');
       assert.equal(await level(), 0);
       const stale = (await get()).revision;
       await page.waitForFunction(() => {

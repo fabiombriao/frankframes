@@ -4,7 +4,171 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 
 ## Próxima versão
 
-- O Studio recusa aparos de vídeo invertido com fase fracionária que poderiam deslocar quadros, preservando o arquivo e o histórico (EDT-121, proteção parcial).
+- Fase visual de taxa constante não separa trechos contíguos da mesma fonte no CEF/Vulkan; roll e divisão preservam os quadros sem reencode do intervalo (EDT-121/122).
+
+- Prévia NVIDIA não envia fontes menores que 192×128 ao `av1_vulkan`; o proxy recusa esse tamanho com diagnóstico explícito e a prévia simples usa extração de quadros (EDT-127).
+
+- Fundo separado de vidro aceita translação estática em X, Y e diagonal por `transform` ou `translate` (EDT-116).
+
+- Studio avisa sobre a última palavra que ultrapassa o áudio, limita a legenda ao trecho e impede corte de precisão incerta; cortes por transcrição preservam a precisão dos tempos vinculados (EDT-130/131).
+
+- Prévia NVIDIA de vídeo simples compatível, inclusive rotacionado ou espelhado, usa proxy temporal AV1 em Vulkan, sem extração de JPEG por quadro nessa rota (EDT-127).
+
+- Correção de cor e LUT em vídeo simples compatível usam proxy Vulkan; o Studio invalida a prévia ao detectar alteração ou remoção da LUT (EDT-127/143).
+
+- Congelamento próximo do fim da fonte preserva o último quadro em vez de gerar uma janela vazia no render CEF/Vulkan (EDT-142).
+
+- Recuperação de transações pendentes acompanha renomeação da pasta no mesmo volume quando sua identidade é comprovada; cópias e journals inconsistentes são recusados. Índices de histórico inválidos ou divergentes são preservados antes de uma nova edição (EDT-125).
+
+- Prévia NVIDIA aplica redução de ruído em clipes compatíveis com velocidade constante, sem exigir interpolação ou estabilização (EDT-152).
+
+- APIs públicas serializam trabalhos de vídeo concorrentes dentro da mesma reserva GPU; miniaturas em cache permanecem disponíveis (EDT-103/127).
+
+- API pública de detecção de cenas Vulkan aguarda a vaga GPU e permite cancelamento na fila (EDT-151).
+
+- Proxy interpolado recusa janela além da faixa visual mesmo com áudio mais longo (EDT-127).
+
+- API pública de proxies aguarda a vaga GPU e recusa fonte alterada enquanto espera (EDT-127).
+
+- API pública de revisão iPhone compartilha a vaga GPU e aceita cancelamento durante espera (EDT-147).
+
+- API pública de inspeção de quadros aguarda a vaga GPU e aceita cancelamento na fila (EDT-112).
+
+- API pública de rastreio aguarda a mesma vaga GPU do Studio e aceita cancelamento na fila (EDT-133).
+
+- Inspeção de quadros calcula percentuais pela faixa de vídeo, mesmo quando o áudio é mais longo (EDT-112).
+
+- Doctor e setup avisam quando o helper CEF não anuncia isolamento de cache (EDT-103).
+
+- API pública serializa renders GPU concorrentes mesmo quando compartilham a reserva reentrante (EDT-103).
+
+- Helper CEF usa raiz de cache isolada por execução no diretório temporário (EDT-103).
+
+- Lotes do CLI limitam renders CEF/Vulkan simultâneos a um e avisam ao solicitar concorrência maior (EDT-103).
+
+- Relink verifica a primeira faixa de áudio embutida em vídeo quando a duração está disponível (EDT-126).
+
+- API pública de render compartilha a vaga cooperativa de GPU com CLI e Studio, evitando disputa entre processos atualizados (EDT-103).
+
+- Medição de áudio e vídeo prioriza a duração da primeira faixa, evitando aceitar uma mídia curta apenas porque o contêiner é mais longo (EDT-126).
+
+- Relink de áudio valida a janela original de fade e de curva de velocidade antes de aceitar uma fonte curta (EDT-126).
+
+- Relink verifica a janela original necessária à interpolação ou estabilização de vídeo aparado, inclusive interpolação invertida (EDT-126).
+
+- Snapshot de vídeo preserva a intensidade de remoção de fundo (EDT-120).
+
+- Snapshot de vídeo preserva congelamento de quadro e máscara de sobreposição (EDT-120).
+
+- Snapshot de vídeo preserva correção de cor e captura LUT local em arquivo independente com undo/redo transacional (EDT-120).
+
+- Snapshot de vídeo preserva interpolação de quadros e a janela original em clipes aparados (EDT-120).
+
+- Snapshot de vídeo preserva redução de ruído e estabilização, incluindo janela de estabilização aparada (EDT-120).
+
+- Snapshot preserva a reversão de áudio/vídeo e a janela visual de vídeo aparado (EDT-120).
+
+- Snapshot de áudio ou vídeo simples preserva a curva de velocidade capturada, mesmo após alterar o original (EDT-120).
+
+- Snapshot de áudio ou vídeo conserva a opção de preservar o tom ao mudar a velocidade (EDT-120).
+
+- O mixer reúne metades contínuas com a mesma janela e curva de automação, evitando reiniciar o áudio na emenda (EDT-121).
+
+- Clipes adjacentes com borda fracionária não ganham sobreposição artificial por arredondamento de milissegundos; o relógio usa tolerância de um nanossegundo na troca (EDT-121).
+
+- Divisão fracionária preserva maior precisão no offset da mídia, nas âncoras de animação e volume e nas referências de transição (EDT-121).
+
+- Proxies interpolados NVIDIA interrompem a geração ao detectar falha explícita de shader, mesmo sem correção de cor ou estabilização; não publicam o resultado defeituoso (EDT-127/153).
+
+- O Studio não inicia geração de proxy se a mídia foi trocada ou removida enquanto aguardava a GPU (EDT-127).
+- Proxy aguardando a GPU continua marcado como ocupado; pedidos duplicados ou de desativação não liberam sua reserva (EDT-127).
+- Pontos de perda do rastreio agora permitem navegar ao quadro correspondente durante a revisão, com listagem gradual e invalidação quando o projeto muda (EDT-132/133).
+- A análise de reenquadramento mostra por lado os momentos amostrados sem rosto para orientar a revisão do foco (EDT-132/133).
+- O reenquadramento avisa quando uma pessoa fica sem detecção, preservando o aviso após aplicar e reabrir o projeto (EDT-132/133).
+- Aceite de GPU cobre dois rostos reais em cena composta, oclusão simulada e duas inversões dos painéis (EDT-132, parcial).
+- A inserção de efeito sonoro mantém a posição e o volume do clique mesmo se o carregamento ou a fila demorarem (EDT-157).
+- Legendas do CLI são publicadas por temporário exclusivo e renomeação; cancelamento preserva saída anterior e destinos simbólicos são recusados (EDT-130).
+- A saída de legendas do CLI é recusada quando aponta à mídia original, inclusive por links, evitando sobrescrevê-la por engano (EDT-130).
+- O CLI de legendas respeita `--out` e a resolução antes da mídia e rejeita saída ou resolução inválidas antes de transcrever (EDT-130).
+- A API recusa provedor de transcrição inválido, e o CLI usa a URL e a chave configuradas para provedor explícito compatível com OpenAI (EDT-130).
+- O CLI oferece Faster Whisper CUDA para transcrever e gerar legendas, respeitando o provedor escolhido e recusando nomes inválidos (EDT-130, parcial).
+- Transcrição e geração de legendas locais no CLI aguardam a vaga de GPU compartilhada e aceitam cancelamento sem iniciar o provedor (EDT-130, parcial).
+- A captura recusa fundo anterior quando scripts ou seletores CSS podem observar sua ocultação, evitando alterar a composição exportada (EDT-144, parcial).
+- A captura CEF possui experiência opt-in de espera condicional de paint; permanece desativada por padrão e exige helper compatível (EDT-111, experimental).
+- O relógio restaura animações CSS finitas sem preenchimento ao voltar a agulha; a reordenação considera seus keyframes e o valor original, inclusive com atraso e depois do término (EDT-117).
+- CEF/Vulkan compõe um retângulo sólido estático atrás do vídeo e evita que ele apareça na frente; elementos anteriores com `z-index` positivo continuam acima (EDT-144, parcial).
+- O rastreio facial lê o índice de pacotes em fluxo e encerra a sondagem após os GOPs necessários, sem carregar a listagem inteira na RAM (EDT-133, parcial).
+- A geração automática espera a vaga compartilhada apenas para renderizar e inspecionar o rascunho, com cancelamento durante a espera (EDT-134, parcial).
+- O cancelamento de inspeção de geração interrompe também a espera pela vaga de GPU (EDT-134).
+- Studios e comandos `render`, `frames`, `reframe` e `iphone-review` do CLI em processos distintos do mesmo usuário compartilham uma vaga cooperativa para vídeo; cancelamento e encerramento liberam a espera (EDT-127/147, parcial).
+- Inserção de mídia da biblioteca recusa fonte trocada ou removida durante a medição, sem gravar a edição (EDT-126).
+- A validação de transações recusa journal dentro do projeto mesmo quando o diretório começa com `..` (EDT-125).
+- Aplicar legendas comuns ou traduzidas reconfere a mídia após a espera pela fila, evitando gravar resultado de uma fonte já substituída (EDT-130).
+- A comparação de flash usa redução e cálculo de diferença em Vulkan, com 16 bytes por par; o espaçamento dos pares evita reutilizar o quadro anterior (EDT-151, parcial).
+- A análise de movimento da estabilização recusa falhas de shader mesmo com processo bem-sucedido e pacote aparentemente válido (EDT-152).
+- A inspeção Vulkan recusa erros de shader mesmo com código de saída zero ou pacote vazio, em vez de informar quadro ausente ou métricas inválidas (EDT-112).
+- A detecção Vulkan de cenas informa erro se o shader falhar mesmo quando o FFmpeg termina com sucesso, em vez de retornar uma análise vazia (EDT-151).
+- A inspeção Vulkan aplica rotação e espelhamento e remove a matriz de orientação já aplicada, evitando PNGs girados duas vezes; métricas e imagem continuam compartilhando a decodificação (EDT-112, parcial).
+- A detecção principal de cenas reduz os quadros com libplacebo em Vulkan para preservar o enquadramento; a comparação de flashes mantém a escala anterior enquanto sua fidelidade é investigada (EDT-151, parcial).
+- Miniaturas de fontes espelhadas usam Vulkan para orientar e reduzir o quadro na NVIDIA; a imagem reduzida é lida para gerar JPEG no host (EDT-127, parcial).
+- A prévia convencional seleciona extração Vulkan na NVIDIA mesmo sem efeitos; proxies criados anteriormente em CPU também são decodificados na GPU, com falha explícita em vez de fallback. Os JPEGs ainda passam pelo host (EDT-103, EDT-127, parcial).
+- A prévia convencional e a exportação CEF/Vulkan aplicam espelhamento após a rotação; outras combinações de efeitos ainda têm restrições (EDT-103, parcial).
+- Ctrl+C/Ctrl+V preserva o instantâneo de parâmetros de áudio e vídeo locais simples mesmo após editar o clip original; ambos continuam referenciando a mesma mídia (EDT-120, parcial).
+- A sondagem do diálogo de exportação informa CPU apenas com ausência de GPU comprovada e mantém o erro para inventário inconclusivo (EDT-103, EDT-110, parcial).
+- A referência de diagnósticos inclui códigos existentes de GPU, fila, proxies, áudio e revisão; a varredura distingue prefixos de códigos completos (EDT-80, EDT-103).
+- Sondagem GPU inconclusiva no Studio retorna `E_GPU_POLICY` sem iniciar export; o CLI também informa esse código em JSON quando a rota é incompatível (EDT-103, EDT-110).
+- A API pública e o lote do produtor exigem CEF/Vulkan estrito quando detectam NVIDIA e recusam software ou codec incompatível nessa condição (EDT-103, EDT-110, parcial).
+- O servidor de exportação do Studio seleciona CEF/Vulkan estrito quando detecta NVIDIA, mesmo para pedidos antigos com VRAM desativada; CPU só é selecionada após ausência de GPU confirmada (EDT-103, EDT-110, parcial).
+- O CLI de render e lote exige CEF/Vulkan em NVIDIA detectada, inclusive com `--layered` sem `--vram`; recusa software e codecs incompatíveis nessa condição e informa a rota efetiva (EDT-103, EDT-110, parcial).
+- Cartão de múltiplas classes com vidro `blur(px)` estático compatível pode ter o fundo separado, inclusive com opacidade total explícita; opacidade parcial e transformações fora do subconjunto suportado são recusadas (EDT-116, parcial).
+- O produtor também recusa destino igual a mídia da composição antes da preparação e volta a verificar antes da publicação, incluindo render iniciado pelo CLI (EDT-146, parcial).
+- O Studio recusa na admissão uma exportação cujo destino seja mídia de áudio ou vídeo da composição, inclusive subcomposição e hard link existente (EDT-146, parcial).
+- A captura recusa vídeo de base transladado quando há elemento visível atrás dele, evitando exportação que omita esse elemento (EDT-103, EDT-144, parcial).
+- Vídeo de base opaco transladado agora preserva fundo sólido ou textura compatível em CEF/Vulkan, inclusive com segunda fonte sobreposta (EDT-103, EDT-144, parcial).
+- Fundos JPEG, PNG e WebP locais estáticos compatíveis podem ser compostos sob vídeo com opacidade animada na rota CEF/Vulkan; imagens animadas são recusadas, exigem helper atualizado e carregamento da imagem usa memória do navegador (EDT-103, EDT-144, parcial).
+- CEF/Vulkan compõe opacidade animada e translação do vídeo de fundo sobre cor sólida, inclusive com sobreposições compatíveis, sem retirar a composição de vídeo da GPU; cenários mais complexos continuam recusados (EDT-103, EDT-144, parcial).
+- Gradientes estáticos e cores translúcidas compatíveis em `html`, `body` e raiz podem ser combinados como fundo para vídeo com opacidade animada usando uma textura CEF/Vulkan (EDT-103, EDT-144, parcial).
+- Sobreposição simples com dois vídeos transladados preserva a base transparente; o shader de translação também aceita exportação de um único quadro (EDT-103, EDT-144).
+- Separar áudio de vídeo agora preserva automação de volume e keyframes visuais, incluindo a janela de automação de clipes aparados (EDT-137).
+
+- Exportações AAC por intervalo preservam até 100 ms de contexto anterior ao início para evitar perda de áudio na primeira janela do encoder, sem alterar a duração do trecho (EDT-136, EDT-146).
+- O slip verifica a janela completa necessária à estabilização ou interpolação ao medir a mídia, evitando aceitar um trecho cujo efeito avançaria além do fim do arquivo (EDT-122).
+- Slip com curva de velocidade variável usa deslocamentos simétricos: avançar e voltar a mesma quantidade de quadros restaura a janela da fonte (EDT-122).
+- Os atalhos do Studio voltam a funcionar assim que a prévia recarregada fica interativa, mesmo enquanto imagens ou outros recursos ainda carregam (EDT-123).
+- Aparo e divisão de vídeo estabilizado em reprodução normal preservam a janela original da estabilização e a fase dos quadros, inclusive em velocidades e FPS fracionários; voz aparada reposiciona o ducking (EDT-121, EDT-152, parcial).
+- O Studio usa um proxy AV1 interpolado em Vulkan para prévia de clipes compatíveis, com streaming por intervalo, busca nos dois sentidos e cache por fonte, janela, FPS e qualidade (EDT-127, EDT-153, parcial).
+- A prévia pode mostrar estabilização translacional em clipes compatíveis, com análise e composição Vulkan, preservando velocidade constante, offset e FPS fracionário; sem interpolação e fora de 1×, o denoise temporal ainda não é incluído (EDT-152, parcial).
+- Clipes invertidos sem denoise e sem fase ancorada também podem usar a prévia estabilizada (EDT-152, parcial).
+- Aparo de clipe interpolado preserva a janela original da estabilização na prévia e na exportação, inclusive em reprodução invertida sem denoise (EDT-121, EDT-152).
+- Exportações estabilizadas de um único quadro preservam o efeito; o supervisor CEF também rejeita falhas de compilação de shader mesmo quando o processo termina com sucesso (EDT-152).
+- A prévia Vulkan distingue falhas reais de shader de relatórios de compilação com zero erros, evitando rejeições incorretas (EDT-143, EDT-152).
+- O Studio considera os limites de animações CSS com curvas padrão de `z-index` em irmãos ao reordenar, inclusive animações finitas que mantêm o estado final; outros casos animados continuam recusados com aviso (EDT-117).
+- A prévia interpolada também aplica correção de cor; erro de shader ou ausência prolongada de avanço interrompe a geração sem publicar cache inválido (EDT-127, EDT-143, EDT-153, parcial).
+- Sobreposição, opacidade, máscara e desfoque podem ser visualizados junto da câmera lenta interpolada na prévia do Studio (EDT-144, EDT-153, parcial).
+- A prévia interpolada aceita redução de ruído usando o mesmo filtro Vulkan do render e invalida o cache ao mudar a intensidade (EDT-152, EDT-153, parcial).
+- O gerador de proxy interpolado reserva superfícies Vulkan extras; travamentos intermitentes ainda ocorrem e seguem em investigação (EDT-127, EDT-153, parcial).
+- A validação de proxies novos e em cache encerra o FFmpeg após 60 segundos sem avanço de quadro (EDT-127).
+- Em máquina comprovadamente sem GPU, o gerador prevê interpolação em CPU; o aceite nessa configuração ainda está pendente (EDT-127, EDT-153, parcial).
+- A geração de proxy CUDA volta a sondar dimensões em fontes MPEG-4 antes de iniciar o NVDEC (EDT-127).
+- O primeiro aparo final de vídeo invertido com curva de velocidade preserva a posição da fonte e a janela de áudio, permitindo restaurar a borda até a duração original (EDT-121, EDT-142, parcial).
+- Esse aparo também preserva keyframes de volume, fades e ducking de música, com ou sem preservação de tom (EDT-121, parcial).
+- Ao aparar a borda final de voz invertida com curva, o trecho conservado mantém o áudio e o ducking usa a nova duração da voz (EDT-121, parcial).
+- O primeiro aparo inicial dentro de fade também aceita voz em vídeo invertido com curva, preservando a fala, a automação e a janela de ducking (EDT-121, parcial).
+- A divisão e o aparo inicial de vídeo em velocidade constante preservam a fase visual também sem efeitos e quando o FPS da fonte difere do da composição, evitando deslocar quadros; a fase permanece ao desligar denoise ou estabilização (EDT-121/152, parcial).
+- Estender o início de vídeo normal preserva a fase visual; extensão anterior à janela de áudio acelerado ou de estabilização é recusada até conservar esses processamentos (EDT-121, parcial).
+- O aparo inicial de mídia normal com áudio acelerado mantém a janela original do processamento, inclusive com voz e automação, evitando alterar o som do trecho restante (EDT-121, parcial).
+- O inspetor permite mudar o papel de áudio em clipes com janela ancorada, inclusive após aparo acelerado, preservando histórico e ducking (EDT-137, parcial).
+- O mixer mantém consistente a janela de áudio invertido quando a fonte é curta, e o aparo de áudio isolado invertido preserva essa janela; o cache de prévia foi atualizado (EDT-121, parcial).
+- A sondagem da exportação avisa no Studio quando a janela solicitada de vídeo, áudio isolado ou embutido excede a duração informada da fonte, incluindo janelas de processamento suportadas (EDT-126, parcial).
+- O diálogo individual e o lote verificam cobertura de mídia antes de iniciar e avisam sobre fontes curtas; a exportação repete a verificação (EDT-126, parcial).
+- O aparo fracionário de vídeo invertido preserva a fase visual e a janela de áudio na prévia e na exportação; permite divisão e aparo da borda final com fase preservada (EDT-121, parcial).
+- O primeiro aparo final de vídeo invertido constante cria as janelas visual e de áudio e reposiciona a fonte para conservar o trecho (EDT-121, parcial).
+- A exportação Vulkan preserva o contexto de interpolação entre partes contínuas da mesma mídia e qualidade, evitando repetição de quadro na divisão (EDT-153, parcial).
+- O aparo inicial de vídeo interpolado, inclusive invertido, preserva a janela original para fluxo óptico e áudio, mantendo o trecho visível e o histórico (EDT-153, parcial).
+- A borda final de vídeo interpolado pode ser ajustada e restaurada dentro da janela original, inclusive com fades e reprodução invertida; o primeiro corte invertido cria a janela necessária (EDT-153, parcial).
+- A divisão de vídeo interpolado invertido preserva a janela de fluxo óptico e áudio nas duas metades (EDT-153, parcial).
+- A divisão de mídia com velocidade alterada preserva a janela de processamento de áudio, inclusive sem fade (EDT-121, parcial).
+- O cache de quadros da prévia diferencia a sequência de filtros Vulkan, evitando reutilizar imagens processadas com outro filtro (EDT-153, parcial).
 
 - O aparo dentro de fade aceita áudio invertido e vídeo invertido com curva de velocidade, preservando a janela original (EDT-121, parcial).
 
@@ -106,7 +270,7 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - A galeria de transições do Studio mostra previews e aceita arrastar um preset para o clipe que entra, com validação da composição e Desfazer (EDT-141).
 - O inspetor mostra a curva de interpolação entre keyframes, edita Bézier pelo gráfico e copia movimento visual entre clipes com um único Desfazer (EDT-141).
 
-- Studio oferece revisão de cortes por palavra na transcrição. É possível ouvir a fala original e os saltos sugeridos, e cancelar voltando ao ponto inicial do player (EDT-131).
+- Studio oferece revisão de cortes por palavra na transcrição. É possível ouvir a fala original e os saltos sugeridos, e cancelar voltando ao ponto inicial do player. A revisão também recusa mídia substituída antes da seleção de palavras (EDT-131).
 - Studio aplica cortes confirmados na transcrição em uma operação reversível, incluindo mídia vinculada, legendas geradas e seus destaques por palavra (EDT-131).
 - Studio gera legendas bilíngues por frase quando o provedor tem tradução configurada. O texto original, a tradução e os tempos dos cues permanecem editáveis (EDT-131).
 - A regressão de paridade entre preview e exportação de legendas usa CEF/Vulkan com aceite de GPU habilitado.
@@ -510,6 +674,14 @@ FrankFrames — proprietário (ver `LICENSE`). Versões seguem `MAJOR.MINOR.PATC
 - Studio: preserva espaços e quebras do texto importado de SRT durante edição e exportação (EDT-130).
 
 - Studio: Ctrl+C captura snapshot independente para clips simples, com colagem reversível e fallback explícito por referência para dependências não suportadas.
+- Studio: snapshot de áudio e vídeo local preserva keyframes visuais e automação de volume, mantendo a referência ao arquivo de mídia (EDT-120).
+- Studio: snapshot de imagem local simples preserva estilo e keyframes após alteração ou exclusão do clip original; o arquivo de imagem continua compartilhado (EDT-120).
+- Studio: copiar um clip vinculado compatível captura o grupo inteiro e cola com novo vínculo, sincronismo e undo em grupo; faixas bloqueadas recusam a operação integralmente (EDT-120).
+- Studio: snapshots de clips simples preservam presets de movimento e janelas de animação, volume e fade após aparo (EDT-120).
+- Studio: snapshot de grupo vinculado preserva referências e transições entre membros, inclusive janela ancorada após aparo; parceiro externo é recusado (EDT-120).
+- Studio: snapshot de bloco compatível captura HTML e CSS isolado no momento da cópia e cria arquivo independente com histórico transacional (EDT-120).
+- Studio: snapshot de áudio ou vídeo preserva os ganhos do equalizador ao copiar e colar (EDT-120).
+- Studio: separa fundo com vidro e translação horizontal estática inteira em cartões multiclasse compatíveis; identifica fundos gerados como “Fundo” (EDT-116).
 - Studio: ajuste do tamanho base da fonte da faixa de legendas com histórico e validação (EDT-130).
 
 - Studio: ajuste da distância da faixa de legendas à borda inferior, com histórico e validação de CSS.

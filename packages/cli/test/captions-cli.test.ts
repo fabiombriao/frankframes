@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, link, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
@@ -53,6 +53,51 @@ async function runCaptions(t: TestContext, reply: unknown, extra: string[] = [])
 }
 
 const SEGMENTS = [{ start: 0, end: 1.5, text: "olá mundo", no_speech_prob: 0.01 }];
+
+test("captions nunca sobrescreve a mídia escolhida como saída, inclusive por link físico", async t => {
+  let calls = 0, replaceOutput: (() => Promise<void>) | undefined;
+  const server = createServer((request, response) => {
+    calls++; request.resume(); request.on("end", () => { void (async () => {
+      await replaceOutput?.(); response.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({text:"olá mundo",segments:SEGMENTS}));
+    })(); });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const dir = await tempDir(t, "ff-captions-source-"), audio = join(dir, "audio.wav"), alias = join(dir, "alias.html"), late = join(dir, "late.html");
+  const original = Buffer.from("mídia original de teste"); await writeFile(audio, original); await link(audio, alias);
+  try {
+    const env = {...process.env, OPENAI_API_KEY:"teste", OPENAI_BASE_URL:`http://127.0.0.1:${(server.address() as AddressInfo).port}`, GROQ_API_KEY:""};
+    for (const output of [audio, alias]) {
+      await assert.rejects(run(process.execPath, [CLI, "captions", audio, "-o", output], {cwd:dir,env}));
+      assert.deepEqual(await readFile(audio), original); assert.equal(calls, 0);
+    }
+    replaceOutput = async () => { await link(audio, late); };
+    await assert.rejects(run(process.execPath, [CLI, "captions", audio, "-o", late], {cwd:dir,env}));
+    assert.equal(calls, 1); assert.deepEqual(await readFile(audio), original);
+    await unlink(late);
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test("captions aplica --size antes da mídia e respeita --out", async t => {
+  let calls = 0;
+  const server = createServer((request, response) => {
+    calls++; request.resume(); request.on("end", () => response.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({text:"olá mundo",segments:SEGMENTS})));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const dir = await tempDir(t, "ff-captions-options-"), audio = join(dir, "audio.wav"), output = join(dir, "escolhida.html");
+  await writeFile(audio, Buffer.alloc(44));
+  try {
+    const env = {...process.env, OPENAI_API_KEY:"teste", OPENAI_BASE_URL:`http://127.0.0.1:${(server.address() as AddressInfo).port}`, GROQ_API_KEY:""};
+    await run(process.execPath, [CLI, "captions", "--size", "1080x1920", "--out", output, audio], {cwd:dir, env});
+    const composition = loadComposition(await readFile(output, "utf8"));
+    assert.deepEqual([composition.width,composition.height], [1080,1920]);
+    await assert.rejects(access(join(dir,"legenda.html")), {code:"ENOENT"});
+    assert.equal(calls, 1);
+    for (const options of [["--size"], ["--size", "0x1920"], ["--size", "abc"], ["--out"], ["-o", "--size", "1080x1920"]]) {
+      await assert.rejects(run(process.execPath, [CLI,"captions",audio,...options], {cwd:dir,env}));
+      assert.equal(calls, 1, `argumentos inválidos não devem transcrever: ${options.join(' ')}`);
+    }
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+});
 
 test("captions com tempo por palavra sai em karaokê e a linha diz quantas palavras (EDT-93)", { timeout: 120_000 }, async (t) => {
   // A palavra em branco não acende: a contagem é a do producer, não o tamanho da lista do provedor.

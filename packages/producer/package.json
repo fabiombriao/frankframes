@@ -5,7 +5,8 @@
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./video-gpu-policy": "./src/video-gpu-policy.ts"
   },
   "dependencies": {
     "@frankframes/contract": "*",

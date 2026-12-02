@@ -34,7 +34,7 @@ test("inspetor salva intensidade de retoque de vídeo e permite desligar após r
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setRequestInterception(true);
       page.on("request", req => {
         if (new URL(req.url()).pathname === "/preview") void req.respond({ status: 200, contentType: "text/html", body: "<!doctype html>" });
@@ -57,6 +57,33 @@ test("inspetor salva intensidade de retoque de vídeo e permite desligar após r
       assert.equal(await value(), "4.5");
       await save("0");
       assert.equal(loadComposition(await readFile(entry, "utf8")).clips[0]?.videoDenoise, undefined);
+    } finally { await browser.close(); await studio.close(); }
+  });
+});
+
+test("inspetor informa se a prévia realmente mostra a redução de ruído", async t => {
+  const chrome = await resolveChrome().catch(() => null);
+  if (!chrome) return t.skip("Chrome indisponível");
+  await withTempDir("ff-denoise-status-", async dir => {
+    const entry = join(dir, "index.html"); await writeFile(entry, html('data-video-denoise="4"'));
+    const studio = await startStudio({ entry });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setRequestInterception(true);
+      page.on("request", req => {
+        const url = new URL(req.url());
+        if (url.pathname === "/preview") {
+          const proxy = url.searchParams.get("proxy") === "1" ? ',"videoProxy":{"fps":24,"elapsed":0}' : "";
+          const ready = url.searchParams.get("fail") === "1" ? 'new Promise((_,reject)=>setTimeout(()=>reject(new Error("falha")),100))' : "Promise.resolve()";
+          void req.respond({ status: 200, contentType: "text/html", body: `<!doctype html><script>window.__ff={ready:${ready}};window.__ffMedia={clips:[{"clipId":"v"${proxy}}]}</script>` });
+        } else void req.continue();
+      });
+      await page.goto(studio.url); await page.locator('.clip-bar[data-clip-id="v"]').click();
+      await page.waitForFunction(() => document.querySelector("#denoisePreviewStatus")?.textContent?.includes("não aparece"));
+      await page.$eval("#player", frame => { (frame as HTMLIFrameElement).src = "/preview?proxy=1"; });
+      await page.waitForFunction(() => document.querySelector("#denoisePreviewStatus")?.textContent?.includes("aplicada"));
+      await page.$eval("#player", frame => { (frame as HTMLIFrameElement).src = "/preview?proxy=1&fail=1"; });
+      await page.waitForFunction(() => document.querySelector("#denoisePreviewStatus")?.textContent?.includes("Não foi possível confirmar"));
     } finally { await browser.close(); await studio.close(); }
   });
 });

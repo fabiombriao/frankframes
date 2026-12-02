@@ -1,12 +1,12 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { EncodePolicyError, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
+import { renderComposition, resolveFfmpeg, toErrorPayload, createIphoneReview, mergeSubCompositions, physicalVideoGpuPolicy, validVulkanVideoBitrate, MAX_VULKAN_VIDEO_BITRATE, validVulkanOutputFps, validVulkanOutputSize, MAX_VULKAN_OUTPUT_EDGE } from "@frankframes/producer";
 import type { ErrorPayload, FfmpegPair, RenderOptions, RenderResult, RenderStage } from "@frankframes/producer";
 import { EditError, readCompositionFrameRange } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
@@ -115,6 +115,8 @@ export interface ExporterOptions {
   /** Padrão: a guarda de licença que o `frankframes render` usa. */
   guard?: (options: { pair: FfmpegPair; codec: VideoCodec; onWarning?: (warning: string) => void }) => Promise<void>;
   resolveFfmpeg?: () => Promise<FfmpegPair>;
+  /** Inventário físico injetável para testes. */
+  detectGpu?: () => Promise<"nvidia" | "cpu">;
   onEvent?: (job: ExportJob) => void;
 }
 
@@ -170,6 +172,12 @@ export async function openExportFile(file: string): Promise<void> {
     if (process.platform === "win32") child.once("spawn", () => resolve());
     else child.once("close", code => code === 0 ? resolve() : reject(new ExportError(500, "E_EXPORT_OPEN_FAILED", `não foi possível abrir o arquivo (${command}: ${String(code)})`)));
   });
+}
+
+/** `realpath` de um caminho que pode não existir; outros erros de FS continuam falhando. */
+async function realpathIfExists(path: string): Promise<string | undefined> {
+  try { return await realpath(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
 }
 
 function fail(code: string, message: string, diagnostics?: unknown): never {
@@ -230,6 +238,29 @@ async function outputAvailable(output: string, overwrite: boolean): Promise<void
 
 const fingerprint = (source: string): string => createHash("sha256").update(source).digest("hex");
 const pathKey = (file: string): string => process.platform === "win32" ? file.toLowerCase() : file;
+
+async function protectSourceMedia(entry: string, source: string, output: string): Promise<void> {
+  const merged = await mergeSubCompositions(source, dirname(entry), entry, undefined, undefined, undefined, true);
+  const composition = loadComposition(merged.html, { trustedCompiled: true });
+  const sources: string[] = [];
+  const walk = (clips: typeof composition.clips): void => {
+    for (const clip of clips) {
+      if ((clip.tag === "video" || clip.tag === "audio") && clip.mediaSrc && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(clip.mediaSrc)) sources.push(resolve(dirname(entry), clip.mediaSrc));
+      walk(clip.children);
+    }
+  };
+  walk(composition.clips);
+  const outputReal = await realpathIfExists(output);
+  const outputStat = outputReal === undefined ? undefined : await stat(outputReal);
+  for (const file of sources) {
+    const sourceReal = await realpathIfExists(file);
+    const sourceStat = sourceReal === undefined ? undefined : await stat(sourceReal);
+    if (pathKey(file) === pathKey(output) || (sourceReal !== undefined && outputReal !== undefined && pathKey(sourceReal) === pathKey(outputReal)) ||
+        (sourceStat && outputStat && sourceStat.ino !== 0 && sourceStat.dev === outputStat.dev && sourceStat.ino === outputStat.ino)) {
+      fail("E_EXPORT_OUTPUT_INVALID", "o destino não pode substituir uma mídia usada pela composição");
+    }
+  }
+}
 
 async function captureRevision(entry: string, source: string): Promise<Map<string, string>> {
   const sources = new Map([[entry, Promise.resolve(source)]]);
@@ -384,6 +415,11 @@ export function createExporter(options: ExporterOptions): Exporter {
     if (request.strictVram !== undefined && typeof request.strictVram !== "boolean") fail("E_BODY_INVALID", '"strictVram" precisa ser booleano');
     if (request.omitCaptions !== undefined && typeof request.omitCaptions !== "boolean") fail("E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
     if (request.strictVram === true && request.vram !== true) fail("E_BODY_INVALID", '"strictVram" exige "vram"');
+    let gpuRoute: "nvidia" | "cpu";
+    try { gpuRoute = await (options.detectGpu ?? (() => physicalVideoGpuPolicy("FRAMES")))(); }
+    catch (error) { throw new ExportError(503, "E_GPU_POLICY", `Não foi possível selecionar a rota de vídeo: ${toErrorPayload(error).message}`); }
+    if (gpuRoute === "nvidia" && codec !== "av1") fail("E_EXPORT_GPU_CODEC", "GPU física detectada: escolha AV1 para exportar com CEF/Vulkan estrito");
+    request = { ...request, vram: gpuRoute === "nvidia", strictVram: gpuRoute === "nvidia" };
     const strictAv1 = codec === "av1" && request.strictVram === true && request.vram === true;
     const coverFrame = request.coverFrame;
     if (coverFrame !== undefined && (typeof coverFrame !== "number" || !Number.isSafeInteger(coverFrame) || coverFrame < 0 || coverFrame === Number.MAX_SAFE_INTEGER ||
@@ -432,6 +468,8 @@ export function createExporter(options: ExporterOptions): Exporter {
         composition.diagnostics,
       );
     }
+
+    await protectSourceMedia(sourceEntry, source, output);
 
     if (batchItem?.useSelection) {
       if (frameRange !== undefined) fail("E_FRAME_RANGE", "escolha um intervalo explícito ou use as marcas salvas da sequência");
@@ -490,6 +528,11 @@ export function createExporter(options: ExporterOptions): Exporter {
         ...(frameRange === undefined ? {} : { frameRange }),
         ...(readSource === undefined ? {} : { readSource, overwrite }),
         signal,
+        onWarning: warning => {
+          const job = find(id);
+          if (active?.id !== id || job?.status !== "running" || job.warnings.includes(warning)) return;
+          publish(id, { warnings: [...job.warnings, warning] });
+        },
         onProgress: (stage, percent, message) => {
           if (active?.id !== id || find(id)?.status !== "running") return;
           publish(id, { stage, percent, message: message ?? null });

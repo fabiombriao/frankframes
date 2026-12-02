@@ -8,10 +8,60 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
 import { buildCaptionComposition, readCaptionFile, resolveFfmpeg } from "@frankframes/producer";
+import { fileDigest } from "@frankframes/engine";
 import { compareA001Quality } from "../../../scripts/bench/a001-quality.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import type { ExportJob } from "../src/studio-export.ts";
 import { startStudio } from "../src/studio-server.ts";
+
+test("EDT-131: transcrição Groq real orienta corte não destrutivo com voz real",{timeout:180000},async t=>{
+  const fixture=process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
+  if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1"||process.env.FRANKFRAMES_GROQ_ACCEPTANCE!=="1"||!fixture)return t.skip("requer aceite GPU, Groq e vídeo autorizado");
+  const dir=await tempDir(t,"ff-transcript-groq-real-"),media=join(dir,"source.mov"),entry=join(dir,"index.html");await copyFile(fixture,media);
+  const initialHash=await fileDigest(media);
+  const duration=Number(process.env.FRANKFRAMES_TRANSCRIPT_SECONDS??'2.6');assert.ok(Number.isFinite(duration)&&duration>=1&&duration<=10);
+  const source=`<main data-composition-id="c" data-width="320" data-height="180" data-fps="30" data-duration="${duration}" data-audio-normalization="false"><video data-clip-id="v" data-ff-link-group="g" src="source.mov" data-duration="${duration}" data-has-audio="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><audio data-clip-id="a" data-ff-link-group="g" src="source.mov" data-duration="${duration}"></audio></main>`;
+  await writeFile(entry,source);const studio=await startStudio({entry,rememberProject:false,audioCacheDir:join(dir,'audio'),proxyCacheDir:join(dir,'proxy')});
+  const post=(path:string,body:object)=>fetch(new URL(path,studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const render=async(name:string,startFrame:number)=>{
+    const output=join(dir,name),request=await post('/api/export',{output,preset:'draft',vram:true,strictVram:true,frameRange:{startFrame,endFrame:startFrame+6}});
+    assert.equal(request.status,202,await request.clone().text());const deadline=Date.now()+65000;
+    for(;;){const {job}=await (await fetch(new URL('/api/export',studio.url))).json() as {job:ExportJob};
+      if(job.status==='done'){assert.deepEqual([job.result?.videoRoute,job.result?.frames,job.result?.hasAudio],['cef-vulkan',6,true]);return output;}
+      assert.ok(Date.now()<deadline&&(job.status==='queued'||job.status==='running'),JSON.stringify(job));await delay(150);}
+  };
+  try{
+    const response=await post('/api/transcribe',{clipId:'a',provider:'groq',language:'pt'});assert.equal(response.status,200,await response.clone().text());
+    const session=await response.json() as {token:string;revision:string;clipId:string;words:Array<{start:number;end:number}>;provider:string};
+    assert.equal(session.provider,'groq');assert.ok(session.words.length>=2,'reconhecimento não retornou palavras suficientes');
+    const untouchedHistory=await (await fetch(new URL('/api/history',studio.url))).text();
+    const initialReview=await post('/api/transcribe/review',{...session,selected:[]});assert.equal(initialReview.status,200,await initialReview.clone().text());
+    const {words}=await initialReview.json() as {words:Array<{index:number;start:number;end:number}>};
+    let selected:number|undefined,cut:{startFrame:number;endFrame:number}|undefined;
+    for(const word of words.filter(word=>word.start>.2&&word.end<duration-.4)){
+      const attempt=await post('/api/transcribe/review',{...session,selected:[word.index]});if(!attempt.ok)continue;
+      const data=await attempt.json() as {cuts:Array<{startFrame:number;endFrame:number}>};const candidate=data.cuts[0];
+      if(data.cuts.length===1&&candidate&&candidate.startFrame>5&&candidate.endFrame+6<=Math.floor(duration*30)){selected=word.index;cut=candidate;break;}
+    }
+    assert.ok(selected!==undefined&&cut,'nenhuma palavra permitiu corte e comparação no trecho');
+    t.diagnostic(JSON.stringify({selectedIndex:selected,cutFrames:cut,wordCount:words.length}));
+    assert.equal(await readFile(entry,'utf8'),source);assert.equal(await fileDigest(media),initialHash);assert.equal(await (await fetch(new URL('/api/history',studio.url))).text(),untouchedHistory);
+    const before=await render('before.mp4',cut.endFrame);
+    const applied=await post('/api/transcribe/cuts',{...session,selected:[selected]});assert.equal(applied.status,200,await applied.clone().text());
+    const edited=await readFile(entry,'utf8');assert.notEqual(edited,source);
+    const after=await render('after.mp4',cut.startFrame);
+    const pair=await resolveFfmpeg(),compared=await compareA001Quality({candidate:after,comparison:before,sceneStarts:[0]},pair);
+    assert.equal(compared.frames,6);t.diagnostic(JSON.stringify({wordCount:words.length,cutFrames:cut,minimumFrameDb:compared.scenes[0]!.minimumFrameDb,videoReadbackBytes:compared.videoReadbackBytes}));
+    const psnr=compared.scenes[0]!.minimumFrameDb;assert.ok(psnr==='inf'||Number(psnr)>30,JSON.stringify(compared.scenes));
+    const pcm=(file:string)=>execFileSync(pair.ffmpeg,['-v','error','-i',file,'-vn','-ac','1','-ar','48000','-f','s16le','pipe:1'],{maxBuffer:200000});
+    const a=pcm(before),b=pcm(after);assert.equal(a.length,b.length);let error=0,signal=0;const count=a.length/2;
+    for(let i=0;i<count;i++){const x=a.readInt16LE(i*2),y=b.readInt16LE(i*2);error+=Math.abs(x-y);signal+=Math.abs(x);}
+    t.diagnostic(JSON.stringify({audioSamples:count,meanDifference:error/count,meanSignal:signal/count}));
+    assert.ok(count>=9000&&signal/count>100);assert.ok(error/signal<.15,`diferença relativa de áudio ${error/signal}`);
+    assert.equal(await fileDigest(media),initialHash);assert.equal((await post('/api/undo',{})).status,200);assert.equal(await readFile(entry,'utf8'),source);
+    assert.equal((await post('/api/redo',{})).status,200);assert.equal(await readFile(entry,'utf8'),edited);
+  }finally{await studio.close();}
+});
 
 test("EDT-131: corte de transcrição preserva mídia real, legendas e quadros pela GPU", {timeout:180000}, async t => {
   const project = process.env.FRANKFRAMES_PODCAST_LEGACY_PROJECT;

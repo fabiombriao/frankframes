@@ -3,12 +3,17 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { MediaRotationError, extractFrames, openSessionFor, probeVideo, resolveChrome, startServer } from "@frankframes/engine";
+import { MediaRotationError, extractFrames, fileDigest, frameCacheKey, jpegSize, openSessionFor, probeVideo, resolveChrome, startServer } from "@frankframes/engine";
 import { RenderError, prepare } from "../src/render.ts";
+import { renderComposition } from "../src/render-policy.ts";
+import { vulkanRotation } from "../src/layered-vram.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
+import { createVideoThumbnailer } from "../src/thumbnail.ts";
+import { inspectFrames } from "../src/frames.ts";
+import { physicalVideoGpuPolicy } from "../src/video-gpu-policy.ts";
 import type { FfmpegPair } from "../src/ffmpeg.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
@@ -70,10 +75,11 @@ async function chromeOrSkip(t: TestContext): Promise<boolean> {
   }
 }
 
-/** Gera o vídeo 160x96 e regrava só o contêiner com a Display Matrix pedida (mpeg4: nada de libx264). */
+/** Gera o vídeo 160x96 e regrava só o contêiner com a Display Matrix pedida. */
 async function makeVideo(pair: FfmpegPair, dir: string, name: string, flags: string[]): Promise<string> {
   const base = join(dir, `${name}-base.mp4`);
-  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-y", base]);
+  const encoder = await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4";
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", encoder, "-pix_fmt", "yuv420p", "-y", base]);
   const out = join(dir, `${name}.mp4`);
   await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", ...flags, "-i", base, "-c", "copy", "-y", out]);
   return out;
@@ -210,6 +216,170 @@ test("render e preview mostram o frame na mesma orientação do frame extraído"
       await session.close();
       await server.close();
     }
+  }
+});
+
+test("prévia Vulkan respeita espelhamento com quatro rotações", { timeout: 120_000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE em GPU NVIDIA");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-vulkan-mirror-");
+  const base = join(dir, "base.mp4");
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-y", base], { windowsHide: true });
+  const rotations = [0, 90, 180, 270];
+  const oldHome = process.env.FRANKFRAMES_HOME;
+  process.env.FRANKFRAMES_HOME = join(dir, "home");
+  try {
+    for (const angle of rotations) {
+      const file = join(dir, `mirror-${angle}.mp4`), entry = join(dir, `mirror-${angle}.html`);
+      await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", String(angle), "-display_vflip", "-i", base, "-c", "copy", "-y", file], { windowsHide: true });
+      const info = await probeVideo(pair.ffprobe, file); assert.equal(info.mirrored, true);
+      await writeFile(entry, composition(`<video data-clip-id="v" data-start="0" data-duration="0.2" src="mirror-${angle}.mp4"></video>`).replace('data-duration="1"', 'data-duration="0.2"'));
+      const prepared = await prepare({ entry, ...pair });
+      const clip = prepared.manifest?.clips[0]; assert.ok(clip && prepared.mediaDir);
+      const key = frameCacheKey({ digest: await fileDigest(file), fps: FPS, offset: 0, duration: 0.2, vulkan: true, vulkanFilters: [...vulkanRotation(info.rotation, info.displayWidth, info.displayHeight), "vflip_vulkan"] });
+      assert.equal(clip.dir, key);
+      const normal = CASES.find(item => !item.mirrored && item.rotation === info.rotation); assert.ok(normal);
+      const expected = [normal.corners[2], normal.corners[3], normal.corners[0], normal.corners[1]];
+      const rgb = await decodeRgb(pair, join(prepared.mediaDir, clip.dir, "000000.jpg"), info.displayWidth * info.displayHeight * 3);
+      assert.deepEqual(cornersOf(rgb, info.displayWidth, 0, 0, info.displayWidth, info.displayHeight), expected, `matriz ${angle}°, rotação lida ${info.rotation}°`);
+      t.diagnostic(`matriz ${angle}°: rotação ${info.rotation}°, extração Vulkan; leitura ${rgb.length} bytes RGB`);
+    }
+  } finally { if (oldHome === undefined) delete process.env.FRANKFRAMES_HOME; else process.env.FRANKFRAMES_HOME = oldHome; }
+});
+
+test("miniatura Vulkan respeita espelhamento com quatro rotações", { timeout: 120_000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE em GPU NVIDIA");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-thumb-mirror-");
+  const base = join(dir, "base.mp4"), thumbnail = createVideoThumbnailer();
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-y", base], { windowsHide: true });
+  for (const angle of [0, 90, 180, 270]) {
+    const file = join(dir, `source-${angle}.mp4`), image = join(dir, `thumb-${angle}.jpg`);
+    await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", String(angle), "-display_vflip", "-i", base, "-c", "copy", "-y", file], { windowsHide: true });
+    const info = await probeVideo(pair.ffprobe, file); assert.equal(info.mirrored, true);
+    const result = await thumbnail({ ...pair, input: file, inputIdentity: file, second: 0, root: join(dir, "cache"), signal: new AbortController().signal, scheduleExtraction: (extract, signal) => extract(signal) });
+    assert.equal(result.route, "nvidia");
+    await writeFile(image, result.jpeg);
+    const rgb = await decodeRgb(pair, image, info.displayWidth * info.displayHeight * 3);
+    const normal = CASES.find(item => !item.mirrored && item.rotation === info.rotation); assert.ok(normal);
+    assert.deepEqual(cornersOf(rgb, info.displayWidth, 0, 0, info.displayWidth, info.displayHeight), [normal.corners[2], normal.corners[3], normal.corners[0], normal.corners[1]]);
+  }
+});
+
+test("inspeção Vulkan gera PNG e estatísticas com rotação e espelhamento", { timeout: 120_000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE em GPU NVIDIA");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-inspect-mirror-");
+  const base = join(dir, "base.mp4");
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-y", base], { windowsHide: true });
+  for (const angle of [0, 90, 180, 270]) for (const mirrored of [false, true]) {
+    const slug = `${angle}-${mirrored}`, file = join(dir, `source-${slug}.mp4`);
+    await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", String(angle), ...(mirrored ? ["-display_vflip"] : []), "-i", base, "-c", "copy", "-y", file], { windowsHide: true });
+    const info = await probeVideo(pair.ffprobe, file); assert.equal(info.mirrored, mirrored);
+    const single = await inspectFrames({ ...pair, input: file, at: "0", outDir: join(dir, `single-${slug}`) });
+    const report = await inspectFrames({ ...pair, input: file, at: "0,0.2", outDir: join(dir, `frames-${slug}`) });
+    assert.equal(report.processing?.route, "vulkan"); assert.equal(report.processing?.analysisReadbackBytes, 32);
+    assert.equal(report.frames.length, 2);
+    assert.deepEqual(await readFile(single.frames[0]!.png), await readFile(report.frames[0]!.png));
+    assert.equal(single.frames[0]!.meanLuma, report.frames[0]!.meanLuma);
+    assert.equal(single.frames[0]!.stdLuma, report.frames[0]!.stdLuma);
+    const normal = CASES.find(item => !item.mirrored && item.rotation === info.rotation); assert.ok(normal);
+    const expected = mirrored ? [normal.corners[2], normal.corners[3], normal.corners[0], normal.corners[1]] : normal.corners;
+    for (const frame of [...single.frames, ...report.frames]) {
+      assert.ok(frame.meanLuma > 0 && frame.stdLuma > 0);
+      const rgb = await decodeRgb(pair, frame.png, info.displayWidth * info.displayHeight * 3);
+      assert.deepEqual(cornersOf(rgb, info.displayWidth, 0, 0, info.displayWidth, info.displayHeight), expected);
+    }
+    t.diagnostic(`rotação ${angle}°, espelho ${mirrored}: 32 bytes de métricas; PNGs transferem quadros para o host`);
+  }
+});
+
+test("inspeção Vulkan orienta quadro real espelhado", { timeout: 120_000 }, async t => {
+  const source = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !source) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-inspect-real-mirror-");
+  const hash = await fileDigest(source), input = join(dir, "source.mp4");
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", "90", "-display_vflip", "-i", source, "-map", "0:v:0", "-t", "0.5", "-c", "copy", "-y", input], { windowsHide: true });
+  const info = await probeVideo(pair.ffprobe, input); assert.ok(info.mirrored && Math.abs(info.rotation) === 90);
+  const report = await inspectFrames({ ...pair, input, at: "0", outDir: join(dir, "frames") });
+  assert.equal(report.processing?.route, "vulkan"); assert.equal(report.processing?.analysisReadbackBytes, 16);
+  const thumbnail = await createVideoThumbnailer()({ ...pair, input, inputIdentity: input, second: 0, root: join(dir, "thumb-cache"), signal: new AbortController().signal, scheduleExtraction: (extract, signal) => extract(signal) });
+  assert.equal(thumbnail.route, "nvidia");
+  const thumbPath = join(dir, "thumb.jpg"); await writeFile(thumbPath, thumbnail.jpeg);
+  const size = jpegSize(thumbnail.jpeg);
+  const { stdout: reduced } = await run(pair.ffmpeg, ["-v", "error", "-i", report.frames[0]!.png, "-vf", `scale=${size.width}:${size.height}`, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], { encoding: "buffer", maxBuffer: 1024 * 1024, windowsHide: true });
+  const thumbRgb = await decodeRgb(pair, thumbPath, size.width * size.height * 3);
+  assert.equal(reduced.length, thumbRgb.length);
+  const mean = thumbRgb.reduce((sum, value, i) => sum + Math.abs(value - reduced[i]!), 0) / thumbRgb.length;
+  t.diagnostic(`${size.width}x${size.height}, diferença RGB média ${mean.toFixed(2)}; ${thumbRgb.length + reduced.length} bytes lidos para comparação; PNG no host`);
+  assert.ok(mean < 12, `inspeção versus miniatura: ${mean}`);
+  assert.equal(await fileDigest(source), hash);
+});
+
+test("miniatura espelhada reduz vídeo real na GPU e preserva cache", { timeout: 120_000 }, async t => {
+  const source = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !source) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-thumb-real-");
+  const originalHash = await fileDigest(source);
+  const normal = join(dir, "normal.mp4"), mirror = join(dir, "mirror.mp4");
+  for (const [file, flags] of [[normal, []], [mirror, ["-display_vflip"]]] as const) {
+    await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", "0", ...flags, "-i", source, "-map", "0:v:0", "-c", "copy", "-y", file], { windowsHide: true });
+  }
+  assert.equal((await probeVideo(pair.ffprobe, mirror)).mirrored, true);
+  const thumbnail = createVideoThumbnailer();
+  let scheduled = 0;
+  const generate = (input: string) => thumbnail({ ...pair, input, inputIdentity: input, second: 0, root: join(dir, "cache"), signal: new AbortController().signal, scheduleExtraction: (extract, signal) => { scheduled++; return extract(signal); } });
+  const plain = await generate(normal), flipped = await generate(mirror), cached = await generate(mirror);
+  assert.equal(plain.route, "nvidia"); assert.equal(flipped.route, "nvidia");
+  assert.equal(scheduled, 2); assert.equal(flipped.key, cached.key); assert.deepEqual(flipped.jpeg, cached.jpeg);
+  const size = jpegSize(flipped.jpeg); assert.deepEqual(jpegSize(plain.jpeg), size);
+  assert.ok(Math.max(size.width, size.height) <= 256 && Math.max(size.width, size.height) >= 254);
+  await writeFile(join(dir, "plain.jpg"), plain.jpeg); await writeFile(join(dir, "flipped.jpg"), flipped.jpeg);
+  await extractFrames({ ffmpeg: pair.ffmpeg, input: normal, outDir: join(dir, "vulkan-plain"), fps: { num: 1, den: 1 }, offset: 0, thumbnailMaxEdge: 256, vulkanFilters: [`libplacebo=w=${size.width}:h=${size.height}`] });
+  const cuda = await decodeRgb(pair, join(dir, "plain.jpg"), size.width * size.height * 3);
+  const a = await decodeRgb(pair, join(dir, "vulkan-plain", "000000.jpg"), size.width * size.height * 3);
+  const b = await decodeRgb(pair, join(dir, "flipped.jpg"), size.width * size.height * 3);
+  let difference = 0, horizontal = 0, unchanged = 0;
+  for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width * 3; x++) {
+    const value = a[y * size.width * 3 + x]!;
+    difference += Math.abs(value - b[(size.height - 1 - y) * size.width * 3 + x]!);
+    horizontal += Math.abs(value - b[y * size.width * 3 + (size.width - 1 - Math.floor(x / 3)) * 3 + x % 3]!);
+    unchanged += Math.abs(value - b[y * size.width * 3 + x]!);
+  }
+  const mean = difference / a.length;
+  const routeDiff = cuda.reduce((sum, value, index) => sum + Math.abs(value - a[index]!), 0) / a.length;
+  let routeVertical = 0, routeHorizontal = 0, routeBoth = 0;
+  for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width * 3; x++) {
+    const value = cuda[y * size.width * 3 + x]!, rx = (size.width - 1 - Math.floor(x / 3)) * 3 + x % 3;
+    routeVertical += Math.abs(value - a[(size.height - 1 - y) * size.width * 3 + x]!);
+    routeHorizontal += Math.abs(value - a[y * size.width * 3 + rx]!);
+    routeBoth += Math.abs(value - a[(size.height - 1 - y) * size.width * 3 + rx]!);
+  }
+  t.diagnostic(`comparação Vulkan vertical=${mean.toFixed(2)}, horizontal=${(horizontal / a.length).toFixed(2)}, sem inversão=${(unchanged / a.length).toFixed(2)}; CUDA versus Vulkan=${routeDiff.toFixed(2)}`);
+  t.diagnostic(`CUDA/Vulkan invertidos: vertical ${(routeVertical / a.length).toFixed(2)}, horizontal ${(routeHorizontal / a.length).toFixed(2)}, ambos ${(routeBoth / a.length).toFixed(2)}`);
+  const means = (pixels: Buffer) => [0, 1, 2].map(channel => pixels.reduce((sum, value, index) => sum + (index % 3 === channel ? value : 0), 0) / (pixels.length / 3)).map(n => n.toFixed(1));
+  t.diagnostic(`médias RGB CUDA=${means(cuda)} Vulkan=${means(a)}`);
+  assert.ok(routeDiff < 12, `diferença RGB média CUDA/Vulkan: ${routeDiff}`);
+  assert.ok(mean < 12, `diferença RGB média ao espelhar: ${mean}`);
+  assert.equal(await fileDigest(source), originalHash);
+  t.diagnostic(`${size.width}x${size.height}; diferença RGB média ${mean.toFixed(2)}; ${a.length * 2} bytes lidos para comparação; JPEG no host`);
+});
+
+test("exportação CEF/Vulkan preserva fontes espelhadas em quatro rotações", { timeout: 180_000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE em GPU NVIDIA");
+  const pair = await resolveFfmpeg(), dir = await tempDir(t, "ff-cef-mirror-");
+  const base = join(dir, "base.mp4");
+  await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", SOURCE, "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-y", base], { windowsHide: true });
+  for (const angle of [0, 90, 180, 270]) {
+    const file = join(dir, `source-${angle}.mp4`), entry = join(dir, `entry-${angle}.html`), output = join(dir, `output-${angle}.mp4`);
+    await run(pair.ffmpeg, ["-hide_banner", "-loglevel", "error", "-display_rotation", String(angle), "-display_vflip", "-i", base, "-c", "copy", "-y", file], { windowsHide: true });
+    const info = await probeVideo(pair.ffprobe, file); assert.equal(info.mirrored, true);
+    await writeFile(entry, composition(`<video data-clip-id="v" data-start="0" data-duration="0.2" data-has-audio="false" src="source-${angle}.mp4" style="position:absolute;inset:0;width:256px;height:256px;object-fit:fill"></video>`).replace('data-duration="1"', 'data-duration="0.2"'));
+    const messages: string[] = [];
+    const result = await renderComposition({ entry, outPath: output, ...pair, gpu: "hardware", vram: true, strictVram: true, workers: 1, preset: "draft", loudness: false, onProgress: (_stage, _percent, message) => { if (message) messages.push(message); } });
+    assert.equal(result.videoRoute, "cef-vulkan"); assert.ok(messages.some(message => /CEF em VRAM:.*0 software/.test(message)));
+    const normal = CASES.find(item => !item.mirrored && item.rotation === info.rotation); assert.ok(normal);
+    const expected = [normal.corners[2], normal.corners[3], normal.corners[0], normal.corners[1]];
+    const rgb = await decodeRgb(pair, output, 256 * 256 * 3);
+    assert.deepEqual(cornersOf(rgb, 256, 0, 0, 256, 256), expected, `matriz ${angle}°, rotação ${info.rotation}°`);
+    t.diagnostic(`matriz ${angle}°: CEF/Vulkan, ${result.frames} quadros, ${rgb.length} bytes RGB lidos para comparação`);
   }
 });
 

@@ -1,7 +1,17 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planVideoFrames } from "../src/video-timing.ts";
+import { planVideoFrames, visibleFrameSpan } from "../src/video-timing.ts";
+
+test("janela de quadros visíveis respeita início e fim entre quadros", () => {
+  const fps = {num: 30000, den: 1001};
+  assert.deepEqual(visibleFrameSpan(0.011, 1, fps), {first: 1, count: 30});
+  assert.deepEqual(visibleFrameSpan(1.001, 1, fps), {first: 30, count: 30});
+  assert.deepEqual(visibleFrameSpan(0.011, 0.001, fps), {first: 1, count: 0});
+  assert.deepEqual(visibleFrameSpan(0.0000000005, 1, {num:30,den:1}), {first: 0, count: 30});
+  assert.deepEqual(visibleFrameSpan(0, 1.0000000005, {num:30,den:1}), {first: 0, count: 30});
+  assert.deepEqual(visibleFrameSpan(0, 1.0000000015, {num:30,den:1}), {first: 0, count: 31});
+});
 
 test("fontes sobrepostas preservam suas próprias grades e offsets", () => {
   const fps = { num: 4, den: 1 };

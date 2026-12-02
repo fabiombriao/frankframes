@@ -4,9 +4,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import type { Preset, VideoCodec } from "@frankframes/encode";
 import { setHostOwnsSignals } from "@frankframes/engine";
-import { BatchError, RenderError, assertBatchEntries, parseBatchFile, resolveFfmpeg, runBatch, toErrorPayload } from "@frankframes/producer";
+import { BatchError, RenderError, assertBatchEntries, parseBatchFile, physicalVideoGpuPolicy, renderComposition, resolveFfmpeg, runBatch, toErrorPayload } from "@frankframes/producer";
 import type { BatchJob, BatchReport } from "@frankframes/producer";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
+import { cliRenderPolicy } from "./render-policy.ts";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
 
 /** O que o `frankframes render` entrega ao lote: entradas soltas ou um arquivo de lote, mais as opções de render. */
 export interface BatchCommandOptions {
@@ -85,7 +87,7 @@ async function loadBatchFile(batchFile: string): Promise<{ jobs: BatchJob[]; con
 function printSummary(report: BatchReport, reportPath: string): void {
   for (const job of report.jobs) {
     if (job.ok) {
-      process.stdout.write(`ok    ${job.id} · ${job.out} · ${job.frames} frames · ${seconds(job.elapsedMs)}\n`);
+      process.stdout.write(`ok    ${job.id} · ${job.out} · ${job.frames} frames · ${seconds(job.elapsedMs)} · rota ${job.videoRoute ?? "não informada"}\n`);
     } else {
       process.stdout.write(`erro  ${job.id} · ${job.error?.code}${job.error?.stage ? ` (${job.error.stage})` : ""}: ${job.error?.message}\n`);
     }
@@ -113,6 +115,13 @@ export async function runBatchCommand(options: BatchCommandOptions): Promise<num
       reportDir = outDir;
     }
     assertBatchEntries(jobs);
+
+    const route = await physicalVideoGpuPolicy("FRAMES");
+    for (const job of jobs) await cliRenderPolicy({ codec: job.codec ?? "av1", ...(job.gpu === undefined ? {} : { gpu: job.gpu }) }, async () => route);
+    if (route === "nvidia" && concurrency !== undefined && concurrency > 1) {
+      process.stderr.write("aviso: lote CEF/Vulkan usa um render por vez para evitar disputa pela GPU; a concorrência solicitada foi limitada a 1.\n");
+      concurrency = 1;
+    }
 
     const pair = await resolveFfmpeg();
     for (const warning of pair.warnings) process.stderr.write(`aviso: ${warning}\n`);
@@ -148,8 +157,9 @@ export async function runBatchCommand(options: BatchCommandOptions): Promise<num
     const lastStage = new Map<string, string>();
     let report: BatchReport;
     try {
-      report = await runBatch({
+      const execute = () => runBatch({
         jobs,
+        render: async options => renderComposition({ ...options, ...await cliRenderPolicy({ codec: options.codec ?? "av1", ...(options.gpu === undefined ? {} : { gpu: options.gpu }) }, async () => route) }),
         ...(concurrency !== undefined ? { concurrency } : {}),
         ...(options.workers !== undefined ? { workers: options.workers } : {}),
         signal: controller.signal,
@@ -164,6 +174,12 @@ export async function runBatchCommand(options: BatchCommandOptions): Promise<num
           process.stderr.write(`[${job.id}] ${job.ok ? `pronto em ${seconds(job.elapsedMs)}` : `falhou: ${job.error?.code}`}\n`);
         },
       });
+      process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+      try { report = await withStudioGpuSlot(execute, controller.signal); }
+      catch (error) {
+        if (!controller.signal.aborted) throw error;
+        report = await execute();
+      }
     } finally {
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);

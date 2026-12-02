@@ -12,6 +12,7 @@ import type { FaceSample } from "./face-tracks.ts";
 import { BrowserDecoderEvidence } from "./browser-decoder-evidence.ts";
 import { batchFaceVideoPackets, indexFaceVideo, type FaceVideoPackets } from "./face-video-packets.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
+import { withExclusiveVideoWork, withVideoGpuSlot } from "./gpu-slot.ts";
 
 const MODEL = "blaze_face_full_range.tflite";
 const MODEL_URL = "https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range/resolve/6bc74b6a14695b84caafcfb763b14ee633f02f60/" + MODEL;
@@ -229,7 +230,7 @@ export function createFaceAnalyzer(deps: {
         if (pending.get(key) === selected) pending.delete(key);
         selected.controller.abort();
         // O último solicitante só retorna depois que o trabalho liberar browser e servidor.
-        try { await selected.promise; } catch { /* o erro original ou o cancelamento já será entregue ao solicitante */ }
+        try { await selected.promise; } catch { /* ignora-erro: o erro original ou o cancelamento já foi entregue ao solicitante */ }
       }
     }
     signal?.throwIfAborted();
@@ -246,15 +247,17 @@ const analyzeFacesWithHardware = createFaceAnalyzer({
 });
 
 export async function analyzeFaces(input: string, start: number, duration?: number, signal?: AbortSignal): Promise<FaceAnalysis & { videoDecoder: string }> {
-  const result = await analyzeFacesWithHardware(input, start, duration, signal);
-  if (typeof result.videoDecoder !== "string" || !result.videoDecoder) throw new Error("decodificação de hardware sem evidência");
-  return { ...result, videoDecoder: result.videoDecoder };
+  return withVideoGpuSlot(() => withExclusiveVideoWork(async () => {
+    const result = await analyzeFacesWithHardware(input, start, duration, signal);
+    if (typeof result.videoDecoder !== "string" || !result.videoDecoder) throw new Error("decodificação de hardware sem evidência");
+    return { ...result, videoDecoder: result.videoDecoder };
+  }, signal), signal);
 }
 
 export function closeBrowserOnAbort(browser: Browser, signal?: AbortSignal): () => Promise<void> {
   let closing: Promise<void> | undefined;
   const close = () => closing ??= browser.close();
-  const abort = () => { void close().catch(() => undefined); };
+  const abort = () => { void close().catch(() => undefined); }; // ignora-erro: fechar o browser no aborto não tem como reportar ao chamador
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
   return async () => {

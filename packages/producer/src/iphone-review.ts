@@ -7,6 +7,7 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createHash } from "node:crypto";
+import { withExclusiveVideoWork, withVideoGpuSlot } from "./gpu-slot.ts";
 import { assertDistributionSafe, detectFfmpeg, EncodePolicyError } from "@frankframes/encode";
 
 const run = promisify(execFile);
@@ -80,7 +81,13 @@ export function validateIphoneReview(result: { streams: ReviewStream[] }, durati
 }
 
 /** Gera uma cópia de revisão; nunca substitui um arquivo existente. */
-export async function createIphoneReview(options: {
+export async function createIphoneReview(options: Parameters<typeof createIphoneReviewInternal>[0], dependencies: Parameters<typeof createIphoneReviewInternal>[1] = {}): Promise<void> {
+  options.signal?.throwIfAborted();
+  if (options.allowH264 !== true) throw new EncodePolicyError("E_H264_NOT_OPTED_IN", "Revisão H.264 exige opt-in explícito para AVC");
+  return withVideoGpuSlot(() => withExclusiveVideoWork(() => createIphoneReviewInternal(options, dependencies), options.signal), options.signal);
+}
+
+async function createIphoneReviewInternal(options: {
   input: string; output: string; ffmpeg: string; ffprobe: string;
   allowH264: boolean; signal?: AbortSignal;
 }, dependencies: { encode?: (file: string, args: string[], options: { signal?: AbortSignal; windowsHide: boolean; maxBuffer: number }) => Promise<unknown>; cleanup?: typeof rm; probe?: (file: string, args: string[], options: { signal?: AbortSignal; windowsHide: boolean; timeout: number }) => Promise<{ stdout: string }>; probeTimeout?: number } = {}): Promise<void> {

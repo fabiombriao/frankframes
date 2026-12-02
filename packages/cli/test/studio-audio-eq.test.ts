@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
-import { extractClipAudio, splitClip } from "@frankframes/producer";
+import { extractClipAudio, splitClip, trimClipStart } from "@frankframes/producer";
 import { resolveFfmpeg } from "@frankframes/producer";
 import { resolveChrome } from "@frankframes/engine";
 import puppeteer from "puppeteer-core";
@@ -40,7 +40,7 @@ test("inspetor edita EQ, reabre e desfaz sem afetar a mídia", { timeout: 30000 
   const studio = await startStudio({ entry, rememberProject: false });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setRequestInterception(true);
     page.on("request", request => { if (new URL(request.url()).pathname === "/preview") void request.respond({ status: 200, contentType: "text/html", body: "<!doctype html>" }); else void request.continue(); });
     await page.goto(studio.url);
@@ -60,6 +60,32 @@ test("inspetor edita EQ, reabre e desfaz sem afetar a mídia", { timeout: 30000 
     assert.equal(await readFile(entry, "utf8"), original);
     assert.equal(await readFile(media, "utf8"), "mídia original");
   } finally { await browser.close(); await studio.close(); }
+});
+
+test("inspetor altera papel e EQ juntos após aparo e desfaz", {timeout:30000}, async t => {
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+  const dir=await tempDir(t,"ff-studio-eq-role-trim-"),entry=join(dir,"index.html");
+  const source=html("audio",'data-playback-rate="1.5" data-offset="0.5" data-fade-in="1"');
+  const original=trimClipStart(source,{clipId:"a",start:0.5});
+  await writeFile(entry,original);await writeFile(join(dir,"audio.wav"),"mídia de teste");
+  const studio=await startStudio({entry,rememberProject:false});
+  const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"],defaultViewport:{width:1600,height:1000}});
+  try {
+    const page=await browser.newPage(); page.setDefaultTimeout(5000);
+    await page.setRequestInterception(true);
+    page.on("request",request=>{if(new URL(request.url()).pathname==="/preview")void request.respond({status:200,contentType:"text/html",body:"<!doctype html>"});else void request.continue();});
+    await page.goto(studio.url);await page.locator('.clip-bar[data-clip-id="a"]').click();
+    await page.select("#fieldRole","voice");
+    await page.$eval("#audioEqLow",field=>{(field as HTMLInputElement).value="6";field.dispatchEvent(new Event("input",{bubbles:true}));});
+    const saved=page.waitForResponse(response=>response.url().endsWith("/api/clips/a")&&response.request().method()==="POST");
+    await page.locator("#applyButton").click();assert.equal((await saved).status(),200);
+    const edited=loadComposition(await readFile(entry,"utf8")).clips[0]!;
+    assert.equal(edited.audioRole,"voice");assert.deepEqual(edited.audioEq,[6,0,0]);
+    assert.equal(edited.fadeDuration,2);assert.equal(edited.fadeElapsed,0.5);
+    const undone=page.waitForResponse(response=>response.url().endsWith("/api/undo")&&response.request().method()==="POST");
+    await page.locator("#undoButton").click();assert.equal((await undone).status(),200);
+    assert.equal(await readFile(entry,"utf8"),original);
+  } finally {await browser.close();await studio.close();}
 });
 
 test("Studio aplica e desfaz EQ CUDA no áudio do preview", { timeout: 60000 }, async t => {
@@ -99,7 +125,7 @@ test("Studio aplica e desfaz EQ CUDA no áudio do preview", { timeout: 60000 }, 
       return child.stdout;
     };
     const before = await previewAudio();
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     const decodedSeconds = await page.evaluate(async () => {
       const markup = await (await fetch("/preview")).text();

@@ -42,7 +42,7 @@ test("fades rápidos pela interface mudam o áudio e desfazem sem mover o clip",
     };
     try {
       const before = await audio();
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
       await page.waitForSelector('#quickAudioFades', {visible:true}); await page.click('#quickAudioFades');
       assert.equal(await page.$eval('#fieldFadeIn', e => (e as HTMLInputElement).value), '0.5');

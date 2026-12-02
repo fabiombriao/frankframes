@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
@@ -13,6 +13,7 @@ import type { RenderResult } from "@frankframes/producer";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import { startStudio } from "../src/studio-server.ts";
 import { runStudioPreviewExtraction, runStudioPrimary } from "../src/studio-proxy.ts";
+import { withStudioGpuSlot } from "../src/studio-gpu-slot.ts";
 
 const src = "assets/video.mov";
 const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"></head><body>
@@ -37,6 +38,60 @@ const enable = (url: string, enabled: boolean, file = src) => post(url, "api/lib
 const library = async (url: string) => (await fetch(new URL("api/library", url))).json() as Promise<Array<{ src: string; proxy?: { key: string; route: string } }>>;
 const previewUrl = (url: string, key?: string) => new URL("api/library/preview?" + new URLSearchParams(key ? { src, proxy: key } : { src }), url);
 const thumbnailUrl = (url: string, t = "0", source = src) => new URL("api/library/thumbnail?" + new URLSearchParams({ src: source, t }), url);
+
+test("proxy aguardando GPU continua ocupado mesmo após pedido duplicado", {timeout:15000}, () =>
+  withTempDir("ff-proxy-wait-disable-", async dir => {
+    const previous = process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+    process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = join(dir, "coordination");
+    const {entry,source} = await prepareProject(dir), proxy = join(dir,"proxy.mp4");
+    await writeFile(source,"original"); await writeFile(proxy,"proxy");
+    const occupied = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const holder = withStudioGpuSlot(async () => { occupied.resolve(); await release.promise; }); await occupied.promise;
+    let calls = 0; const queued = Promise.withResolvers<void>();
+    const studio = await startStudio({entry,rememberProject:false,onProxyQueued:() => queued.resolve(),proxyGenerate:async () => { calls++; return {file:proxy,key:"v1",route:"nvidia",cached:false}; }});
+    let settled = false;
+    const pending = enable(studio.url,true).finally(() => { settled = true; });
+    try {
+      await queued.promise; assert.equal(settled,false); assert.equal(calls,0);
+      assert.equal((await enable(studio.url,true)).status,409, "pedido duplicado deve ser recusado");
+      assert.equal((await enable(studio.url,false)).status,409, "não pode desativar enquanto a geração espera GPU");
+      release.resolve(); await holder; assert.equal((await pending).status,200); assert.equal(calls,1);
+      assert.equal((await enable(studio.url,false)).status,200);
+      assert.equal((await library(studio.url))[0]?.proxy,undefined);
+    } finally {
+      release.resolve(); await Promise.allSettled([holder,pending]); await studio.close();
+      if(previous === undefined) delete process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR; else process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = previous;
+    }
+  }));
+
+test("mídia trocada enquanto proxy espera GPU é recusada antes de gerar", {timeout:15000}, () =>
+  withTempDir("ff-proxy-wait-source-", async dir => {
+    const previous = process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+    process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = join(dir,"coordination");
+    const {entry,source} = await prepareProject(dir), proxy = join(dir,"proxy.mp4"); await writeFile(proxy,"proxy");
+    let queued = Promise.withResolvers<void>(), calls = 0;
+    const studio = await startStudio({entry,rememberProject:false,onProxyQueued:() => queued.resolve(),proxyGenerate:async () => { calls++; return {file:proxy,key:"v1",route:"nvidia",cached:false}; }});
+    try {
+      for (const mode of ["trocar", "remover"]) {
+        await writeFile(source,"original"); queued = Promise.withResolvers<void>();
+        const occupied = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+        const holder = withStudioGpuSlot(async () => { occupied.resolve(); await release.promise; }); await occupied.promise;
+        const pending = enable(studio.url,true);
+        try {
+          await queued.promise;
+          if (mode === "trocar") await writeFile(source,"alterado"); else await unlink(source);
+          release.resolve(); await holder;
+          const response = await pending; assert.equal(response.status,409,mode);
+          assert.equal(((await response.json()) as {diagnostics:{code:string}[]}).diagnostics[0]?.code,"E_PROXY_CHANGED");
+          assert.equal(calls,0,`gerador não deve rodar após ${mode}`);
+        } finally { release.resolve(); await Promise.allSettled([holder,pending]); }
+      }
+      await writeFile(source,"restaurado"); assert.equal((await enable(studio.url,true)).status,200); assert.equal(calls,1);
+    } finally {
+      await studio.close();
+      if(previous === undefined) delete process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR; else process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = previous;
+    }
+  }));
 
 test("proxy da Biblioteca alterna, invalida fonte substituída e deixa referência original para exportação", { timeout: 15000 }, () =>
   withTempDir("ff-studio-proxy-", async dir => {
@@ -237,7 +292,7 @@ test("EDT-127: exportação cancelada enquanto aguarda GPU não inicia o render"
     } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard');
       await page.$eval('#exportOutput', el => { (el as HTMLInputElement).value = 'final.mp4'; });
@@ -276,7 +331,7 @@ test("interface da Biblioteca alterna o endereço da prévia pelo botão de prox
     try {
       const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         await page.goto(studio.url);
         await page.click("#libraryButton");
         await page.waitForSelector("#libraryProxy", { visible: true });
@@ -355,7 +410,7 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"],
         defaultViewport: { width: 1400, height: 900 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         const diagnostics: string[] = [];
         page.on("pageerror", error => diagnostics.push(String(error)));
         page.on("response", response => {
@@ -373,6 +428,27 @@ test("aceite CUDA: Biblioteca e timeline mostram proxy de um MOV real", { timeou
       assert.deepEqual(await readFile(source), original);
       assert.equal((await enable(studio.url, false)).status, 200);
       assert.equal((await (await enable(studio.url, true)).json() as { cached?: boolean }).cached, true);
+    } finally { await studio.close(); }
+  });
+});
+
+test("aceite GPU: Biblioteca serve miniatura espelhada de vídeo real", { timeout: 90000 }, async t => {
+  const fixture = process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1" || !fixture) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  const pair = await resolveFfmpeg();
+  await withTempDir("ff-studio-thumb-mirror-", async dir => {
+    const { entry, source } = await prepareProject(dir);
+    execFileSync(pair.ffmpeg, ["-v", "error", "-display_rotation", "0", "-display_vflip", "-i", fixture, "-map", "0:v:0", "-t", "1", "-c", "copy", "-y", source], { windowsHide: true });
+    const studio = await startStudio({ entry, thumbnailCacheDir: join(dir, "thumbs"), rememberProject: false });
+    try {
+      const response = await fetch(thumbnailUrl(studio.url));
+      assert.equal(response.status, 200, response.ok ? "" : await response.text());
+      assert.equal(response.headers.get("x-frankframes-video-route"), "nvidia");
+      assert.equal(response.headers.get("content-type"), "image/jpeg");
+      const size = jpegSize(Buffer.from(await response.arrayBuffer()));
+      assert.equal(Math.max(size.width, size.height), 256);
+      const tag = response.headers.get("etag"); assert.ok(tag);
+      assert.equal((await fetch(thumbnailUrl(studio.url), { headers: { "If-None-Match": tag } })).status, 304);
     } finally { await studio.close(); }
   });
 });

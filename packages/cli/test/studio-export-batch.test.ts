@@ -108,7 +108,7 @@ test("diálogo seleciona sequências e marcas independentes e mostra a admissão
     const studio = await startStudio({ entry, exportOptions: { ...mockOptions, render: async options => { calls.push(options); return writeResult(options); } } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
       await page.click("#exportButton");

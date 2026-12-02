@@ -28,7 +28,7 @@ test("EDT-117: editar a visibilidade da cópia sobreposta conserva o grupo origi
     executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1680, height: 980 },
   });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     page.setDefaultTimeout(15000);
     await page.goto(studio.url);
     const clickAndWait = async (button: string, path: string) => {
@@ -39,24 +39,34 @@ test("EDT-117: editar a visibilidade da cópia sobreposta conserva o grupo origi
       return result.json();
     };
     const sample = async (time: number, foreground: string, expectedTop: string) => {
-      await page.waitForFunction(id => {
-        const doc = (document.querySelector("#player") as HTMLIFrameElement)?.contentDocument;
-        return doc?.querySelector("[data-ff-scrub]") && doc.querySelector(`[data-clip-id="${id}"]`);
-      }, {}, foreground);
-      const frame = await (await page.waitForSelector("#player"))!.contentFrame();
-      assert.ok(frame);
-      const result = await frame.evaluate(async (time, foreground) => {
-        const engine = (window as unknown as { __ff: { seek(ms: number): Promise<unknown>; stopLive(): void } }).__ff;
-        engine.stopLive();
-        await engine.seek(time);
-        const el = document.querySelector(`[data-clip-id="${foreground}"]`)!;
-        const { left, top } = el.getBoundingClientRect();
-        const topClip = document.elementsFromPoint(left + 5, top + 5)
-          .find(element => element.matches(".tile"))?.getAttribute("data-clip-id");
-        return { topClip, visibility: getComputedStyle(el).visibility, color: getComputedStyle(el).backgroundColor };
-      }, time, foreground);
-      assert.equal(result.topClip, expectedTop);
-      return result;
+      const read = async () => {
+        await page.waitForFunction(id => {
+          const doc = (document.querySelector("#player") as HTMLIFrameElement)?.contentDocument;
+          return doc?.querySelector("[data-ff-scrub]") && doc.querySelector(`[data-clip-id="${id}"]`);
+        }, {}, foreground);
+        const frame = await (await page.waitForSelector("#player"))!.contentFrame();
+        assert.ok(frame);
+        return frame.evaluate(async (time, foreground) => {
+          const engine = (window as unknown as { __ff: { seek(ms: number): Promise<unknown>; stopLive(): void } }).__ff;
+          engine.stopLive();
+          await engine.seek(time);
+          const el = document.querySelector(`[data-clip-id="${foreground}"]`)!;
+          const { left, top } = el.getBoundingClientRect();
+          const topClip = document.elementsFromPoint(left + 5, top + 5)
+            .find(element => element.matches(".tile"))?.getAttribute("data-clip-id");
+          return { topClip, visibility: getComputedStyle(el).visibility, color: getComputedStyle(el).backgroundColor };
+        }, time, foreground);
+      };
+      let result: Awaited<ReturnType<typeof read>> | undefined;
+      for (let attempt = 0; ; attempt++) {
+        try { result = await read(); break; }
+        catch (error) {
+          // O preview recarrega o iframe durante a leitura; repetir é a ação correta, não esconder a falha.
+          if (attempt >= 2 || !/Execution context was destroyed|navigat/i.test((error as Error).message)) throw error;
+        }
+      }
+      assert.equal(result!.topClip, expectedTop);
+      return result!;
     };
     const exportMaster = async (name: string) => {
       const output = join(dir, name);

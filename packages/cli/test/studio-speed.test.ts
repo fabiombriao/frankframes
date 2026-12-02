@@ -28,7 +28,7 @@ test("EDT-142 edita curva vinculada e sincroniza preview e exportação CEF/Vulk
     const studio = await startStudio({ entry, audioCacheDir: join(dir, "audio-cache") });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.locator('.clip-bar[data-clip-id="v"]').click();
       await page.locator("#editSpeedCurve").click();

@@ -9,6 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { assertDistributionSafe, detectFfmpeg } from "@frankframes/encode";
@@ -43,7 +44,7 @@ async function verifyStudioReview(master: string, expected?: { width: number; he
     try {
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         await page.goto(studio.url);
         await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
         await page.click('#exportButton');
@@ -85,6 +86,25 @@ async function verifyStudioReview(master: string, expected?: { width: number; he
 }
 
 const opts = { timeout: 900_000, skip: !process.env.FRANKFRAMES_IPHONE_MASTER && "defina FRANKFRAMES_IPHONE_MASTER para executar o aceite GPU" };
+test("EDT-147: CLI gera revisão H.264 com áudio e busca CUDA", opts, async () => {
+  const master = resolve(process.env.FRANKFRAMES_IPHONE_MASTER!);
+  const before = await hash(master), pair = await resolveFfmpeg();
+  await withTempDir('ff-iphone-cli-acceptance-', async dir => {
+    const output = join(dir, 'revisao.mp4');
+    const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+    await run(process.execPath, [cli, 'iphone-review', master, '-o', output, '--allow-h264'], { windowsHide: true, timeout: 120000 });
+    const result = await streams(pair.ffprobe, output), video = result.find(s => s.codec_type === 'video');
+    assert.equal(video?.codec_name, 'h264');
+    assert.ok(result.some(s => s.codec_type === 'audio' && s.codec_name === 'aac'));
+    const bytes = await readFile(output);
+    assert.ok(bytes.indexOf('moov') > 0 && bytes.indexOf('mdat') > bytes.indexOf('moov'));
+    await run(pair.ffmpeg, ['-v','error','-xerror','-hwaccel','cuda','-hwaccel_output_format','cuda','-nofind_stream_info',
+      '-ss',String(Math.max(0,Number(video.duration)-0.2)),'-i',output,'-map','0:v:0','-frames:v','1',
+      '-vf','scale_cuda=w=64:h=64:format=nv12,hwdownload,format=nv12','-c:v','rawvideo','-f','rawvideo',join(dir,'seek.nv12')], {windowsHide:true});
+    assert.equal((await readFile(join(dir,'seek.nv12'))).length,64*64*3/2);
+  });
+  assert.equal(await hash(master), before);
+});
 test("aceite opt-in: revisão iPhone de um master real pelo Studio", opts, async () => {
   await verifyStudioReview(resolve(process.env.FRANKFRAMES_IPHONE_MASTER!));
 });

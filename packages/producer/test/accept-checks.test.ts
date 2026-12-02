@@ -341,9 +341,10 @@ async function buildFixtures(): Promise<Fixtures | undefined> {
   removers.push(remove);
   const ff = (args: string[]): Promise<unknown> => run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...args], { timeout: 120_000 });
 
-  // Fonte: 8 s de padrão de teste a 24 fps (só encoders nativos: mpeg4/aac, nenhum GPL).
+  // Fonte: 8 s de padrão de teste a 24 fps em H.264/OpenH264 (LGPL, sem GPL) e AAC.
+  // H.264 é decodificável pela rota Vulkan da inspeção de quadros; MPEG-4 Part 2 não é.
   const source = join(dir, "fonte.mp4");
-  await ff(["-f", "lavfi", "-i", `testsrc2=size=${W}x${H}:rate=24:duration=8`, "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", source]);
+  await ff(["-f", "lavfi", "-i", `testsrc2=size=${W}x${H}:rate=24:duration=8`, "-c:v", "libopenh264", "-b:v", "4M", "-pix_fmt", "yuv420p", source]);
 
   // Tom de 1 kHz: cru (baixo demais para a entrega) e normalizado pelo mixAudio de produção.
   const tone = join(dir, "tom.wav");
@@ -359,7 +360,7 @@ async function buildFixtures(): Promise<Fixtures | undefined> {
   await ff([
     "-ss", "3", "-t", "2", "-i", source,
     "-vf", `fade=t=in:st=0:d=1,drawbox=x=0:y=120:w=${W}:h=60:color=red@1:t=fill:enable='gte(t,0.5)'`,
-    "-r", "24", "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", video,
+    "-r", "24", "-c:v", "libopenh264", "-b:v", "4M", "-pix_fmt", "yuv420p", video,
   ]);
   const final = join(dir, "final.mp4");
   await ff(["-i", video, "-i", normalized, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", final]);
@@ -367,7 +368,7 @@ async function buildFixtures(): Promise<Fixtures | undefined> {
   await ff(["-i", video, "-i", raw, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", rawLoudFinal]);
 
   const shiftedVideo = join(dir, "video-deslocado.mp4");
-  await ff(["-ss", String(3 + 1 / 24), "-t", "2", "-i", source, "-r", "24", "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", shiftedVideo]);
+  await ff(["-ss", String(3 + 1 / 24), "-t", "2", "-i", source, "-r", "24", "-c:v", "libopenh264", "-b:v", "4M", "-pix_fmt", "yuv420p", shiftedVideo]);
   const shiftedFinal = join(dir, "final-deslocado.mp4");
   await ff(["-i", shiftedVideo, "-i", normalized, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "copy", shiftedFinal]);
 

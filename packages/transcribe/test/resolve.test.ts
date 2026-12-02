@@ -91,6 +91,14 @@ test("configuração explícita vence as variáveis de ambiente", async () => {
   }
 });
 
+test("provedor inválido na API não escolhe outro provedor configurado", async () => {
+  const snapshot = snapshotEnv();
+  try {
+    process.env.GROQ_API_KEY = "chave-de-teste";
+    await assert.rejects(resolveProvider({ provider: "inexistente" as never }), { code: "E_TRANSCRIBE_UNAVAILABLE" });
+  } finally { restoreEnv(snapshot); }
+});
+
 test("provedor local usa o FFmpeg configurado para preparar a mídia", async () => {
   const transcriber = await resolveProvider({ provider: "local", ffmpeg: "__frankframes_ffmpeg_inexistente__" });
   await assert.rejects(() => transcriber.transcribe("video.mp4"), (error: unknown) => {

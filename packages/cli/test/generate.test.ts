@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RenderError } from "@frankframes/producer";
+import { RenderError, inspectFrames, renderComposition, resolveFfmpeg } from "@frankframes/producer";
 import type { FramesReport, RenderOptions, RenderResult } from "@frankframes/producer";
 import { buildContextDir, buildPrompt, checkGeneratedHtml, contractForPrompt, outputFormat, validateRequest } from "../src/generate-context.ts";
 import type { GenerationAgent } from "../src/generate-codex.ts";
@@ -14,6 +14,7 @@ import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { GenerateError } from "../src/generate-errors.ts";
 import { runGenerate } from "../src/generate.ts";
 import type { GenerateOptions } from "../src/generate.ts";
+import { runStudioPrimary } from "../src/studio-proxy.ts";
 
 const VALID = readFileSync(fileURLToPath(new URL("./fixtures/video-1080p.html", import.meta.url)), "utf8");
 const LABELED = VALID.replace('data-enter="subir">', 'data-enter="subir" data-ff-label="Relatório do trimestre">');
@@ -333,6 +334,78 @@ test("buildPrompt: pedido entre delimitadores, formato, duração e a lista de c
   assert.ok(!fresh.includes("<<<ANTERIOR"), "sem HTML anterior o prompt não tem bloco ANTERIOR");
   assert.match(fresh, /do zero/);
   assert.ok(!/-i\b|--image/.test(prompt));
+});
+
+test("EDT-134: geração aguarda GPU ocupada antes de renderizar e inspecionar", { timeout: 10000 }, async t => {
+  const dir = await temp(t);
+  const previous = process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+  process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = join(dir, "coordenacao");
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), requested = Promise.withResolvers<void>();
+  const holder = runStudioPrimary(async () => { entered.resolve(); await release.promise; });
+  await entered.promise;
+  const calls: string[] = [];
+  const fake = fakeAgent(() => reply(VALID));
+  const generation = runGenerate(base(dir, fake.agent, { render: true,
+    renderImpl: async options => { calls.push("render"); return draftRender(options); },
+    inspectImpl: async (input, outDir, at) => { calls.push("inspect"); return framesReport([false, false, false])(input, outDir, at); },
+    onEvent: event => { if (event.kind === "render") requested.resolve(); },
+  }));
+  try {
+    await requested.promise;
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.deepEqual(calls, []);
+    release.resolve(); await holder;
+    await generation;
+    assert.deepEqual(calls, ["render", "inspect"]);
+  } finally {
+    release.resolve(); await Promise.allSettled([holder, generation]);
+    if (previous === undefined) delete process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+    else process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = previous;
+  }
+});
+
+test("EDT-134: cancelar geração aguardando GPU não inicia render", { timeout: 10000 }, async t => {
+  const dir = await temp(t);
+  const previous = process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+  process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = join(dir, "coordenacao");
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), requested = Promise.withResolvers<void>();
+  const holder = runStudioPrimary(async () => { entered.resolve(); await release.promise; });
+  await entered.promise;
+  const controller = new AbortController();
+  let called = false;
+  const generation = runGenerate(base(dir, fakeAgent(() => reply(VALID)).agent, { render: true, signal: controller.signal,
+    renderImpl: async options => { called = true; return draftRender(options); }, inspectImpl: framesReport([false, false, false]),
+    onEvent: event => { if (event.kind === "render") requested.resolve(); },
+  }));
+  try {
+    await requested.promise; controller.abort();
+    await assert.rejects(generation, { name: "AbortError" });
+    assert.equal(called, false);
+  } finally {
+    controller.abort(); release.resolve(); await Promise.allSettled([holder, generation]);
+    if (previous === undefined) delete process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR;
+    else process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR = previous;
+  }
+});
+
+test("EDT-134: geração real renderiza e inspeciona pela GPU", { timeout: 120000 }, async t => {
+  if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("ative FRANKFRAMES_GPU_ACCEPTANCE=1");
+  const dir = await temp(t);
+  const short = VALID.replaceAll('data-duration="3"', 'data-duration="1"');
+  let route: string | undefined;
+  let processing: FramesReport["processing"];
+  const report = await runGenerate(base(dir, fakeAgent(() => reply(short)).agent, { render: true, durationSeconds: 1,
+    renderImpl: async options => { const result = await renderComposition(options); route = result.videoRoute; return result; },
+    inspectImpl: async (input, outDir, at, signal) => {
+      const pair = await resolveFfmpeg();
+      const result = await inspectFrames({ ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, input, at, outDir, signal });
+      processing = result.processing; return result;
+    },
+  }));
+  assert.equal(route, "cef-vulkan");
+  assert.deepEqual(processing, { route: "vulkan", analysisReadbackBytes: 48 });
+  assert.equal(report.render?.frames, 30);
+  assert.equal(report.frames.length, 3);
 });
 
 test("com render: draft.mp4, 3 frames conferidos, relatório com o render", async (t) => {

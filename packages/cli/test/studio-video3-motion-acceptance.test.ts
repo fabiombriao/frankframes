@@ -23,7 +23,7 @@ test("Vídeo 3: editar fundo de motion preserva os demais elementos e histórico
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame(); assert.ok(frame);
       await frame.waitForSelector("[data-ff-scrub]");

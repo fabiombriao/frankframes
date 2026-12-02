@@ -18,7 +18,7 @@ test("zoom do preview preserva quadro, guias e seleção em telas e formatos dis
         const source = `<!doctype html><html><body style="margin:0"><div data-composition-id="main" data-root="true" data-width="${width}" data-height="${height}" data-fps="30" data-duration="4"><div data-clip-id="target" data-start="0" data-duration="4" style="position:absolute;left:100px;top:100px;width:200px;height:150px;background:red">Teste</div></div></body></html>`;
         await writeFile(entry, source);
         const studio = await startStudio({ entry });
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         try {
           await page.setViewport({ width: screen, height: 900 });
           await page.goto(studio.url);

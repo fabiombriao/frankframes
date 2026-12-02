@@ -1,0 +1,99 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Andamento do FrankFrames | Brião</title><style>
+:root{color-scheme:light;--navy:#0f1b2d;--gold:#f2c66e;--paper:#f6f4ef;--muted:#526174}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--paper);color:var(--navy);line-height:1.65}header{background:var(--navy);color:var(--paper);padding:2.7rem 1.2rem}header>div,main{max-width:980px;margin:auto}.brand{color:var(--gold);font-weight:800;letter-spacing:.13em;font-size:.85rem}h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.12;margin:.7rem 0}header p{max-width:660px;margin:0;color:#dce2ea}main{padding:1.5rem 1.2rem 4rem}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:.8rem;margin:0 0 1.5rem}.stat,.intro{background:white;border:1px solid #dbe0e6;border-radius:14px;padding:1rem 1.2rem}.stat strong{display:block;font-size:2rem;line-height:1.2}.stat span{color:var(--muted)}.intro{border-left:5px solid #b8801a;margin-bottom:2rem}h2{margin:2.3rem 0 .8rem;font-size:1.45rem}p{max-width:76ch}ul{padding-left:1.35rem}li{margin:.7rem 0;max-width:80ch}a{color:#14548a;text-decoration-thickness:2px;text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:3px solid #b8801a;outline-offset:3px}details{background:white;border:1px solid #d5dce4;border-radius:12px;margin:.7rem 0;padding:0 1rem}summary{cursor:pointer;font-weight:750;padding:1rem 0}details[open]{padding-bottom:.5rem}code{background:#e9edf2;padding:.08rem .25rem;border-radius:4px;overflow-wrap:anywhere}nav{display:flex;flex-wrap:wrap;gap:.7rem;margin-top:1.2rem}nav a{color:#fff;background:#233953;padding:.45rem .8rem;border-radius:7px;text-decoration:none}@media print{header{padding:1rem;color:#111;background:white}header p,.brand{color:#111}details{break-inside:avoid}}
+</style></head><body><header><div><div class="brand">BRIÃO · FRANKFRAMES</div><h1>Andamento do Studio</h1><p>O que já foi feito, o que está em andamento e o que ainda falta no plano do editor.</p><nav aria-label="Navegação do relatório"><a href="#resumo">Resumo</a><a href="#detalhes">Detalhes por área</a></nav></div></header><main><section id="resumo" aria-label="Resumo"><div class="stats"><div class="stat"><strong>9</strong><span>épicos</span></div><div class="stat"><strong>41</strong><span>tarefas</span></div><div class="stat"><strong>13</strong><span>em andamento</span></div><div class="stat"><strong>28</strong><span>a fazer</span></div><div class="stat"><strong>0</strong><span>concluídas no Jira</span></div></div><div class="intro"><strong>Leitura rápida</strong><p>Já há melhorias de camadas, timeline, legendas, áudio, rastreio e exportação. Elas são entregas parciais: ainda faltam recursos e testes de aceite. O gate completo e a publicação serão feitos ao fim do conjunto de alterações.</p><p>Os números são um retrato do Jira em 28/11/2026; não representam porcentagem de código concluído.</p></div></section><section id="detalhes" aria-label="Relatório detalhado"><p>Levantamento em 28/11/2026, a partir do <a href="plano-studio.md">plano de execução</a>, dos cards EDT-108 a EDT-157, do histórico Git e dos resultados de testes informados no desenvolvimento. O plano contém <strong>9 épicos e 41 tarefas</strong>. No Jira, <strong>13 tarefas estão em andamento, 28 estão a fazer e nenhuma está marcada como concluída</strong>. Os cards em andamento contêm entregas parciais; essa contagem não equivale a um percentual de código pronto.</p>
+<p>O <code>main</code> do GitHub estava em <code>82fae1b</code> na consulta. A correção para impedir que uma leitura antiga da composição sobrescreva o desfazer está em commit local <code>597acd0</code>, com testes direcionados aprovados; ainda não foi publicada. A mudança de processo que agrupa o gate completo ao fim do conjunto está em arquivos locais, também não publicada. A execução de CI em andamento foi interrompida a pedido do usuário; não foi apresentada como aprovada.</p>
+<h2>Atualização local</h2><p>A biblioteca de mídias referenciadas com prévia e inserção, a nomeação de clips e a prévia de transcrição com escolha de provedor foram integradas localmente e passaram em testes direcionados. A sincronização de palavras foi implementada como base, mas a aplicação automática de legendas ainda está em desenvolvimento. Os elementos existentes podem ser expandidos na timeline; separar fundo e texto que compartilham uma caixa continua pendente. O gate final e o envio ao GitHub continuam pendentes.</p>
+<h2>O que já foi implementado</h2>
+<ul>
+<li><strong>GPU e exportação:</strong> o Studio expõe opções de VRAM, sondagem prévia CEF/Vulkan, opção de exigir rota estrita e informação da rota efetiva. O A001 teve três renders em CEF/Vulkan na RTX 4060, com 1.357 texturas e zero callbacks de captura em software em cada rodada; mediana de 104,26 s na condição de cache existente. Isso é uma referência para investigação, não comprova que todo o processamento usa somente GPU. Detalhes e limites estão em <a href="perf.md">perf.md</a>.</li>
+<li><strong>Camadas e editor:</strong> inserção de retângulo independente; edição de texto e propriedades visuais; proteção para limpar seleção de camada legada quando a origem muda. Na composição atual do Vídeo 3, fundo, título, símbolo e texto do cartão de folha estão em quatro clips. Ainda não há conversão geral de cartões antigos em partes independentes.</li>
+<li><strong>Timeline:</strong> seleção múltipla, exclusão em lote com um desfazer, e marcadores persistentes com navegação, remoção, desfazer e refazer. O foco do marcador é preservado ao redesenhar a régua.</li>
+<li><strong>Player:</strong> avanço por quadro, timecode, guias e abertura de painéis em telas estreitas.</li>
+<li><strong>Legendas:</strong> busca, exportação SRT e importação SRT em subcomposição editável. A importação entra no histórico; ao desfazer, o arquivo SRT convertido gerado permanece no projeto.</li>
+<li><strong>Áudio:</strong> campos de fade, ganho em dB, papéis no mix e aviso quando um fade ultrapassa a duração do clip. Há uma biblioteca inicial com oito efeitos originais, busca, pré-escuta e inserção no playhead. Os sons ainda não receberam aceite auditivo do usuário.</li>
+<li><strong>Rastreio facial:</strong> cache da análise por fonte, intervalo e modelo, com validação e exigência de GPU no reuso. A identidade inclui até três amostras de 64 KiB; alterações fora das amostras que preservem metadados podem passar despercebidas.</li>
+<li><strong>Verificações:</strong> inspeção de quadros reaproveita a decodificação; há regressão visual dos marcadores, testes de histórico e teste de conflito de leitura no Studio. O último gate completo anteriormente aprovado teve 1.029 testes aprovados, zero falhas e um pulado; ele antecede o último ajuste local no teste de concorrência e as mudanças de instruções.</li>
+</ul>
+<h2>O que falta, por área</h2>
+<details><summary>GPU e desempenho — <a href="https://ia2bhub.atlassian.net/browse/EDT-108">EDT-108</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-109">EDT-109</a>, em andamento: completar referência A001 com cache frio, picos de memória, transferências e revisão perceptiva do áudio.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-110">EDT-110</a>, em andamento: comprovar o fluxo completo do botão de exportação, incluindo cancelamento e liberação de recursos.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-111">EDT-111</a>, a fazer: medir e otimizar a captura CEF.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-112">EDT-112</a>, em andamento: concluir o aceite da inspeção de quadros com uma decodificação.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-113">EDT-113</a>, a fazer: matriz real de aceleração por adaptador, plataforma e codec.</li>
+</ul>
+</details>
+<details><summary>Camadas — <a href="https://ia2bhub.atlassian.net/browse/EDT-114">EDT-114</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-115">EDT-115</a>, em andamento: identidade estável de instâncias, edição transacional e recuperação de operações multifile. Há proteção parcial contra seleção antiga.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-116">EDT-116</a>, em andamento: separar cartões legados em fundo, título, símbolo e texto com faixas independentes, preservando CSS, movimento, pixels, histórico e reabertura. O protótipo atual é restrito a HTML simples e não foi integrado ao produto.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-117">EDT-117</a>, em andamento: além do retângulo já inserível, faltam ferramentas completas para criar, nomear, reordenar, bloquear, ocultar, agrupar e duplicar camadas.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-118">EDT-118</a>, a fazer: texto rico e geração/catálogo com elementos independentes de origem.</li>
+</ul>
+</details>
+<details><summary>Montagem — <a href="https://ia2bhub.atlassian.net/browse/EDT-119">EDT-119</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-120">EDT-120</a>, em andamento: movimentação em grupo, vínculos de áudio e vídeo e cópia independente; seleção e exclusão em lote já existem. A movimentação horizontal em grupo foi integrada localmente e passou nos testes direcionados, inclusive com referências relativas e descendentes; aguarda o gate final.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-121">EDT-121</a>, a fazer: dividir e aparar clips com motion e rastreio.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-122">EDT-122</a>, a fazer: ripple e aparos entre clips vizinhos.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-123">EDT-123</a>, em andamento: completar controles de faixas e intervalos, inclusive mute/solo e bloqueio. Marcadores persistentes já existem.</li>
+</ul>
+</details>
+<details><summary>Projetos e mídia — <a href="https://ia2bhub.atlassian.net/browse/EDT-124">EDT-124</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-125">EDT-125</a>, a fazer: projetos recentes e recuperação de sessão. Um protótipo foi retido por problemas de isolamento e ciclo de vida dos servidores.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-126">EDT-126</a>, a fazer: biblioteca de mídia, prévia da fonte e relink.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-127">EDT-127</a>, a fazer: proxies e miniaturas com orçamento de VRAM.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-128">EDT-128</a>, em andamento: concluir aceite do player por quadro e painéis responsivos nas resoluções previstas.</li>
+</ul>
+</details>
+<details><summary>IA e legendas — <a href="https://ia2bhub.atlassian.net/browse/EDT-129">EDT-129</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-130">EDT-130</a>, em andamento: completar transcrição e karaokê pelo Studio; importação, busca e exportação SRT já têm incrementos implementados.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-131">EDT-131</a>, a fazer: montagem por transcrição e legenda bilíngue.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-132">EDT-132</a>, a fazer: controles de reenquadramento e revisão de dois rostos no Studio.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-133">EDT-133</a>, em andamento: concluir otimização e medições do rastreio; o cache descrito acima já existe.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-134">EDT-134</a>, a fazer: geração, inspeção e variantes como trabalhos acompanháveis no Studio.</li>
+</ul>
+</details>
+<details><summary>Áudio — <a href="https://ia2bhub.atlassian.net/browse/EDT-135">EDT-135</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-136">EDT-136</a>, em andamento: completar controles de mix, fades, loudness e conferência no arquivo final. Ganho, fades e papéis já têm controles parciais.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-137">EDT-137</a>, a fazer: mixer por faixa, locução e sincronismo.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-138">EDT-138</a>, a fazer: tratamento de voz, EQ e avaliação de aceleração.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-157">EDT-157</a>, em andamento: ampliar e validar auditivamente a biblioteca inicial de efeitos.</li>
+</ul>
+</details>
+<details><summary>Acabamento — <a href="https://ia2bhub.atlassian.net/browse/EDT-139">EDT-139</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-140">EDT-140</a>: transformação e recorte no canvas.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-141">EDT-141</a>: editor de curvas e galeria de transições.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-142">EDT-142</a>: remapeamento de tempo e tom.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-143">EDT-143</a>: correção de cor e LUT na GPU.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-144">EDT-144</a>: B-roll sobreposto, máscaras e mesclagem em VRAM.</li>
+</ul>
+<p>Todos esses cards estão a fazer no plano; o produto já possui recursos básicos de motion, mas não o conjunto solicitado de controles e acabamentos.</p>
+</details>
+<details><summary>Exportação e revisão — <a href="https://ia2bhub.atlassian.net/browse/EDT-145">EDT-145</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-146">EDT-146</a>: exportação por intervalo, perfil e fila.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-147">EDT-147</a>: prévia para iPhone com teste físico de reprodução, áudio e busca.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-148">EDT-148</a>: aceite integrado do editor e instalação em segundo computador. A instalação básica no outro computador foi relatada anteriormente; isso não substitui o aceite completo deste card.</li>
+</ul>
+</details>
+<details><summary>Pós-produção avançada — <a href="https://ia2bhub.atlassian.net/browse/EDT-149">EDT-149</a></summary>
+<ul>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-150">EDT-150</a>: multicâmera sincronizada por áudio.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-151">EDT-151</a>: detecção de cenas e sugestões de cortes longos.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-152">EDT-152</a>: estabilização, segmentação e retoque.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-153">EDT-153</a>: câmera lenta interpolada na GPU.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-154">EDT-154</a>: biblioteca de identidade, modelos e stickers.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-155">EDT-155</a>: descoberta de revisão compartilhada e nuvem.</li>
+<li><a href="https://ia2bhub.atlassian.net/browse/EDT-156">EDT-156</a>: descoberta de avatares e geração externa.</li>
+</ul>
+<p>Os três cards de exportação e os sete de pós-produção acima estão a fazer no Jira.</p>
+</details>
+<h2>Processo atual</h2>
+<p>Conforme orientação do usuário, as alterações serão agrupadas: testes direcionados e de regressão durante a implementação; gate completo ao fim do conjunto solicitado e antes da publicação no GitHub. Falhas ou alterações posteriores podem exigir repetir a validação. O trabalho em paralelo não dispensa revisar e integrar as entregas dos subagentes.</p>
+<p>O plano permanece aberto. Não há uma previsão de conclusão suficientemente confiável para todos os cards apenas com os dados atuais; os incrementos têm tamanhos e dependências diferentes.</p></section></main></body></html>

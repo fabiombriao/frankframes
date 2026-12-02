@@ -482,9 +482,9 @@ function annotateDocument(document: P5Node, composition: Composition): number {
       const base = (attr(node, "style") ?? "").trim().replace(/;+\s*$/, "");
       setAttr(node, "style", (base ? base + ";" : "") + videoOverlayStyle(timing.videoOverlay));
     }
-    setAttr(node, "data-ff-start", String(Math.floor(timing.start * 1000)));
-    if (timing.end !== undefined) setAttr(node, "data-ff-end", String(Math.ceil(timing.end * 1000)));
-    setAttr(node, "data-ff-comp-start", String(Math.floor(timing.compStart * 1000)));
+    setAttr(node, "data-ff-start", String(timing.start * 1000));
+    if (timing.end !== undefined) setAttr(node, "data-ff-end", String(timing.end * 1000));
+    setAttr(node, "data-ff-comp-start", String(timing.compStart * 1000));
     annotations++;
   }
   return annotations;
@@ -495,8 +495,8 @@ function annotateDocument(document: P5Node, composition: Composition): number {
  * `data-ff-comp-start` no host da sub-composição. O runtime só lê esses valores;
  * toda a decisão de tempo fica no compilador.
  *
- * Início arredonda para baixo e fim para cima: o clip nunca perde o primeiro ou
- * o último frame por causa do truncamento de milissegundo.
+ * As marcas mantêm a fração de milissegundo para que clips adjacentes não
+ * ganhem uma sobreposição artificial. O relógio tolera erro numérico mínimo.
  */
 export function annotateTiming(html: string, composition: Composition): AnnotateResult {
   const document = parse(html) as unknown as P5Node;

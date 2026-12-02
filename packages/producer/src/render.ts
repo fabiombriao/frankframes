@@ -1,16 +1,16 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, mkdtemp, readFile, rename, writeFile, rm } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rename, stat, writeFile, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { loadComposition, videoGradeActive } from "@frankframes/contract";
+import { clipSourceTimeAt, loadComposition, sourceTimeAt, videoGradeActive } from "@frankframes/contract";
 import type { Composition, Diagnostic, Fps, RawClip, ResolvedClip } from "@frankframes/contract";
 import { buildFramePipeArgs, buildMuxArgs, containerFor } from "@frankframes/encode";
 import type { Preset, VideoCodec } from "@frankframes/encode";
-import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, cudaOrientationFilters, extractFramesCached, planWorkers, probeDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
+import { BrowserError, MediaRotationError, assetPath, captureFramesInParallel, cleanupWarning, cudaOrientationFilters, extractFramesCached, planWorkers, probeAudioDuration, probeVideoWithAudio, removeTree, reorderWindow, retryOnceIfTransient, startServer, warnCleanup } from "@frankframes/engine";
 import type { ClassifiedFailure, LayeredMediaManifest, MediaManifest, VideoProbe, Viewport } from "@frankframes/engine";
 import { annotateCompiled, layeredPage, materializeClipIds, mergeSubCompositions, validateAuthoredIds } from "./compile.ts";
 import { resolveFfmpeg } from "./ffmpeg.ts";
@@ -18,11 +18,12 @@ import { AudioTruePeakError, mixAudio } from "./audio.ts";
 import { PipeEncodeError, encodeWhileCapturing } from "./pipe-encode.ts";
 import type { EncodeRun } from "./pipe-encode.ts";
 import { audioClipsFor } from "./preview-audio.ts";
-import { curveFrameWindow } from "./video-timing.ts";
+import { curveFrameWindow, visibleFrameSpan, visualSpeedCurve } from "./video-timing.ts";
 import { VariableError, applyVariables } from "./variables.ts";
 import { captureLayers, LayeredError } from "./layered-capture.ts";
 import { MAX_VULKAN_OUTPUT_EDGE, MAX_VULKAN_VIDEO_BITRATE, rgbVulkan, validVulkanOutputFps, validVulkanOutputSize, validVulkanVideoBitrate, vulkanRotation } from "./layered-vram.ts";
-import type { ProxyResult } from "./proxy.ts";
+import { proxyDimensions, vulkanAv1MinSize } from "./proxy.ts";
+import type { ProxyOptions, ProxyResult } from "./proxy.ts";
 import { makeGradeShader, readProjectCube } from "./video-grade.ts";
 import type { CubeLut } from "./video-grade.ts";
 import { makeSoftwareGrade } from "./video-grade-software.ts";
@@ -95,6 +96,22 @@ export class RenderError extends Error {
   }
 }
 
+async function protectOutputSources(output: string, sources: string[], stage: RenderStage): Promise<void> {
+  const key = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
+  const actual = async (path: string) => {
+    try { const resolved = await realpath(path); return { resolved, info: await stat(resolved) }; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+  };
+  const destination = resolve(output), target = await actual(destination);
+  for (const source of sources) {
+    if (key(source) === key(destination)) throw new RenderError("E_EXPORT_OUTPUT_INVALID", stage, "o destino não pode substituir mídia usada pela composição");
+    if (!target) continue;
+    const input = await actual(source);
+    if (input && (key(input.resolved) === key(target.resolved) || (input.info.ino !== 0 && input.info.dev === target.info.dev && input.info.ino === target.info.ino)))
+      throw new RenderError("E_EXPORT_OUTPUT_INVALID", stage, "o destino não pode substituir mídia usada pela composição");
+  }
+}
+
 /** Lança `E_CANCELED` no estágio atual quando o chamador abortou o render. */
 function throwIfCanceled(signal: AbortSignal | undefined, stage: RenderStage): void {
   if (signal?.aborted === true) throw new RenderError("E_CANCELED", stage, "render cancelado");
@@ -140,9 +157,17 @@ function fontFailure(error: unknown): RenderError | undefined {
 
 export interface PrepareOptions {
   entry: string;
+  /** Destino de render, ausente em preview. */
+  protectedOutput?: string;
   ffmpeg?: string;
   ffprobe?: string;
   onProgress?: (stage: RenderStage, percent: number, message?: string) => void;
+  /** Informa avisos de cobertura assim que a sondagem termina. */
+  onWarning?: (warning: string) => void;
+  /** Limita a verificação visual aos quadros de saída selecionados. */
+  coverageFrameRange?: { startFrame: number; endFrame: number };
+  /** A saída é uma imagem sem áudio; não emite avisos de cobertura sonora. */
+  coverageOmitAudio?: boolean;
   /** Aborta entre as etapas e mata o FFmpeg de probe/extração em andamento (`E_CANCELED`). */
   signal?: AbortSignal;
   /** Variáveis de dados (§11): trocam `data-var` / `data-var-attr` antes do contrato. Sem isso, vale o valor autoral. */
@@ -155,9 +180,14 @@ export interface PrepareOptions {
   /** Exportações incompatíveis recusam efeitos Vulkan antes de qualquer extração de vídeo. */
   rejectGpuVideoEffects?: boolean;
   probeVideoWithAudio?: typeof probeVideoWithAudio;
+  probeAudioDuration?: typeof probeAudioDuration;
   /** O Studio pode escolher um derivado só para extrair os quadros do preview. */
   previewProxyFor?: (file: string) => ProxyResult | undefined;
   schedulePreviewProxyExtraction?: Parameters<typeof extractFramesCached>[0]["scheduleExtraction"];
+  /** O Studio fornece um proxy interpolado, servido em intervalos sem expor o caminho local. */
+  previewInterpolatedProxy?: (source: string, interpolation: NonNullable<ProxyOptions["interpolation"]>) => Promise<ProxyResult>;
+  /** Permite ao Studio acompanhar dependências de LUT usadas durante a preparação. */
+  readGradeLut?: typeof readProjectCube;
 }
 
 export interface PreparedComposition {
@@ -238,15 +268,16 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   progress("probe", 10);
   const flat: RawClip[] = [];
   probeRaw(parsed.clips, flat);
+  if (options.protectedOutput !== undefined) await protectOutputSources(options.protectedOutput, flat.filter(clip => (clip.tag === "video" || clip.tag === "audio") && clip.mediaSrc !== undefined).map(clip => resolve(entryDir, clip.mediaSrc!)), "compile");
   const mediaDurations: Record<string, number> = {};
   // Todo `<video>` é sondado, com ou sem `data-duration`: a orientação de exibição (EDT-86) vale para a extração.
   const videoProbes = new Map<string, VideoProbe>();
   const videoAudio = new Map<string, boolean>();
   const videoSources = new Map<string, Awaited<ReturnType<typeof probeVideoWithAudio>>>();
+  const audioSources = new Map<string, number | null>();
   for (const clip of flat) {
     if (clip.mediaSrc === undefined) continue;
     if (clip.tag !== "video" && clip.tag !== "audio") continue;
-    if (clip.tag === "audio" && clip.authoredDuration !== undefined) continue;
     const file = resolve(entryDir, clip.mediaSrc);
     throwIfCanceled(signal, "probe");
     try {
@@ -261,7 +292,17 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         if (clip.hasAudio === true) videoAudio.set(clip.id, result.hasAudio);
         if (clip.authoredDuration === undefined) mediaDurations[clip.id] = info.duration;
       } else {
-        mediaDurations[clip.id] = await probeDuration(ffprobe, file, signal);
+        let measured = audioSources.get(file);
+        if (measured === undefined) {
+          try { measured = await (options.probeAudioDuration ?? probeAudioDuration)(ffprobe, file, signal); }
+          catch (error) {
+            throwIfCanceled(signal, "probe");
+            if (clip.authoredDuration === undefined) throw error;
+            measured = null;
+          }
+          audioSources.set(file, measured);
+        }
+        if (clip.authoredDuration === undefined && measured !== null) mediaDurations[clip.id] = measured;
       }
     } catch (error) {
       // Abortar o ffprobe não é mídia ilegível: sobe como cancelamento.
@@ -288,7 +329,40 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
 
   const seconds = composition.duration.seconds;
   const fps = composition.fps;
+  effectiveFrameCount(options.coverageFrameRange, frameCountFor(seconds, fps));
   const viewport = { width: composition.width ?? 1920, height: composition.height ?? 1080 };
+  const coverageWarning = (message: string) => { warnings.push(message); options.onWarning?.(message); };
+  const formatSeconds = (n: number) => String(Number(n.toFixed(3)));
+  const audioEnd = (clip: ResolvedClip, duration: number) => {
+    let end = clip.offset + clipSourceTimeAt(duration, clip.playbackRate, clip.speedCurve);
+    if (clip.fadeDuration !== undefined && !clip.speedCurve) {
+      const elapsed = clip.fadeElapsed ?? 0;
+      const before = clip.reversePlayback ? Math.max(0, clip.fadeDuration - duration - elapsed) : elapsed;
+      const start = clip.offset - before * clip.playbackRate;
+      const padding = clip.reversePlayback || clip.fadeSourcePadding ? Math.max(0, -start) : 0;
+      end = Math.max(end, Math.max(0, start) + clip.fadeDuration * clip.playbackRate - padding);
+    }
+    if (clip.speedCurve) {
+      const curve = clip.speedCurve, curveEnd = curve.points.at(-1)!.time;
+      const fadeStart = curve.elapsed - (clip.fadeElapsed ?? 0);
+      const from = Math.min(0, fadeStart), to = Math.max(curveEnd, fadeStart + (clip.fadeDuration ?? duration), curve.elapsed + duration);
+      const sourceAt = (time: number) => sourceTimeAt(time, 1, curve.points);
+      const origin = clip.offset - (clip.reversePlayback ? sourceAt(curveEnd) - sourceAt(curve.elapsed + duration) : sourceAt(curve.elapsed));
+      end = Math.max(end, clip.reversePlayback ? origin + sourceAt(curveEnd) - sourceAt(from) : origin + sourceAt(to));
+    }
+    return end;
+  };
+  for (const {clip,start} of timedClips(composition)) {
+    if (options.coverageOmitAudio || clip.tag !== "audio" || !clip.mediaSrc) continue;
+    const measured=audioSources.get(resolve(entryDir,clip.mediaSrc));
+    if (measured === null || measured === undefined) {
+      coverageWarning(`Não foi possível medir a faixa de áudio do clipe "${clip.id}"; confira a fonte antes de exportar.`);
+      continue;
+    }
+    const required=audioEnd(clip,clip.authoredDuration ?? Math.max(0,seconds-start));
+    if (required-measured > 0.5e-6+Number.EPSILON*Math.max(required,measured))
+      coverageWarning(`O clipe "${clip.id}" solicita áudio até ${formatSeconds(required)} s, mas a faixa tem ${formatSeconds(measured)} s. Confira o offset, a duração e a velocidade.`);
+  }
   // `prepare` não escreve em disco fora do cache de frames: o diretório de trabalho do render (vídeo, áudio, PNG do
   // --keep) é criado por quem renderiza, em `renderPipeline` (EDT-78).
   let mediaDir: string | undefined;
@@ -297,7 +371,9 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
   const needsGpuTiming = videos.some(({ clip }) => clip.freezeFrame || clip.reversePlayback || clip.speedCurve);
   const needsGpuGrade = videos.some(({ clip }) => clip.videoGrade && videoGradeActive(clip.videoGrade));
   const needsOverlay = videos.some(({ clip }) => clip.videoOverlay !== undefined);
-  const physical = (options.layered !== true || options.rejectGpuVideoEffects) && (needsGpuTiming || needsGpuGrade || needsOverlay) ?
+  const needsStabilizedProxy = options.previewInterpolatedProxy !== undefined && videos.some(({clip}) => clip.videoStabilize);
+  const physical = ((options.layered !== true && videos.length > 0) ||
+    (options.rejectGpuVideoEffects && (needsGpuTiming || needsGpuGrade || needsOverlay || needsStabilizedProxy))) ?
     await physicalVideoGpuPolicy("FRAMES", undefined, process.platform, signal) : undefined;
   if (options.rejectGpuVideoEffects && needsGpuTiming && physical !== "cpu") {
     throw new RenderError("E_LAYERED_UNSUPPORTED", "probe", "congelamento e reversão de vídeo em GPU exigem exportação AV1 com CEF/Vulkan");
@@ -336,6 +412,36 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
     const sourceDuration = clipDuration * clip.playbackRate;
     const info = videoProbes.get(clip.id);
     if (info === undefined) throw new Error(`vídeo ${clip.id} chegou à preparação sem probe`);
+    const measured = videoSources.get(resolve(entryDir, clip.mediaSrc!));
+    let required = clip.offset + (clip.freezeFrame ? 0 : clipSourceTimeAt(clipDuration, clip.playbackRate, clip.speedCurve));
+    let visualUsed = true;
+    if (options.coverageFrameRange && !clip.frameInterpolation && !clip.videoStabilize && !clip.speedCurve && !clip.videoPhase) {
+      const span = visibleFrameSpan(start, clipDuration, fps);
+      const first = Math.max(span.first, options.coverageFrameRange.startFrame);
+      const end = Math.min(span.first + span.count, options.coverageFrameRange.endFrame);
+      visualUsed = first < end;
+      if (visualUsed && !clip.freezeFrame) {
+        const localStart = Math.max(0, first * fps.den / fps.num - start);
+        const localEnd = Math.min(clipDuration, end * fps.den / fps.num - start);
+        required = clip.offset + (clip.reversePlayback
+          ? clipSourceTimeAt(clipDuration, clip.playbackRate, clip.speedCurve) - clipSourceTimeAt(localStart, clip.playbackRate, clip.speedCurve)
+          : clipSourceTimeAt(localEnd, clip.playbackRate, clip.speedCurve));
+      }
+    }
+    if (clip.fadeDuration !== undefined && (clip.frameInterpolation !== undefined ||
+        (clip.videoStabilize !== undefined && !clip.reversePlayback && !clip.speedCurve))) {
+      const elapsed = clip.fadeElapsed ?? 0;
+      const extent = clip.reversePlayback ? clipDuration + elapsed : clip.fadeDuration - elapsed;
+      required = Math.max(required, clip.offset + extent * clip.playbackRate);
+    }
+    const tolerance = 0.5e-6 + Number.EPSILON * Math.max(required, info.duration);
+    if (visualUsed && (clip.freezeFrame ? clip.offset >= info.duration : required - info.duration > tolerance))
+      coverageWarning(`O clipe "${clip.id}" solicita vídeo até ${formatSeconds(required)} s, mas a fonte tem ${formatSeconds(info.duration)} s. Confira o offset, a duração e a velocidade.`);
+    const audioRequired = audioEnd(clip,clipDuration);
+    if (!options.coverageOmitAudio && !clip.freezeFrame && clip.hasAudio && measured?.audioDuration !== undefined &&
+        audioRequired - measured.audioDuration > 0.5e-6 + Number.EPSILON * Math.max(audioRequired, measured.audioDuration))
+      coverageWarning(`O clipe "${clip.id}" solicita áudio até ${formatSeconds(audioRequired)} s, mas a faixa tem ${formatSeconds(measured.audioDuration)} s. Confira o offset, a duração e a velocidade.`);
+    const visualCurve = visualSpeedCurve(clip);
     const timing = {
       clipId: clip.id,
       start,
@@ -344,7 +450,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       playbackRate: clip.playbackRate,
       ...(clip.freezeFrame ? { freezeFrame: true as const } : {}),
       ...(clip.reversePlayback ? { reversePlayback: true as const } : {}),
-      ...(clip.speedCurve ? { speedCurve: clip.speedCurve } : {}),
+      ...(visualCurve ? { speedCurve: visualCurve } : {}),
       orientation: { rotation: info.rotation, mirrored: info.mirrored, displayWidth: info.displayWidth, displayHeight: info.displayHeight },
     };
     const input = resolve(entryDir, clip.mediaSrc!);
@@ -354,7 +460,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         const lut = clip.videoGrade.lut;
         let cube: Promise<CubeLut> | undefined;
         if (lut && (lut.strength ?? 1) > 0) {
-          cube = luts.get(lut.src) ?? readProjectCube(entryDir, lut.src);
+          cube = luts.get(lut.src) ?? (options.readGradeLut ?? readProjectCube)(entryDir, lut.src);
           luts.set(lut.src, cube);
         }
         grade = cpuGrade ? makeSoftwareGrade(clip.videoGrade, await cube) : makeGradeShader(clip.videoGrade, await cube);
@@ -363,15 +469,52 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
       }
     }
     if (manifest === undefined || mediaDir === undefined) {
-      layeredSources.push({ timing, input, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
+      layeredSources.push({ timing, input, sourceDuration: info.duration, ...(clip.frameInterpolation === undefined ? {} : { frameInterpolation: clip.frameInterpolation }),
+        ...(clip.frameInterpolation === undefined || clip.fadeDuration === undefined ? {} : { interpolationWindow: { elapsed: clip.fadeElapsed ?? 0, duration: clip.fadeDuration } }),
         ...(clip.videoDenoise === undefined ? {} : { videoDenoise: clip.videoDenoise }),
         ...(clip.videoStabilize === undefined ? {} : { videoStabilize: clip.videoStabilize }),
+        ...(clip.videoStabilize === undefined || clip.fadeDuration === undefined || clip.reversePlayback || clip.speedCurve ? {} : { stabilizationWindow: { elapsed: clip.fadeElapsed ?? 0, duration: clip.fadeDuration } }),
         ...(clip.videoMatte === undefined ? {} : { videoMatte: clip.videoMatte }), ...(grade === undefined ? {} : { videoGrade: grade }),
         ...(clip.videoOverlay?.blur === undefined ? {} : { videoBlur: clip.videoOverlay.blur }) });
       continue;
     }
+    const freezeWindow = Math.min(fps.den/fps.num, info.duration-clip.offset);
+    const freezeCovered = freezeWindow>0;
+    const previewProxySize = proxyDimensions(info.mirrored ? info.displayWidth : info.width, info.mirrored ? info.displayHeight : info.height);
+    const simplePreview = previewGpu && options.previewInterpolatedProxy && !options.previewProxyFor?.(input) &&
+      previewProxySize.width >= vulkanAv1MinSize.width && previewProxySize.height >= vulkanAv1MinSize.height &&
+      Number.isSafeInteger(fps.num) && Number.isSafeInteger(fps.den) && fps.num/fps.den>=1 && fps.num/fps.den<=240 &&
+      [0,90,-90,180,-180,270,-270].includes(info.rotation) && start>=0 && !clip.reversePlayback && !clip.speedCurve &&
+      !clip.frameInterpolation && !clip.videoDenoise && !clip.videoStabilize && !clip.videoMatte &&
+      (clip.freezeFrame ? freezeCovered : clip.offset+clipDuration*clip.playbackRate<=info.duration+1e-6) && visibleFrameSpan(start,clipDuration,fps).count>0;
+    if(simplePreview && options.previewInterpolatedProxy){
+      const count=visibleFrameSpan(start,clipDuration,fps);
+      const proxy=await options.previewInterpolatedProxy(input,{start:clip.offset,duration:clip.freezeFrame ? freezeWindow : clipDuration*clip.playbackRate,
+        fps:fps.num/fps.den,frameRate:fps,timelineRate:clip.freezeFrame ? 1 : clip.playbackRate,timelineStart:clip.freezeFrame ? 0 : start,quality:"none",plain:true,
+        ...(clip.freezeFrame ? {holdLastSourceFrame:true as const} : {}),
+        ...(clip.videoPhase && !clip.freezeFrame ? {timelinePhase:clip.videoPhase} : {}),
+        ...(grade ? {grade:{...grade,mode:cpuGrade ? "cpu" as const : "vulkan" as const}} : {}),
+        ...(info.mirrored ? {mirrorOrientation:{rotation:info.rotation,displayWidth:info.displayWidth,displayHeight:info.displayHeight}} : {})});
+      manifest.clips.push({...timing,dir:proxy.key,frameCount:clip.freezeFrame ? 1 : count.count,videoProxy:{fps:fps.num/fps.den,elapsed:0,timelineClock:true,firstTimelineFrame:count.first}});
+      continue;
+    }
+    const stablePreview = !!clip.videoStabilize && previewGpu && (!clip.reversePlayback || !clip.videoDenoise) && (!clip.videoPhase || !clip.reversePlayback) &&
+      (clip.frameInterpolation !== undefined || ((!clip.reversePlayback || clip.fadeDuration === undefined) && !clip.freezeFrame && !clip.speedCurve && (!clip.videoDenoise || clip.playbackRate === 1)));
+    const denoisePreview = !!clip.videoDenoise && previewGpu && !clip.videoStabilize && !clip.reversePlayback && !clip.freezeFrame && !clip.speedCurve && !clip.videoOverlay && visibleFrameSpan(start, clipDuration, fps).count > 0;
+    if ((clip.frameInterpolation || stablePreview || denoisePreview) && options.previewInterpolatedProxy && (!clip.videoStabilize || stablePreview) && !clip.videoMatte && !info.mirrored) {
+      const timelineDenoise = denoisePreview && !clip.frameInterpolation;
+      const elapsed = timelineDenoise ? 0 : clip.fadeElapsed ?? 0;
+      const duration = timelineDenoise ? clipDuration : clip.fadeDuration ?? clipDuration;
+      const offset = clip.offset - (clip.reversePlayback ? duration - clipDuration - elapsed : elapsed) * clip.playbackRate;
+      const sampleFps = clip.frameInterpolation ? Math.ceil(fps.num / fps.den / clip.playbackRate - 1e-8) : fps.num / fps.den;
+      const sourceDuration = duration * clip.playbackRate;
+      const proxy = await options.previewInterpolatedProxy(input, { start: Math.max(0, offset), duration: sourceDuration, fps: sampleFps, quality: clip.frameInterpolation ?? "none", ...(denoisePreview && !clip.frameInterpolation ? { frameRate: fps } : {}), ...(timelineDenoise ? { timelineRate: clip.playbackRate, timelineStart: start, ...(clip.videoPhase ? { timelinePhase: clip.videoPhase } : {}) } : {}),
+        ...(clip.videoDenoise ? { denoise: clip.videoDenoise } : {}), ...(stablePreview ? { stabilize: { intensity: clip.videoStabilize!, fps } } : {}), ...(grade ? { grade: { ...grade, mode: cpuGrade ? "cpu" as const : "vulkan" as const } } : {}) });
+      manifest.clips.push({ ...timing, dir: proxy.key, frameCount: timelineDenoise ? visibleFrameSpan(start, duration, fps).count : Math.ceil(sourceDuration * sampleFps - 1e-9), videoProxy: { fps: sampleFps, elapsed, ...(timelineDenoise ? { timelineClock: true, firstTimelineFrame: visibleFrameSpan(start, duration, fps).first } : {}) } });
+      continue;
+    }
     const dir = `${clip.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${createHash("sha256").update(clip.id).digest("hex").slice(0, 6)}`;
-    const window = clip.speedCurve && curveFrameWindow(clipDuration, clip.offset, clip.speedCurve, clip.reversePlayback === true, fps);
+    const window = visualCurve && curveFrameWindow(clipDuration, clip.offset, visualCurve, clip.reversePlayback === true, fps);
     const frameSeconds = fps.den / fps.num;
     const curveFrames = window ? window.last - window.first + 1 : undefined;
     let extracted: Awaited<ReturnType<typeof extractFramesCached>>;
@@ -380,8 +523,7 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         clip.frameInterpolation || clip.videoDenoise || clip.videoStabilize || clip.videoMatte || info.mirrored
         ? undefined : options.previewProxyFor?.(input);
       const media = proxy ? (await probeVideoWithAudio(ffprobe, proxy.file, signal, true)).video : info;
-      const vk = proxy === undefined && previewGpu;
-      if (vk && info.mirrored) throw new MediaRotationError("O preview Vulkan ainda não aceita vídeo espelhado.", "Use uma fonte na orientação de exibição.");
+      const vk = previewGpu && (proxy === undefined || media.mirrored);
       extracted = await extractFramesCached({
         ffmpeg,
         input: proxy?.file ?? input,
@@ -392,11 +534,12 @@ export async function prepare(options: PrepareOptions): Promise<PreparedComposit
         ...(clip.freezeFrame ? { frames: 1 } : curveFrames !== undefined ? { frames: curveFrames } : clip.reversePlayback ?
           { frames: Math.max(1, Math.ceil(sourceDuration * fps.num / fps.den - 1e-9)) } : {}),
         ...(vk ? { vulkanFilters: [
-          ...vulkanRotation(info.rotation, info.displayWidth, info.displayHeight),
+          ...vulkanRotation(media.rotation, media.displayWidth, media.displayHeight),
+          ...(media.mirrored ? ["vflip_vulkan"] : []),
           ...(grade ? ["setparams=colorspace=smpte170m:color_trc=iec61966-2-1", `libplacebo=${rgbVulkan}`,
             `libplacebo=${rgbVulkan}:custom_shader_path=preview-grade.hook`] : []),
         ] } : {}),
-        ...(proxy?.route === "nvidia" ? { cudaFilters: cudaOrientationFilters(media.rotation) } : {}),
+        ...(proxy && previewGpu && !vk ? { cudaFilters: cudaOrientationFilters(media.rotation) } : {}),
         ...(proxy ? { scheduleExtraction: options.schedulePreviewProxyExtraction } : {}),
         ...(grade === undefined ? {} : { colorGrade: { ...grade, mode: cpuGrade ? "cpu" : "vulkan" } }),
         expectDisplay: { width: media.displayWidth, height: media.displayHeight },
@@ -472,6 +615,7 @@ export interface RenderOptions {
    */
   keepWorkDir?: boolean;
   onProgress?: (stage: RenderStage, percent: number, message?: string) => void;
+  onWarning?: (warning: string) => void;
   /**
    * Cancela o render: mata o FFmpeg, para os workers de captura e apaga os temporários e a saída
    * parcial. Rejeita com `RenderError("E_CANCELED", <estágio atual>, …)`.
@@ -669,9 +813,13 @@ async function renderPipeline(
 
   const prepared = await prepare({
     entry: options.entry,
+    protectedOutput: options.outPath,
     ...(options.ffmpeg !== undefined ? { ffmpeg: options.ffmpeg } : {}),
     ...(options.ffprobe !== undefined ? { ffprobe: options.ffprobe } : {}),
     onProgress: progress,
+    ...(options.onWarning ? { onWarning: options.onWarning } : {}),
+    ...(range ? { coverageFrameRange: range } : {}),
+    ...(options.cover === true ? { coverageOmitAudio: true } : {}),
     ...signalOption,
     ...(options.vars !== undefined ? { vars: options.vars } : {}),
     ...(options.readSource === undefined ? {} : { readSource: options.readSource }),
@@ -979,6 +1127,8 @@ async function renderPipeline(
         throw error;
       });
       // Última chance de cancelar: depois da publicação, o arquivo final existe.
+      throwIfCanceled(signal, "assemble");
+      await protectOutputSources(outPath, timedClips(composition).map(({ clip }) => clip).filter(clip => (clip.tag === "video" || clip.tag === "audio") && clip.mediaSrc !== undefined).map(clip => resolve(entryDir, clip.mediaSrc!)), "assemble");
       throwIfCanceled(signal, "assemble");
       await publishOutput(partialPath, outPath, options.overwrite !== false);
     } catch (error) {

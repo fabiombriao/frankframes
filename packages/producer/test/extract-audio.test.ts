@@ -30,13 +30,30 @@ test("separação preserva atributos e produz o mesmo grafo sem duplicar áudio"
 
 test("recusa entradas que não consegue preservar", () => {
   for (const input of [
-    source.replace('data-clip-id="v"', `data-clip-id="v" data-keyframes='[{"time":0,"volume":1}]'`),
     source.replace('</video>', '<source src="x.mp4"></video>'),
     source.replace('data-clip-id="v"', 'data-clip-id="v" data-has-audio="false"'),
     source.replace('data-root="true"', `data-root="true" data-audio-mixer='[{"group":"visual","track":2,"gain":0.5,"mute":false}]'`),
   ]) assert.throws(() => extractClipAudio(input, { clipId: "v", newId: "new" }));
   assert.throws(() => extractClipAudio(source, { clipId: "v", newId: "intro" }));
   assert.throws(() => extractClipAudio(source, { clipId: "v", newId: "bad id" }));
+});
+
+test("EDT-137 separação preserva automação de volume e keyframes visuais", () => {
+  const variants = [
+    `data-keyframes='[{"time":0,"volume":0.2,"opacity":0.3},{"time":4,"volume":0.9,"opacity":1}]'`,
+    `data-volume-keyframes='[{"time":1,"volume":0.2},{"time":3,"volume":0.9}]' data-volume-elapsed="1" data-volume-window-start="1" data-volume-window-duration="2" data-volume-extension-keyframes='[{"time":0,"volume":0.1},{"time":4,"volume":0.8}]'`,
+  ];
+  for (const attributes of variants) {
+    const input=source.replace('data-clip-id="v"',`data-clip-id="v" ${attributes}`);
+    const before=loadComposition(input);assert.equal(before.ok,true,JSON.stringify(before.diagnostics));
+    const result=extractClipAudio(input,{clipId:'v',newId:'audio-v'}),after=loadComposition(result);
+    assert.equal(after.ok,true,JSON.stringify(after.diagnostics));
+    const video=after.clips.find(clip=>clip.id==='v')!,audio=after.clips.find(clip=>clip.id==='audio-v')!;
+    assert.equal(video.hasAudio,false);assert.deepEqual(audio.keyframes,before.clips.find(clip=>clip.id==='v')!.keyframes);
+    assert.deepEqual(after.motion.v,before.motion.v);
+    const mix=(composition:typeof before)=>audioClipsFor({composition,entryDir:'.',seconds:10});
+    assert.equal(buildAudioGraph(mix(after),10).filter,buildAudioGraph(mix(before),10).filter);
+  }
 });
 
 test("solo impede separação com mensagem clara", () => {

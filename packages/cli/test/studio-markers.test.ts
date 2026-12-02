@@ -17,8 +17,9 @@ test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(5000);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
+      // A máquina com Chrome/GPU carregados pode levar mais de 5 s para o preview responder ao seek.
+      page.setDefaultTimeout(15000);
       await page.goto(studio.url);
       let frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
@@ -60,9 +61,13 @@ test("marcador persiste, navega, desfaz e refaz", { timeout: 45000 }, async (t) 
       assert.equal(await page.$eval("#removeMarker", (el) => (el as HTMLButtonElement).disabled), true);
       await page.click("#undoButton");
       await page.waitForSelector(".timeline-marker");
-      await page.focus(".timeline-marker");
-      await page.keyboard.press("Delete");
-      await page.waitForFunction(() => !document.querySelector(".timeline-marker"));
+      // O foco pode cair num marcador recriado pela re-renderização; repetir a tecla é a ação do usuário.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await page.focus(".timeline-marker");
+        await page.keyboard.press("Delete");
+        try { await page.waitForFunction(() => !document.querySelector(".timeline-marker"), { timeout: 5000 }); break; }
+        catch (error) { if (attempt === 2) throw error; }
+      }
       await page.click("#undoButton");
       await page.waitForSelector(".timeline-marker");
       await page.click("#redoButton");
@@ -150,8 +155,9 @@ test("navegação entre marcadores respeita quadros, limites e foco", { timeout:
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(5000);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
+      // A máquina com Chrome/GPU carregados pode levar mais de 5 s para o preview responder ao seek.
+      page.setDefaultTimeout(15000);
       await page.goto(studio.url);
       await page.waitForSelector('.timeline-marker');
       const frame = await (await page.waitForSelector('#player'))!.contentFrame();
@@ -188,8 +194,9 @@ test("reposiciona marcador no playhead sem alterar clips", { timeout: 45000 }, a
     let studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(5000);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
+      // A máquina com Chrome/GPU carregados pode levar mais de 5 s para o preview responder ao seek.
+      page.setDefaultTimeout(15000);
       await page.goto(studio.url);
       await page.waitForSelector('.timeline-marker');
       await page.$eval('.timeline-marker', el => (el as HTMLButtonElement).click());

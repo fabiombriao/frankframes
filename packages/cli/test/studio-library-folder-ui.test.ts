@@ -19,7 +19,7 @@ test("biblioteca filtra pastas e subpastas junto com nome e tipo sem alterar o p
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll('#libraryFolder option').length >= 4);
       assert.equal(await page.$eval("#libraryCount", el => el.textContent), "5 de 5 mídias");
       await page.select("#libraryFolder", "assets/viagem");
@@ -71,7 +71,7 @@ test("busca flexível preserva a fonte e as marcas enquanto ela permanece visív
       const response = await fetch(new URL("/api/library", studio.url));
       assert.equal(response.status, 200);
       assert.ok((await response.json() as { src: string }[]).some(item => item.src === "assets/Canção verão.wav"));
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2);
       const value = await page.$$eval("#librarySelect option", els => (els.find(el => el.textContent?.includes("Canção")) as HTMLOptionElement).value);
       await page.select("#librarySelect", value);
@@ -101,7 +101,7 @@ test("marcas da biblioteca sobrevivem à troca de fonte e aos filtros sem altera
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2 && (document.querySelector("#libraryPreview audio") as HTMLAudioElement)?.duration === 2);
       await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 0.5; }); await page.click("#libraryMarkIn");
       await page.$eval("#libraryPreview audio", el => { (el as HTMLAudioElement).currentTime = 1.5; }); await page.click("#libraryMarkOut");

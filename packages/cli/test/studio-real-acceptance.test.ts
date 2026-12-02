@@ -26,7 +26,7 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(8000); page.setDefaultNavigationTimeout(30000);
       await page.goto(studio.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame();
@@ -158,7 +158,7 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
           element.dispatchEvent(new Event("input", { bubbles: true }));
         }, value);
       };
-      const baselinePage = await browser.newPage();
+      const baselinePage = await browser.newPage(); baselinePage.setDefaultTimeout(60_000);
       await baselinePage.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
       await baselinePage.goto(new URL("/preview", studio.url).href);
       await baselinePage.waitForSelector("[data-ff-scrub]");
@@ -197,7 +197,7 @@ test("EDT-115: composição real isolada, camadas independentes e reabertura", {
         assert.deepEqual(current, before[name]);
       }
       // Preview separado evita a escala e os controles sobrepostos do painel do Studio.
-      const preview = await browser.newPage();
+      const preview = await browser.newPage(); preview.setDefaultTimeout(60_000);
       await preview.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 1 });
       await preview.goto(new URL("/preview", studio.url).href);
       await preview.waitForSelector("[data-ff-scrub]");

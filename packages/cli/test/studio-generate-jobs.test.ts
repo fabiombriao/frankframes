@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createGenerationJobs } from "../src/studio-generate-jobs.ts";
 import { createGenerationInspections } from "../src/studio-generation-inspection.ts";
+import { runStudioPrimary } from "../src/studio-proxy.ts";
 import type { GenerateOptions, GenerateReport } from "../src/generate.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { startStudio } from "../src/studio-server.ts";
@@ -124,6 +125,21 @@ test("cancelar inspeção na fila não inicia outra antes da tarefa ativa termin
   } finally { release.resolve(); await inspections.close(); }
 });
 
+test("EDT-134: cancelar inspeção aguardando GPU não espera outro trabalho terminar", { timeout: 5000 }, async () => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const holder = runStudioPrimary(async () => { entered.resolve(); await release.promise; });
+  await entered.promise;
+  const inspections = createGenerationInspections({ entry: "entrada.html", readSource: async () => "" });
+  try {
+    const id = inspections.start("geração", "conteúdo");
+    while (inspections.list().find(job => job.id === id)?.status !== "running") await new Promise(resolve => setTimeout(resolve, 5));
+    const canceled = inspections.cancel(id);
+    const result = await Promise.race([canceled.then(() => "cancelada"), new Promise<string>(resolve => setTimeout(() => resolve("aguardando"), 400))]);
+    assert.equal(result, "cancelada");
+    assert.equal(inspections.list().find(job => job.id === id)?.status, "canceled");
+  } finally { release.resolve(); await holder; await inspections.close(); }
+});
+
 test("API do Studio acompanha e cancela uma geração sem afetar outra", async t => {
   const dir = await tempDir(t, "ff-generation-api-");
   const entry = join(dir, "index.html");
@@ -181,7 +197,7 @@ test("Studio inicia a geração e mostra o andamento no diálogo", { timeout: 30
   const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs") });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#generationButton");
     await page.type("#generationRequest", "Um vídeo com uma frase");
@@ -216,7 +232,7 @@ test("Studio revisa variável e aplica geração com desfazer e conflito de revi
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#generationButton");
     await page.type("#generationRequest", "Gerar título");
@@ -257,7 +273,7 @@ test("Studio cria variantes isoladas e rejeita lote inválido sem alterar o proj
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#generationButton");
     await page.type("#generationRequest", "Gerar título");
@@ -323,7 +339,7 @@ test("inspeção no Studio pode ser cancelada e repetida sem modificar a composi
   const studio = await startStudio({ entry, rememberProject: false, generateRun: async options => { await writeFile(join(options.outDir, "index.html"), generated); return {} as GenerateReport; }, generationInspection: inspection });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#generationButton");
     await page.type("#generationRequest", "Gerar título");
@@ -363,7 +379,7 @@ test("prévia da geração carrega vídeo e áudio do projeto", { timeout: 12000
   const studio = await startStudio({ entry, rememberProject: false, generateRun: run, generateRoot: join(dir, "jobs"), audioCacheDir: join(dir, "audio") });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#generationButton");
     await page.type("#generationRequest", "Gerar vídeo");

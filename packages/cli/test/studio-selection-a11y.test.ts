@@ -17,7 +17,7 @@ test("seleção acessível de clips por teclado não inicia reprodução nem alt
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, defaultViewport: { width: 1600, height: 900 }, args: ["--no-sandbox", "--disable-gpu"] });
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     const a = '.clip-bar[data-clip-id="a"]', b = '.clip-bar[data-clip-id="b"]';
     await page.waitForSelector(a);
     const frame = await (await page.$("#player"))!.contentFrame(); assert.ok(frame);

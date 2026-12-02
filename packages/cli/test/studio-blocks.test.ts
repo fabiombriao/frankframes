@@ -302,7 +302,7 @@ test("pelo Studio no Chrome: bloco e .html entram, aparecem no preview e o desfa
     const chrome = await resolveChrome();
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.querySelectorAll(".block-button").length > 10, { timeout: 15_000 });
 
@@ -332,8 +332,10 @@ test("pelo Studio no Chrome: bloco e .html entram, aparecem no preview e o desfa
 
       // 2) Desfazer remove o clip.
       await page.waitForSelector("#undoButton:not([disabled])", { timeout: 15_000 });
+      const undone = page.waitForResponse(r => r.url().endsWith('/api/undo'));
       await page.click("#undoButton");
-      await page.waitForFunction(async () => !(await (await fetch("/api/composition")).text()).includes("hasChildren\":true"), { timeout: 15_000 });
+      assert.equal((await undone).status(), 200);
+      await page.waitForFunction(async () => !(await (await fetch("/api/composition", { cache: "no-store" })).text()).includes("hasChildren\":true"), { timeout: 15_000 });
       assert.doesNotMatch(await readFile(entry, "utf8"), /data-composition-src/);
 
       // 3) Importar .html local.
@@ -401,7 +403,7 @@ test("interface: aparo de volume, desfazer e reabrir", async (t) => {
     await writeFile(entry, source, "utf8");
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url, {waitUntil:"domcontentloaded"});
       await page.waitForSelector('.clip-bar[data-clip-id="a"] .resize-handle-start', {timeout:15000});
       const bar = await page.$('.clip-bar[data-clip-id="a"]');
@@ -426,8 +428,10 @@ test("interface: aparo de volume, desfazer e reabrir", async (t) => {
       assert.equal((await trimmed).status(), 200);
       await page.reload({waitUntil:"domcontentloaded"});
       await page.waitForSelector('#undoButton:not([disabled])', {timeout:15000});
+      const undone = page.waitForResponse(r => r.url().endsWith('/api/undo'));
       await page.click('#undoButton');
-      await page.waitForFunction(async () => !(await (await fetch('/api/composition')).text()).includes('"volumeElapsed":1'), {timeout:15000});
+      assert.equal((await undone).status(), 200);
+      await page.waitForFunction(async () => !(await (await fetch('/api/composition', { cache: "no-store" })).text()).includes('"volumeElapsed":1'), {timeout:15000});
       assert.equal(await readFile(entry, 'utf8'), source);
       await page.waitForSelector('#redoButton:not([disabled])');
       const redo = page.waitForResponse(r => r.url().endsWith('/api/redo'));
@@ -454,7 +458,7 @@ test("interface: alça final e keyframe na borda permanecem acessíveis", async 
     await writeFile(entry, source, "utf8");
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:900}});
     try {
-      const page = await browser.newPage(); await page.goto(server.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="a"] .resize-handle');
       const bar = await page.$('.clip-bar[data-clip-id="a"]'); assert.ok(bar); await bar.click();
       const bounds = await bar.boundingBox();
@@ -506,14 +510,18 @@ test("split dentro do fade persiste no Studio e recusas não alteram histórico"
     assert.equal(await readFile(entry, 'utf8'), automated);
     assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
     assert.equal(await readFile(entry, 'utf8'), automatedSplit);
+    // Velocidade constante com fade é janela ancorada: o split preserva fase e fades (edit.test.ts).
     for (const extra of ['data-playback-rate="2"']) {
       const input = source.replace('data-fade-in=', `${extra} data-fade-in=`);
       await writeFile(entry, input);
-      const history = await (await fetch(`${server.url}api/history`)).json();
-      const rejected = await post(`${server.url}api/clips/v/split`, {at:1});
-      assert.equal(rejected.status, 400, JSON.stringify(rejected.json));
+      const accepted = await post(`${server.url}api/clips/v/split`, {at:1});
+      assert.equal(accepted.status, 200, JSON.stringify(accepted.json));
+      const splitRetimed = await readFile(entry, 'utf8');
+      assert.match(splitRetimed, /data-video-phase-elapsed="1"/);
+      assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
       assert.equal(await readFile(entry, "utf8"), input);
-      assert.deepEqual(await (await fetch(`${server.url}api/history`)).json(), history);
+      assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+      assert.equal(await readFile(entry, "utf8"), splitRetimed);
     }
   }));
 

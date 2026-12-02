@@ -18,6 +18,7 @@ import { Browser, BrowserPlatform, install } from "@puppeteer/browsers";
 import { BrowserPlatformError, FONT_CATALOG, assetHome, checkPinnedBrowser, cleanupWarning, fileSha256, fontFileName, pinnedBrowser, removeOrWarn, removeTree } from "@frankframes/engine";
 import { EncodePolicyError, ffmpegBuildFor } from "@frankframes/encode";
 import { resolveCefExecutable, CefInstallationError } from "@frankframes/producer";
+import { cefStatus } from "./cef-status.ts";
 import type { FfmpegBuild } from "@frankframes/encode";
 
 const run = promisify(execFile);
@@ -297,7 +298,7 @@ export async function runSetup(options: SetupOptions = {}): Promise<number> {
   if (options.fontsOnly !== true) {
     try {
       const cef = await resolveCefExecutable();
-      process.stdout.write(`opcional   cef      ${cef ? `disponível ${cef}` : "não instalado ou plataforma não suportada"}\n`);
+      process.stdout.write(`opcional   cef      ${await cefStatus(cef)}\n`);
     } catch (error) {
       if (!(error instanceof CefInstallationError)) throw error;
       process.stdout.write(`opcional   cef      indisponível — ${error.message}\n`);

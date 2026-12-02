@@ -88,6 +88,9 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
     let previous: Point | undefined;
     let found = 0;
     let recovered = false;
+    let missed = false;
+    const missedRanges: Array<{ start: number; end: number }> = [];
+    let missingPrevious = false;
     let pending: { point: Point; count: number; time: number } | undefined;
     const keys: Array<CameraKey | undefined> = samples.map(({ time, faces }) => {
       const eligible = faces.filter(({ x, width }) => (x + width / 2 < 0.5) === (side === "esquerda"));
@@ -118,6 +121,12 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
       } else {
         pending = undefined;
       }
+      if (selected === undefined) {
+        missed = true;
+        if (missingPrevious) missedRanges[missedRanges.length - 1]!.end = time;
+        else missedRanges.push({ start: time, end: time });
+        missingPrevious = true;
+      } else missingPrevious = false;
       if (selected !== undefined) {
         const next = point(selected);
         found++;
@@ -141,6 +150,8 @@ export function trackFaces(samples: FaceSample[], aspect: number) {
     return {
       found,
       recovered,
+      missed,
+      missedRanges,
       position,
       keys: simplifyFaceKeys(keys.map((key, index) => key ?? { ...first, time: samples[index]!.time })),
     };
@@ -164,7 +175,7 @@ html,body{margin:0}
 [data-portrait-panel="superior"]{top:0}
 [data-portrait-panel="inferior"]{top:50%}
 </style></head><body>
-<main data-composition-id="podcast-vertical" data-portrait-stack${tracks.left.recovered || tracks.right.recovered ? ' data-tracking-review="reacquisition"' : ""} data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
+<main data-composition-id="podcast-vertical" data-portrait-stack${tracks.left.recovered || tracks.right.recovered ? ' data-tracking-review="reacquisition"' : tracks.left.missed || tracks.right.missed ? ' data-tracking-review="occlusion"' : ""} data-width="1080" data-height="1920" data-fps="30" data-duration="${duration}">
   <video data-portrait-panel="superior" data-clip-id="rosto-superior" data-ff-link-group="paineis-podcast" src="${safe}" style="object-position:${top.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="0"
     data-keyframes='${JSON.stringify(top.keys)}'${topAudio} playsinline></video>
   <video data-portrait-panel="inferior" data-clip-id="rosto-inferior" data-ff-link-group="paineis-podcast" src="${safe}" style="object-position:${bottom.position * 100}% 50%" data-start="0" data-duration="${duration}" data-offset="${start}" data-track="1"

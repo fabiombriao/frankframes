@@ -1,13 +1,14 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { loadComposition, sourceTimeAt } from "@frankframes/contract";
-import { buildAudioGraph, codecArgs, mixAudio } from "../src/audio.ts";
+import { buildAudioGraph, codecArgs, mixAudio, DEFAULT_DUCK, DELIVERY_LOUDNESS } from "../src/audio.ts";
 import type { AudioClip } from "../src/audio.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import {
@@ -445,6 +446,8 @@ const STATS = { "C:/x/a.wav": { size: 10, mtimeMs: 1000 } };
 
 test("previewAudioKey: mesma entrada, mesma chave; o que entra no mix muda a chave", () => {
   const key = previewAudioKey([BASE], 2, STATS);
+  const old = createHash("sha256").update(JSON.stringify({v:7,clips:[BASE],totalSeconds:2,stats:STATS,duck:DEFAULT_DUCK,loudness:DELIVERY_LOUDNESS})).digest("hex");
+  assert.notEqual(key,old,"não reutiliza mix gerado antes da correção do áudio invertido");
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.notEqual(previewAudioKey([BASE], 2, STATS, false), key);
   assert.equal(previewAudioKey([{ ...BASE }], 2, { ...STATS }), key);

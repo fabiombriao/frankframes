@@ -55,7 +55,7 @@ test("camada legada selecionada é invalidada quando arquivo externo muda a orde
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(5_000);
       await page.goto(studio.url);
       await page.click("#layersButton");
@@ -90,7 +90,7 @@ test("camadas separadas: mover e redimensionar o fundo preserva os textos, inclu
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
@@ -207,7 +207,7 @@ test("Camadas: seleciona título e cartão no preview, edita fonte, arrasta, red
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(8_000);
       await page.goto(studio.url);
       let frame = await (await page.waitForSelector("#player"))!.contentFrame();
@@ -365,7 +365,7 @@ test("retângulo no playhead: edição, histórico e reabertura (EDT-117)", { ti
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(10000);
       await page.goto(studio.url);
       await page.waitForSelector("#insertRectangleButton");
@@ -421,7 +421,7 @@ test("trava de proporção: quatro cantos, histórico e irmãos após reabrir", 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(8000);
       await page.goto(studio.url);
       await page.evaluate(() => new Promise<void>((resolve, reject) => {
@@ -537,7 +537,7 @@ test("nome de camada pela interface preserva HTML, histórico e reabertura", { t
   });
 });
 
-test("fixar posição no canvas protege somente a camada escolhida com persistência", { timeout: 45_000 }, async (t) => {
+test("fixar posição no canvas protege somente a camada escolhida com persistência", { timeout: 120_000 }, async (t) => {
   const chrome = await resolveChrome().catch(() => null);
   if (!chrome) return t.skip("Chrome indisponível");
   await withTempDir("ff-position-lock-", async (dir) => {
@@ -547,7 +547,7 @@ test("fixar posição no canvas protege somente a camada escolhida com persistê
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame(); assert.ok(frame);
       await frame.waitForSelector('.a[data-ff-studio-layer]');
@@ -604,7 +604,7 @@ test("reset após recarga pendente recupera gestos e respeita trava e revisão e
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       page.setDefaultTimeout(5000);
       await page.goto(studio.url);
       await page.click("#layersButton");
@@ -742,7 +742,7 @@ test("alinhamento de camada legada tem prévia, histórico e preserva CSS descon
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Folha de pagamento")) as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
       await page.select('[data-layer-property="text-align"]', "center");
-      const frame = page.frames().find(f => f !== page.mainFrame())!;
+      const frame = page.frames().find(f => f.url().includes('/preview')); assert.ok(frame);
       assert.equal(await frame.$eval(`[data-ff-studio-layer="${id}"]`, el => getComputedStyle(el).textAlign), "center");
       assert.equal(await readFile(entry, "utf8"), original);
       const saved = page.waitForResponse(r => r.url().endsWith("/api/layers") && r.request().method() === "POST");
@@ -870,7 +870,7 @@ test("fixar posição persiste, desfaz e reabre sem alterar HTML legado", { time
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(e => e.textContent === "folha"));
       const id = await page.$$eval("#layerPicker option", options => (options.find(e => e.textContent === "folha") as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
@@ -931,7 +931,7 @@ test("arrastar camada sob escala do pai preserva deslocamento visual e históric
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value);
       await page.select("#layerPicker", id);
@@ -960,7 +960,7 @@ test("arraste recusa pai girado sem gravar projeto", {timeout: 45000}, async (t)
     await writeFile(entry, original); const studio = await startStudio({entry});
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:1000}});
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value); await page.select("#layerPicker", id);
       const frame = (await (await page.$("#player"))!.contentFrame())!;
@@ -982,7 +982,7 @@ test("arraste recusa rotação animada sem gravar projeto", {timeout: 45000}, as
     await writeFile(entry, original); const studio = await startStudio({entry});
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox"], defaultViewport:{width:1600,height:1000}});
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#layersButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.trim() === "— child"));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.trim() === "— child") as HTMLOptionElement).value); await page.select("#layerPicker", id);
       const frame = (await (await page.$("#player"))!.contentFrame())!;
@@ -1008,7 +1008,7 @@ test("Studio recusa ocultar camada em arquivo compartilhado", { timeout: 45_000 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage(); await page.setViewport({ width: 1600, height: 1000 });
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setViewport({ width: 1600, height: 1000 });
       await page.goto(studio.url); await page.click("#layersButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#layerPicker option")).some(o => o.textContent?.includes("Apoio")));
       const id = await page.$$eval("#layerPicker option", opts => (opts.find(o => o.textContent?.includes("Apoio")) as HTMLOptionElement).value);

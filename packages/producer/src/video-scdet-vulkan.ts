@@ -1,6 +1,12 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { execFile } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { hasShaderFailure, removeOrWarn } from "@frankframes/engine";
+import { rgbVulkan } from "./layered-vram.ts";
+import { withExclusiveVideoWork, withVideoGpuSlot } from "./gpu-slot.ts";
 
 export interface VulkanSceneOptions { path: string; offset?: number; duration?: number; threshold?: number; signal?: AbortSignal }
 export interface VulkanSceneCut { time: number; score: number; likelyFlash?: true }
@@ -17,7 +23,7 @@ export function vulkanSceneArgs(options: VulkanSceneOptions): string[] {
   if (!path.trim() || !Number.isFinite(offset) || offset < 0 || (duration !== undefined && (!Number.isFinite(duration) || duration <= 0)) || !Number.isFinite(threshold) || threshold <= 0 || threshold > 100)
     throw new Error("E_SCDET_VULKAN: opções inválidas");
   // A volta ao plano anterior pode ter MAFD alto e score zero.
-  const filter = `scale_vulkan=w=320:h=180,scdet_vulkan=threshold=${threshold}` +
+  const filter = `libplacebo=w=320:h=180:format=nv12,scdet_vulkan=threshold=${threshold}` +
     `,metadata=mode=select:key=lavfi.scd.mafd:value=${threshold}:function=expr:expr='gte(VALUE1,VALUE2)',metadata=mode=print:file=-`;
   return [...deviceArgs, ...inputArgs(path, offset, duration), "-map", "0:v:0", "-an", "-vf", filter, "-f", "null", "-"];
 }
@@ -46,11 +52,26 @@ export function parseVulkanSceneMetadata(text: string): VulkanSceneCut[] {
 }
 
 function verifyVulkan(stderr: string, decoders: number) {
+  if (hasShaderFailure(stderr)) throw new Error("E_SCDET_VULKAN: shader Vulkan falhou durante a análise");
   if (!/Device \d+ selected:.*NVIDIA/i.test(stderr) || [...stderr.matchAll(/Vulkan decoder initialization successful/gi)].length < decoders || !/pixfmt:vulkan/i.test(stderr))
     throw new Error("E_SCDET_VULKAN: decodificação NVIDIA Vulkan não comprovada");
 }
 
 interface FlashPair { index: number; before: number; after: number }
+
+const flashShader = `//!HOOK MAIN
+//!BIND HOOKED
+//!WIDTH 2
+//!HEIGHT 2
+vec4 hook() {
+  vec3 sum = vec3(0.0);
+  for (int y=0;y<36;y++) for (int x=0;x<64;x++) {
+    vec2 p=(vec2(x,y)+0.5)/vec2(64.0,36.0);
+    sum += abs(HOOKED_tex(vec2(p.x*0.5,p.y)).rgb - HOOKED_tex(vec2(0.5+p.x*0.5,p.y)).rgb);
+  }
+  return vec4(sum/2304.0,73.0/255.0);
+}
+`;
 
 async function compareFlashPairs(ffmpeg: string, { path, signal }: VulkanSceneOptions, pairs: FlashPair[]): Promise<number[]> {
   const start = pairs[0]!.before;
@@ -61,27 +82,36 @@ async function compareFlashPairs(ffmpeg: string, { path, signal }: VulkanSceneOp
       const time = (pair[key] - start).toFixed(6);
       return `gte(t,${time})*if(isnan(prev_t),1,lt(prev_t,${time}))`;
     }).join("+");
-    return `select='${select}',settb=1/1000,setpts=N,scale_vulkan=w=320:h=180:format=nv12`;
+    // Um milissegundo entre pares fazia o sincronizador do libplacebo reutilizar o quadro anterior.
+    return `select='${select}',settb=1/1000,setpts=N*1000,libplacebo=w=128:h=72:${rgbVulkan}`;
   };
   const graph = `[0:v:0]split[before][after];[before]${branch("before")}[a];[after]${branch("after")}[b];` +
-    "[a][b]blend_vulkan=all_mode=difference,scale_vulkan=w=8:h=8,hwdownload,format=nv12[out]";
-  const result = await execute(ffmpeg, [...deviceArgs, ...inputArgs(path, start, duration),
-    "-filter_complex", graph, "-map", "[out]", "-an", "-frames:v", String(pairs.length), "-fps_mode", "passthrough",
-    "-c:v", "rawvideo", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 1024 * 1024, signal, windowsHide: true });
-  verifyVulkan(result.stderr.toString(), 1);
-  if (result.stdout.length !== 96 * pairs.length) throw new Error("E_SCDET_VULKAN: amostra Vulkan de diferença inválida");
-  const average = (sample: Buffer) => sample.reduce((sum, value) => sum + value, 0) / sample.length;
-  return pairs.flatMap((pair, i) => {
-    const start = i * 96;
-    const luma = average(result.stdout.subarray(start, start + 64));
-    const chroma = average(result.stdout.subarray(start + 64, start + 96));
-    return luma <= 8 && chroma <= 8 ? [pair.index, pair.index + 1] : [];
-  });
+    `[a][b]libplacebo=inputs=2:w=256:h=72:pos_x='idx*128':pos_y=0:pos_w=128:pos_h=72:${rgbVulkan}[pair];` +
+    `[pair]libplacebo=w=2:h=2:${rgbVulkan}:custom_shader_path=flash.hook,hwdownload,format=rgba[out]`;
+  const directory = await mkdtemp(join(tmpdir(), "ff-flash-vulkan-"));
+  try {
+    await writeFile(join(directory, "flash.hook"), flashShader);
+    const result = await execute(ffmpeg, [...deviceArgs, ...inputArgs(resolve(path), start, duration),
+      "-filter_complex", graph, "-map", "[out]", "-an", "-frames:v", String(pairs.length), "-fps_mode", "passthrough",
+      "-c:v", "rawvideo", "-f", "rawvideo", "-"], { cwd: directory, encoding: "buffer", maxBuffer: 1024 * 1024, signal, windowsHide: true });
+    verifyVulkan(result.stderr.toString(), 1);
+    if (result.stdout.length !== 16 * pairs.length) throw new Error("E_SCDET_VULKAN: amostra Vulkan de diferença inválida");
+    return pairs.flatMap((pair, i) => {
+      const packet = result.stdout.subarray(i * 16, (i + 1) * 16), pixel = packet.subarray(0, 4);
+      if (pixel[3] !== 73 || !pixel.equals(packet.subarray(4, 8)) || !pixel.equals(packet.subarray(8, 12)) || !pixel.equals(packet.subarray(12, 16)))
+        throw new Error("E_SCDET_VULKAN: pacote de diferença inconsistente");
+      return Math.max(pixel[0]!, pixel[1]!, pixel[2]!) <= 8 ? [pair.index, pair.index + 1] : [];
+    });
+  } finally { await removeOrWarn(directory); }
 }
 
-/** Tempos relativos ao início solicitado. Só a comparação de um possível flash lê uma amostra de 96 bytes. */
+/** Tempos relativos ao início solicitado. A comparação de um possível flash lê 16 bytes. */
 export async function detectVulkanScenes(ffmpeg: string, options: VulkanSceneOptions, runner: Runner = run): Promise<VulkanSceneCut[]> {
   const args = vulkanSceneArgs(options);
+  return withVideoGpuSlot(() => withExclusiveVideoWork(() => detectVulkanScenesInternal(ffmpeg, options, runner, args), options.signal), options.signal);
+}
+
+async function detectVulkanScenesInternal(ffmpeg: string, options: VulkanSceneOptions, runner: Runner, args: string[]): Promise<VulkanSceneCut[]> {
   try {
     const result = await runner(ffmpeg, args, options.signal);
     verifyVulkan(result.stderr, 1);

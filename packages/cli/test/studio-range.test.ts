@@ -17,7 +17,7 @@ test("EDT-123: intervalo em quadros, teclado, digitação e reabertura", { timeo
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame); await frame.waitForSelector("[data-ff-scrub]");
@@ -54,7 +54,7 @@ test("atalhos rápidos preservam ambos os pontos e o histórico", { timeout: 450
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.evaluateOnNewDocument(() => {
         const original = window.fetch;
         let held = false;

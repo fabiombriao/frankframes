@@ -99,7 +99,7 @@ async function underLoad(page: Page, totalFrames: number) {
   const started = performance.now();
   let stopped: number | undefined;
   const observation = measure(page, totalFrames, 27);
-  void observation.finally(() => { stopped = performance.now(); }).catch(() => {});
+  void observation.finally(() => { stopped = performance.now(); }).catch(() => {}); // ignora-erro: o erro da observação é relido em observation abaixo
   while (stopped === undefined) {
     samples.push(await deviceMemory());
     if (stopped === undefined) await delay(250);

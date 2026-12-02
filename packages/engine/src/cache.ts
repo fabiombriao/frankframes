@@ -35,13 +35,16 @@ export function frameCacheKey(input: {
   offset: number;
   duration: number;
   vulkan?: boolean;
+  vulkanFilters?: string[];
   cudaFilters?: string[];
   thumbnailMaxEdge?: number;
   frames?: number;
   gradeKey?: string;
 }): string {
   const window = input.thumbnailMaxEdge !== undefined
-    ? `thumbnail:v1:${input.thumbnailMaxEdge}:${input.offset}:${JSON.stringify(input.cudaFilters ?? null)}`
+    ? `thumbnail:v2:${input.thumbnailMaxEdge}:${input.offset}:${JSON.stringify(input.cudaFilters ?? null)}:${JSON.stringify(input.vulkanFilters ?? null)}`
+    : input.vulkanFilters !== undefined
+    ? `v5:vulkan-nvidia:${input.fps.num}/${input.fps.den}@${input.offset.toFixed(9)}-${input.duration.toFixed(9)}:${input.frames ?? ""}:${JSON.stringify(input.vulkanFilters)}`
     : input.cudaFilters !== undefined
     ? `v4:cuda:${input.fps.num}/${input.fps.den}@${input.offset}-${input.duration}:${input.frames ?? ""}:${JSON.stringify(input.cudaFilters)}`
     : input.vulkan || input.frames !== undefined
@@ -208,6 +211,7 @@ export async function extractFramesCached(
     offset: options.offset ?? 0,
     duration: options.duration ?? 0,
     vulkan: options.vulkanFilters !== undefined,
+    vulkanFilters: options.vulkanFilters,
     cudaFilters: options.cudaFilters,
     thumbnailMaxEdge: options.thumbnailMaxEdge,
     frames: options.frames,

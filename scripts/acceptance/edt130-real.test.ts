@@ -9,14 +9,14 @@ import { resolveChrome } from '@frankframes/engine';
 import { resolveFfmpeg, readCaptionFile } from '@frankframes/producer';
 import { startStudio } from '../../packages/cli/src/studio-server.ts';
 
-test('EDT-130 aceite real CUDA e CEF', { timeout: 600_000 }, async t => {
+for (const [orientation, width, height] of [['vertical', 360, 640], ['horizontal', 640, 360]] as const) test(`EDT-130 aceite real CUDA e CEF (${orientation})`, { timeout: 600_000 }, async t => {
   const { FF_TEST_PYTHON, FF_TEST_MODEL, FF_TEST_CUDA_PATHS, FF_TEST_AUDIO } = process.env;
   if (!FF_TEST_PYTHON || !FF_TEST_MODEL || !FF_TEST_CUDA_PATHS || !FF_TEST_AUDIO) return t.skip('configure FF_TEST_PYTHON, FF_TEST_MODEL, FF_TEST_CUDA_PATHS e FF_TEST_AUDIO');
   const dir = await mkdtemp(join(tmpdir(), 'ff-edt130-private-'));
   console.log(`Artefatos privados: ${dir}`);
   await copyFile(FF_TEST_AUDIO, join(dir, 'source.mp4'));
   const entry = join(dir, 'index.html');
-  await writeFile(entry, '<!doctype html><style>html,body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}</style><main id="stage" data-composition-id="accept" data-width="360" data-height="640" data-fps="30" data-duration="3"><video data-clip-id="v" data-start="0" data-duration="3" data-offset="1" data-playback-rate="1.5" data-has-audio="true" src="source.mp4"></video></main>');
+  await writeFile(entry, `<!doctype html><style>html,body{margin:0}video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}</style><main id="stage" data-composition-id="accept" data-width="${width}" data-height="${height}" data-fps="30" data-duration="3"><video data-clip-id="v" data-start="0" data-duration="3" data-offset="1" data-playback-rate="1.5" data-has-audio="true" src="source.mp4"></video></main>`);
   process.env.FRANKFRAMES_FASTER_WHISPER_PYTHON = FF_TEST_PYTHON;
   process.env.FRANKFRAMES_FASTER_WHISPER_MODEL = FF_TEST_MODEL;
   process.env.FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS = FF_TEST_CUDA_PATHS;
@@ -49,8 +49,16 @@ test('EDT-130 aceite real CUDA e CEF', { timeout: 600_000 }, async t => {
     assert.equal(job.result.hasAudio, true);
     console.log('Exportação cef-vulkan estrita com áudio concluída');
     const chrome = await resolveChrome();
-    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--disable-gpu'], defaultViewport: { width: 360, height: 640 } });
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox', '--enable-gpu'], defaultViewport: { width, height } });
     try {
+      const session = await browser.target().createCDPSession();
+      try {
+        const info = await session.send('SystemInfo.getInfo');
+        const status = info.gpu.featureStatus as Record<string, string>;
+        assert.ok(info.gpu.devices.some(device => device.vendorId === 0x10de), 'Chrome não identificou GPU NVIDIA');
+        assert.equal(status.gpu_compositing, 'enabled');
+        assert.equal(status.video_decode, 'enabled');
+      } finally { await session.detach(); }
       const page = await browser.newPage(); await page.goto(new URL('preview', studio.url).href); await page.waitForSelector('[data-ff-scrub]');
       await page.$eval('[data-ff-ui]', el => { (el as HTMLElement).style.display = 'none'; });
       const ff = await resolveFfmpeg();
@@ -62,6 +70,13 @@ test('EDT-130 aceite real CUDA e CEF', { timeout: 600_000 }, async t => {
           await ff.seek(n * 1000 / 30);
           await ff.settle();
         }, frame);
+        const boxes = await page.$$eval('.caption', elements => elements.flatMap(element => {
+          const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+          return style.visibility === 'visible' && style.display !== 'none' && rect.width > 0 && rect.height > 0
+            ? [{ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }] : [];
+        }));
+        assert.ok(boxes.length > 0, `legenda ausente no quadro ${frame}`);
+        assert.ok(boxes.every(box => box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height), `legenda fora do quadro ${frame}: ${JSON.stringify(boxes)}`);
         await (await page.$('#stage'))!.screenshot({ path: join(dir, `preview-${frame}.png`) });
         const cmp = spawnSync(ff.ffmpeg, ['-hide_banner', '-i', join(dir, `preview-${frame}.png`), '-i', join(dir, 'export.mp4'), '-filter_complex', `[1:v]select=eq(n\\,${frame}),setpts=PTS-STARTPTS[v];[0:v][v]psnr`, '-frames:v', '1', '-f', 'null', '-'], { encoding: 'utf8' });
         assert.equal(cmp.status, 0, 'comparação de quadros falhou');

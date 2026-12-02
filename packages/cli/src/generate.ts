@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { cleanupWarning, removeOrWarn, removeTree } from "@frankframes/engine";
 import { RenderError, inspectFrames, nameGeneratedLayers, renderComposition, resolveFfmpeg } from "@frankframes/producer";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
 import type { FramesReport, RenderOptions, RenderResult } from "@frankframes/producer";
 import { buildContextDir, buildPrompt, checkGeneratedHtml, validateRequest, writeRepairFiles } from "./generate-context.ts";
 import type { OutputFormat, ProjectInput } from "./generate-context.ts";
@@ -220,8 +221,11 @@ export async function runGenerate(options: GenerateOptions): Promise<GenerateRep
           if (options.render) {
             emit({ kind: "render", n });
             try {
-              const result = await renderImpl({ entry, outPath: draft, preset: "draft", ...(options.signal !== undefined ? { signal: options.signal } : {}) });
-              const report = await inspectImpl(result.outPath, join(workDir, `frames-${n}`), FRAME_INSTANTS, options.signal);
+              const { result, report } = await withStudioGpuSlot(async () => {
+                const result = await renderImpl({ entry, outPath: draft, preset: "draft", ...(options.signal !== undefined ? { signal: options.signal } : {}) });
+                const report = await inspectImpl(result.outPath, join(workDir, `frames-${n}`), FRAME_INSTANTS, options.signal);
+                return { result, report };
+              }, options.signal);
               options.signal?.throwIfAborted();
               rendered = { result, report };
             } catch (error) {

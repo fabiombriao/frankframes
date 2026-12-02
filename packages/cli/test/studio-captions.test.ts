@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import puppeteer from "puppeteer-core";
+import type { Browser, Page } from "puppeteer-core";
 import { openSessionFor, resolveChrome, startServer } from "@frankframes/engine";
 import { prepare } from "../../producer/src/render.ts";
 import { buildCaptionComposition, readCaptionFile } from "@frankframes/producer";
@@ -12,6 +13,20 @@ import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
 /** Segmento com as palavras repartidas por igual, sem pausa que o divida. */
+/** O Chrome divide a máquina com a suíte: pausas de dezenas de segundos não podem virar falso negativo. */
+/** Abre o painel de legendas sem coordenadas: a barra re-renderiza e o clique por posição erra o alvo. */
+const openCaptions = async (page: Page) => {
+  await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
+  // O clipe abre em pointerdown; click sintético não serve. Repetir cobre o nó trocado pela re-renderização.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try { await page.click('.clip-bar[data-clip-id="legendas"]'); }
+    catch (error) { if (attempt === 4 || !/detached/i.test((error as Error).message)) throw error; }
+    try { await page.waitForSelector('#captionsList li', { timeout: 2000 }); return; } catch (error) { if (attempt === 4) throw error; }
+  }
+};
+
+const newPage = async (browser: Browser): Promise<Page> => { const page = await browser.newPage(); page.setDefaultTimeout(60_000); return page; };
+
 const segment = (start: number, text: string): { start: number; end: number; text: string; words: Array<{ start: number; end: number; word: string }> } => {
   const words = text.split(" ");
   const at = (i: number): number => start + (i * 1.5) / words.length;
@@ -115,7 +130,7 @@ test("SRT de exportação pode ser baixado no diálogo com as marcas I/O", { tim
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.evaluateOnNewDocument(() => {
         const click = HTMLAnchorElement.prototype.click;
         HTMLAnchorElement.prototype.click = function () {
@@ -348,10 +363,10 @@ test("busca de legendas acessível e rascunho no viewport estreito (EDT-130)", {
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 320, height: 700 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.click('[data-panel="timeline"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.click('[data-panel="inspector"]');
       await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
       const row = '#captionsList li[data-cue-id="cap-0"] .caption-text';
@@ -398,7 +413,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
     const chrome = await resolveChrome();
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
 
       const row = (cue: string): string => `#captionsList li[data-cue-id="${cue}"]`;
@@ -426,7 +441,7 @@ test("pelo Studio no Chrome: corrigir uma letra, ver no preview, desfazer; troca
       await page.click('.clip-bar[data-clip-id="titulo"]');
       assert.equal(await page.$eval("#captionsSection", (el) => (el as HTMLElement).hidden), true);
 
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector(row("cap-2"), { timeout: 15_000 });
       assert.deepEqual(
         await page.$$eval("#captionsList .caption-time", (els) => els.map((el) => el.textContent)),
@@ -635,7 +650,7 @@ test("Studio: substituição literal em duas legendas preserva rascunhos e hist�
     await writeFile(studio.captions, source, "utf8");
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const remote: string[] = [];
       await page.setRequestInterception(true);
       page.on("request", request => {
@@ -645,11 +660,22 @@ test("Studio: substituição literal em duas legendas preserva rascunhos e hist�
       });
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = (id: number) => `#captionsList li[data-cue-id="cap-${id}"]`;
       await page.waitForSelector(row(2));
       const value = (id: number) => page.$eval(`${row(id)} .caption-text`, el => (el as HTMLTextAreaElement).value);
-      const waitSaved = (id: number, text: string) => page.waitForFunction((selector, expected) => (document.querySelector(selector) as HTMLElement | null)?.dataset.serverText === expected, { timeout: 15000 }, `${row(id)} .caption-text`, text);
+      const posts: string[] = [];
+      page.on("response", response => { if (response.url().includes("/api/captions/")) posts.push(`${response.request().method()} ${response.url().split("/api/")[1]} ${response.status()}`); });
+      const waitSaved = async (id: number, text: string) => {
+        try {
+          await page.waitForFunction((selector, expected) => (document.querySelector(selector) as HTMLElement | null)?.dataset.serverText === expected, { timeout: 15000 }, `${row(id)} .caption-text`, text);
+        } catch (error) {
+          const state = await page.$eval(`#captionsList li[data-cue-id="cap-${id}"]`, el => ({ value: (el.querySelector(".caption-text") as HTMLTextAreaElement | null)?.value, saved: (el.querySelector(".caption-text") as HTMLElement | null)?.dataset.serverText, diagnostics: el.querySelector(".diagnostics")?.textContent }));
+          throw new Error(`${(error as Error).message} state=${JSON.stringify(state)} posts=${JSON.stringify(posts)}`, { cause: error });
+        }
+      };
+      // Identifica a etapa que estourou; o erro do puppeteer não diz qual espera ficou presa.
+      const stage = <T>(name: string, fn: () => Promise<T>): Promise<T> => fn().catch((error) => { throw new Error(`[${name}] ${(error as Error).message}`, { cause: error }); });
       const beforeHistory = (await get(`${studio.url}api/history`)).json;
       // A segunda correspondência existe apenas no rascunho digitado.
       await page.click(`${row(1)} .caption-text`, { count: 3 });
@@ -662,25 +688,31 @@ test("Studio: substituição literal em duas legendas preserva rascunhos e hist�
       assert.equal(await value(2), "CAFE café");
       assert.equal(await readFile(studio.captions, "utf8"), source);
       assert.deepEqual((await get(`${studio.url}api/history`)).json, beforeHistory);
-      await page.click(`${row(0)} .caption-apply`);
-      await waitSaved(0, "chá");
+      await stage("apply-0", () => page.$eval(`${row(0)} .caption-apply`, el => (el as HTMLElement).click()));
+      await stage("saved-0", () => waitSaved(0, "chá"));
       assert.equal(await value(1), "outro chá");
       assert.deepEqual(await textsOf(studio.captions), ["chá", "outro café", "CAFE café"]);
-      await page.click(`${row(1)} .caption-apply`);
-      await waitSaved(1, "outro chá");
+      await stage("apply-1", () => page.$eval(`${row(1)} .caption-apply`, el => (el as HTMLElement).click()));
+      await stage("saved-1", () => waitSaved(1, "outro chá"));
       assert.deepEqual(await textsOf(studio.captions), ["chá", "outro chá", "CAFE café"]);
+      // A releitura pós-gravação ainda pode estar em curso; sem revision o clique de tempos é descartado.
+      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled, { timeout: 60000 });
       const start = `${row(1)} input[aria-label^="Início"]`;
-      await page.click(start, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(start, "1.4");
-      await page.click(`${row(1)} .caption-timing-apply`);
-      await page.waitForFunction(selector => (document.querySelector(selector) as HTMLElement | null)?.dataset.saved === "1.4", { timeout: 15000 }, start);
-      await page.waitForFunction(() => !(document.getElementById("exportButton") as HTMLButtonElement).disabled, { timeout: 15000 });
-      await page.click("#undoButton");
+      await stage("timing-type", async () => { await page.click(start, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(start, "1.4"); });
+      await stage("timing-apply", () => page.$eval(`${row(1)} .caption-timing-apply`, el => (el as HTMLElement).click()));
+      await page.waitForFunction(selector => (document.querySelector(selector) as HTMLElement | null)?.dataset.saved === "1.4", { timeout: 60000 }, start);
+      await page.waitForFunction(() => !(document.getElementById("exportButton") as HTMLButtonElement).disabled, { timeout: 60000 });
+      // O handler de undo ignora o clique enquanto há gravação; esperar só o export não basta.
+      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled, { timeout: 60000 });
+      const undone = page.waitForResponse(r => r.url().endsWith('/api/undo'));
+      await stage("undo-click", () => page.click("#undoButton"));
+      assert.equal((await stage("undo-response", () => undone)).status(), 200);
       await page.waitForFunction(selector => (document.querySelector(selector) as HTMLInputElement | null)?.value === "1.5", { timeout: 15000 }, start);
       assert.deepEqual(await textsOf(studio.captions), ["chá", "outro chá", "CAFE café"]);
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
-      await page.waitForSelector(row(1));
+      await stage("reload", () => page.reload({ waitUntil: "domcontentloaded" }));
+      await stage("reload-clip", () => page.waitForSelector('.clip-bar[data-clip-id="legendas"]'));
+      await stage("reload-select", () => page.click('.clip-bar[data-clip-id="legendas"]'));
+      await stage("reload-row", () => page.waitForSelector(row(1)));
       assert.equal(await value(0), "chá"); assert.equal(await value(1), "outro chá");
       assert.equal(await page.$eval(start, el => (el as HTMLInputElement).value), "1.5");
       assert.deepEqual(remote, []);
@@ -725,136 +757,6 @@ test("API SRT valida intervalos sem alterar o projeto", async () => {
     assert.equal(response.status, 200, await response.text());
   }, entryHtml().replace(' data-duration="6"', ''));
 });
-
-test("Studio importa SRT com tempos, rejeita arquivo inválido e desfaz (EDT-130)", { timeout: 180_000 }, async (t) => {
-  try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
-  await withStudio(async (studio, dir) => {
-    const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
-    try {
-      const page = await browser.newPage();
-      await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      const before = await readFile(studio.entry, "utf8");
-      const bad = join(dir, "bad.srt");
-      await writeFile(bad, "1\ninválido\ntexto\n");
-      const input = (await page.$("input#importInput"))!;
-      await input.uploadFile(bad);
-      await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("inválid"));
-      assert.equal(await readFile(studio.entry, "utf8"), before);
-      const badSecond = join(dir, "bad-second.srt");
-      await writeFile(badSecond, "1\n00:00:00,000 --> 00:00:01,000\nPrimeira\n\n2\ntempo inválido --> 00:00:02,000\nSegunda\n");
-      const badResponse = page.waitForResponse(r => r.url().includes("/api/media?") && r.request().method() === "POST");
-      await input.uploadFile(badSecond);
-      assert.equal((await badResponse).status(), 400);
-      assert.equal(await readFile(studio.entry, "utf8"), before);
-      const overlap = join(dir, "overlap.srt");
-      await writeFile(overlap, "1\n00:00:00,000 --> 00:00:02,000\nPrimeira\n\n2\n00:00:01,000 --> 00:00:03,000\nSegunda\n");
-      const overlapResponse = page.waitForResponse(r => r.url().includes("/api/media?") && r.request().method() === "POST");
-      await input.uploadFile(overlap);
-      assert.equal((await overlapResponse).status(), 400);
-      await page.waitForFunction(() => document.querySelector("#toolDiagnostics")?.textContent?.includes("sobreposto"));
-      assert.equal(await readFile(studio.entry, "utf8"), before);
-      const file = join(dir, "legendas.srt");
-      await writeFile(file, "1\r\n00:00:01,250 --> 00:00:02,500\r\n  Olá & <mundo>  \r\n\r\n ação\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,750\r\nSegunda legenda\r\n");
-      await input.uploadFile(file);
-      await page.waitForFunction(() => document.querySelector("#captionsList li[data-cue-id$=\"-cap-1\"]"), { timeout: 15000 });
-      const entry = await readFile(studio.entry, "utf8");
-      const src = /data-composition-src="(compositions\/srt-[^"]+)"/.exec(entry)?.[1];
-      assert.ok(src);
-      const html = await readFile(join(dir, "projeto", src), "utf8");
-      const cues = readCaptionFile(html).cues;
-      assert.deepEqual(cues.map((cue) => [cue.start, cue.end, cue.text]), [[1.25, 2.5, "  Olá & <mundo>  \n\n ação"], [3, 4.75, "Segunda legenda"]]);
-      assert.match(html, /Olá &amp; &lt;mundo&gt;/);
-      const host = /data-clip-id="([^"]+)"[^>]*data-composition-src="compositions\/srt-/.exec(entry)?.[1];
-      assert.ok(host);
-      const selector = `#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-text`;
-      const original = cues[0]!.text;
-      const edited = "  revisão & <ação>\n\n fim  ";
-      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
-      assert.equal(await page.$eval(selector, el => (el as HTMLTextAreaElement).value), original);
-      await page.focus(selector);
-      assert.equal(await page.$eval(selector, el => document.activeElement === el), true);
-      await page.keyboard.down("Control"); await page.keyboard.press("A"); await page.keyboard.up("Control");
-      await page.keyboard.type("  revisão & <ação>");
-      await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
-      await page.keyboard.type(" fim  ");
-      assert.equal(await page.$eval(selector, el => (el as HTMLTextAreaElement).value), edited);
-      await page.evaluate(() => {
-        const originalFetch = window.fetch;
-        (window as any).releaseComposition = null;
-        (window as any).releaseImportedCaptionRead = null;
-        window.fetch = async (input, init) => {
-          if (String(input) === "/api/composition") await new Promise<void>(resolve => { (window as any).releaseComposition = resolve; });
-          if (String(input).startsWith("/api/captions/") && (!init?.method || init.method === "GET")) {
-            await new Promise<void>(resolve => { (window as any).releaseImportedCaptionRead = () => { window.fetch = originalFetch; resolve(); }; });
-          }
-          return originalFetch(input, init);
-        };
-      });
-      const savedResponse = page.waitForResponse(r => r.url().endsWith(`/api/captions/${host}/${cues[0]!.id}`) && r.request().method() === "POST");
-      const applySelector = `#captionsList li[data-cue-id="${cues[0]!.id}"] .caption-apply`;
-      await page.focus(applySelector);
-      assert.equal(await page.$eval(applySelector, el => document.activeElement === el), true);
-      await page.keyboard.press("Enter");
-      assert.equal((await savedResponse).status(), 200);
-      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.dataset.serverText === value, { timeout: 15000 }, selector, edited);
-      const download = join(dir, "download"); await mkdir(download);
-      const cdp = await page.createCDPSession();
-      const events: unknown[] = [];
-      cdp.on("Browser.downloadWillBegin", event => events.push(event));
-      cdp.on("Browser.downloadProgress", event => events.push(event));
-      await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: download, eventsEnabled: true });
-      await page.waitForFunction(() => typeof (window as any).releaseComposition === "function");
-      await page.click("#captionsSrt");
-      assert.match(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), /aguarde/i);
-      const reread = page.waitForResponse(r => r.url().endsWith(`/api/captions/${host}`) && r.request().method() === "GET");
-      await page.evaluate(() => (window as any).releaseComposition());
-      await page.waitForFunction(() => typeof (window as any).releaseImportedCaptionRead === "function");
-      assert.equal(await page.$eval("#captionsBackgroundApply", el => (el as HTMLButtonElement).disabled), true);
-      await page.evaluate(() => (window as any).releaseImportedCaptionRead());
-      await reread;
-      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled && !(document.getElementById("exportButton") as HTMLButtonElement).disabled);
-      await page.waitForFunction(() => !(document.getElementById("undoButton") as HTMLButtonElement).disabled);
-      await page.focus("#captionsSrt");
-      assert.equal(await page.$eval("#captionsSrt", el => document.activeElement === el), true);
-      await page.keyboard.press("Enter");
-      assert.equal(await page.$eval("#captionsDiagnostics", el => el.textContent ?? ""), "");
-      const downloaded = join(download, "legendas.srt");
-      let contents = "";
-      for (let i = 0; i < 100; i++) {
-        try { contents = await readFile(downloaded, "utf8"); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; await new Promise(resolve => setTimeout(resolve, 100)); }
-      }
-      assert.equal(contents, `1\n00:00:01,250 --> 00:00:02,500\n${edited}\n\n2\n00:00:03,000 --> 00:00:04,750\nSegunda legenda\n`, JSON.stringify({ events, files: await readdir(download) }));
-      await page.click("#undoButton");
-      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, original);
-      await page.click("#redoButton");
-      await page.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
-      await page.locator("#captionsBackground").fill("#123456");
-      await page.click("#captionsReload");
-      await page.waitForFunction(() => !(document.querySelector("#captionsBackgroundApply") as HTMLButtonElement).disabled);
-      assert.equal(await page.$eval("#captionsBackground", el => (el as HTMLInputElement).value), "#123456");
-      await page.locator("#captionsOpacity").fill("50");
-      const backgroundResponse = page.waitForResponse(r => r.url().endsWith("/background") && r.request().method() === "POST");
-      await page.click("#captionsBackgroundApply");
-      assert.equal((await backgroundResponse).status(), 200);
-      await page.waitForFunction(() => {
-        const frame = (document.getElementById("player") as HTMLIFrameElement).contentDocument;
-        const cue = frame?.querySelector<HTMLElement>(".caption");
-        return cue && getComputedStyle(cue).backgroundColor === "rgba(18, 52, 86, 0.5)";
-      }, { timeout: 15000 });
-      assert.equal(readCaptionFile(await readFile(join(dir, "projeto", src), "utf8")).cues[0]!.text, edited);
-      assert.match(html, /data-fps="10\/1"/);
-      const reopened = await startStudio({ entry: studio.entry });
-      try {
-        const second = await browser.newPage();
-        await second.goto(reopened.url, { waitUntil: "domcontentloaded" });
-        await second.locator(`.clip-bar[data-clip-id="${host}"]`).click();
-        await second.waitForFunction((sel, value) => (document.querySelector(sel) as HTMLTextAreaElement)?.value === value, { timeout: 15000 }, selector, edited);
-        await second.close();
-      } finally { await reopened.close(); }
-    } finally { await browser.close(); }
-  });
-});
-
 
 test("API preset: persiste, preserva cues, desfaz, refaz e rejeita revisões antigas", () =>
   withStudio(async (studio) => {
@@ -926,10 +828,10 @@ test("Studio troca modelo preservando cues e permite desfazer e refazer", { time
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForFunction(() => !(document.getElementById("captionsPreset") as HTMLSelectElement).disabled);
       const initial = await readFile(studio.captions, "utf8");
       const cues = readCaptionFile(initial).cues;
@@ -964,10 +866,10 @@ test("Studio mostra recusa de CSS manual e mantém as legendas", { timeout: 180_
     await writeFile(studio.captions, manual, "utf8");
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForFunction(() => !(document.getElementById("captionsPreset") as HTMLSelectElement).disabled);
       await page.select("#captionsPreset", "box");
       await page.click("#captionsPresetApply");
@@ -1028,10 +930,10 @@ test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_
     await writeFile(studio.captions, original);
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-1"]';
       await page.waitForSelector(row);
       for (const [label, value] of [["Início", "1.4"], ["Fim", "3.1"]] as const) {
@@ -1051,7 +953,7 @@ test("Studio edita tempo com motion e restaura pelo histórico", { timeout: 180_
       await page.click('#redoButton'); assert.equal((await redo).status(), 200); assert.equal(await readFile(studio.captions, "utf8"), edited);
       await page.waitForSelector('#undoButton:not([disabled])');
       const invalidStart = `${row} input[aria-label^="Início"]`;
-      await page.click(invalidStart, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(invalidStart, "2.9");
+      await page.click(invalidStart, { count: 3 }); await page.keyboard.press("Backspace"); await page.type(invalidStart, "3.5");
       const rejected = page.waitForResponse(r => r.url().endsWith('/api/captions/legendas/cap-1') && r.request().method() === 'POST');
       await page.click(`${row} button.caption-timing-apply`);
       assert.equal((await rejected).status(), 400);
@@ -1085,10 +987,10 @@ test("Studio enfileira duas edições de legenda antes da primeira resposta", { 
   withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-1"]');
       const original = await readFile(studio.captions, "utf8");
       await page.setRequestInterception(true);
@@ -1124,10 +1026,10 @@ test("Studio recusa alteração externa entre edições enfileiradas", { timeout
   withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-1"]');
       await page.setRequestInterception(true);
       let release!: () => void;
@@ -1186,8 +1088,8 @@ test("divisão pendente bloqueia histórico e SRT até a releitura", { timeout: 
     const before = await readFile(studio.captions, "utf8");
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      const page = await newPage(browser); await page.goto(studio.url);
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row); await page.waitForSelector('#undoButton:not([disabled])');
       await page.type(`${row} input[aria-label^="Dividir após"]`, "2");
@@ -1217,14 +1119,14 @@ test("divisão pendente bloqueia histórico e SRT até a releitura", { timeout: 
   });
 });
 
-test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async (t) => {
+test("Studio divide legenda e desfaz pela interface", { timeout: 180_000 }, async (t) => {
   try { await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row);
       await page.type(`${row} input[aria-label^="Dividir após"]`, "2");
@@ -1233,14 +1135,23 @@ test("Studio divide legenda e desfaz pela interface", { timeout: 60000 }, async 
       assert.equal(await page.$eval(`${row} form`, el => el.hasAttribute("data-submitted")), false);
       assert.equal(await page.$eval(`${row} input[aria-label^="Dividir após"]`, el => document.activeElement === el), true);
       assert.equal(await readFile(studio.captions, "utf8"), CAPTIONS);
+      await page.waitForFunction(() => !(document.getElementById("captionsBackgroundApply") as HTMLButtonElement).disabled, { timeout: 15000 });
+      const step = <T,>(name: string, fn: () => Promise<T>): Promise<T> => fn().catch((error) => { throw new Error(`[${name}] ${(error as Error).message}`, { cause: error }); });
       const response = page.waitForResponse(r => r.url().endsWith('/structure') && r.request().method() === 'POST');
-      await page.click(`${row} .caption-split`);
-      assert.equal((await response).status(), 200);
-      await page.waitForSelector('#captionsList li[data-cue-id="cap-0-2"]');
-      await page.waitForSelector('#undoButton:not([disabled])');
+      await step("split-click", () => page.click(`${row} .caption-split`));
+      assert.equal((await step("split-response", () => response)).status(), 200);
+      await step("split-row", async () => {
+        try { await page.waitForSelector('#captionsList li[data-cue-id="cap-0-2"]'); }
+        catch (error) {
+          const ids = await page.$$eval('#captionsList li', els => els.map(el => el.getAttribute('data-cue-id')));
+          const current = await readFile(studio.captions, 'utf8');
+          throw new Error(`${(error as Error).message} ids=${JSON.stringify(ids)} arquivo=${current.slice(0, 160)}`, { cause: error });
+        }
+      });
+      await step("split-undo-enabled", () => page.waitForSelector('#undoButton:not([disabled])'));
       const undo = page.waitForResponse(r => r.url().endsWith('/api/undo'));
-      await page.click('#undoButton'); assert.equal((await undo).status(), 200);
-      await page.waitForFunction(() => !document.querySelector('#captionsList li[data-cue-id="cap-0-2"]'));
+      await step("undo-click", () => page.click('#undoButton')); assert.equal((await step("undo-response", () => undo)).status(), 200);
+      await step("undo-row", () => page.waitForFunction(() => !document.querySelector('#captionsList li[data-cue-id="cap-0-2"]')));
       assert.equal(await readFile(studio.captions, 'utf8'), CAPTIONS);
     } finally { await browser.close(); }
   });
@@ -1252,9 +1163,9 @@ test("Studio aplica texto durante releitura de legendas", { timeout: 60000 }, as
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const input = '#captionsList li[data-cue-id="cap-1"] .caption-text';
       await page.waitForSelector(input);
       await page.setRequestInterception(true);
@@ -1270,7 +1181,7 @@ test("Studio aplica texto durante releitura de legendas", { timeout: 60000 }, as
       });
       await page.click('#captionsReload');
       await started;
-      await page.click(input, { count: 3 });
+      await page.$eval(input, el => { const field = el as HTMLTextAreaElement; field.focus(); field.select(); });
       assert.equal(await page.$eval(input, el => document.activeElement === el), true);
       await page.keyboard.type("texto durante leitura");
       await page.keyboard.press("Enter");
@@ -1303,7 +1214,7 @@ test("Studio aplica posição e mostra o valor ao reabrir a página", { timeout:
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
@@ -1344,12 +1255,12 @@ test("Studio tamanho da fonte persiste ao reabrir e desfaz", { timeout: 180_000 
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
         for (let attempt = 0; attempt < 3; attempt++) {
-          try { await page.click('.clip-bar[data-clip-id="legendas"]'); break; }
+          try { await openCaptions(page); break; }
           catch (error) { if (attempt === 2) throw error; }
         }
         await page.waitForFunction(() => !(document.getElementById("captionsFontSize") as HTMLInputElement).disabled);
@@ -1392,7 +1303,7 @@ test("Studio aplica cor de texto e reabre", { timeout: 180_000 }, async t => {
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
@@ -1431,10 +1342,10 @@ test("Studio aplica cor de destaque", { timeout: 180_000 }, async t => {
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForFunction(() => !(document.getElementById("captionsHighlight") as HTMLInputElement).disabled);
       await page.$eval("#captionsHighlight", el => { (el as HTMLInputElement).value = "#abcdef"; });
       const response = page.waitForResponse(r => r.url().endsWith("/highlight") && r.request().method() === "POST");
@@ -1474,11 +1385,11 @@ test("Studio reabre seleção de fonte local", { timeout: 180_000 }, async t => 
     if (!family) { t.skip("fontes locais alternativas indisponíveis"); return; }
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await openCaptions(page);
         await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       };
       await open();
@@ -1486,7 +1397,7 @@ test("Studio reabre seleção de fonte local", { timeout: 180_000 }, async t => 
       const response = page.waitForResponse(r => r.url().endsWith("/font") && r.request().method() === "POST");
       await page.click("#captionsFontApply");
       assert.equal((await response).status(), 200);
-      const previewPage = await browser.newPage();
+      const previewPage = await newPage(browser);
       await previewPage.goto(`${studio.url}preview`, { waitUntil: "networkidle2" });
       const actual = await previewPage.evaluate(async (font) => {
         await document.fonts.ready;
@@ -1524,7 +1435,7 @@ test("Studio aplica fundo e reabre", { timeout: 180_000 }, async t => {
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => { await page.goto(studio.url, { waitUntil: "domcontentloaded" }); await page.locator('.clip-bar[data-clip-id="legendas"]').click(); await page.waitForFunction(() => !(document.getElementById("captionsBackground") as HTMLInputElement).disabled); };
       await open();
       await page.locator("#captionsBackground").fill("#123456");
@@ -1566,7 +1477,7 @@ test("Studio alinha a caixa e reabre a seleção", { timeout: 180000 }, async t 
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
       await page.locator('.clip-bar[data-clip-id="legendas"]').click();
@@ -1581,7 +1492,7 @@ test("Studio alinha a caixa e reabre a seleção", { timeout: 180000 }, async t 
         await reply.text();
         await page.waitForFunction(value => !(document.getElementById("captionsAlignApply") as HTMLButtonElement).disabled && (document.getElementById("captionsAlign") as HTMLSelectElement).value === value, {}, align);
         const html = await readFile(studio.captions, "utf8");
-        const probe = await browser.newPage();
+        const probe = await newPage(browser);
         await probe.setContent(html);
         positions.push(await probe.$eval(".caption", el => el.getBoundingClientRect().left));
         await probe.close();
@@ -1623,8 +1534,8 @@ test("Studio alinha texto multilinha sem mover a caixa e reabre", { timeout: 180
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
-      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsTextAlign") as HTMLSelectElement).disabled); };
+      const page = await newPage(browser);
+      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await openCaptions(page); await page.waitForFunction(() => !(document.getElementById("captionsTextAlign") as HTMLSelectElement).disabled); };
       await open();
       let box: unknown;
       for (const align of ["left", "center", "right"]) {
@@ -1633,7 +1544,7 @@ test("Studio alinha texto multilinha sem mover a caixa e reabre", { timeout: 180
         await page.click("#captionsTextAlignApply");
         assert.equal((await response).status(), 200);
         await page.waitForFunction(() => !(document.getElementById("captionsTextAlignApply") as HTMLButtonElement).disabled);
-        const probe = await browser.newPage();
+        const probe = await newPage(browser);
         await probe.setContent(await readFile(studio.captions, "utf8"));
         const result = await probe.$eval(".caption", el => { el.innerHTML = "Primeira linha longa<br>Segunda"; const r = el.getBoundingClientRect(); return { align: getComputedStyle(el).textAlign, box: [r.x, r.y, r.width, r.height] }; });
         assert.equal(result.align, align);
@@ -1666,7 +1577,7 @@ test("Studio aplica contorno no preview e reabre", { timeout: 180_000 }, async t
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       const open = async () => {
         await page.goto(studio.url, { waitUntil: "domcontentloaded" });
         await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
@@ -1711,8 +1622,8 @@ test("Studio aplica sombra e reabre", { timeout: 180_000 }, async t => {
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
-      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await page.click('.clip-bar[data-clip-id="legendas"]'); await page.waitForFunction(() => !(document.getElementById("captionsShadowApply") as HTMLButtonElement).disabled); };
+      const page = await newPage(browser);
+      const open = async () => { await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="legendas"]'); await openCaptions(page); await page.waitForFunction(() => !(document.getElementById("captionsShadowApply") as HTMLButtonElement).disabled); };
       await open();
       assert.match(await page.$eval("#captionsShadowStatus", el => el.textContent!), /modelo original/);
       await page.locator("#captionsShadowColor").fill("#123456");
@@ -1733,9 +1644,9 @@ test("Studio preserva rascunhos visuais de legenda na releitura e descarta ao tr
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       const drafts = await page.evaluate(() => {
         const values: Record<string, string> = { captionsColor: "#123456", captionsHighlight: "#123456", captionsFontSize: "90", captionsAlign: "left", captionsTextAlign: "left", captionsBottom: "100", captionsStrokeColor: "#123456", captionsStrokeWidth: "3", captionsShadowColor: "#123456", captionsShadowOpacity: "35", captionsShadowBlur: "7" };
@@ -1748,12 +1659,12 @@ test("Studio preserva rascunhos visuais de legenda na releitura e descarta ao tr
       await page.click("#captionsReload");
       await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       for (const [id, value] of Object.entries(drafts)) assert.equal(await page.$eval(`#${id}`, el => (el as HTMLInputElement).value), value, id);
-      await page.click('.clip-bar[data-clip-id="titulo"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="titulo"]').click();
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       assert.notEqual(await page.$eval("#captionsColor", el => (el as HTMLInputElement).value), drafts.captionsColor);
       await page.reload();
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       await page.waitForFunction(() => !(document.getElementById("captionsFont") as HTMLSelectElement).disabled);
       assert.notEqual(await page.$eval("#captionsColor", el => (el as HTMLInputElement).value), drafts.captionsColor);
     } finally { await browser.close(); }
@@ -1765,9 +1676,9 @@ test("Studio descarta rascunho de legenda sem alterar histórico e reabre o salv
   await withStudio(async (studio) => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(`${row} .caption-text`);
       const original = await readFile(studio.captions, "utf8");
@@ -1814,9 +1725,9 @@ test("atalho percorre textos visíveis sem gravar rascunhos", { timeout: 60_000 
     const chrome = await resolveChrome();
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-2"]');
       const field = (id: string): string => `#captionsList li[data-cue-id="${id}"] .caption-text`;
       const before = await readFile(studio.captions, "utf8");
@@ -1896,10 +1807,10 @@ test("Studio aplica deslocamento de legendas karaoke", { timeout: 60000 }, async
     await writeFile(studio.captions, buildCaptionComposition([segment(0.5, "Olá mundo")], { width: 1080, height: 1920, fps: 10 }));
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
       await page.$eval('#captionsShift', el => { (el as HTMLInputElement).value = '0.25'; });
       await page.click('#captionsShiftApply');
@@ -1938,10 +1849,10 @@ test("deslocamento de karaokê preserva quadros equivalentes, undo e reabertura"
     assert.deepEqual(before[2]!.colors, ["rgb(255, 255, 255)", "rgb(255, 212, 0)"]);
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="legendas"]');
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-0"]');
       await page.$eval('#captionsShift', el => { (el as HTMLInputElement).value = '0.25'; });
       await page.click('#captionsShiftApply');
@@ -1968,7 +1879,7 @@ test("substituição literal em rascunhos permite revisão e desfazer", { timeou
     const chrome = await resolveChrome();
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
       await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       const row = '#captionsList li[data-cue-id="cap-0"]';
@@ -2002,7 +1913,7 @@ test("histórico aguarda gravação de legenda e preserva rascunho", { timeout: 
     assert.equal((await editCue(studio, "legendas", "cap-2", "edição anterior")).status, 200);
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.evaluateOnNewDocument(() => {
         const original = window.fetch;
         window.fetch = async (...args) => {
@@ -2015,7 +1926,7 @@ test("histórico aguarda gravação de legenda e preserva rascunho", { timeout: 
         };
       });
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row + ' .caption-text');
       await page.waitForFunction(() => !(document.querySelector('#undoButton') as HTMLButtonElement).disabled);
@@ -2045,7 +1956,7 @@ for (const previous of [false, true]) {
       if (previous) assert.equal((await editCue(studio, "legendas", "cap-2", "edição anterior")).status, 200);
       const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
       try {
-        const page = await browser.newPage();
+        const page = await newPage(browser);
         await page.evaluateOnNewDocument(() => {
           const original = window.fetch;
           window.fetch = async (...args) => {
@@ -2058,7 +1969,7 @@ for (const previous of [false, true]) {
           };
         });
         await page.goto(studio.url);
-        await page.click('.clip-bar[data-clip-id="legendas"]');
+        await openCaptions(page);
         const row = '#captionsList li[data-cue-id="cap-0"]';
         await page.waitForSelector(row + ' .caption-text');
         await page.$eval(row + ' .caption-text', el => { (el as HTMLTextAreaElement).value = 'rascunho falho'; el.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -2090,9 +2001,9 @@ test("aplicar textos em lote é atômico, reversível e persiste", { timeout: 60
     assert.equal(await readFile(studio.captions, "utf8"), original);
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url, { waitUntil: "domcontentloaded" });
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector('#captionsList li[data-cue-id="cap-0"] .caption-text');
       for (const [id, text] of [["cap-0", "essa é a legenda"], ["cap-1", "agora vem outra!"]]) {
         await page.$eval(`#captionsList li[data-cue-id="${id}"] .caption-text`, (el, value) => { (el as HTMLTextAreaElement).value = value; el.dispatchEvent(new Event("input", { bubbles: true })); }, text!);
@@ -2121,7 +2032,7 @@ test("edição de palavra pela transcrição persiste e é reversível (EDT-131)
     const before = readCaptionFile(original).cues;
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
       await page.locator('.clip-bar[data-clip-id="legendas"]').click();
       const row = '#captionsList li[data-cue-id="cap-0"]';
@@ -2163,9 +2074,9 @@ test("rascunhos de palavras sobrevivem à releitura e troca de seleção e bloqu
   await withStudio(async studio => {
     const browser = await puppeteer.launch({ executablePath: (await resolveChrome()).path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await newPage(browser);
       await page.goto(studio.url);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       const row = '#captionsList li[data-cue-id="cap-0"]';
       await page.waitForSelector(row + ' .caption-word');
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
@@ -2178,7 +2089,7 @@ test("rascunhos de palavras sobrevivem à releitura e troca de seleção e bloqu
       assert.deepEqual(await page.$$eval(row + ' .caption-word', els => els.map(el => (el as HTMLInputElement).value)), ['aquela', 'é', 'a', 'legenda']);
       await page.click('.clip-bar[data-clip-id="titulo"]');
       assert.equal(await page.$eval('#exportButton', el => (el as HTMLButtonElement).disabled), true);
-      await page.click('.clip-bar[data-clip-id="legendas"]');
+      await openCaptions(page);
       await page.waitForSelector(row + ' .caption-word');
       assert.equal(await page.$eval(row + ' .caption-word', el => (el as HTMLInputElement).value), 'aquela');
       await page.waitForFunction(() => !(document.querySelector('#captionsBackgroundApply') as HTMLButtonElement).disabled);

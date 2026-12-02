@@ -156,11 +156,13 @@ test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45
     const studio = await startStudio({ entry, reframeAnalyze: async (_file, start, duration) => {
       assert.equal(start, 13);
       assert.equal(duration, 1);
-      return trackedInterval(duration);
+      const analysis = trackedInterval(duration);
+      analysis.samples[1]!.faces = analysis.samples[1]!.faces.filter(face => face.x > .5);
+      return analysis;
     } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: "shell", defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="interview"]');
       await page.focus('.clip-bar[data-clip-id="interview"]');
@@ -172,6 +174,7 @@ test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45
       assert.equal(await page.$eval("#reframeEnd", field => (field as HTMLInputElement).valueAsNumber), 4);
       await page.click("#reframeAnalyze");
       await page.waitForSelector("#reframeApply:not([disabled])");
+      assert.match(await page.$eval('#reframeStatus', el => el.textContent ?? ''), /esquerda.*3[,.]25\s*s/i);
       assert.equal(await readFile(entry, "utf8"), input);
       await page.click("#reframeApply");
       await page.waitForSelector('.clip-bar[data-clip-id="rosto-superior"]');
@@ -185,6 +188,38 @@ test("EDT-132: diálogo usa marcas da timeline e aplica painéis", { timeout: 45
       await browser.close();
       await studio.close();
     }
+  });
+});
+
+test("EDT-132: navegar à perda respeita início do clipe e intervalo analisado", {timeout:45000}, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const media = process.env.FRANKFRAMES_TEST_VIDEO ?? join(homedir(), "Downloads", "video-teste.mp4");
+  if (!await access(media).then(() => true, () => false)) return t.skip("mídia de teste indisponível");
+  await withTempDir('ff-reframe-gap-seek-', async dir => {
+    const entry = join(dir,'index.html');
+    const source = '<main data-composition-id="base" data-width="640" data-height="360" data-fps="30" data-duration="8" data-ff-frame-range=\'{"in":90,"out":179}\'><video data-clip-id="interview" src="interview.mp4" data-start="2" data-duration="6" data-offset="0"></video></main>';
+    await writeFile(entry,source); await copyFile(media,join(dir,'interview.mp4'));
+    const studio = await startStudio({entry,rememberProject:false,reframeAnalyze:async (_file,_start,duration) => {
+      const analysis = trackedInterval(duration!); for (const [index,sample] of analysis.samples.entries()) if(index%2) sample.faces=sample.faces.filter(face=>face.x>.5); return analysis;
+    }});
+    const browser = await puppeteer.launch({executablePath:chrome.path,headless:true,args:['--no-sandbox','--enable-gpu'],defaultViewport:{width:1600,height:900}});
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(6000); await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="interview"]');
+      const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame); await frame.waitForSelector('[data-ff-scrub]');
+      await page.focus('.clip-bar[data-clip-id="interview"]'); await page.keyboard.press('Enter'); await page.waitForSelector('#reframeButton:not([disabled])');
+      await page.click('#reframeButton'); await page.click('#reframeAnalyze'); await page.waitForSelector('#reframeApply:not([disabled])');
+      const button = await page.waitForSelector('#reframeGaps [data-reframe-gap]'); assert.ok(button);
+      assert.match(await button.evaluate(el=>el.textContent ?? ''), /esquerda.*1[,.]25/i);
+      assert.equal(await page.$$eval('#reframeGaps [data-reframe-gap]', items=>items.length),4);
+      await page.click('#reframeGaps [data-reframe-more]');
+      assert.equal(await page.$$eval('#reframeGaps [data-reframe-gap]', items=>items.length),6);
+      await button.click();
+      await frame.waitForFunction(() => (document.querySelector<HTMLInputElement>('[data-ff-scrub]'))?.value === '98');
+      assert.equal(await readFile(entry,'utf8'),source);
+      await page.$eval('#reframeStart', el => { (el as HTMLInputElement).value='0.5'; el.dispatchEvent(new Event('input',{bubbles:true})); });
+      assert.equal(await page.$$eval('#reframeGaps button', buttons=>buttons.length),0);
+      assert.equal(await page.$eval('#reframeApply', el=>(el as HTMLButtonElement).disabled),true);
+    } finally { await browser.close(); await studio.close(); }
   });
 });
 
@@ -220,6 +255,20 @@ for (const codec of ["h264", "av1"]) test(`EDT-132: Studio rastreia e exporta do
       assert.equal(await readFile(entry, "utf8"), source);
       const applied = await post("/api/reframe/apply", { token: result.token, swap: false });
       assert.equal(applied.status, 200, await applied.text());
+      const beforeSwap = await readFile(entry, "utf8");
+      const originalPanels = loadComposition(beforeSwap).clips;
+      assert.equal(originalPanels.length, 2);
+      assert.equal(originalPanels.filter(clip => clip.hasAudio).length, 1);
+      const currentRevision = async () => (await (await fetch(new URL("/api/composition", studio.url))).json() as {revision:string}).revision;
+      const firstSwap = await post("/api/reframe/swap", {revision:await currentRevision()});
+      assert.equal(firstSwap.status, 200, await firstSwap.text());
+      const swappedPanels = loadComposition(await readFile(entry, "utf8")).clips;
+      assert.deepEqual(swappedPanels[0]!.keyframes, originalPanels[1]!.keyframes);
+      assert.deepEqual(swappedPanels[1]!.keyframes, originalPanels[0]!.keyframes);
+      assert.equal(swappedPanels.filter(clip => clip.hasAudio).length, 1);
+      const secondSwap = await post("/api/reframe/swap", {revision:await currentRevision()});
+      assert.equal(secondSwap.status, 200, await secondSwap.text());
+      assert.equal(await readFile(entry, "utf8"), beforeSwap);
       const render = await renderComposition({
         entry, outPath: output, gpu: "hardware", vram: true, strictVram: true,
         codec: "av1", preset: "draft", loudness: false, workers: 1,
@@ -270,7 +319,7 @@ test("EDT-132: botão do Studio inverte e desfaz", {timeout:45000}, async t => {
     const entry = join(dir, "index.html"); await writeFile(entry, original); const studio = await startStudio({entry});
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.waitForSelector('.clip-bar');
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.waitForSelector('.clip-bar');
       assert.equal(await page.$eval('#trackingReview', el => (el as HTMLElement).hidden), true);
       const response = page.waitForResponse(r => r.url().endsWith('/api/reframe/swap')); await page.click('#swapFaces'); assert.equal((await response).status(), 200);
       assert.equal(await readFile(entry, 'utf8'), swapped);
@@ -358,7 +407,7 @@ test("EDT-133: selecionar foco navega ao quadro e permite corrigir com históric
     let studio = await startStudio({entry});
     const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !!document.querySelector<HTMLIFrameElement>("#player")?.contentDocument?.querySelector("[data-ff-scrub]"));
       await page.waitForSelector('#trackingReview:not([hidden])');
       assert.match(await page.$eval('#trackingReview', el => el.textContent ?? ''), /outra pessoa.*keyframes/);

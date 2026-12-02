@@ -39,6 +39,11 @@ export interface ProgressFrame {
 
 export interface PageFrame {
   video: VideoFrame;
+  /** Fundo sólido e opacidade do primeiro vídeo, quando precisa de composição. */
+  baseOpacity?: number;
+  baseColor?: [number, number, number];
+  baseBackground?: string;
+  baseImages?: Array<{ index: number; url: string }>;
   videoLayers?: Array<{ video: VideoFrame; opacity: number }>;
   bottomVideo?: VideoFrame;
   glass: GlassRegion[];
@@ -64,9 +69,61 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
     }
   }
   const stacked = root.hasAttribute("data-portrait-stack");
+  const state = globalThis as typeof globalThis & {
+    __ff: { settle: () => Promise<void> };
+    __ffLayerProgress?: { element: HTMLElement; style: string; priority: string; opacity: number };
+    __ffLayerBackground?: string;
+    __ffBaseColor?: [number, number, number] | null;
+    __ffBaseBackground?: string;
+    __ffBaseImages?: Array<{ index: number; url: string }>;
+    __ffBehindSolid?: { element: HTMLElement; signature: string; color: [number, number, number] };
+  };
+  if (state.__ffBaseColor === undefined) {
+    let color: [number, number, number] = [255, 255, 255];
+    let supported = true;
+    let hasGradient = false;
+    let backgroundLayers: string[] = [];
+    let images: Array<{ index: number; url: string }> = [];
+    for (const element of new Set([document.documentElement, document.body, root])) {
+      const style = getComputedStyle(element);
+      const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(style.backgroundColor);
+      const staticGradient = style.backgroundImage !== "none" && style.backgroundImage.includes("gradient(") && !/\b(?:url|image|image-set|cross-fade|paint|element)\s*\(/i.test(style.backgroundImage);
+      const imageMatch = /^url\("([^"\\]+)"\)$/.exec(style.backgroundImage);
+      let imageUrl: string | undefined;
+      if (imageMatch) {
+        try { const url = new URL(imageMatch[1]!, document.baseURI); if (url.origin === location.origin && /^https?:$/.test(url.protocol) && /\.(?:jpe?g|png|webp)$/i.test(url.pathname)) imageUrl=url.href; } catch { /* ignora-erro: URL inválida não vira fundo de imagem */ }
+      }
+      const imageBacked = imageUrl !== undefined;
+      if (!match || style.opacity !== "1" || style.filter !== "none" || style.backdropFilter !== "none" || style.boxShadow !== "none" || style.mixBlendMode !== "normal" || style.backgroundBlendMode.split(",").some(mode=>mode.trim()!=="normal") || style.backgroundAttachment.split(",").some(mode=>mode.trim()!=="scroll") || (style.backgroundImage !== "none" && !staticGradient && !imageBacked) || style.clipPath !== "none" || style.maskImage !== "none" ||
+          [style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth].some(width=>width!=="0px") ||
+          ["::before", "::after"].some(pseudo=>!["none", "normal"].includes(getComputedStyle(element,pseudo).content)) ||
+          element.getAnimations().some(animation => animation.effect instanceof KeyframeEffect && animation.effect.getKeyframes().some(frame =>
+            Object.keys(frame).some(key => key.startsWith("background") || ["opacity", "filter", "mixBlendMode"].includes(key))))) { supported = false; break; }
+      const alpha = match[4] === undefined ? 1 : Number(match[4]);
+      if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) { supported = false; break; }
+      if (alpha > 0 || staticGradient || imageBacked) {
+        const box = element.getBoundingClientRect();
+        if (box.left > 0 || box.top > 0 || box.right < innerWidth || box.bottom < innerHeight || style.backgroundClip !== "border-box" ||
+            [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius].some(radius=>radius!=="0px") ||
+            ((staticGradient || imageBacked) && (Math.abs(box.left)>0.01 || Math.abs(box.top)>0.01 || Math.abs(box.width-innerWidth)>0.01 || Math.abs(box.height-innerHeight)>0.01 ||
+              [style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft].some(width=>width!=="0px")))) { supported = false; break; }
+      }
+      color = color.map((channel, index) => channel * (1 - alpha) + Number(match[index + 1]) * alpha) as [number, number, number];
+      if (alpha === 1) { backgroundLayers = []; images = []; hasGradient = false; }
+      if (alpha > 0 || staticGradient || imageBacked) {
+        const props=["background-color","background-image","background-size","background-position","background-repeat","background-origin","background-clip"];
+        if (imageUrl) images.push({index:backgroundLayers.length,url:imageUrl});
+        backgroundLayers.push(props.map(name=>`${name}:${name === "background-image" && imageUrl ? "none" : style.getPropertyValue(name)}`).join(";"));
+      }
+      if (staticGradient || imageBacked) hasGradient = true;
+    }
+    state.__ffBaseColor = supported ? color : null;
+    if (supported && hasGradient) { state.__ffBaseBackground=JSON.stringify(backgroundLayers); state.__ffBaseImages=images; }
+  }
   const panelHeight = innerHeight / (stacked ? 2 : 1);
   const visible = (style: CSSStyleDeclaration): boolean => style.display !== "none" && style.visibility === "visible";
   const noOutline = (style: CSSStyleDeclaration): boolean => style.outlineStyle === "none" || style.outlineWidth === "0px";
+  let repaint = false;
   const elements = Array.from(document.querySelectorAll<HTMLImageElement>("[data-ff-media]")).map(media => ({ media, style: getComputedStyle(media) }));
   if (!stacked && elements.some(({ media }) => media.hasAttribute("data-video-overlay"))) {
     elements.sort((a, b) => (Number(a.style.zIndex) || 0) - (Number(b.style.zIndex) || 0));
@@ -106,6 +163,60 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
       if (Math.abs(y) < 0.001) y = 0;
       if (stacked && (x !== 0 || y !== 0)) return fail(`translação incompatível no retrato empilhado ${clipId}`);
     }
+    if (layers.length === 0) {
+      const behind = Array.from(root.children).filter(sibling => {
+        if (sibling === media || !(sibling.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+            ["SCRIPT", "STYLE", "TEMPLATE", "AUDIO"].includes(sibling.tagName)) return false;
+        if (sibling === state.__ffBehindSolid?.element) return true;
+        const siblingStyle = getComputedStyle(sibling);
+        return visible(siblingStyle) && !(siblingStyle.position !== "static" && Number(siblingStyle.zIndex) > 0);
+      });
+      if (behind.length) {
+        const candidate = behind[0];
+        if (behind.length !== 1 || !(candidate instanceof HTMLElement) || candidate.tagName !== "DIV" || candidate.children.length || candidate.textContent?.trim() ||
+            candidate.hasAttribute("data-ff-start") || candidate.getAnimations().length || !state.__ffBaseColor)
+          return fail(`a opacidade ou translação do vídeo de fundo ${clipId} não suporta elementos atrás do vídeo`);
+        const bg = getComputedStyle(candidate), rect = candidate.getBoundingClientRect(), rootRect = root.getBoundingClientRect();
+        const color = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(bg.backgroundColor);
+        const alreadyHidden = state.__ffBehindSolid?.element === candidate;
+        if (!color || bg.position !== "absolute" || !["auto", "0"].includes(bg.zIndex) || bg.opacity !== "1" ||
+            (alreadyHidden ? candidate.style.getPropertyValue("visibility") !== "hidden" || candidate.style.getPropertyPriority("visibility") !== "important" : !visible(bg)) ||
+            bg.backgroundImage !== "none" || bg.backgroundClip !== "border-box" || bg.filter !== "none" || bg.backdropFilter !== "none" || bg.boxShadow !== "none" || bg.mixBlendMode !== "normal" ||
+            bg.transform !== "none" || bg.translate !== "none" || bg.rotate !== "none" || bg.scale !== "none" || bg.clipPath !== "none" || bg.maskImage !== "none" || !noOutline(bg) ||
+            [bg.borderTopWidth,bg.borderRightWidth,bg.borderBottomWidth,bg.borderLeftWidth,bg.borderTopLeftRadius,bg.borderTopRightRadius,bg.borderBottomLeftRadius,bg.borderBottomRightRadius].some(value => value !== "0px") ||
+            bg.transitionDuration.split(",").some(value => parseFloat(value) !== 0) ||
+            ["::before", "::after"].some(pseudo => !["none", "normal"].includes(getComputedStyle(candidate, pseudo).content)) ||
+            [rect.left,rect.top,rect.width-innerWidth,rect.height-innerHeight,rootRect.left,rootRect.top,rootRect.width-innerWidth,rootRect.height-innerHeight].some(value => Math.abs(value) > 0.01))
+          return fail(`a opacidade ou translação do vídeo de fundo ${clipId} não suporta elementos atrás do vídeo`);
+        const solid: [number, number, number] = [Number(color[1]),Number(color[2]),Number(color[3])];
+        const signature = JSON.stringify([solid,rect.left,rect.top,rect.width,rect.height]);
+        if (state.__ffBehindSolid && (state.__ffBehindSolid.element !== candidate || state.__ffBehindSolid.signature !== signature))
+          return fail(`o elemento atrás do vídeo ${clipId} mudou durante a captura`);
+        if (!alreadyHidden) {
+          if (!sparse) return fail(`o fundo atrás do vídeo ${clipId} não suporta scripts ou eventos que possam observar a alteração`);
+          const hasAttributeSelector = (rules: CSSRuleList): boolean => Array.from(rules).some(rule => {
+            if ("selectorText" in rule && typeof rule.selectorText === "string" && rule.selectorText.includes("[")) return true;
+            if (rule instanceof CSSImportRule) {
+              if (!rule.styleSheet) throw new Error("folha CSS importada indisponível");
+              if (hasAttributeSelector(rule.styleSheet.cssRules)) return true;
+            }
+            return "cssRules" in rule && hasAttributeSelector((rule as CSSGroupingRule).cssRules);
+          });
+          try {
+            if ([...Array.from(document.styleSheets), ...document.adoptedStyleSheets].some(sheet => hasAttributeSelector(sheet.cssRules)))
+              return fail(`o fundo atrás do vídeo ${clipId} não suporta seletores CSS por atributo`);
+          } catch {
+            return fail(`não foi possível verificar os seletores CSS do fundo atrás do vídeo ${clipId}`);
+          }
+          state.__ffBehindSolid = { element: candidate, signature, color: solid };
+          candidate.style.setProperty("visibility", "hidden", "important");
+          state.__ffBaseColor = solid;
+          delete state.__ffBaseBackground;
+          delete state.__ffBaseImages;
+          repaint = true;
+        }
+      } else if (state.__ffBehindSolid) return fail(`o elemento atrás do vídeo ${clipId} mudou durante a captura`);
+    }
     const bottom = stacked && Math.abs(box.top - panelHeight) < 0.01;
     if (!overlay && (Math.abs(box.left - x) + Math.abs(box.top - y - (bottom ? panelHeight : 0)) +
         Math.abs(box.width - innerWidth) + Math.abs(box.height - panelHeight) > 0.01)) {
@@ -118,7 +229,9 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
     if ((objectFit !== "cover" && objectFit !== "fill") || position === null) {
       return fail(`enquadramento de ${clipId}: use object-fit cover ou fill e object-position em porcentagem`);
     }
-    if ((previous === undefined && style.opacity !== "1") || style.clipPath !== "none" ||
+    if (previous === undefined && style.opacity !== "1" && (!allowTranslation || stacked || state.__ffBaseColor === null))
+      return fail(`a opacidade do vídeo de fundo ${clipId} exige CEF/Vulkan e fundo estático compatível`);
+    if (style.clipPath !== "none" ||
         (overlay?.mask === undefined && !overlay?.blur && style.maskImage !== "none") || style.mixBlendMode !== (overlay?.blend ?? "normal") || style.backdropFilter !== "none" ||
         (!allowTranslation && (style.transform !== "none" || style.rotate !== "none" ||
         style.scale !== "none" || style.translate !== "none")) ||
@@ -148,14 +261,14 @@ export async function inspectFrame(sparse: boolean, allowTranslation = false): P
   if (video === undefined) return fail("o modo por camadas precisa de um vídeo de fundo em cada frame");
   if (stacked && bottomVideo === undefined) return fail("o retrato empilhado precisa de dois painéis por quadro");
   if (stacked && innerHeight % 2 !== 0) return fail("o retrato empilhado exige altura par");
-  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }), ...(layers.length > 1 ? { videoLayers: layers } : {}) };
-
-  const state = globalThis as typeof globalThis & {
-    __ff: { settle: () => Promise<void> };
-    __ffLayerProgress?: { element: HTMLElement; style: string; priority: string; opacity: number };
-    __ffLayerBackground?: string;
-  };
-  let repaint = false;
+  const baseOpacity = layers[0]?.opacity ?? 1;
+  if ((baseOpacity !== 1 || video.translation !== undefined) && !state.__ffBaseColor)
+    return fail("opacidade ou translação do vídeo de fundo exige fundo estático compatível");
+  const videos = { video, ...(bottomVideo === undefined ? {} : { bottomVideo }), ...(layers.length > 1 ? { videoLayers: layers } : {}),
+    ...(baseOpacity !== 1 ? { baseOpacity } : {}),
+    ...((baseOpacity !== 1 || video.translation !== undefined) && state.__ffBaseBackground ? { baseBackground: state.__ffBaseBackground } : {}),
+    ...((baseOpacity !== 1 || video.translation !== undefined) && state.__ffBaseImages?.length ? { baseImages: state.__ffBaseImages } : {}),
+    ...((baseOpacity !== 1 || video.translation !== undefined) && state.__ffBaseColor ? { baseColor: state.__ffBaseColor } : {}) };
   if (sparse && state.__ffLayerBackground === undefined) {
     const candidate = Array.from(root.children).find((element) =>
       !element.hasAttribute("data-ff-media") && !["VIDEO", "AUDIO", "SCRIPT", "STYLE", "TEMPLATE"].includes(element.tagName),

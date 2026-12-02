@@ -91,8 +91,9 @@ const MINUTE = 60_000;
 const TIMEOUTS = {
   política: 1 * MINUTE,
   typecheck: 5 * MINUTE,
-  "testes rápidos": 5 * MINUTE,
-  "suíte completa": 25 * MINUTE,
+  "testes rápidos": 15 * MINUTE,
+  // Windows com Chrome/GPU: a suíte sequencial passa de 25 min sob carga normal da máquina.
+  "suíte completa": 45 * MINUTE,
   doctor: 3 * MINUTE,
   "render de fumaça": 10 * MINUTE,
   "build release": 5 * MINUTE,
@@ -168,7 +169,8 @@ if (!stages.at(-1)?.ok) {
 }
 
 // EDT-82: etapas que rodam testes não podem deixar `ff-*` novo em os.tmpdir() (os antigos são tolerados).
-stages.push(await guardTempLeaks("testes rápidos", () => stage("testes rápidos", process.execPath, ["--test", ...FAST_TESTS], TIMEOUTS["testes rápidos"])));
+// Concorrência 1: em paralelo, os testes de Chrome estouram o tempo nesta máquina.
+stages.push(await guardTempLeaks("testes rápidos", () => stage("testes rápidos", process.execPath, ["--test", "--test-concurrency=1", ...FAST_TESTS], TIMEOUTS["testes rápidos"])));
 
 if (!fast) {
   const full = await guardTempLeaks("suíte completa", () =>

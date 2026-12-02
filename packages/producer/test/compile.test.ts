@@ -9,6 +9,16 @@ import { loadComposition } from "@frankframes/contract";
 import { annotateTiming, mergeSubCompositions, compileComposition } from "../src/compile.ts";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 
+test("compilação não cria sobreposição entre clipes adjacentes em limite fracionário", () => {
+  const html = `<main data-composition-id="c" data-duration="3"><div data-clip-id="a" data-start="0" data-duration="1.034366666667"></div><div data-clip-id="b" data-start="a" data-duration="1"></div></main>`;
+  const composition = loadComposition(html); assert.equal(composition.ok,true,JSON.stringify(composition.diagnostics));
+  const output=annotateTiming(html,composition).html;
+  const end=Number(/data-clip-id="a"[^>]*data-ff-end="([^"]+)"/.exec(output)![1]);
+  const start=Number(/data-clip-id="b"[^>]*data-ff-start="([^"]+)"/.exec(output)![1]);
+  assert.equal(start,end);
+  assert.ok(Math.abs(start-1034.366666667)<1e-7);
+});
+
 test("<template> inline vira nós reais e some do documento", async () => {
   const html = `<html><body><div data-composition-id="main" data-root="true">
     <div data-composition-id="card" data-start="1">

@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 export { CLOCK_SOURCE, injectClock } from "./clock.ts";
+export { ENGINE_DIAGNOSTIC_CODES } from "./diagnostic-codes.ts";
 export { injectionScript, injectEngine } from "./inject.ts";
 export { MOTION_SOURCE } from "./motion-runtime.ts";
 export type { Injection, PreviewAudioConfig } from "./inject.ts";
@@ -28,7 +29,7 @@ export { probeRenderer, resolveGpuMode } from "./probe.ts";
 export type { RendererInfo } from "./probe.ts";
 export { startServer } from "./server.ts";
 export type { ServerFailure, ServerOptions, StaticServer } from "./server.ts";
-export { MediaRotationError, cudaOrientationFilters, extractFrames, jpegSize, parseDisplayMatrix, parseVideoProbe, probeDuration, probeVideo, probeVideoWithAudio } from "./media.ts";
+export { MediaRotationError, cudaOrientationFilters, extractFrames, jpegSize, parseDisplayMatrix, parseVideoProbe, probeAudioDuration, probeDuration, probeVideo, probeVideoDuration, probeVideoWithAudio } from "./media.ts";
 export { DEFAULT_FRAME_CACHE_BYTES, evictCache, extractFramesCached, fileDigest, frameCacheKey } from "./cache.ts";
 export type { CachedExtraction, FrameCacheOptions } from "./cache.ts";
 export type { ExtractOptions, LayeredMediaManifest, MediaManifest, MediaManifestEntry, MediaRotationCode, VideoOrientation, VideoProbe } from "./media.ts";
@@ -44,3 +45,4 @@ export { openSession, openSessionFor } from "./capture.ts";
 export { browserSignalOptions, setHostOwnsSignals } from "./signals.ts";
 export type { Session, SessionOptions, SessionTimeouts } from "./capture.ts";
 export { cleanupWarning, removeOrWarn, removeTree, warnCleanup } from "./cleanup.ts";
+export { hasShaderFailure } from "./shader-errors.ts";

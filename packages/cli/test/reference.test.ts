@@ -23,6 +23,8 @@ async function emittedCodes(packages = fileURLToPath(new URL("../../", import.me
       } else if (/\.(ts|js)$/.test(entry.name)) {
         for (const match of (await readFile(path, "utf8")).matchAll(/["'`](E_[A-Z][A-Z0-9_]*)/g)) {
           const code = match[1]!;
+          // Prefixos usados em startsWith, como E_THUMBNAIL_GPU_, não são códigos completos.
+          if (code.endsWith("_")) continue;
           found.set(code, [...(found.get(code) ?? []), relative(packages, path)]);
         }
       }
@@ -48,7 +50,7 @@ test("varredura encontra códigos em módulos e pacotes novos", async () => {
   const root = await mkdtemp(join(tmpdir(), "frankframes-codes-"));
   try {
     await mkdir(join(root, "novo", "src", "interno"), { recursive: true });
-    await writeFile(join(root, "novo", "src", "interno", "novo.ts"), 'throw new Error(`E_NOVO_MODULO: falhou`);');
+    await writeFile(join(root, "novo", "src", "interno", "novo.ts"), 'if (code.startsWith("E_PREFIXO_")) {}\nthrow new Error(`E_NOVO_MODULO: falhou`);');
     await mkdir(join(root, "sem-src"));
     const found = await emittedCodes(root);
     assert.deepEqual([...found.keys()], ["E_NOVO_MODULO"]);

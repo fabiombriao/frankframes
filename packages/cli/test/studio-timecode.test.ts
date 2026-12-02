@@ -18,7 +18,7 @@ for (const [fps, last] of [["24", 47], ["30000/1001", 59]] as const) {
       const studio = await startStudio({ entry });
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         page.setDefaultTimeout(5000);
         await page.goto(studio.url);
         const frame = await (await page.waitForSelector("#player"))!.contentFrame();

@@ -18,7 +18,7 @@ test("arrastar entrada da transição preserva vizinho e reabre", { timeout: 600
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     const selector = '.clip-bar[data-clip-id="b"] .resize-handle-start';
     await page.waitForSelector(selector);
@@ -51,7 +51,7 @@ test("alça final preserva a janela de volume", {timeout:60000}, async t => {
   const studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     const selector = '.clip-bar[data-clip-id="a"] .resize-handle';
     await page.waitForSelector(selector);
     const box = await (await page.$(selector))!.boundingBox(); assert.ok(box);
@@ -77,7 +77,7 @@ test("alça final recusa extensão visual sem alterar os pontos", {timeout:60000
   const studio = await startStudio({entry});
   const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:["--no-sandbox", "--disable-gpu"], defaultViewport:{width:1600,height:900}});
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     const selector = '.clip-bar[data-clip-id="a"] .resize-handle';
     await page.waitForSelector(selector);
     const box = await (await page.$(selector))!.boundingBox(); assert.ok(box);

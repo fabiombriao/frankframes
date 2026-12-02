@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import { watch } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadComposition } from "@frankframes/contract";
@@ -23,6 +22,7 @@ import {
 } from "@frankframes/producer";
 import type { PreviewAudioConfig } from "@frankframes/engine";
 import { installLocalModel, resolveProvider } from "@frankframes/transcribe";
+import type { ProviderConfig, Transcriber } from "@frankframes/transcribe";
 import { UnknownBlockError, installBlock, installBlockFromUrl, listBlocks, readBlock } from "@frankframes/catalog";
 import { runBatchCommand } from "./batch-command.ts";
 import { buildCatalogIndex, publishCatalog, serveCatalog } from "./catalog-server.ts";
@@ -35,9 +35,13 @@ import { lintReport } from "./lint-report.ts";
 import { HELP, isCommand, wantsHelp } from "./help.ts";
 import { runDoctor, runInit, runSkillInstall } from "./onboarding.ts";
 import { defaultOutput, guardEncoder } from "./render-guard.ts";
+import { cliRenderPolicy } from "./render-policy.ts";
 import { ensureBrowser, runSetup } from "./setup.ts";
 import { runUpgrade } from "./upgrade.ts";
 import { startStudio } from "./studio-server.ts";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
+import { studioTranscribeConfig } from "./studio-transcribe-config.ts";
+import { assertCaptionOutputDistinct, publishCaption } from "./caption-output.ts";
 import type { RenderStage } from "@frankframes/producer";
 import type { CliCode } from "./cli-errors.ts";
 
@@ -60,6 +64,7 @@ interface Cli {
   keep: boolean;
   provider?: string;
   language?: string;
+  size?: { width: number; height: number };
   /** `captions --motion`: preset de entrada por palavra (§7b.8). */
   motion?: string;
   captionStyle?: string;
@@ -80,8 +85,18 @@ function parseCli(argv: string[]): Cli {
     if (arg === "--json") cli.json = true;
     else if (arg === "--keep") cli.keep = true;
     else if (arg === "-o" || arg === "--out") {
-      cli.out = argv[++i];
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) throw new Error(`${arg} precisa do caminho de saída`);
+      cli.out = value;
       cli.given.push("-o");
+    }
+    else if (arg === "--size") {
+      const value = argv[++i];
+      const match = value && /^(\d+)x(\d+)$/i.exec(value);
+      const width = Number(match?.[1]), height = Number(match?.[2]);
+      if (!match || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)
+        throw new Error("--size precisa de largura x altura em inteiros positivos, por exemplo 1080x1920");
+      cli.size = { width, height };
     }
     else if (arg === "--codec") {
       cli.codec = (argv[++i] ?? "av1") as VideoCodec;
@@ -102,7 +117,11 @@ function parseCli(argv: string[]): Cli {
       cli.concurrency = value;
     }
     else if (arg === "--workers") cli.workers = Number(argv[++i]);
-    else if (arg === "--provider") cli.provider = argv[++i];
+    else if (arg === "--provider") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) throw new Error("--provider precisa do nome do provedor");
+      cli.provider = value;
+    }
     else if (arg === "--language") cli.language = argv[++i];
     else if (arg === "--caption-style") {
       const value = argv[++i];
@@ -127,7 +146,7 @@ function parseCli(argv: string[]): Cli {
       cli.given.push("--gpu");
     }
     else if (arg.startsWith("-")) {
-      const known = ["--open", "--check", "--fonts-only", "--cursor", "--apply", "--size", "--no-loudness", "--layered", "--vram"];
+      const known = ["--open", "--check", "--fonts-only", "--cursor", "--apply", "--no-loudness", "--layered", "--vram"];
       if (!known.includes(arg)) throw new Error(`opção desconhecida: ${arg}`);
       cli.flags.push(arg);
     }
@@ -183,6 +202,20 @@ async function browserCommand(action: string): Promise<number> {
 
 const CLI_VERSION_ERROR: CliCode = "E_VERSION_UNREADABLE";
 
+async function resolveCliTranscriber(provider: string | undefined, language: string | undefined): Promise<Transcriber> {
+  if (provider !== undefined && !["local", "faster-whisper", "groq", "openai-compatible"].includes(provider))
+    throw new Error(`Provedor de transcrição inválido: ${provider}`);
+  const config = provider === undefined ? {} : await studioTranscribeConfig(provider as NonNullable<ProviderConfig["provider"]>);
+  return resolveProvider({ provider: provider as ProviderConfig["provider"], language, ...config });
+}
+
+async function transcribeForCli(transcriber: Transcriber, file: string, language: string | undefined, signal: AbortSignal) {
+  const run = () => transcriber.transcribe(file, { language, signal });
+  if (transcriber.name !== "local" && transcriber.name !== "faster-whisper") return run();
+  process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+  return withStudioGpuSlot(run, signal);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   // Ajuda antes de tudo (inclusive dos parsers próprios de `frames`/`generate`): nada é lido, criado ou iniciado.
@@ -216,7 +249,8 @@ async function main(): Promise<void> {
     process.stderr.write("aviso: H.264/AVC pode estar sujeito a patentes e licenças; o opt-in não concede direitos.\n");
     try {
       const pair = await resolveFfmpeg();
-      await createIphoneReview({ input: args[0], output: args[2], ...pair, allowH264: true, signal: controller.signal });
+      process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+      await withStudioGpuSlot(() => createIphoneReview({ input: args[0]!, output: args[2]!, ...pair, allowH264: true, signal: controller.signal }), controller.signal);
       process.stdout.write(`revisão publicada: ${args[2]}\n`);
     } catch (error) {
       process.stderr.write(`erro: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -385,12 +419,13 @@ async function main(): Promise<void> {
   }
 
   if (cli.command === "transcribe") {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once("SIGINT", stop);
     try {
-      const transcriber = await resolveProvider({
-        provider: cli.provider as "local" | "groq" | "openai-compatible" | undefined,
-        language: cli.language,
-      });
-      const result = await transcriber.transcribe(entry, { language: cli.language });
+      const transcriber = await resolveCliTranscriber(cli.provider, cli.language);
+      const result = await transcribeForCli(transcriber, entry, cli.language, controller.signal);
+      controller.signal.throwIfAborted();
       if (cli.json) {
         process.stdout.write(`${JSON.stringify({ provider: result.provider, text: result.text, segments: result.segments, words: result.words }, null, 2)}\n`);
       } else {
@@ -401,19 +436,22 @@ async function main(): Promise<void> {
     } catch (error) {
       const err = error as { code?: string; message: string };
       process.stderr.write(`erro ${err.code ?? "E_TRANSCRIBE"}: ${err.message}\n`);
-      process.exitCode = 1;
+      process.exitCode = controller.signal.aborted ? 130 : 1;
       return;
-    }
+    } finally { process.off("SIGINT", stop); }
   }
 
   if (cli.command === "captions") {
-    const outIndex = process.argv.indexOf("-o");
-    const outPath = resolve(outIndex > 0 ? (process.argv[outIndex + 1] ?? "legenda.html") : "legenda.html");
-    const sizeIndex = process.argv.indexOf("--size");
-    const [width, height] = (sizeIndex > 0 ? (process.argv[sizeIndex + 1] ?? "1920x1080") : "1920x1080").split("x").map(Number);
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.once("SIGINT", stop);
+    const outPath = resolve(cli.out ?? "legenda.html");
+    const { width, height } = cli.size ?? { width: 1920, height: 1080 };
     try {
-      const transcriber = await resolveProvider({ language: cli.language });
-      const result = await transcriber.transcribe(entry, { language: cli.language });
+      await assertCaptionOutputDistinct(entry, outPath);
+      const transcriber = await resolveCliTranscriber(cli.provider, cli.language);
+      const result = await transcribeForCli(transcriber, entry, cli.language, controller.signal);
+      controller.signal.throwIfAborted();
       const segments = result.segments.map((segment) => ({
         ...segment,
         words: (result.words ?? []).filter((word) => word.start >= segment.start - 0.01 && word.start < segment.end),
@@ -425,7 +463,7 @@ async function main(): Promise<void> {
         ...(cli.motion !== undefined ? { motion: { enter: cli.motion } } : {}),
         ...(cli.maxWords !== undefined ? { maxWords: cli.maxWords } : {}),
       });
-      await writeFile(outPath, html, "utf8");
+      await publishCaption(entry, outPath, html, { signal: controller.signal });
       const spoken = countKaraokeWords(segments);
       const mode = spoken > 0 ? `karaokê (${spoken} palavras)` : "por frase: o provedor não devolveu tempo por palavra";
       process.stdout.write(`${outPath} · ${result.segments.length} segmento(s) · ${result.provider} · ${mode}\n`);
@@ -434,9 +472,9 @@ async function main(): Promise<void> {
     } catch (error) {
       const err = error as { code?: string; message: string };
       process.stderr.write(`erro ${err.code ?? "E_CAPTIONS"}: ${err.message}\n`);
-      process.exitCode = 1;
+      process.exitCode = controller.signal.aborted ? 130 : 1;
       return;
-    }
+    } finally { process.off("SIGINT", stop); }
   }
 
   if (cli.command === "models") {
@@ -685,13 +723,15 @@ async function main(): Promise<void> {
   const outPath = cli.out !== undefined ? resolve(cli.out) : defaultOutput(entry, cli.codec);
 
   try {
+    const route = await cliRenderPolicy({ codec: cli.codec, ...(cli.gpu === undefined ? {} : { gpu: cli.gpu }), vram: cli.flags.includes("--vram") });
     await guardEncoder({
       pair,
       codec: cli.codec,
       onWarning: (warning) => process.stderr.write(`aviso licença: ${warning}\n`),
     });
 
-    const result = await renderComposition({
+    process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+    const result = await withStudioGpuSlot(() => renderComposition({
       entry,
       outPath,
       ffmpeg,
@@ -701,14 +741,13 @@ async function main(): Promise<void> {
       ...(cli.workers !== undefined ? { workers: cli.workers } : {}),
       keepWorkDir: cli.keep,
       ...(cli.flags.includes("--layered") ? { layered: true } : {}),
-      ...(cli.flags.includes("--vram") ? { vram: true } : {}),
-      ...(cli.gpu !== undefined ? { gpu: cli.gpu } : {}),
+      ...route,
       ...(cli.flags.includes("--no-loudness") ? { loudness: false } : {}),
       onProgress: (stage: RenderStage, percent: number, message?: string) => {
         if (cli.json) return;
         process.stderr.write(`[${stage}] ${percent}%${message ? ` ${message}` : ""}\n`);
       },
-    });
+    }));
 
     if (cli.json) {
       process.stdout.write(
@@ -720,6 +759,7 @@ async function main(): Promise<void> {
             codec: result.codec,
             preset: result.preset,
             hasAudio: result.hasAudio,
+            videoRoute: result.videoRoute ?? null,
             warnings: result.warnings,
             frameHashes: result.hashes.size,
           },
@@ -728,7 +768,7 @@ async function main(): Promise<void> {
         )}\n`,
       );
     } else {
-      process.stdout.write(`${result.outPath} · ${result.frames} frames · ${result.durationSeconds.toFixed(3)}s · ${result.codec}/${result.preset}\n`);
+      process.stdout.write(`${result.outPath} · ${result.frames} frames · ${result.durationSeconds.toFixed(3)}s · ${result.codec}/${result.preset} · rota ${result.videoRoute ?? "não informada"}\n`);
     }
     process.exitCode = 0;
   } catch (error) {

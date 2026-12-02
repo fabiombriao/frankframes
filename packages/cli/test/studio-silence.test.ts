@@ -33,7 +33,7 @@ test("silêncio pela interface respeita automação, prévia e histórico", { ti
     };
     try {
       const before = await audio();
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
       await page.waitForSelector('#silenceClip', {visible:true});
       await page.$eval('#fieldGainDb', e => { (e as HTMLInputElement).value = '-6'; e.dispatchEvent(new Event('input', {bubbles:true})); });
@@ -46,8 +46,15 @@ test("silêncio pela interface respeita automação, prévia e histórico", { ti
       assert.match(changed, /data-volume="0"/);
       assert.match(changed, /data-keyframes=/);
       const after = await audio(); assert.notDeepEqual(after, before);
-      const pos = after.indexOf('data', 12, 'ascii'); assert.ok(pos > 0);
-      assert.ok(after.subarray(pos + 8).every(value => value === 0));
+      // O WAV do preview tem chunk LIST antes de data; use o tamanho declarado do chunk.
+      let pos = -1, size = 0;
+      for (let off = 12; off + 8 <= after.length;) {
+        const id = after.toString('ascii', off, off + 4), chunk = after.readUInt32LE(off + 4);
+        if (id === 'data') { pos = off + 8; size = chunk; break; }
+        off += 8 + chunk + (chunk % 2);
+      }
+      assert.ok(pos > 0, 'chunk data ausente');
+      assert.ok(after.subarray(pos, pos + size).every(value => value === 0));
       assert.equal((await post('/api/undo')).status, 200); assert.equal(await readFile(entry, 'utf8'), original); assert.deepEqual(await audio(), before);
       assert.equal((await post('/api/redo')).status, 200); assert.equal(await readFile(entry, 'utf8'), changed); assert.deepEqual(await audio(), after);
     } finally { await browser.close(); await studio.close(); }

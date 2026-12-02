@@ -44,7 +44,7 @@ test("inspeção registra duas translações e rejeita transformações incompat
     }
     await session.evaluate(`document.querySelector('[data-ff-media=a]').style.transform='none'; document.body.style.transform='scale(1)'`);
     assert.match((await inspect(true)).error, /transformação/);
-    await session.evaluate(`document.body.style.transform='none'; document.querySelector('[data-ff-media=a]').style.scale='1'`);
+    await session.evaluate(`document.body.style.transform='none'; document.querySelector('[data-ff-media=a]').style.scale='2'`);
     assert.match((await inspect(true)).error, /transformação/);
     await session.evaluate(`document.querySelector('main').setAttribute('data-portrait-stack',''); const a=document.querySelector('[data-ff-media=a]'), b=document.querySelector('[data-ff-media=b]'); a.style.scale='none'; a.style.height='90px'; b.style.translate='none'; b.style.height='90px'; b.style.top='90px';`);
     const portrait = await inspect(true);

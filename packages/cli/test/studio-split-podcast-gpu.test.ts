@@ -91,7 +91,7 @@ test("EDT-121: divide podcast legado sem deslocar foco, legenda ou fala na emend
     const linked = await post("/api/clips/link", { ids: ["rosto-superior", "rosto-inferior"], groupId: "podcast", revision: await revision() });
     assert.equal(linked.status, 200, await linked.text());
     const linkedSource = await readFile(entry, "utf8");
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const previewBefore = await measurePreview(page, studio.url);
     assert.deepEqual(previewBefore.map(frame => frame.word), ["Antes", "Antes", "Depois", "Depois", "Depois"]);
     assert.ok(previewBefore.every(frame => frame.posture.length === 2 && frame.posture[0]?.top === 0 && frame.posture[1]?.top === 960),

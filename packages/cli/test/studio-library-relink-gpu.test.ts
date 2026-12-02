@@ -12,6 +12,33 @@ import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import type { ExportJob } from "../src/studio-export.ts";
 import { startStudio } from "../src/studio-server.ts";
 
+test("EDT-126: relink verifica duração do áudio embutido sem rejeitar vídeo silencioso", {timeout:60000}, async t=>{
+  const video=process.env.FRANKFRAMES_GPU_TEST_VIDEO;
+  if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1"||!video) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_GPU_TEST_VIDEO");
+  await withTempDir("ff-relink-embedded-audio-",async dir=>{
+    const pair=await resolveFfmpeg(),entry=join(dir,"index.html"),assets=join(dir,"assets"); await mkdir(assets);
+    for(const [name,length] of [["curto.mp4",1],["completo.mp4",3]] as const) {
+      execFileSync(pair.ffmpeg,["-v","error","-t","3","-i",video,"-f","lavfi","-i",`sine=frequency=440:duration=${length}`,"-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-y",join(assets,name)],{windowsHide:true});
+    }
+    execFileSync(pair.ffmpeg,["-v","error","-t","3","-i",video,"-map","0:v:0","-c:v","copy","-an","-y",join(assets,"silencioso.mp4")],{windowsHide:true});
+    const source='<main data-composition-id="c" data-duration="3"><video data-clip-id="v" src="assets/antigo.mp4" data-start="0" data-duration="2"></video></main>'; await writeFile(entry,source);
+    const studio=await startStudio({entry,rememberProject:false});
+    const post=async(src:string)=>{
+      const revision=((await (await fetch(new URL('/api/composition',studio.url))).json()) as {revision:string}).revision;
+      const response=await fetch(new URL('/api/library/relink',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({clipId:'v',src,revision})});
+      return {status:response.status,json:await response.json() as {code?:string}};
+    };
+    const undo=()=>fetch(new URL('/api/undo',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    try {
+      const short=await post('assets/curto.mp4'); assert.equal(short.json.code,'E_MEDIA_TOO_SHORT'); assert.equal(await readFile(entry,'utf8'),source);
+      const full=await post('assets/completo.mp4'); assert.equal(full.status,200,JSON.stringify(full.json)); assert.equal((await undo()).status,200);
+      const silent=await post('assets/silencioso.mp4'); assert.equal(silent.status,200,JSON.stringify(silent.json)); assert.equal((await undo()).status,200);
+      const disabled=source.replace('data-duration="2"','data-duration="2" data-has-audio="false"'); await writeFile(entry,disabled);
+      const ignored=await post('assets/curto.mp4'); assert.equal(ignored.status,200,JSON.stringify(ignored.json));
+    } finally {await studio.close();}
+  });
+});
+
 test("EDT-126: relink de B-roll movido preserva os quadros nas duas bordas e o áudio vinculado", { timeout: 120000 }, async t => {
   if (process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("ative FRANKFRAMES_GPU_ACCEPTANCE=1");
   await withTempDir("ff-library-video-relink-", async dir => {

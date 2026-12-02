@@ -101,7 +101,7 @@ test("revisão de cenas posiciona a prévia, cancela sem gravar e aplica só os 
     } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setRequestInterception(true);
       page.on("request", request => {
         if (new URL(request.url()).pathname === "/preview") {

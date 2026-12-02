@@ -29,7 +29,7 @@ test("EDT-143 desativar LUT restaura a cor básica em vídeo rotacionado na pré
     const studio = await startStudio({ entry, audioCacheDir: join(dir, "audio-cache") });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.locator('.clip-bar[data-clip-id="v"]').click();
       const preview = await (await page.waitForSelector("#player"))!.contentFrame();
@@ -42,11 +42,11 @@ test("EDT-143 desativar LUT restaura a cor básica em vídeo rotacionado na pré
         return preview.evaluate(async () => {
           const player = (window as any).__ff;
           player.stopLive();
-          await player.seek(90);
-          const image = document.querySelector('img[data-ff-media="v"]') as HTMLImageElement;
+          await player.seek(90); await player.settle();
+          const image = document.querySelector('[data-ff-media="v"]') as HTMLImageElement | HTMLVideoElement;
           const canvas = new OffscreenCanvas(192, 256), ctx = canvas.getContext("2d")!;
           ctx.drawImage(image, 0, 0);
-          return { size: [image.naturalWidth, image.naturalHeight], colors: [32, 160].map(x => [...ctx.getImageData(x, 128, 1, 1).data].slice(0, 3)), cache: image.src };
+          return { size: image instanceof HTMLVideoElement ? [image.videoWidth, image.videoHeight] : [image.naturalWidth, image.naturalHeight], colors: [32, 160].map(x => [...ctx.getImageData(x, 128, 1, 1).data].slice(0, 3)), cache: image.src };
         });
       };
       const exportColors = async (name: string) => {

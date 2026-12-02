@@ -23,7 +23,7 @@ test("Studio cria transição em clip curto e desfaz e refaz", { timeout: 60000 
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.locator('.clip-bar[data-clip-id="b"]').click();
     await page.locator('#transitionSection [data-motion-picker="transition"]').click();
@@ -56,7 +56,7 @@ test("EDT-141 galeria aceita arraste para clipe adjacente e desfaz sem alterar a
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.click("#transitionGallery summary");
     await page.waitForSelector('[data-transition-preset="dissolver"]', { visible: true });
@@ -119,7 +119,7 @@ test("EDT-141 compara o início, meio e fim do Dissolver na prévia e em CEF/Vul
       const short = await readFile(entry, "utf8");
       await change(1);
 
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url + "preview");
       await page.waitForFunction("typeof window.__ff?.seek === 'function'");
       const previewOpacity = [];
@@ -170,7 +170,7 @@ test("EDT-141 edita Bézier pelo gráfico e copia os keyframes para outro clip",
     try {
       const from = '.clip-bar[data-clip-id="from"]';
       const to = '.clip-bar[data-clip-id="to"]';
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.locator(from).click();
       await page.locator('#keyframeSection .kf-item[data-time="0"]').click();

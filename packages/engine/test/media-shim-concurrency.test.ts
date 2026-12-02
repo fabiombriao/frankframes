@@ -21,6 +21,42 @@ function fixture(count = 1, seekError?: Error) {
 }
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+test("proxy na grade da timeline não aplica velocidade duas vezes", async () => {
+  for (const scenario of [{timelineClock:false,start:0,seek:500,expected:18}, {timelineClock:true,start:0,seek:500,expected:12}, {timelineClock:true,start:0.011,seek:60,expected:0}]) {
+    const style = { cssText:"",setProperty() {},getPropertyValue() {return "";},getPropertyPriority() {return "";},removeProperty() {} };
+    const original = { style,parentElement:null,parentNode:{insertBefore() {}},nextSibling:null,
+      getAttribute(name:string) {return name === "data-clip-id" ? "v" : null;},hasAttribute() {return false;},getBoundingClientRect() {return {left:0,top:0,width:1,height:1};} };
+    const listeners = new Map<string,()=>void>(); let currentTime = 0;
+    const video = { src:"",style:{...style},readyState:2,duration:10,setAttribute() {},hasAttribute() {return false;},
+      addEventListener(name:string, listener:()=>void) {listeners.set(name,listener);},removeEventListener(name:string) {listeners.delete(name);},
+      get currentTime() {return currentTime;},set currentTime(value:number) {currentTime=value;queueMicrotask(() => listeners.get("seeked")?.());} };
+    const clock = {seek(ms:number) {return ms;},stage() {},syncAnimations() {},syncVisibility() {},liveHooks:[],transportHooks:[],liveErrors:[],
+      realSetTimeout(fn:()=>void, ms:number) {return setTimeout(fn,ms);},realClearTimeout(timer:ReturnType<typeof setTimeout>) {clearTimeout(timer);} };
+    const window = {__ff:clock,__ffMedia:{fps:{num:24,den:1},clips:[{clipId:"v",dir:"p",start:scenario.start,playbackRate:1.5,frameCount:48,videoProxy:{fps:24,elapsed:0,...(scenario.timelineClock ? {timelineClock:true,firstTimelineFrame:Math.ceil(scenario.start*24)} : {})}}]}};
+    runInNewContext(MEDIA_SHIM_SOURCE,{window,document:{querySelectorAll:()=>[original],createElement:()=>video},
+      getComputedStyle:()=>({getPropertyValue:()=>"",display:"block",position:"static",zIndex:"auto",visibility:"visible",opacity:"1"})});
+    assert.equal(await (clock.seek(scenario.seek) as unknown as Promise<number>), scenario.seek);
+    assert.ok(Math.abs(currentTime - (scenario.expected + 0.1) / 24) < 1e-9, `seek ${scenario.seek}: ${currentTime}`);
+  }
+});
+
+test("proxy que não responde encerra seek pelo relógio real e remove listeners", async () => {
+  const style = { cssText:"", setProperty() {}, getPropertyValue() { return ""; }, getPropertyPriority() { return ""; }, removeProperty() {} };
+  const video = { style, parentElement:null, parentNode:{insertBefore() {}}, nextSibling:null,
+    getAttribute(name:string) { return name === "data-clip-id" ? "v" : null; }, hasAttribute() { return false; },
+    getBoundingClientRect() { return {left:0,top:0,width:1,height:1}; } };
+  const listeners=new Map<string,Function>();
+  const proxy = { src:"",style:{...style},readyState:0,setAttribute() {},hasAttribute() {return false;},
+    addEventListener(name:string, fn:Function) {listeners.set(name,fn);}, removeEventListener(name:string) {listeners.delete(name);} };
+  const clock={seek(ms:number) {return ms;},stage() {},syncAnimations() {},syncVisibility() {},liveHooks:[],transportHooks:[],liveErrors:[],
+    realSetTimeout(fn:()=>void) {return setTimeout(fn,5);},realClearTimeout(timer:ReturnType<typeof setTimeout>) {clearTimeout(timer);} };
+  const window={__ff:clock,__ffMedia:{fps:{num:24,den:1},clips:[{clipId:"v",dir:"p",start:0,playbackRate:.5,frameCount:48,videoProxy:{fps:48,elapsed:0}}]}};
+  runInNewContext(MEDIA_SHIM_SOURCE,{window,document:{querySelectorAll:()=>[video],createElement:()=>proxy},
+    getComputedStyle:()=>({getPropertyValue:()=>"",display:"block",position:"static",zIndex:"auto",visibility:"visible",opacity:"1"})});
+  await assert.rejects(clock.seek(500) as unknown as Promise<number>,/tempo esgotado ao buscar proxy/);
+  assert.equal(listeners.size,0);
+});
+
 test("captura sequencial espera cada quadro solicitado", async () => {
   const { clock, pending } = fixture();
   for (const ms of [1000, 2000, 1000]) {

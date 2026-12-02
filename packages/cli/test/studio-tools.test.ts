@@ -1,12 +1,13 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { resolveFfmpeg } from "@frankframes/producer";
 import { audioClipsFor } from "../../producer/src/preview-audio.ts";
 import { mixAudio } from "../../producer/src/audio.ts";
+import { trimClipStart } from "../../producer/src/edit.ts";
 import { startStudio } from "../src/studio-server.ts";
 import type { StudioServer } from "../src/studio-server.ts";
 import { tempDir, withTempDir } from "../../../scripts/test-support/temp.ts";
@@ -435,17 +436,98 @@ test("Studio apara fade com curva de velocidade e desfaz", () =>
     assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
   }));
 
-test("Studio recusa aparo invertido fracionário sem gravar ou criar histórico", () =>
+test("Studio ancora áudio invertido sem fade ao aparar e permite undo", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-duration="3" data-fps="30"><audio data-clip-id="a" src="source.wav" data-duration="2" data-playback-rate="1.5" data-playback-reverse="true"></audio></main>';
+    await writeFile(entry,source,"utf8");
+    const result=await post(`${server.url}api/clips/a/trim`,{start:.4});assert.equal(result.status,200,JSON.stringify(result.json));
+    const edited=await readFile(entry,"utf8"),clip=loadComposition(edited).clips[0]!;
+    assert.deepEqual([clip.fadeElapsed,clip.fadeDuration,clip.offset],[.4,2,0]);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200);assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200);assert.equal(await readFile(entry,"utf8"),edited);
+  }));
+
+test("Studio altera papel de áudio acelerado aparado com histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="3"><video data-clip-id="v" src="source.mp4" data-start="0" data-duration="3" data-offset="1" data-playback-rate="1.5"></video></main>';
+    await writeFile(entry,source,"utf8");
+    const trimmed=await post(`${server.url}api/clips/v/trim`,{start:.5}); assert.equal(trimmed.status,200,JSON.stringify(trimmed.json));
+    const before=await readFile(entry,"utf8");
+    const role=await post(`${server.url}api/clips/v`,{attributes:{"data-audio-role":"voice"}}); assert.equal(role.status,200,JSON.stringify(role.json));
+    const edited=await readFile(entry,"utf8"),clip=loadComposition(edited).clips[0]!;
+    assert.equal(clip.audioRole,"voice"); assert.deepEqual([clip.fadeElapsed,clip.fadeDuration],[.5,3]);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),before);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    const music=await post(`${server.url}api/clips/v`,{attributes:{"data-audio-role":"music","data-volume":"0.5"}}); assert.equal(music.status,200,JSON.stringify(music.json));
+    const musicHtml=await readFile(entry,"utf8"),musicClip=loadComposition(musicHtml).clips[0]!;
+    assert.equal(musicClip.audioRole,"music"); assert.equal(musicClip.volume,.5); assert.deepEqual([musicClip.fadeElapsed,musicClip.fadeDuration],[.5,3]);
+    const remove=await post(`${server.url}api/clips/v`,{attributes:{"data-audio-role":null}}); assert.equal(remove.status,200,JSON.stringify(remove.json));
+    assert.equal(loadComposition(await readFile(entry,"utf8")).clips[0]!.audioRole,undefined);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),musicHtml);
+  }));
+
+test("Studio recusa extensão insegura de áudio acelerado sem gravar", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="3"><video data-clip-id="v" src="source.mp4" data-start="1" data-duration="2" data-offset="1" data-playback-rate="1.5"></video></main>';
+    await writeFile(entry,source,"utf8");
+    const response=await post(`${server.url}api/clips/v/trim`,{start:.5});
+    assert.equal(response.status,400); assert.equal(response.json.code,"E_TRIM_UNSUPPORTED");
+    assert.equal(await readFile(entry,"utf8"),source);
+  }));
+
+test("Studio estende vídeo preservando fase e histórico", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="3"><video data-clip-id="v" src="source.mp4" data-start="1" data-duration="2" data-offset="0.5" data-has-audio="false"></video></main>';
+    await writeFile(entry,source,"utf8");
+    const response=await post(`${server.url}api/clips/v/trim`,{start:29/30}); assert.equal(response.status,200,JSON.stringify(response.json));
+    const edited=await readFile(entry,"utf8"),phase=loadComposition(edited).clips[0]!.videoPhase;
+    assert.ok(phase && Math.abs(phase.elapsed+1/30)<1e-12 && phase.duration===2);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    const restored=await post(`${server.url}api/clips/v/trim`,{start:1}); assert.equal(restored.status,200,JSON.stringify(restored.json));
+    assert.equal(loadComposition(await readFile(entry,"utf8")).clips[0]!.videoPhase,undefined);
+  }));
+
+test("Studio preserva fase em corte alinhado à timeline e permite undo e redo", () =>
+  withStudio(async (server, _dir, entry) => {
+    const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="2"><video data-clip-id="v" src="source.mp4" data-start="0" data-duration="2" data-offset="0.137" data-has-audio="false"></video></main>';
+    await writeFile(entry,source,"utf8");
+    const trimmed=await post(`${server.url}api/clips/v/trim`,{start:1/30}); assert.equal(trimmed.status,200,JSON.stringify(trimmed.json));
+    const edited=await readFile(entry,"utf8"), phase=loadComposition(edited).clips[0]!.videoPhase;
+    assert.ok(phase && Math.abs(phase.elapsed-1/30)<1e-12 && phase.duration===2);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200);
+    const split=await post(`${server.url}api/clips/v/split`,{at:1/30}); assert.equal(split.status,200,JSON.stringify(split.json));
+    const divided=await readFile(entry,"utf8"), clips=loadComposition(divided).clips.filter(clip=>clip.tag==='video');
+    assert.equal(clips.length,2); assert.ok(clips.every(clip=>clip.videoPhase?.duration===2));
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),divided);
+  }));
+
+test("Studio preserva fase do aparo invertido fracionário com histórico", () =>
   withStudio(async (server, _dir, entry) => {
     const source='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="4"><video data-clip-id="v" src="source.mp4" data-start="0" data-duration="4" data-offset="0.5" data-playback-rate="1.5" data-playback-reverse="true"></video></main>';
     await writeFile(entry,source,"utf8");
-    const history=await (await fetch(`${server.url}api/history`)).text();
-    const rejected=await post(`${server.url}api/clips/v/trim`,{start:.25});
-    assert.equal(rejected.status,400); assert.equal(rejected.json.code,"E_TRIM_UNSUPPORTED");
-    assert.equal(await readFile(entry,"utf8"),source);
-    assert.equal(await (await fetch(`${server.url}api/history`)).text(),history);
-    const allowed=await post(`${server.url}api/clips/v/trim`,{start:1}); assert.equal(allowed.status,200,JSON.stringify(allowed.json));
+    const allowed=await post(`${server.url}api/clips/v/trim`,{start:.25}); assert.equal(allowed.status,200,JSON.stringify(allowed.json));
+    const edited=await readFile(entry,"utf8");
+    assert.deepEqual(loadComposition(edited).clips.find(clip=>clip.id==="v")!.videoPhase,{elapsed:.25,duration:4});
     assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),source);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    const endTrim=await post(`${server.url}api/clips/v`,{attributes:{"data-duration":"2.5"}});
+    assert.equal(endTrim.status,200,JSON.stringify(endTrim.json));
+    const shortened=await readFile(entry,"utf8");
+    assert.equal(loadComposition(shortened).clips.find(clip=>clip.id==="v")!.offset,2.375);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),shortened);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    const restoredResponse=await post(`${server.url}api/clips/v/trim`,{start:0});
+    assert.equal(restoredResponse.status,200,JSON.stringify(restoredResponse.json));
+    const restored=await readFile(entry,"utf8");
+    assert.equal(loadComposition(restored).clips.find(clip=>clip.id==="v")!.videoPhase,undefined);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),edited);
+    assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(entry,"utf8"),restored);
+    const split=await post(`${server.url}api/clips/v/split`,{at:1}); assert.equal(split.status,200,JSON.stringify(split.json));
   }));
 
 test("Studio apara fade invertido e preserva histórico", () =>
@@ -895,7 +977,7 @@ test("interface da biblioteca apresenta áudio e vídeo e insere sem copiar", as
     await writeFile(entry, original);
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage(); await page.goto(server.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url); await page.click("#libraryButton");
       await page.waitForFunction(() => document.querySelectorAll("#librarySelect option").length === 2);
       await page.waitForSelector("#libraryPreview video");
       await page.type("#librarySearch", "AUDIO");
@@ -955,6 +1037,35 @@ test("biblioteca preserva alteração externa durante medição", async () => {
       assert.equal(result.status, 409);
       assert.equal(result.json.code, "E_EDIT_CONFLICT");
       assert.equal(await readFile(entry, "utf8"), external);
+    } finally { release(); await server.close(); }
+  });
+});
+
+test("biblioteca recusa fonte alterada durante medição sem criar histórico", async () => {
+  await withTempDir("ff-library-media-conflict-", async dir => {
+    const entry = join(dir, "comp.html");
+    const media = join(dir, "audio.wav");
+    const original = HTML.replace("</div>\n</body>", '<audio src="audio.wav" data-start="0" data-duration="1"></audio></div>\n</body>');
+    await writeFile(entry, original);
+    const originalMedia = wav(1);
+    await writeFile(media, originalMedia);
+    let entered!: () => void, release!: () => void;
+    const measuring = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const server = await startStudio({ entry, measureLibraryMedia: async () => { entered(); await gate; return 1; } });
+    try {
+      const pending = post(`${server.url}api/library/insert`, { src: "audio.wav", start: 1 });
+      await measuring;
+      const changed = Buffer.from(originalMedia); changed[changed.length - 1] = changed[changed.length - 1]! ^ 1;
+      await writeFile(media, changed);
+      release();
+      const result = await pending;
+      assert.equal(result.status, 409);
+      assert.equal(result.json.code, "E_EDIT_CONFLICT");
+      assert.equal(await readFile(entry, "utf8"), original);
+      const history = await (await fetch(`${server.url}api/history`)).json() as { canUndo: boolean };
+      assert.equal(history.canUndo, false);
+      assert.deepEqual(await readFile(media), changed);
     } finally { release(); await server.close(); }
   });
 });
@@ -1073,6 +1184,121 @@ test("relink mede cobertura e protege revisão durante a medição", async () =>
   });
 });
 
+test("relink recusa mídia curta para janela original de interpolação e estabilização", async () => {
+  await withTempDir("ff-relink-window-",async dir=>{
+    const entry=join(dir,"comp.html"); await mkdir(join(dir,"assets")); await writeFile(join(dir,"assets","nova.mp4"),"media");
+    let measured=1.7;
+    await writeFile(entry,'<main data-composition-id="c" data-duration="4"></main>');
+    const server=await startStudio({entry,measureLibraryMedia:async()=>measured});
+    try {
+      for(const [effect,needed] of [['data-frame-interpolation="fast"',2],['data-video-stabilize="60"',2],['data-frame-interpolation="fast" data-playback-reverse="true"',1.75]] as const) {
+        const source=`<main data-composition-id="c" data-duration="4"><video data-clip-id="v" src="assets/velha.mp4" data-start="0" data-duration="1" data-offset="1.125" data-playback-rate="0.5" data-fade-elapsed="0.25" data-fade-duration="2" data-has-audio="false" ${effect}></video></main>`;
+        await writeFile(entry,source); measured=1.7;
+        const revision=async()=>((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+        const relink=async()=>post(`${server.url}api/library/relink`,{clipId:'v',src:'assets/nova.mp4',revision:await revision()});
+        const short=await relink(); assert.equal(short.json.code,'E_MEDIA_TOO_SHORT',effect); assert.equal(await readFile(entry,'utf8'),source);
+        measured=needed; const accepted=await relink(); assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+        assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+      }
+    } finally {await server.close();}
+  });
+});
+
+test("relink recusa mídia curta para janela original de áudio com fade", async () => {
+  await withTempDir("ff-relink-audio-window-",async dir=>{
+    const entry=join(dir,"comp.html"); await mkdir(join(dir,"assets"));
+    for(const name of ['nova.mp3','nova.mp4']) await writeFile(join(dir,'assets',name),'media');
+    await writeFile(entry,'<main data-composition-id="c" data-duration="4"></main>');
+    let measured=1.7;
+    const server=await startStudio({entry,measureLibraryMedia:async()=>measured});
+    try {
+      for(const [tag,attrs,short,needed] of [
+        ['audio','data-offset="1.125" data-playback-rate="0.5" data-fade-elapsed="0.25" data-fade-duration="2"',1.7,2],
+        ['video','data-offset="1.125" data-playback-rate="0.5" data-fade-elapsed="0.25" data-fade-duration="2"',1.7,2],
+        ['audio','data-offset="1.125" data-playback-rate="0.5" data-fade-elapsed="0.25" data-fade-duration="2" data-playback-reverse="true"',1.7,1.75],
+        ['audio','data-offset="0.1" data-fade-elapsed="0.5" data-fade-duration="2" data-fade-source-padding="true"',1.5,1.6],
+        ['audio',`data-offset="1" data-speed-curve='{"elapsed":1,"points":[{"time":0,"rate":0.5},{"time":4,"rate":0.5}]}' data-fade-elapsed="0.25" data-fade-duration="2"`,2.4,2.5],
+        ['audio',`data-offset="1" data-speed-curve='{"elapsed":1,"points":[{"time":0,"rate":0.5},{"time":4,"rate":0.5}]}' data-fade-elapsed="0.25" data-fade-duration="2" data-playback-reverse="true"`,1.9,2],
+        ['audio',`data-offset="1" data-speed-curve='{"elapsed":1,"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-elapsed="0.25" data-fade-duration="2"`,6.2,6.25],
+        ['audio',`data-offset="1" data-speed-curve='{"elapsed":1,"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-elapsed="0.25" data-fade-duration="2" data-playback-reverse="true"`,2.9,3],
+      ] as const) {
+        const ext=tag==='audio'?'mp3':'mp4';
+        const source=`<main data-composition-id="c" data-duration="4"><${tag} data-clip-id="v" src="assets/velha.${ext}" data-start="0" data-duration="1" ${attrs}></${tag}></main>`;
+        await writeFile(entry,source); measured=short;
+        const revision=async()=>((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+        const relink=async()=>post(`${server.url}api/library/relink`,{clipId:'v',src:`assets/nova.${ext}`,revision:await revision()});
+        const rejected=await relink(); assert.equal(rejected.json.code,'E_MEDIA_TOO_SHORT',`${tag} ${attrs}`); assert.equal(await readFile(entry,'utf8'),source);
+        measured=needed; const accepted=await relink(); assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+        assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+      }
+    } finally {await server.close();}
+  });
+});
+
+test("relink de áudio com fade usa medição real e preserva PCM", {timeout:30000}, async () => {
+  await withTempDir("ff-relink-audio-real-",async dir=>{
+    const entry=join(dir,"comp.html"),assets=join(dir,"assets"),pair=await resolveFfmpeg(); await mkdir(assets);
+    await writeFile(join(assets,'antiga.wav'),wav(2,12000)); await writeFile(join(assets,'curta.wav'),wav(1.7,12000));
+    const source='<main data-composition-id="c" data-duration="3"><audio data-clip-id="a" src="assets/antiga.wav" data-start="0" data-duration="1" data-offset="1.125" data-playback-rate="0.5" data-fade-in="0.5" data-fade-elapsed="0.25" data-fade-duration="2"></audio></main>';
+    await writeFile(entry,source);
+    const mix=async(html:string,name:string)=>{
+      const composition=loadComposition(html),clips=audioClipsFor({composition,entryDir:dir,seconds:3}),outPath=join(dir,name);
+      await mixAudio({ffmpeg:pair.ffmpeg,clips,totalSeconds:1,outPath,format:'wav',loudness:false}); return readFile(outPath);
+    };
+    const before=await mix(source,'before.wav'); await rename(join(assets,'antiga.wav'),join(assets,'completa.wav'));
+    const server=await startStudio({entry,rememberProject:false});
+    try {
+      const revision=async()=>((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+      const relink=async(src:string)=>post(`${server.url}api/library/relink`,{clipId:'a',src,revision:await revision()});
+      const short=await relink('assets/curta.wav'); assert.equal(short.json.code,'E_MEDIA_TOO_SHORT'); assert.equal(await readFile(entry,'utf8'),source);
+      const accepted=await relink('assets/completa.wav'); assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+      const changed=await readFile(entry,'utf8'); assert.deepEqual(await mix(changed,'after.wav'),before);
+      assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+    } finally {await server.close();}
+  });
+});
+
+test("relink de áudio com curva usa medição real e preserva PCM", {timeout:30000}, async () => {
+  await withTempDir("ff-relink-curve-real-",async dir=>{
+    const entry=join(dir,"comp.html"),assets=join(dir,"assets"),pair=await resolveFfmpeg(); await mkdir(assets);
+    await writeFile(join(assets,'antiga.wav'),wav(6.25,12000)); await writeFile(join(assets,'curta.wav'),wav(6.2,12000));
+    const source=`<main data-composition-id="c" data-duration="3"><audio data-clip-id="a" src="assets/antiga.wav" data-start="0" data-duration="1" data-offset="1" data-speed-curve='{"elapsed":1,"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-elapsed="0.25" data-fade-duration="2"></audio></main>`;
+    await writeFile(entry,source);
+    const mix=async(html:string,name:string)=>{
+      const composition=loadComposition(html),clips=audioClipsFor({composition,entryDir:dir,seconds:3}),outPath=join(dir,name);
+      await mixAudio({ffmpeg:pair.ffmpeg,clips,totalSeconds:1,outPath,format:'wav',loudness:false}); return readFile(outPath);
+    };
+    const before=await mix(source,'before.wav'); await rename(join(assets,'antiga.wav'),join(assets,'completa.wav'));
+    const server=await startStudio({entry,rememberProject:false});
+    try {
+      const revision=async()=>((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+      const relink=async(src:string)=>post(`${server.url}api/library/relink`,{clipId:'a',src,revision:await revision()});
+      const short=await relink('assets/curta.wav'); assert.equal(short.json.code,'E_MEDIA_TOO_SHORT'); assert.equal(await readFile(entry,'utf8'),source);
+      const accepted=await relink('assets/completa.wav'); assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+      assert.deepEqual(await mix(await readFile(entry,'utf8'),'after.wav'),before);
+      assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+    } finally {await server.close();}
+  });
+});
+
+test("relink recusa primeira faixa de áudio curta mesmo com contêiner longo", {timeout:30000}, async () => {
+  await withTempDir("ff-relink-multitrack-",async dir=>{
+    const entry=join(dir,"comp.html"),assets=join(dir,"assets"),pair=await resolveFfmpeg(); await mkdir(assets);
+    for(const [name,first,second] of [['curta.m4a',1,3],['completa.m4a',3,1]] as const) {
+      execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=440:duration=${first}`,"-f","lavfi","-i",`sine=frequency=880:duration=${second}`,"-map","0:a:0","-map","1:a:0","-c:a","aac","-y",join(assets,name)]);
+    }
+    const source='<main data-composition-id="c" data-duration="3"><audio data-clip-id="a" src="assets/antiga.m4a" data-start="0" data-duration="2"></audio></main>'; await writeFile(entry,source);
+    const server=await startStudio({entry,rememberProject:false});
+    try {
+      const revision=async()=>((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+      const relink=async(src:string)=>post(`${server.url}api/library/relink`,{clipId:'a',src,revision:await revision()});
+      const short=await relink('assets/curta.m4a'); assert.equal(short.json.code,'E_MEDIA_TOO_SHORT'); assert.equal(await readFile(entry,'utf8'),source);
+      const accepted=await relink('assets/completa.m4a'); assert.equal(accepted.status,200,JSON.stringify(accepted.json));
+      assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+    } finally {await server.close();}
+  });
+});
+
 test("fechar Studio espera requisição de mídia desconectada", async () => {
   await withTempDir("ff-studio-close-", async dir => {
     const entry = join(dir, "comp.html");
@@ -1171,6 +1397,20 @@ test("separação de áudio respeita revisão e histórico", () => withStudio(as
   const fresh = await (await fetch(`${server.url}api/composition`)).json() as { revision: string };
   assert.equal((await post(`${server.url}api/clips/b/extract-audio`, { revision: fresh.revision })).status, 400);
   assert.equal(await readFile(entry, "utf8"), saved);
+  for (const [index, attributes] of [
+    `data-keyframes='[{"time":0,"volume":0.2,"opacity":0.4},{"time":1,"volume":0.9,"opacity":1}]'`,
+    `data-volume-keyframes='[{"time":0,"volume":0.2},{"time":1,"volume":0.9}]'`,
+  ].entries()) {
+    const animated=original.replace('data-clip-id="b" src=',`data-clip-id="b" ${attributes} src=`);
+    await writeFile(entry,animated);
+    const revision=((await (await fetch(`${server.url}api/composition`)).json()) as {revision:string}).revision;
+    const separated=await post(`${server.url}api/clips/b/extract-audio`,{revision});
+    assert.equal(separated.status,200,JSON.stringify(separated.json));
+    const edited=await readFile(entry,'utf8');
+    assert.deepEqual(await renderMix(edited,`automated-after-${index}.wav`),await renderMix(animated,`automated-before-${index}.wav`),'automação preservada sem voz duplicada');
+    assert.deepEqual(loadComposition(edited).motion.b,loadComposition(animated).motion.b);
+    assert.equal((await post(`${server.url}api/undo`,{})).status,200);assert.equal(await readFile(entry,'utf8'),animated);
+  }
 }));
 
 test("relink rejeita contêiner sem faixa de áudio", {timeout: 60000}, async t => {
@@ -1237,6 +1477,506 @@ test("snapshot conserva o clip após edição e exclusão e colagem é reversív
     assert.equal(await readFile(entry, "utf8"), beforePaste);
   }));
 
+for (const tag of ['audio','video'] as const) test(`snapshot de ${tag} conserva offset e velocidade anteriores`, () => withStudio(async (server, _dir, entry) => {
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><${tag} data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-rate="1.5" data-volume="0.5" src="source.mp4"></${tag}></main>`;
+  await writeFile(entry,source);
+  const copy=await post(`${server.url}api/clipboard/a/copy`,{});assert.equal(copy.status,200);assert.equal(copy.json.mode,'snapshot');
+  const changed=source.replace('data-offset="1"','data-offset="3"').replace('data-playback-rate="1.5"','data-playback-rate="2"');
+  await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copy.json.token});assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const after=await readFile(entry,'utf8'), clips=loadComposition(after).clips;
+  const original=clips.find(clip=>clip.id==='a'),duplicated=clips.find(clip=>clip.id===pasted.json.id);
+  assert.deepEqual([original?.offset,original?.playbackRate],[3,2]);assert.deepEqual([duplicated?.offset,duplicated?.playbackRate,duplicated?.mediaSrc,duplicated?.start],[1,1.5,'source.mp4',4]);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200);assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+for (const tag of ['audio','video'] as const) test(`snapshot de ${tag} conserva opção de tom ao mudar o original`, () => withStudio(async (server, _dir, entry) => {
+  const source=`<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><${tag} data-clip-id="a" data-start="0" data-duration="2" data-playback-rate="1.5" data-preserve-pitch="false" src="source.mp4"></${tag}></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-preserve-pitch="false"','data-preserve-pitch="true"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.preservePitch,true);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.preservePitch,false);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+for (const tag of ['audio','video'] as const) test(`snapshot de ${tag} conserva curva de velocidade ao mudar o original`, () => withStudio(async (server, _dir, entry) => {
+  const curve='{"points":[{"time":0,"rate":0.5},{"time":2,"rate":2}]}';
+  const source=`<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><${tag} data-clip-id="a" data-start="0" data-duration="2" data-speed-curve='${curve}' src="source.mp4"></${tag}></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('"rate":0.5','"rate":1'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.speedCurve?.points[0]?.rate,1);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.speedCurve?.points[0]?.rate,0.5);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+for (const tag of ['audio','video'] as const) test(`snapshot de ${tag} conserva reprodução invertida ao mudar o original`, () => withStudio(async (server, _dir, entry) => {
+  const source=`<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><${tag} data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-reverse="true" src="source.mp4"></${tag}></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace(' data-playback-reverse="true"',''); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.reversePlayback,undefined);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.reversePlayback,true);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot de vídeo invertido aparado conserva fase visual", () => withStudio(async (server, _dir, entry) => {
+  const base='<main data-composition-id="c" data-duration="10" data-fps="30"><video data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-reverse="true" data-has-audio="false" src="source.mp4"></video></main>';
+  const source=trimClipStart(base,{clipId:'a',start:0.25}); await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-video-phase-duration="2"','data-video-phase-duration="2.2"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.deepEqual(clips.find(item=>item.id==='a')?.videoPhase,{elapsed:0.25,duration:2.2});
+  assert.deepEqual(clips.find(item=>item.id===pasted.json.id)?.videoPhase,{elapsed:0.25,duration:2});
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot de vídeo conserva redução de ruído ao mudar o original", () => withStudio(async (server, _dir, entry) => {
+  const source='<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-denoise="4" src="source.mp4"></video></main>';
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-video-denoise="4"','data-video-denoise="0"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.videoDenoise,undefined);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.videoDenoise,4);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot de vídeo conserva remoção de fundo ao mudar o original", () => withStudio(async (server, _dir, entry) => {
+  const source='<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-matte="80" src="source.mp4"></video></main>';
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-video-matte="80"','data-video-matte="0"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.videoMatte,undefined);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.videoMatte,80);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot preserva correção de cor interna e recusa LUT ausente ou inválida", () => withStudio(async (server, dir, entry) => {
+  const grade='{"contrast":0.3,"temperature":0.2}';
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-grade='${grade}' src="source.mp4"></video></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('"contrast":0.3','"contrast":0.8'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  assert.equal(clips.find(item=>item.id==='a')?.videoGrade?.contrast,0.8);
+  assert.equal(clips.find(item=>item.id===pasted.json.id)?.videoGrade?.contrast,0.3);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+  const withLut=source.replace(grade,'{"lut":{"src":"assets/look.cube"}}'); await writeFile(entry,withLut);
+  const lut=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(lut.json.mode,'reference');
+  await mkdir(join(dir,'assets')); await writeFile(join(dir,'assets','look.cube'),'LUT_3D_SIZE 2\n0 0 0\n');
+  const invalid=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(invalid.json.mode,'reference'); assert.equal(await readFile(entry,'utf8'),withLut);
+}));
+
+test("snapshot captura LUT independente com desfazer e refazer", () => withStudio(async (server, dir, entry) => {
+  const lut='LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n';
+  const modified=lut.replace('1 1 1\n','0.5 0.5 0.5\n');
+  await mkdir(join(dir,'assets')); await writeFile(join(dir,'assets','look.cube'),lut);
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-grade='{"lut":{"src":"assets/look.cube"}}' src="source.mp4"></video></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  await writeFile(join(dir,'assets','look.cube'),modified);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  const path=clips.find(item=>item.id===pasted.json.id)?.videoGrade?.lut?.src;
+  assert.ok(path && path!=='assets/look.cube'); assert.equal(await readFile(join(dir,path),'utf8'),lut);
+  assert.equal(await readFile(join(dir,'assets','look.cube'),'utf8'),modified);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+  await assert.rejects(readFile(join(dir,path),'utf8'),{code:'ENOENT'});
+  assert.equal((await post(`${server.url}api/redo`,{})).status,200); assert.equal(await readFile(join(dir,path),'utf8'),lut);
+  const reopened=await startStudio({entry,rememberProject:false});
+  try {
+    assert.equal((await post(`${reopened.url}api/undo`,{})).status,200);
+    assert.equal(await readFile(entry,'utf8'),source); await assert.rejects(readFile(join(dir,path),'utf8'),{code:'ENOENT'});
+    assert.equal((await post(`${reopened.url}api/redo`,{})).status,200); assert.equal(await readFile(join(dir,path),'utf8'),lut);
+  } finally {await reopened.close();}
+}));
+
+test("snapshot de LUT respeita edição externa ao desfazer", () => withStudio(async (server, dir, entry) => {
+  const lut='LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n';
+  await mkdir(join(dir,'assets')); await writeFile(join(dir,'assets','look.cube'),lut);
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-grade='{"lut":{"src":"assets/look.cube"}}' src="source.mp4"></video></main>`; await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const saved=await readFile(entry,'utf8'),path=loadComposition(saved).clips.find(item=>item.id===pasted.json.id)?.videoGrade?.lut?.src; assert.ok(path);
+  const changed=lut+'# alterado externamente\n'; await writeFile(join(dir,path),changed);
+  const undo=await post(`${server.url}api/undo`,{}); assert.equal(undo.status,409,JSON.stringify(undo.json));
+  assert.equal(await readFile(entry,'utf8'),saved); assert.equal(await readFile(join(dir,path),'utf8'),changed);
+}));
+
+test("snapshot de grupo preserva LUT capturada em arquivo independente", () => withStudio(async (server, dir, entry) => {
+  const lut='LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n';
+  await mkdir(join(dir,'assets')); await writeFile(join(dir,'assets','look.cube'),lut);
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2" data-video-grade='{"lut":{"src":"assets/look.cube"}}' src="source.mp4"></video><video data-clip-id="b" data-ff-link-group="g" data-start="0" data-duration="2" data-video-grade='{"lut":{"src":"assets/look.cube"}}' src="source.mp4"></video></main>`; await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot'); assert.equal(copied.json.count,2);
+  await writeFile(join(dir,'assets','look.cube'),lut+'# alterada\n');
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const ids=pasted.json.ids as string[],clips=loadComposition(await readFile(entry,'utf8')).clips;
+  const paths=ids.map(id=>clips.find(item=>item.id===id)?.videoGrade?.lut?.src);
+  assert.equal(paths.length,2); assert.ok(paths[0] && paths[0]!=='assets/look.cube'); assert.equal(paths[0],paths[1]);
+  assert.equal(await readFile(join(dir,paths[0]!), 'utf8'),lut);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),source);
+  await assert.rejects(readFile(join(dir,paths[0]!), 'utf8'),{code:'ENOENT'});
+}));
+
+test("snapshot de vídeo estabilizado conserva janela após alteração do original", () => withStudio(async (server, _dir, entry) => {
+  const base='<main data-composition-id="c" data-duration="10" data-fps="30"><video data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-video-stabilize="60" src="source.mp4"></video></main>';
+  const source=trimClipStart(base,{clipId:'a',start:.25}); await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-video-stabilize="60"','data-video-stabilize="0"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  const original=clips.find(item=>item.id==='a'),duplicate=clips.find(item=>item.id===pasted.json.id);
+  assert.equal(original?.videoStabilize,undefined); assert.equal(duplicate?.videoStabilize,60);
+  assert.deepEqual([duplicate?.fadeElapsed,duplicate?.fadeDuration,duplicate?.videoPhase],[.25,2,{elapsed:.25,duration:2}]);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot de vídeo interpolado conserva janela após alteração do original", () => withStudio(async (server, _dir, entry) => {
+  const base='<main data-composition-id="c" data-duration="10" data-fps="30"><video data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-rate="0.5" data-frame-interpolation="fast" src="source.mp4"></video></main>';
+  const source=trimClipStart(base,{clipId:'a',start:.25}); await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace(' data-frame-interpolation="fast"',''); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips;
+  const original=clips.find(item=>item.id==='a'),duplicate=clips.find(item=>item.id===pasted.json.id);
+  assert.equal(original?.frameInterpolation,undefined); assert.equal(duplicate?.frameInterpolation,'fast');
+  assert.deepEqual([duplicate?.offset,duplicate?.playbackRate,duplicate?.fadeElapsed,duplicate?.fadeDuration],[1.125,.5,.25,2]);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+for(const feature of ['congelamento','máscara'] as const) test(`snapshot preserva ${feature} de vídeo`, () => withStudio(async (server, _dir, entry) => {
+  const attrs=feature==='congelamento' ? 'data-freeze-frame="true"' : `data-video-overlay='{"rect":[0.2,0.2,0.6,0.6],"opacity":0.7,"mask":{"shape":"ellipse","rect":[0.1,0.1,0.8,0.8],"feather":0.2}}'`;
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-offset="1" ${attrs} src="source.mp4"></video></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace(` ${attrs}`,''); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const clips=loadComposition(await readFile(entry,'utf8')).clips,original=clips.find(item=>item.id==='a'),duplicate=clips.find(item=>item.id===pasted.json.id);
+  if(feature==='congelamento'){assert.equal(original?.freezeFrame,undefined);assert.equal(duplicate?.freezeFrame,true);assert.equal(duplicate?.hasAudio,false);}
+  else {assert.equal(original?.videoOverlay,undefined);assert.deepEqual(duplicate?.videoOverlay,{rect:[0.2,0.2,0.6,0.6],opacity:0.7,mask:{shape:'ellipse',rect:[0.1,0.1,0.8,0.8],feather:0.2}});}
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200); assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot mantém o som ao desativar preservação de tom", () => withStudio(async (server, dir, entry) => {
+  const pair=await resolveFfmpeg();
+  execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=4","-y",join(dir,"source.wav")]);
+  const source='<main data-composition-id="c" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="2" data-playback-rate="1.5" data-preserve-pitch="false" src="source.wav"></audio></main>';
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('data-preserve-pitch="false"','data-preserve-pitch="true"'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const render=async(html:string,name:string)=>{
+    const composition=loadComposition(html),clips=audioClipsFor({composition,entryDir:dir,seconds:10}),outPath=join(dir,name);
+    await mixAudio({ffmpeg:pair.ffmpeg,clips,totalSeconds:2,startSeconds:4,fullSeconds:10,outPath,format:'wav',loudness:false});
+    return readFile(outPath);
+  };
+  const actual=await render(await readFile(entry,'utf8'),'copied.wav');
+  const expected=await render(source.replace('data-start="0"','data-start="4"'),'expected.wav');
+  const control=await render(changed.replace('data-start="0"','data-start="4"'),'control.wav');
+  assert.deepEqual(actual,expected); assert.notDeepEqual(actual,control);
+}));
+
+test("snapshot mantém o áudio da curva de velocidade", () => withStudio(async (server, dir, entry) => {
+  const pair=await resolveFfmpeg();
+  execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=4","-y",join(dir,"source.wav")]);
+  const source=`<main data-composition-id="c" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="2" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":2,"rate":2}]}' src="source.wav"></audio></main>`;
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('"rate":0.5','"rate":1'); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const render=async(html:string,name:string)=>{
+    const composition=loadComposition(html),clips=audioClipsFor({composition,entryDir:dir,seconds:10}),outPath=join(dir,name);
+    await mixAudio({ffmpeg:pair.ffmpeg,clips,totalSeconds:2,startSeconds:4,fullSeconds:10,outPath,format:'wav',loudness:false}); return readFile(outPath);
+  };
+  const actual=await render(await readFile(entry,'utf8'),'copied-curve.wav');
+  const expected=await render(source.replace('data-start="0"','data-start="4"'),'expected-curve.wav');
+  const control=await render(changed.replace('data-start="0"','data-start="4"'),'control-curve.wav');
+  assert.deepEqual(actual,expected); assert.notDeepEqual(actual,control);
+}));
+
+test("snapshot mantém o áudio invertido", () => withStudio(async (server, dir, entry) => {
+  const pair=await resolveFfmpeg();
+  execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=2[a];sine=frequency=880:sample_rate=48000:duration=2[b];[a][b]concat=n=2:v=0:a=1","-y",join(dir,"source.wav")]);
+  const source='<main data-composition-id="c" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-playback-reverse="true" src="source.wav"></audio></main>';
+  await writeFile(entry,source);
+  const copied=await post(`${server.url}api/clipboard/a/copy`,{}); assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace(' data-playback-reverse="true"',''); await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token}); assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const render=async(html:string,name:string)=>{
+    const composition=loadComposition(html),clips=audioClipsFor({composition,entryDir:dir,seconds:10}),outPath=join(dir,name);
+    await mixAudio({ffmpeg:pair.ffmpeg,clips,totalSeconds:2,startSeconds:4,fullSeconds:10,outPath,format:'wav',loudness:false}); return readFile(outPath);
+  };
+  const actual=await render(await readFile(entry,'utf8'),'copied-reverse.wav');
+  const expected=await render(source.replace('data-start="0"','data-start="4"'),'expected-reverse.wav');
+  const control=await render(changed.replace('data-start="0"','data-start="4"'),'control-reverse.wav');
+  assert.deepEqual(actual,expected); assert.notDeepEqual(actual,control);
+}));
+
+test("snapshot de mídia recusa fontes externas e vínculos complexos", () => withStudio(async (server, _dir, entry) => {
+  const prefix='<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10">';
+  for(const attrs of ['src="https://example.com/a.mp4"','src="../outside.mp4"','src="source.mp4" data-link-group="group"','src="source.mp4" style="background:url(x)"']) {
+    const source=prefix+`<video data-clip-id="a" data-start="0" data-duration="2" ${attrs}></video></main>`;await writeFile(entry,source);
+    const result=await post(`${server.url}api/clipboard/a/copy`,{});assert.equal(result.status,200);assert.equal(result.json.mode,'reference',attrs);assert.equal(await readFile(entry,'utf8'),source);
+  }
+}));
+
+test("snapshot de vídeo preserva keyframes visuais e volume originais", () => withStudio(async (server, _dir, entry) => {
+  const source=`<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-offset="1" data-keyframes='[{"time":0,"opacity":0.5,"volume":0.2},{"time":1,"opacity":1,"volume":0.8}]' src="source.mp4"></video></main>`;
+  await writeFile(entry,source);const copied=await post(`${server.url}api/clipboard/a/copy`,{});assert.equal(copied.json.mode,'snapshot');
+  const changed=source.replace('"opacity":0.5','"opacity":0.9').replace('"volume":0.2','"volume":0.6');await writeFile(entry,changed);
+  const pasted=await post(`${server.url}api/clipboard/paste`,{at:4,token:copied.json.token});assert.equal(pasted.status,200,JSON.stringify(pasted.json));
+  const after=await readFile(entry,'utf8');assert.match(after, /opacity[^\n]*0\.5/);assert.match(after, /volume[^\n]*0\.2/);
+  assert.equal((await post(`${server.url}api/undo`,{})).status,200);assert.equal(await readFile(entry,'utf8'),changed);
+}));
+
+test("snapshot preserva motion e janela de animação de texto aparado", () => withStudio(async (server, _dir, entry) => {
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="a" data-start="1" data-duration="1" data-enter="surgir dur=1" data-exit="apagar dur=0.5" data-animation-elapsed="0.5" data-animation-duration="2" data-keyframes='[{"time":0,"x":0},{"time":2,"x":100}]' style="position:absolute;color:red">Antes</div></main>`;
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const changed = source.replace("Antes", "Depois").replace("surgir dur=1", "surgir dur=0.2");
+  await writeFile(entry, changed);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { at: 4, token: copied.json.token });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8");
+  const composition = loadComposition(saved);
+  const clip = composition.clips.find(item => item.id === pasted.json.id);
+  assert.equal(clip?.animationElapsed, 0.5);
+  assert.equal(clip?.animationDuration, 2);
+  assert.ok(composition.motion[clip!.id]);
+  assert.match(saved, /data-enter="surgir dur=1"/);
+  assert.match(saved, /data-exit="apagar dur=0.5"/);
+  assert.match(saved, />Antes<\/div>/);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), changed);
+}));
+
+test("snapshot de imagem preserva origem, estilo e keyframes após alteração e exclusão", () => withStudio(async (server, dir, entry) => {
+  await writeFile(join(dir, "image.png"), PNG);
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><img data-clip-id="a" data-start="0" data-duration="2" src="image.png" style="width:80px;opacity:0.7" data-keyframes='[{"time":0,"opacity":0.5},{"time":1,"opacity":1}]'></main>`;
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const changed = source.replace('src="image.png"', 'src="other.png"').replace('width:80px', 'width:200px');
+  await writeFile(entry, changed);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { at: 4, token: copied.json.token });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8");
+  const copy = loadComposition(saved).clips.find(clip => clip.id === pasted.json.id);
+  assert.equal(copy?.mediaSrc, "image.png");
+  assert.equal(copy?.start, 4);
+  assert.match(saved, /width:80px/);
+  assert.match(saved, /opacity[^\n]*0\.5/);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), changed);
+  assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), saved);
+  const empty = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"></main>';
+  await writeFile(entry, empty);
+  const pastedAfterDelete = await post(`${server.url}api/clipboard/paste`, { at: 6, token: copied.json.token });
+  assert.equal(pastedAfterDelete.status, 200, JSON.stringify(pastedAfterDelete.json));
+  assert.equal(loadComposition(await readFile(entry, "utf8")).clips.find(clip => clip.id === pastedAfterDelete.json.id)?.mediaSrc, "image.png");
+  for (const src of ["https://example.com/image.png", "../image.png", "image.png?x=1"]) {
+    await writeFile(entry, source.replace('src="image.png"', `src="${src}"`));
+    const refused = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(refused.json.mode, "reference", src);
+  }
+}));
+
+test("snapshot de grupo vinculado preserva sincronismo, conteúdo e histórico", () => withStudio(async (server, _dir, entry) => {
+  const prefix = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12">';
+  const source = prefix + '<video data-clip-id="v" data-ff-link-group="g" data-start="1" data-duration="2" data-offset="1" src="video.mp4"></video><audio data-clip-id="a" data-ff-link-group="g" data-start="1.25" data-duration="1.5" data-volume="0.6" src="audio.wav"></audio></main>';
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/v/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const empty = prefix + '</main>';
+  await writeFile(entry, empty);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 4 });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8");
+  const clips = loadComposition(saved).clips;
+  assert.equal(clips.length, 2);
+  const video = clips.find(clip => clip.tag === "video"), audio = clips.find(clip => clip.tag === "audio");
+  assert.deepEqual([video?.start, video?.offset, video?.mediaSrc], [4, 1, "video.mp4"]);
+  assert.deepEqual([audio?.start, audio?.volume, audio?.mediaSrc], [4.25, 0.6, "audio.wav"]);
+  assert.match(saved, /data-ff-link-group="([^"]+)"[\s\S]*data-ff-link-group="\1"/);
+  assert.doesNotMatch(saved, /data-ff-link-group="g"/);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), empty);
+  assert.equal((await post(`${server.url}api/redo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), saved);
+}));
+
+test("snapshot de grupo recusa posição negativa e preserva vínculo original", () => withStudio(async (server, _dir, entry) => {
+  const source = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12"><video data-clip-id="v" data-ff-link-group="g" data-start="1" data-duration="2" src="video.mp4"></video><audio data-clip-id="a" data-ff-link-group="g" data-start="1.25" data-duration="1.5" src="audio.wav"></audio></main>';
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const invalid = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 0 });
+  assert.equal(invalid.status, 400);
+  assert.equal(await readFile(entry, "utf8"), source);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 4 });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8");
+  const clips = loadComposition(saved).clips;
+  assert.deepEqual(clips.filter(clip => clip.id === "v" || clip.id === "a").map(clip => clip.start), [1, 1.25]);
+  assert.equal((saved.match(/data-ff-link-group="g"/g) ?? []).length, 2);
+  const newIds = pasted.json.ids;
+  assert.ok(Array.isArray(newIds));
+  assert.deepEqual(clips.filter(clip => newIds.includes(clip.id)).map(clip => clip.start), [3.75, 4]);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), source);
+}));
+
+test("snapshot de grupo recusa faixa bloqueada sem inserção parcial", () => withStudio(async (server, _dir, entry) => {
+  const source = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12"><video data-clip-id="v" data-ff-link-group="g" data-start="1" data-duration="2" src="video.mp4"></video><audio data-clip-id="a" data-ff-link-group="g" data-track="1" data-start="1" data-duration="2" src="audio.wav"></audio></main>';
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/v/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const composition = await (await fetch(`${server.url}api/composition`)).json() as { revision: string; instanceRevision: string };
+  const lock = await post(`${server.url}api/tracks/lock`, { kind: "audio", track: 1, locked: true, ...composition });
+  assert.equal(lock.status, 200, JSON.stringify(lock.json));
+  const before = await readFile(entry, "utf8");
+  const pasted = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 4 });
+  assert.equal(pasted.status, 409, JSON.stringify(pasted.json));
+  assert.equal(pasted.json.code, "E_TRACK_LOCKED");
+  assert.equal(await readFile(entry, "utf8"), before);
+}));
+
+test("snapshot de grupo preserva transição e referência ao parceiro copiado", () => withStudio(async (server, _dir, entry) => {
+  const prefix = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12">';
+  const source = prefix + '<div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2" style="background:red">A</div><div data-clip-id="b" data-ff-link-group="g" data-start="a - 1" data-duration="2" data-transition="empurrar" style="background:blue">B</div></main>';
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/b/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const empty = prefix + '</main>';
+  await writeFile(entry, empty);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { at: 5, token: copied.json.token });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8"), composition = loadComposition(saved);
+  assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+  const a = composition.clips.find(clip => clip.start === 4), b = composition.clips.find(clip => clip.start === 5);
+  assert.ok(a && b);
+  assert.equal(b.id, pasted.json.id);
+  assert.equal(b.startExpr.kind, "reference");
+  if (b.startExpr.kind === "reference") assert.equal(b.startExpr.refId, a.id);
+  assert.match(saved, /data-transition="empurrar"/);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200);
+  assert.equal(await readFile(entry, "utf8"), empty);
+}));
+
+test("snapshot de grupo recusa transição com parceiro externo", () => withStudio(async (server, _dir, entry) => {
+  const source = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="12"><div data-clip-id="outside" data-start="0" data-duration="2">Fora</div><div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2">A</div><div data-clip-id="b" data-ff-link-group="g" data-start="outside - 1" data-duration="2" data-transition="empurrar">B</div></main>';
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/b/copy`, {});
+  assert.equal(copied.status, 200, JSON.stringify(copied.json));
+  assert.equal(copied.json.mode, "reference");
+  assert.equal(await readFile(entry, "utf8"), source);
+}));
+
+test("snapshot preserva janela da transição após aparar membro vinculado", () => withStudio(async (server, _dir, entry) => {
+  const original = '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="20"><div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="4">A</div><div data-clip-id="b" data-ff-link-group="g" data-start="a - 1" data-duration="3" data-transition="empurrar">B</div></main>';
+  const source = trimClipStart(original, { clipId: "a", start: 3.5 });
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/b/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const pasted = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 10 });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const result = loadComposition(await readFile(entry, "utf8"));
+  const b = result.clips.find(clip => clip.id === pasted.json.id)!;
+  const ids = pasted.json.ids; assert.ok(Array.isArray(ids));
+  const a = result.clips.find(clip => ids.includes(clip.id) && clip.id !== b.id)!;
+  assert.equal(b.transitionPartnerTrimOffset, 0.5);
+  assert.equal(a.start! - b.start!, 0.5);
+  assert.equal(b.start, 10);
+}));
+
+test("snapshot de áudio preserva a automação de volume ouvida", () => withStudio(async (server, dir, entry) => {
+  const pair = await resolveFfmpeg();
+  await writeFile(join(dir, "source.wav"), wav(5, 12000));
+  const mix = async (html: string, name: string, startSeconds: number) => {
+    const composition = loadComposition(html);
+    const clips = audioClipsFor({ composition, entryDir: dir, seconds: 10 });
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 2, startSeconds, fullSeconds: 10, outPath, format: "wav", loudness: false });
+    return readFile(outPath);
+  };
+  for (const [index, attribute] of ["data-keyframes", "data-volume-keyframes"].entries()) {
+    const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="2" data-offset="1" ${attribute}='[{"time":0,"volume":0.2},{"time":1,"volume":0.8}]' src="source.wav"></audio></main>`;
+    await writeFile(entry, source);
+    const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(copied.json.mode, "snapshot");
+    const changed = source.replace('"volume":0.2', '"volume":0.6');
+    await writeFile(entry, changed);
+    const pasted = await post(`${server.url}api/clipboard/paste`, { at: 4, token: copied.json.token });
+    assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+    const actual = await mix(await readFile(entry, "utf8"), `snapshot-${index}.wav`, 4);
+    const expected = await mix(source.replace('data-start="0"', 'data-start="4"'), `original-${index}.wav`, 4);
+    const changedAudio = await mix(changed.replace('data-start="0"', 'data-start="4"'), `changed-${index}.wav`, 4);
+    assert.deepEqual(actual, expected, `${attribute}: áudio da cópia preservado`);
+    assert.notDeepEqual(actual, changedAudio, `${attribute}: alteração do original produz som distinto`);
+  }
+}));
+
+test("snapshot preserva janelas de volume e fade de áudio aparado", () => withStudio(async (server, dir, entry) => {
+  const pair = await resolveFfmpeg();
+  await writeFile(join(dir, "source.wav"), wav(5, 12000));
+  const variants = [
+    `data-volume-elapsed="0.5" data-volume-window-start="0" data-volume-window-duration="2" data-volume-keyframes='[{"time":0,"volume":0.2},{"time":2,"volume":0.9}]'`,
+    `data-fade-elapsed="0.5" data-fade-duration="2" data-fade-in="1" data-fade-out="0.5"`,
+    `data-volume-elapsed="0.5" data-volume-window-start="0.75" data-volume-window-duration="0.5" data-volume-keyframes='[{"time":0.75,"volume":0.3},{"time":1.25,"volume":0.7}]' data-volume-extension-keyframes='[{"time":0.5,"volume":0.1},{"time":1.75,"volume":0.9}]'`,
+  ];
+  const mix = async (html: string, name: string) => {
+    const composition = loadComposition(html);
+    assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
+    const clips = audioClipsFor({ composition, entryDir: dir, seconds: 10 });
+    const outPath = join(dir, name);
+    await mixAudio({ ffmpeg: pair.ffmpeg, clips, totalSeconds: 1.5, startSeconds: 4, fullSeconds: 10, outPath, format: "wav", loudness: false });
+    return readFile(outPath);
+  };
+  for (const [index, attributes] of variants.entries()) {
+    const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="1.5" data-offset="0.5" ${attributes} src="source.wav"></audio></main>`;
+    await writeFile(entry, source);
+    const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+    assert.equal(copied.json.mode, "snapshot");
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"></main>');
+    const pasted = await post(`${server.url}api/clipboard/paste`, { at: 4, token: copied.json.token });
+    assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+    const actual = await mix(await readFile(entry, "utf8"), `anchor-copy-${index}.wav`);
+    const expected = source.replace('data-start="0"', 'data-start="4"');
+    assert.deepEqual(actual, await mix(expected, `anchor-before-${index}.wav`));
+    const withoutAnchors = expected.replace(/\sdata-(?:volume-elapsed|volume-window-start|volume-window-duration|fade-elapsed|fade-duration)="[^"]*"/g, "").replace(/\sdata-volume-extension-keyframes='[^']*'/g, "");
+    assert.notDeepEqual(actual, await mix(withoutAnchors, `anchor-control-${index}.wav`), "remover as âncoras precisa mudar o áudio");
+  }
+}));
+
+test("snapshot de áudio preserva ganhos do EQ após alterar o original", () => withStudio(async (server, _dir, entry) => {
+  const source = `<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="10"><audio data-clip-id="a" data-start="0" data-duration="2" data-audio-eq='[6,0,-3]' src="source.wav"></audio></main>`;
+  await writeFile(entry, source);
+  const copied = await post(`${server.url}api/clipboard/a/copy`, {});
+  assert.equal(copied.json.mode, "snapshot");
+  const changed = source.replace('[6,0,-3]', '[0,0,0]'); await writeFile(entry, changed);
+  const pasted = await post(`${server.url}api/clipboard/paste`, { token: copied.json.token, at: 4 });
+  assert.equal(pasted.status, 200, JSON.stringify(pasted.json));
+  const saved = await readFile(entry, "utf8"), clips = loadComposition(saved).clips;
+  assert.deepEqual(clips.find(clip => clip.id === "a")?.audioEq, [0, 0, 0]);
+  assert.deepEqual(clips.find(clip => clip.id === pasted.json.id)?.audioEq, [6, 0, -3]);
+  assert.equal((await post(`${server.url}api/undo`, {})).status, 200); assert.equal(await readFile(entry, "utf8"), changed);
+}));
+
 test("snapshots têm memória limitada e expiração explícita", () => withStudio(async (server, _dir, entry) => {
   const source = '<main data-composition-id="test" data-width="640" data-height="360" data-duration="5"><div data-clip-id="a" data-start="0" data-duration="1">x</div></main>';
   await writeFile(entry, source);
@@ -1265,7 +2005,7 @@ test("interface copia snapshot, exclui original, cola e desfaz", async (t) => {
     await writeFile(entry, original);
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(server.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
       await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.up("Control");
       await page.waitForFunction(() => document.body.textContent?.includes("copiado a"));
@@ -1278,6 +2018,43 @@ test("interface copia snapshot, exclui original, cola e desfaz", async (t) => {
       await page.keyboard.down("Control"); await page.keyboard.press("KeyZ"); await page.keyboard.up("Control");
       await page.waitForFunction(() => document.querySelectorAll('.clip-bar').length === 0);
       assert.equal(await readFile(entry, "utf8"), beforePaste);
+    } finally { await browser.close(); }
+  });
+});
+
+test("interface avisa que imagem copiada compartilha o arquivo", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, dir, entry) => {
+    await writeFile(join(dir, "image.png"), PNG);
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><img data-clip-id="a" data-start="0" data-duration="2" src="image.png"></main>');
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("arquivo de mídia continua compartilhado"), { timeout: 5000 });
+    } finally { await browser.close(); }
+  });
+});
+
+test("interface copia e cola grupo vinculado inteiro", async (t) => {
+  let chrome: Awaited<ReturnType<typeof resolveChrome>>;
+  try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
+  await withStudio(async (server, dir, entry) => {
+    await writeFile(join(dir, "image.png"), PNG);
+    await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2">Texto</div><img data-clip-id="b" data-ff-link-group="g" data-start="0" data-duration="2" src="image.png"></main>');
+    const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
+    try {
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url);
+      await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("grupo de 2 clips") && document.body.textContent?.includes("arquivo de mídia continua compartilhado"));
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyV"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.body.textContent?.includes("Grupo colado com 2 clips."));
+      assert.equal(loadComposition(await readFile(entry, "utf8")).clips.length, 4);
+      await page.keyboard.down("Control"); await page.keyboard.press("KeyZ"); await page.keyboard.up("Control");
+      await page.waitForFunction(() => document.querySelectorAll('.clip-bar').length === 2);
     } finally { await browser.close(); }
   });
 });
@@ -1309,7 +2086,7 @@ test("cópia por referência mantém composição com style e script e aceita Ct
     assert.equal(result.status, 200); assert.equal(result.json.mode, "reference");
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage(); await page.goto(server.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="a"]'); await page.click('.clip-bar[data-clip-id="a"]');
       await page.keyboard.down("Control"); await page.keyboard.press("KeyC"); await page.keyboard.press("KeyV"); await page.keyboard.up("Control");
       await page.waitForFunction(() => document.body.textContent?.includes("colado a como"));

@@ -1,5 +1,5 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { clipSourceTimeAt, loadComposition, MIN_DURATION_SECONDS } from "@frankframes/contract";
+import { clipSourceTimeAt, loadComposition, MIN_DURATION_SECONDS, speedAt } from "@frankframes/contract";
 import type { ResolvedClip } from "@frankframes/contract";
 import { applyPatches, applyStudioClipPatch, clipLinkGroups, EditError, explicitClipIds, locateClip, trimClipStart } from "@frankframes/producer";
 import type { ClipPatch } from "@frankframes/producer";
@@ -16,6 +16,16 @@ const range = (clip: ResolvedClip) => {
 };
 const readAttrs = (html: string, id: string) => new Map((locateClip(html, id).node.attrs ?? []).map(attr => [attr.name, attr.value]));
 const lengthInSource = (clip: ResolvedClip) => clip.freezeFrame ? 0 : clipSourceTimeAt(range(clip).end - range(clip).start, clip.playbackRate, clip.speedCurve);
+/** Janela física necessária para calcular o efeito antes de recortar a parte visível. */
+const visualSourceWindow = (clip: ResolvedClip) => {
+  if (clip.tag !== "video" || clip.fadeDuration === undefined ||
+      !(clip.frameInterpolation || (clip.videoStabilize !== undefined && !clip.reversePlayback && !clip.speedCurve))) return undefined;
+  const elapsed = clip.fadeElapsed ?? 0;
+  const duration = range(clip).end - range(clip).start;
+  const preceding = clip.reversePlayback ? clip.fadeDuration - duration - elapsed : elapsed;
+  const start = clip.offset - preceding * clip.playbackRate;
+  return { start, end: start + clip.fadeDuration * clip.playbackRate };
+};
 
 export function adjustTimeline(source: string, request: { clipId: string; mode: TimelineAdjustment; frames: number }) {
   const { clipId, mode, frames } = request;
@@ -102,8 +112,13 @@ export function adjustTimeline(source: string, request: { clipId: string; mode: 
     if (edge === "move") continue;
     const attrs = patchesFor(id);
     if (edge === "source") {
-      const sourceDelta = clipSourceTimeAt(delta, clip.playbackRate, clip.speedCurve);
+      // A curva não se desloca na timeline. A taxa no início visível torna o
+      // movimento da fonte reversível e independente da divisão em gestos.
+      const rate = clip.speedCurve ? speedAt(clip.speedCurve.elapsed, clip.speedCurve.points) : clip.playbackRate;
+      const sourceDelta = delta * rate;
       if (clip.offset + sourceDelta < -epsilon) return unsupported(`O ajuste de "${id}" ultrapassaria o início da mídia.`);
+      const original = visualSourceWindow(clip);
+      if (original && original.start + sourceDelta < -epsilon) return unsupported(`O ajuste de "${id}" ultrapassaria o início da janela necessária ao efeito.`);
       attrs["data-offset"] = decimal(Math.max(0, clip.offset + sourceDelta));
       continue;
     }
@@ -155,8 +170,9 @@ export function adjustTimeline(source: string, request: { clipId: string; mode: 
       return unsupported(`Não foi possível preservar o intervalo de "${clip.id}".`);
     }
     if (!window || window.edge === "move" || (edited.tag !== "video" && edited.tag !== "audio")) continue;
-    const end = edited.offset + lengthInSource(edited);
-    if (end <= clip.offset + lengthInSource(clip) + epsilon) continue;
+    const end = Math.max(edited.offset + lengthInSource(edited), visualSourceWindow(edited)?.end ?? 0);
+    const oldEnd = Math.max(clip.offset + lengthInSource(clip), visualSourceWindow(clip)?.end ?? 0);
+    if (end <= oldEnd + epsilon) continue;
     if (!edited.mediaSrc) return unsupported(`Arquivo de origem indisponível em "${clip.id}".`);
     media.push({ src: edited.mediaSrc, tag: edited.tag, end, frozen: edited.freezeFrame === true });
   }

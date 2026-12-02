@@ -341,17 +341,53 @@ export function createLayerEditor({ player, button, panel, overlay, outline, sav
     const element = elementFor(selected), view = player.contentWindow;
     const parent = element?.parentElement;
     if (!element?.style || !parent || !view) return;
+    const animationsFor = target => view.__ff?.animationsFor ? view.__ff.animationsFor(target) : target.getAnimations();
     const css = view.getComputedStyle(element), parentDisplay = view.getComputedStyle(parent).display;
     if (css.position === "static" && !["flex", "inline-flex", "grid", "inline-grid"].includes(parentDisplay)) {
       showDiagnostics([{ severity: "error", message: "Esta camada não aceita ordem de sobreposição na posição atual. Ajuste sua posição antes de reordenar." }]); return;
     }
-    if (element.getAnimations().some(animation => animation.effect?.getKeyframes?.().some(frame => Object.hasOwn(frame, "zIndex") || Object.hasOwn(frame, "z-index")))) {
+    if (animationsFor(element).some(animation => animation.effect?.getKeyframes?.().some(frame => Object.hasOwn(frame, "zIndex") || Object.hasOwn(frame, "z-index")))) {
       showDiagnostics([{ severity: "error", message: "A ordem desta camada está animada. Ajuste a animação antes de reordenar." }]); return;
     }
     const indices = [...parent.children].map(sibling => {
       const value = view.getComputedStyle(sibling).zIndex;
       return value === "auto" ? 0 : Number(value);
     });
+    for (const sibling of parent.children) {
+      if (sibling === element) continue;
+      const animated = animationsFor(sibling).filter(animation => animation.effect?.getKeyframes?.().some(frame => Object.hasOwn(frame, "zIndex") || Object.hasOwn(frame, "z-index")));
+      if (!animated.length) continue;
+      const effect = animated[0].effect, frames = effect.getKeyframes();
+      const timing = effect.getTiming();
+      const boundedEasing = value => ["linear", "ease", "ease-in", "ease-out", "ease-in-out"].includes(value);
+      const finiteUnfilled = Number.isFinite(timing.iterations) && timing.iterations > 0 && ["none", "backwards"].includes(timing.fill);
+      const persistent = timing.iterations === Infinity || (Number.isFinite(timing.iterations) && timing.iterations > 0 && ["forwards", "both"].includes(timing.fill));
+      const originalBefore = timing.delay > 0 && !["backwards", "both"].includes(timing.fill);
+      const values = frames.map(frame => {
+        const value = frame.zIndex ?? frame["z-index"];
+        return typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value) : NaN;
+      });
+      if (animated.length !== 1 || !(animated[0] instanceof view.CSSAnimation) || effect.composite !== "replace" || (effect.iterationComposite && effect.iterationComposite !== "replace") || !boundedEasing(timing.easing) || !(persistent || finiteUnfilled) || !Number.isFinite(timing.delay) || timing.endDelay !== 0 || !Number.isFinite(timing.duration) || !(timing.duration > 0) || frames.length < 2 || frames[0].computedOffset !== 0 || frames.at(-1).computedOffset !== 1 || frames.some(frame => !boundedEasing(frame.easing) || (frame.composite && frame.composite !== "replace" && frame.composite !== "auto")) || values.some(value => !Number.isSafeInteger(value))) {
+        showDiagnostics([{ severity: "error", message: "A ordem de uma camada irmã está animada e seus limites não podem ser determinados com segurança." }]); return;
+      }
+      if (finiteUnfilled || originalBefore) {
+        const animation = animated[0], current = animation.currentTime, activeDuration = effect.getComputedTiming().activeDuration;
+        if (animation.playState !== "paused" || typeof current !== "number" || !Number.isFinite(current) || (!originalBefore && !Number.isFinite(activeDuration))) {
+          showDiagnostics([{ severity: "error", message: "A ordem de uma camada irmã está animada e seus limites não podem ser determinados com segurança." }]); return;
+        }
+        let original;
+        try {
+          animation.currentTime = originalBefore ? 0 : timing.delay + activeDuration + 1;
+          const value = view.getComputedStyle(sibling).zIndex;
+          original = value === "auto" ? 0 : Number(value);
+        } finally { animation.currentTime = current; }
+        if (!Number.isSafeInteger(original)) {
+          showDiagnostics([{ severity: "error", message: "Não foi possível determinar a ordem original da camada irmã." }]); return;
+        }
+        values.push(original);
+      }
+      indices.push(...values);
+    }
     if (indices.some(value => !Number.isSafeInteger(value))) {
       showDiagnostics([{ severity: "error", message: "Não foi possível determinar a ordem das camadas irmãs." }]); return;
     }

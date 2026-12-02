@@ -9,6 +9,17 @@ FrankFrames transforma um arquivo HTML em vídeo frame a frame. O motor não "to
 posiciona o relógio em um instante, fotografa o resultado e passa ao próximo frame. Todo trabalho é
 declarativo e determinístico — o mesmo frame precisa sair igual em qualquer worker, em qualquer ordem.
 
+## GPU obrigatória quando disponível
+
+Antes de entregar um render, confirme a rota efetiva `cef-vulkan` nos logs ou no resultado JSON. Em GPU NVIDIA detectada, o CLI seleciona AV1 com CEF/Vulkan estrito automaticamente, inclusive em lote; `--layered` sozinho não é evidência de composição em VRAM e processos já iniciados podem usar código antigo. Se a rota não estiver disponível ou uma cena não for suportada, informe o erro e corrija a causa: não troque para software em máquina com GPU. CPU só é opção quando o inventário comprovar ausência de GPU. A aceleração do vídeo não elimina o uso de CPU e RAM por sistema, áudio, controle e carregamento de recursos.
+
+Essa exigência também vale para rastreio, análise visual, retoque, filtros, redimensionamento e
+conversão de vídeo. Não contorne a política com OpenCV/NumPy ou FFmpeg em CPU; uma etapa sem
+alternativa GPU compatível deve ser informada como pendente. Para prévia iPhone, use
+`frankframes iphone-review master.mp4 -o revisao.mp4 --allow-h264` e confira o resultado; não
+substitua pelo encoder de vídeo `libopenh264` em máquina com GPU. Áudio e metadados podem usar
+CPU e RAM. A fila do FrankFrames não impede colisões com comandos externos ou processos antigos.
+
 ## Anatomia de uma composição
 
 Uma composição é um HTML com uma raiz marcada. O exemplo mínimo:
@@ -141,7 +152,6 @@ quando tiver espaço: `font-family: "Space Grotesk", sans-serif`.
    ```sh
    frankframes render entrada.html -o out/peca.mp4
    frankframes render entrada.html -o out/peca.mp4 --codec av1 --preset high
-   frankframes render entrada.html -o out/peca.webm --codec vp9 --preset draft
    ```
    `--preset` aceita `draft`, `standard` e `high`. `--workers N` paraleliza frames. Render falha
    alto: contrato inválido ou duração pendente não produzem arquivo "quase certo".

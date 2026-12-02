@@ -3,7 +3,7 @@ import { audioClipsFor } from "../src/preview-audio.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import { loadComposition } from "@frankframes/contract";
-import { trimClipStart, splitClip, applyStudioClipPatch } from "../src/edit.ts";
+import { trimClipStart, splitClip, applyStudioClipPatch, extractClipAudio } from "../src/edit.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
@@ -139,6 +139,41 @@ test("trecho AAC mantém nível próximo ao master codificado", { timeout: 120_0
   assert.ok(peak && Number(peak.tp) <= -1);
 });
 
+test("trecho AAC preserva o início audível e a duração em FPS fracionário", {timeout:120_000}, async t => {
+  const {ffmpeg,ffprobe}=await resolveFfmpeg();const dir=await tempDir(t,"ff-range-aac-onset-");
+  const tone=join(dir,"tone.wav"),master=join(dir,"master.m4a"),part=join(dir,"part.m4a");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","anoisesrc=color=pink:seed=42:amplitude=0.8:sample_rate=48000:duration=3","-y",tone]);
+  const clips=[clip({clipId:"tone",file:tone,duration:3})];const duration=8*1001/30000;
+  for(const rate of [44100,48000]) {
+    await mixAudio({ffmpeg,clips,totalSeconds:3,outPath:master,format:"aac",loudness:false,sampleRate:rate});
+    const decode=async(file:string)=>Buffer.from((await run(ffmpeg,["-v","error","-i",file,"-ac","1","-ar",String(rate),"-f","s16le","pipe:1"],{encoding:"buffer",maxBuffer:2_000_000})).stdout);
+    const full=await decode(master);
+    for(const start of [0,1001/30000,3*1001/30000,18*1001/30000,2.7]) {
+    await mixAudio({ffmpeg,clips,totalSeconds:duration,startSeconds:start,fullSeconds:3,outPath:part,format:"aac",loudness:false,sampleRate:rate});
+    const slice=await decode(part),offset=Math.round(start*rate)*2;let diff=0,signal=0;
+    for(let i=0;i<512;i++){const a=full.readInt16LE(offset+i*2),b=slice.readInt16LE(i*2);diff+=Math.abs(a-b);signal+=Math.abs(a);}
+    assert.ok(signal>0 && diff/signal<.1,`início AAC em ${start}s, ${rate}Hz divergiu: ${diff/signal}`);
+    const info=JSON.parse((await run(ffprobe,["-v","error","-select_streams","a:0","-show_entries","stream=duration","-of","json",part])).stdout);
+    const expected=(Math.round((start+duration)*rate)-Math.round(start*rate))/rate;
+    assert.ok(Math.abs(Number(info.streams[0].duration)-expected)<1/rate,JSON.stringify({start,rate,info,expected}));
+    }
+  }
+});
+
+test("correção de true peak em trecho AAC conserva contexto inicial", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg();const dir=await tempDir(t,"ff-range-aac-peak-");
+  const tone=join(dir,"tone.wav"),master=join(dir,"master.m4a"),part=join(dir,"part.m4a");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","anoisesrc=color=pink:seed=42:amplitude=0.8:sample_rate=48000:duration=3","-y",tone]);
+  const clips=[clip({clipId:"tone",file:tone,duration:3})],start=18*1001/30000,duration=8*1001/30000;
+  await mixAudio({ffmpeg,clips,totalSeconds:3,outPath:master,format:"aac",measureEncoded:async()=>measurement("-2")});
+  let calls=0;const result=await mixAudio({ffmpeg,clips,totalSeconds:duration,startSeconds:start,fullSeconds:3,outPath:part,format:"aac",measureEncoded:async()=>measurement(++calls===2?"-0.4":"-2")});
+  assert.equal(calls,3);assert.ok(result.warnings.some(w=>w.includes("true peak")));
+  const decode=async(file:string)=>Buffer.from((await run(ffmpeg,["-v","error","-i",file,"-ac","1","-ar","48000","-f","s16le","pipe:1"],{encoding:"buffer",maxBuffer:2_000_000})).stdout);
+  const full=await decode(master),slice=await decode(part),offset=Math.round(start*48000)*2,gain=10**(-.8/20);let diff=0,signal=0;
+  for(let i=0;i<512;i++){const a=full.readInt16LE(offset+i*2)*gain,b=slice.readInt16LE(i*2);diff+=Math.abs(a-b);signal+=Math.abs(a);}
+  assert.ok(signal>0 && diff/signal<.15,`início AAC após correção de pico divergiu: ${diff/signal}`);
+});
+
 test("duas faixas: uma cadeia por clip e amix sem normalização", () => {
   const clips = [
     clip({
@@ -199,6 +234,20 @@ test("janelas consecutivas e contínuas da mesma fonte compartilham o reamostrad
     { ...second, fadeIn: 0.1 },
   ]) assert.equal(buildAudioGraph([first, modified], 2).inputs.length, 2);
   assert.equal(first.duration, 0.5);
+});
+
+test("metades com automação contínua mantêm uma única janela de áudio", () => {
+  const cut=1.034366666667, points=[{time:0,volume:0.5},{time:2,volume:0.9}];
+  const first=clip({clipId:"a",file:"/media/voz.m4a",offset:0.4,duration:cut,keyframes:points,volumeWindowStart:0,volumeWindowDuration:2});
+  const second=clip({...first,clipId:"b",start:cut,offset:0.4+cut,duration:2-cut,volumeElapsed:cut});
+  const whole=buildAudioGraph([{...first,duration:2}],3);
+  assert.deepEqual(buildAudioGraph([first,second],3),whole);
+  for(const changed of [
+    {...second,keyframes:[{time:0,volume:0.4},{time:2,volume:0.9}]},
+    {...second,volumeElapsed:cut+0.01}, {...second,volumeWindowDuration:3},
+    {...second,volumeWindowStart:0.1}, {...second,volumeExtensionKeyframes:[{time:2.5,volume:1}]},
+    {...second,offset:second.offset+0.01}, {...second,role:"voice" as const},
+  ]) assert.equal(buildAudioGraph([first,changed],3).inputs.length,2);
 });
 
 test("playbackRate fora da faixa do contrato é clampado e avisa", () => {
@@ -1097,6 +1146,25 @@ test("PCM: primeiro aparo de música com automação e ducking preserva fades", 
   }
 });
 
+test("EDT-137: separar automação aparada preserva PCM com curva e ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,'ff-extract-automation-pcm-');
+  for(const [name,hz] of [['music.wav',330],['voice.wav',660]] as const)
+    await run(ffmpeg,['-v','error','-f','lavfi','-i',`sine=frequency=${hz}:sample_rate=48000:duration=10`,'-y',join(dir,name)]);
+  const base=`<main data-composition-id="c" data-duration="5"><video data-clip-id="v" src="music.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="music" data-fade-in="1" data-fade-out="1" data-keyframes='[{"time":0,"volume":0.3,"opacity":0.2},{"time":2,"volume":0.9,"opacity":0.8},{"time":4,"volume":0.4,"opacity":1}]' data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}'></video><audio data-clip-id="voice" src="voice.wav" data-start="1" data-duration="2" data-audio-role="voice"></audio></main>`;
+  for(const pitch of [true,false]) {
+    const authored=base.replace('data-clip-id="v"',`data-clip-id="v" data-preserve-pitch="${pitch}"`);
+    const original=trimClipStart(authored,{clipId:'v',start:1.25});
+    const edited=extractClipAudio(original,{clipId:'v',newId:'separated'}),samples:Buffer[]=[];
+    for(const [index,html] of [original,edited].entries()) {
+      const composition=loadComposition(html);assert.equal(composition.ok,true,JSON.stringify(composition.diagnostics));
+      const clips=audioClipsFor({composition,entryDir:dir,seconds:5});assert.equal(clips.length,2);
+      const out=join(dir,`pitch-${pitch}-${index}.wav`);await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:'wav',loudness:false});samples.push(await readFile(out));
+    }
+    assert.deepEqual(samples[1],samples[0],`PCM alterado ao separar, preservar tom ${pitch}`);
+    assert.deepEqual(loadComposition(edited).motion.v,loadComposition(original).motion.v);
+  }
+});
+
 test("PCM: primeiro aparo em curva de velocidade preserva fases dos fades", {timeout:120_000}, async t => {
   const {ffmpeg}=await resolveFfmpeg(); const dir=await tempDir(t,"ff-trim-speed-fade-");
   await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=8","-y",join(dir,"source.wav")]);
@@ -1118,6 +1186,206 @@ test("PCM: primeiro aparo em curva de velocidade preserva fases dos fades", {tim
   }
 });
 
+test("PCM: aparo final de vídeo invertido com curva e automação mantém fades e ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-curve-volume-");
+  for(const [name,hz] of [["music.wav",330],["voice.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=10`,"-y",join(dir,name)]);
+  for(const pitch of [true,false]){
+    const source=`<main data-composition-id="c" data-duration="5"><video data-clip-id="v" src="music.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="music" data-playback-reverse="true" data-preserve-pitch="${pitch}" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9},{"time":4,"volume":0.4}]'></video><audio data-clip-id="voice" src="voice.wav" data-start="1" data-duration="1" data-audio-role="voice"></audio></main>`;
+    const edited=applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"3.25"}}),samples:Buffer[]=[];
+    for(const [i,html] of [source,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}),out=join(dir,`${pitch}-${i}.wav`),raw=join(dir,`${pitch}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil(.52*48000);sample<3.73*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`preservar tom ${pitch}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
+test("PCM: aparo final de voz invertida em curva preserva fala e atualiza ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-curve-voice-");
+  for(const [name,hz] of [["music.wav",330],["voice.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=10`,"-y",join(dir,name)]);
+  for(const pitch of [true,false]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="music" src="music.wav" data-start="0" data-duration="5" data-audio-role="music"></audio><video data-clip-id="v" src="voice.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="voice" data-playback-reverse="true" data-preserve-pitch="${pitch}" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9},{"time":4,"volume":0.4}]'></video></main>`;
+    const edited=applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"3.25"}}),samples:Buffer[]=[];
+    for(const [i,html] of [source,edited,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}).filter(c=>i!==2 || c.clipId!=="v");
+      const out=join(dir,`${pitch}-${i}.wav`),raw=join(dir,`${pitch}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil(.52*48000);sample<3.5*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`trecho preservado, tom ${pitch}, amostra ${sample}: diferença ${delta}`);
+    }
+    for(let sample=Math.ceil(4.05*48000);sample<4.9*48000;sample++){
+      const delta=Math.abs(samples[2]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`música após liberação, tom ${pitch}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
+test("PCM: aparo inicial de voz invertida em curva preserva fala e reposiciona ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-curve-voice-start-");
+  for(const [name,hz] of [["music.wav",330],["voice.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=10`,"-y",join(dir,name)]);
+  for(const pitch of [true,false]) for(const cut of [.75,3.75]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="music" src="music.wav" data-start="0" data-duration="5" data-audio-role="music"></audio><video data-clip-id="v" src="voice.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="voice" data-playback-reverse="true" data-preserve-pitch="${pitch}" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9},{"time":4,"volume":0.4}]'></video></main>`;
+    const edited=trimClipStart(source,{clipId:"v",start:cut}),samples:Buffer[]=[];
+    for(const [i,html] of [source,edited,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}).filter(c=>i!==2 || c.clipId!=="v");
+      const out=join(dir,`${pitch}-${cut}-${i}.wav`),raw=join(dir,`${pitch}-${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil((cut+.2)*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`trecho preservado, corte ${cut}, tom ${pitch}, amostra ${sample}: diferença ${delta}`);
+    }
+    for(let sample=Math.ceil(.05*48000);sample<Math.max(.05,cut-.3)*48000;sample++){
+      const delta=Math.abs(samples[2]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`música antes da voz, corte ${cut}, tom ${pitch}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
+test("PCM: áudio invertido curto ou longo preserva trecho após aparo", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-length-");
+  for(const length of [2.8,4]){
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=${length}`,"-y",join(dir,"source.wav")]);
+    const source='<main data-composition-id="c" data-duration="2" data-fps="30"><audio data-clip-id="v" src="source.wav" data-duration="2" data-playback-rate="1.5" data-playback-reverse="true"></audio></main>';
+    const paths:Buffer[]=[];
+    for(const [i,html] of [source,trimClipStart(source,{clipId:"v",start:.4})].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:2}),out=join(dir,`${length}-${i}.wav`),raw=join(dir,`${length}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:2,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]);paths.push(await readFile(raw));
+    }
+    for(let i=Math.ceil(.42*48000);i<Math.floor(1.98*48000);i++)
+      assert.ok(Math.abs(paths[0]!.readInt16LE(i*2)-paths[1]!.readInt16LE(i*2))<=3,`duração ${length}, amostra ${i}`);
+    if(length===2.8) {
+      let initial=0;for(let i=0;i<2000;i++)initial+=Math.abs(paths[0]!.readInt16LE(i*2));
+      assert.equal(initial,0,"o trecho ausente fica silencioso no início da reprodução invertida");
+    }
+  }
+});
+
+test("PCM: aparo invertido de áudio real preserva trecho", {timeout:120_000}, async t => {
+  const video=process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
+  if (!video) return t.skip("defina FRANKFRAMES_ACCEPTANCE_VIDEO");
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-real-audio-");
+  const source='<main data-composition-id="c" data-duration="2" data-fps="30"><video data-clip-id="v" src="source.mov" data-duration="2" data-playback-rate="1.5" data-playback-reverse="true"></video></main>';
+  const paths:Buffer[]=[];
+  for(const [i,html] of [source,trimClipStart(source,{clipId:"v",start:.4})].entries()){
+    const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:2}).map(clip=>({...clip,file:video}));
+    const out=join(dir,`${i}.wav`),raw=join(dir,`${i}.pcm`);
+    await mixAudio({ffmpeg,clips,totalSeconds:2,outPath:out,format:"wav",loudness:false});
+    await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]);paths.push(await readFile(raw));
+  }
+  let difference=0,level=0;for(let i=Math.floor(.6*48000);i<48000;i++){const x=paths[0]!.readInt16LE(i*2),y=paths[1]!.readInt16LE(i*2);difference+=Math.abs(x-y);level+=Math.abs(x);}
+  t.diagnostic(JSON.stringify({samples:19200,meanDifference:difference/19200,meanSignal:level/19200}));
+  assert.ok(level>0&&difference/level<.1);
+});
+
+test("papel e EQ após aparo preservam a janela e as entradas do mixer", () => {
+  for (const tag of ["audio","video"]) for (const role of ["voice","music"]) {
+    const source=`<main data-composition-id="c" data-duration="4"><${tag} data-clip-id="target" src="target.wav" data-start="0.5" data-duration="3" data-offset="0.5" data-playback-rate="1.5" data-fade-in="1"></${tag}></main>`;
+    const attributes={"data-audio-role":role,"data-volume":"0.5","data-audio-eq":"[3,-2,4]"};
+    const earlier=trimClipStart(applyStudioClipPatch(source,{clipId:"target",attributes}),{clipId:"target",start:1});
+    const later=applyStudioClipPatch(trimClipStart(source,{clipId:"target",start:1}),{clipId:"target",attributes});
+    const clips=(html:string)=>audioClipsFor({composition:loadComposition(html),entryDir:".",seconds:4});
+    assert.deepEqual(clips(later),clips(earlier),`${tag} ${role}`);
+    assert.throws(()=>applyStudioClipPatch(later,{clipId:"target",attributes:{...attributes,"data-playback-rate":"2"}}),{code:"E_TRIM_UNSUPPORTED"});
+  }
+});
+
+test("CUDA: papel e EQ após aparo preservam a mixagem acelerada", {timeout:120_000}, async t => {
+  const helper=process.env.FF_TEST_CUDA_AUDIO_EQ;
+  if (!helper || process.env.FRANKFRAMES_GPU_ACCEPTANCE !== "1") return t.skip("defina FF_TEST_CUDA_AUDIO_EQ e FRANKFRAMES_GPU_ACCEPTANCE");
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-trim-role-eq-cuda-");
+  for(const [name,hz] of [["other.wav",330],["target.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=8`,"-y",join(dir,name)]);
+  for(const role of ["voice","music"] as const){
+    const other=role==="voice"?"music":"voice";
+    const source=`<main data-composition-id="c" data-duration="4"><audio data-clip-id="other" src="other.wav" data-duration="4" data-audio-role="${other}"></audio><audio data-clip-id="target" src="target.wav" data-start="0.5" data-duration="3" data-offset="0.5" data-playback-rate="1.5" data-fade-in="1"></audio></main>`;
+    const attributes={"data-audio-role":role,"data-volume":"0.5","data-audio-eq":"[3,-2,4]"};
+    const earlier=trimClipStart(applyStudioClipPatch(source,{clipId:"target",attributes}),{clipId:"target",start:1});
+    const later=applyStudioClipPatch(trimClipStart(source,{clipId:"target",start:1}),{clipId:"target",attributes});
+    const result:Buffer[]=[];
+    for(const [i,html] of [earlier,later].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:4}),out=join(dir,`${role}-${i}.wav`);
+      await mixAudio({ffmpeg,clips,totalSeconds:4,outPath:out,format:"wav",loudness:false,cudaEqHelper:helper});
+      result.push(await readFile(out));
+    }
+    assert.deepEqual(result[1],result[0],`papel ${role}`);
+  }
+});
+
+test("PCM: mudar papel depois do aparo produz o mesmo ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-trim-role-");
+  for(const [name,hz] of [["other.wav",330],["target.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=8`,"-y",join(dir,name)]);
+  for(const role of ["voice","music"] as const){
+    const other=role==="voice"?"music":"voice";
+    const source=`<main data-composition-id="c" data-duration="4"><audio data-clip-id="other" src="other.wav" data-duration="4" data-audio-role="${other}"></audio><audio data-clip-id="target" src="target.wav" data-start="0.5" data-duration="3" data-offset="0.5" data-playback-rate="1.5" data-fade-in="1"></audio></main>`;
+    const attributes={"data-audio-role":role,"data-volume":"0.5"};
+    const earlier=trimClipStart(applyStudioClipPatch(source,{clipId:"target",attributes}),{clipId:"target",start:1});
+    const later=applyStudioClipPatch(trimClipStart(source,{clipId:"target",start:1}),{clipId:"target",attributes});
+    const result:Buffer[]=[];
+    for(const [i,html] of [earlier,later].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:4}),out=join(dir,`${role}-${i}.wav`);
+      await mixAudio({ffmpeg,clips,totalSeconds:4,outPath:out,format:"wav",loudness:false}); result.push(await readFile(out));
+    }
+    assert.deepEqual(result[1],result[0],`papel ${role}`);
+  }
+});
+
+test("PCM: aparo de voz acelerada preserva áudio, automação e ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-retimed-voice-trim-");
+  for(const [name,hz] of [["music.wav",330],["voice.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=10`,"-y",join(dir,name)]);
+  for(const pitch of [true,false]) for(const cut of [.75,3.75]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="music" src="music.wav" data-duration="5" data-audio-role="music"></audio><video data-clip-id="v" src="voice.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="voice" data-playback-rate="1.5" data-preserve-pitch="${pitch}" data-fade-in="1" data-fade-out="1" data-volume-keyframes='[{"time":0,"volume":0.3},{"time":2,"volume":0.9},{"time":4,"volume":0.4}]'></video></main>`;
+    const edited=trimClipStart(source,{clipId:"v",start:cut}),samples:Buffer[]=[];
+    for(const [i,html] of [source,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}),out=join(dir,`${pitch}-${cut}-${i}.wav`),raw=join(dir,`${pitch}-${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil((cut+.2)*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`pitch=${pitch} corte=${cut} amostra=${sample} diferença=${delta}`);
+    }
+  }
+});
+
+test("PCM: aparo inicial de voz estabilizada preserva fala e reposiciona ducking", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-stabilized-voice-trim-");
+  for(const [name,hz] of [["music.wav",330],["voice.wav",660]] as const)
+    await run(ffmpeg,["-v","error","-f","lavfi","-i",`sine=frequency=${hz}:sample_rate=48000:duration=10`,"-y",join(dir,name)]);
+  for(const rate of [1,1.5]) for(const cut of [.75,3.75]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="music" src="music.wav" data-start="0" data-duration="5" data-audio-role="music"></audio><video data-clip-id="v" src="voice.wav" data-start="0.5" data-duration="4" data-offset="0.5" data-audio-role="voice" data-video-stabilize="60" data-playback-rate="${rate}" data-fade-in="1" data-fade-out="1"></video></main>`;
+    const edited=trimClipStart(source,{clipId:"v",start:cut}),samples:Buffer[]=[];
+    for(const [i,html] of [source,edited,edited].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}).filter(c=>i!==2 || c.clipId!=="v");
+      const out=join(dir,`${rate}-${cut}-${i}.wav`),raw=join(dir,`${rate}-${cut}-${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]);samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil((cut+.2)*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`trecho preservado, corte ${cut}, taxa ${rate}, amostra ${sample}: diferença ${delta}`);
+    }
+    for(let sample=Math.ceil(.05*48000);sample<Math.max(.05,cut-.3)*48000;sample++){
+      const delta=Math.abs(samples[2]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`música antes da voz, corte ${cut}, taxa ${rate}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
 test("PCM: primeiro aparo em mídia invertida preserva fades e velocidade", {timeout:120_000}, async t => {
   const {ffmpeg}=await resolveFfmpeg(); const dir=await tempDir(t,"ff-trim-reverse-fade-");
   await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=8","-y",join(dir,"source.wav")]);
@@ -1133,6 +1401,44 @@ test("PCM: primeiro aparo em mídia invertida preserva fades e velocidade", {tim
       const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
       assert.ok(delta<=3,`corte ${cut}, amostra ${sample}: diferença ${delta}`);
     }
+  }
+});
+
+test("PCM dividido sem fade preserva velocidade constante ou curva e os modos de tom", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-split-rate-window-");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+30*t*t))':s=48000:d=12","-y",join(dir,"source.wav")]);
+  for(const speed of ['data-playback-rate="0.5"','data-playback-rate="1.5"','data-playback-rate="2"',`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2}]}'`]) for(const pitch of [true,false]) for(const reverse of [false,true]){
+    const source=`<main data-composition-id="c" data-duration="5"><audio data-clip-id="a" src="source.wav" data-start="0.5" data-duration="4" data-offset="0.5" ${speed} data-preserve-pitch="${pitch}" ${reverse ? 'data-playback-reverse="true"' : ''}></audio></main>`;
+    const divided=splitClip(source,{clipId:"a",at:2.25,newId:"a2"}),samples:Buffer[]=[];
+    for(const [i,html] of [source,divided].entries()){
+      const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:5}),out=join(dir,`${i}.wav`),raw=join(dir,`${i}.pcm`);
+      await mixAudio({ffmpeg,clips,totalSeconds:5,outPath:out,format:"wav",loudness:false});
+      await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+    }
+    for(let sample=Math.ceil(.52*48000);sample<4.48*48000;sample++){
+      const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+      assert.ok(delta<=3,`${speed}, preservePitch=${pitch}, reverse=${reverse}, amostra ${sample}: diferença ${delta}`);
+    }
+  }
+});
+
+test("PCM de vídeo invertido aparado e dividido conserva a janela sem fade", {timeout:120_000}, async t => {
+  const {ffmpeg}=await resolveFfmpeg(),dir=await tempDir(t,"ff-reverse-trim-split-");
+  await run(ffmpeg,["-v","error","-f","lavfi","-i","aevalsrc='0.2*sin(2*PI*(220*t+60*t*t))':s=48000:d=8","-y",join(dir,"source.wav")]);
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="source.wav" data-duration="4" data-offset=".5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
+  for(const start of [0,.25,.4]){
+  const trimmed=start===0 ? source : trimClipStart(source,{clipId:"v",start});
+  const divided=splitClip(trimmed,{clipId:"v",at:start===0 ? .25 : 2,newId:"v2"}),samples:Buffer[]=[];
+  for(const [i,html] of [trimmed,divided].entries()){
+    const clips=audioClipsFor({composition:loadComposition(html),entryDir:dir,seconds:4}),out=join(dir,`${i}.wav`),raw=join(dir,`${i}.pcm`);
+    await mixAudio({ffmpeg,clips,totalSeconds:4,outPath:out,format:"wav",loudness:false});
+    await run(ffmpeg,["-v","error","-i",out,"-f","s16le","-ac","1","-y",raw]); samples.push(await readFile(raw));
+  }
+  assert.equal(samples[0]!.length,samples[1]!.length);
+  for(let sample=Math.ceil((start+.02)*48000);sample<3.98*48000;sample++){
+    const delta=Math.abs(samples[0]!.readInt16LE(sample*2)-samples[1]!.readInt16LE(sample*2));
+    assert.ok(delta<=3,`amostra ${sample}: diferença ${delta}`);
+  }
   }
 });
 

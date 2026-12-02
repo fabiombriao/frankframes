@@ -4,9 +4,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Fps } from "@frankframes/contract";
+import { hasShaderFailure } from "@frankframes/engine";
 import { rgbVulkan, vulkanDecodeArgs, vulkanDeviceArgs } from "./layered-vram.ts";
 
 const run = promisify(execFile);
+type MotionRunner = (file: string, args: string[], options: { cwd: string; encoding: "buffer"; maxBuffer: number; windowsHide: boolean; signal?: AbortSignal }) => Promise<{ stdout: Buffer; stderr: Buffer }>;
 const edge = 128;
 const search = 8;
 const packetBytes = 16;
@@ -68,7 +70,7 @@ export function decodeCameraMotion(buffer: Buffer, count: number): Array<Shift |
   return result;
 }
 
-export async function measureCameraMotion(ffmpeg: string, input: string, fps: Fps, start: number, count: number, directory: string, signal?: AbortSignal): Promise<Array<Shift | null>> {
+export async function measureCameraMotion(ffmpeg: string, input: string, fps: Fps, start: number, count: number, directory: string, signal?: AbortSignal, execute: MotionRunner = run): Promise<Array<Shift | null>> {
   if (count <= 1) return [[0, 0]];
   await writeFile(join(directory, filename), cameraMotionShader());
   const graph =
@@ -77,13 +79,13 @@ export async function measureCameraMotion(ffmpeg: string, input: string, fps: Fp
     "[a]trim=end_frame=" + (count - 1) + ",setpts=PTS-STARTPTS[p];[b]trim=start_frame=1,setpts=PTS-STARTPTS[q];" +
     "[p][q]libplacebo=inputs=2:w=256:h=128:pos_x='idx*128':pos_y=0:pos_w=128:pos_h=128:" + rgbVulkan + "[pair];" +
     "[pair]libplacebo=w=2:h=2:" + rgbVulkan + ":custom_shader_path=" + filename + ",hwdownload,format=rgba[out]";
-  const result = await run(ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "verbose", "-xerror", ...vulkanDeviceArgs,
+  const result = await execute(ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "verbose", "-xerror", ...vulkanDeviceArgs,
     ...vulkanDecodeArgs, "-noautorotate", "-i", input, "-filter_complex", graph, "-map", "[out]", "-an",
     "-frames:v", String(count - 1), "-fps_mode", "passthrough", "-c:v", "rawvideo", "-f", "rawvideo", "-"],
   { cwd: directory, encoding: "buffer", maxBuffer: Math.max(2 ** 20, count * packetBytes), windowsHide: true, signal });
   const stderr = result.stderr.toString();
-  if (!/Device \d+ selected:.*NVIDIA/i.test(stderr) || !/Vulkan decoder initialization successful/i.test(stderr) || !/pixfmt:vulkan/i.test(stderr) ||
-      /(?:shader compilation failed|failed to (?:parse|compile) (?:custom )?shader|error while parsing shader)/i.test(stderr)) {
+  if (hasShaderFailure(stderr) || /error while parsing shader/i.test(stderr)) throw new Error("shader Vulkan falhou durante a análise de movimento");
+  if (!/Device \d+ selected:.*NVIDIA/i.test(stderr) || !/Vulkan decoder initialization successful/i.test(stderr) || !/pixfmt:vulkan/i.test(stderr)) {
     throw new Error("decodificação e análise de movimento Vulkan não comprovadas");
   }
   return decodeCameraMotion(result.stdout, count);
@@ -128,11 +130,15 @@ export function stabilizeTrajectory(motion: ReadonlyArray<Shift | null>, radius:
 }
 
 export function stabilizationShader(shifts: ReadonlyArray<Shift>, intensity: number): string {
-  const data = Buffer.alloc(shifts.length * 16);
-  shifts.forEach(([x, y], i) => { data.writeFloatLE(x, i * 16); data.writeFloatLE(y, i * 16 + 4); });
+  if (shifts.length === 0) throw new Error("a estabilização exige ao menos um deslocamento");
+  // O parser de shaders do libplacebo trata um array de tamanho 1 como vetor;
+  // preencher dois itens mantém a indexação válida mesmo para um único quadro.
+  const size = Math.max(2, shifts.length);
+  const data = Buffer.alloc(size * 16);
+  for (let i=0; i<size; i++) { const [x,y]=shifts[Math.min(i,shifts.length-1)]!; data.writeFloatLE(x,i*16); data.writeFloatLE(y,i*16+4); }
   const scale = (1 - 0.08 * intensity).toFixed(8);
   return [
-    "//!BUFFER stabilization_data", "//!VAR vec4 offsets[" + shifts.length + "]", "//!STORAGE", data.toString("hex"), "",
+    "//!BUFFER stabilization_data", "//!VAR vec4 offsets[" + size + "]", "//!STORAGE", data.toString("hex"), "",
     "//!HOOK MAIN", "//!BIND HOOKED", "//!BIND stabilization_data",
     "vec4 hook() {",
     "    vec2 shift = offsets[clamp(frame - 1, 0, " + (shifts.length - 1) + ")].xy;",

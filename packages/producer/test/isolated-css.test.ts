@@ -28,7 +28,7 @@ test("fontes incorporadas recebem nomes exclusivos, inclusive em estilos inline"
   assert.throws(() => isolateBlockCssBundle(['@font-face{font-family:Demo;src:local(Arial)} .card{font:var(--font)}'], [], 'font-a'), /dinâmica/);
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.setContent(`<style>${first.sheets[0]}${second.sheets[0]}</style><div data-ff-css-scope="font-a"><span class="card">A</span></div><div data-ff-css-scope="font-b"><span class="card" style='${second.inlineStyles[0]}'>B</span></div>`);
     const families = await page.$$eval('.card', nodes => nodes.map(node => getComputedStyle(node).fontFamily));
     assert.match(families[0]!, /ff-font-a-font-/);
@@ -53,7 +53,7 @@ test("compilador isola CSS e animações de subcomposições marcadas", { timeou
   assert.equal(compiled.composition.ok, true, JSON.stringify(compiled.composition.diagnostics));
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage(); await page.setContent(compiled.html);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.setContent(compiled.html);
     const values = await page.$$eval('.card', nodes => nodes.map(node => ({ color: getComputedStyle(node).color, frames: (node.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().map(frame => frame.opacity) })));
     assert.deepEqual(values, [{ color: 'rgb(255, 0, 0)', frames: ['0.1', '0.2'] }, { color: 'rgb(0, 0, 255)', frames: ['0.8', '0.9'] }]);
   } finally { await browser.close(); }
@@ -116,7 +116,7 @@ test("dois CSS isolados não cruzam cores ou animações no navegador", { timeou
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const first = isolateBlockCssBundle(['.card{color:red}', '@keyframes spin{from{opacity:0.1}to{opacity:0.2}}'], ['animation:spin 5s linear'], 'first');
     const second = isolateBlockCssBundle(['.card{color:blue}', '@keyframes spin{from{opacity:0.8}to{opacity:0.9}}'], ['animation:spin 5s linear'], 'second');
     await page.setContent(`<style>${first.sheets.join('')}${second.sheets.join('')}</style><div data-ff-css-scope="first"><span class="card" style="${first.inlineStyles[0]}">A</span></div><div data-ff-css-scope="second"><span class="card" style="${second.inlineStyles[0]}">B</span></div>`);

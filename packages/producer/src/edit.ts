@@ -6,7 +6,7 @@ import { ATTRS, clipSourceTimeAt, clipTimelineTimeAt, findRoot, listPresets, loa
 import type { Composition, ResolvedClip } from "@frankframes/contract";
 import { HTML_NAMESPACE, TEXT_FORMAT_ATTR, TextFormatError, patchTextRuns, readTextFormats, rebaseTextRuns, validateTextRunBounds } from "./text-format.ts";
 import type { TextFormatEdit, TextRun } from "./text-format.ts";
-import { curveFrameWindow } from "./video-timing.ts";
+import { curveFrameWindow, visualSpeedCurve } from "./video-timing.ts";
 import { PORTRAIT_PANELS } from "./face-tracks.ts";
 
 interface P5Location {
@@ -287,7 +287,7 @@ export function annotateStudioLayers(source: string, prefix = "", startDepth = 0
     const summary = text.map((part) => part.text.trim()).filter(Boolean).join(" ").slice(0, 65);
     const className = attr(node, "class")?.trim().split(/\s+/).filter(Boolean).join(".");
     const name = attr(node, "data-ff-label") ?? "";
-    const background = !summary && node.nodeName === "div" && className?.split(".").some(part => /(?:^|[-_])fundo(?:$|[-_])/.test(part));
+    const background = !summary && node.nodeName === "div" && (attr(node, "data-ff-background") !== undefined || className?.split(".").some(part => /(?:^|[-_])fundo(?:$|[-_])/.test(part)));
     const untimedBackground = background && attr(node, "aria-hidden") === "true" && !authoredTiming;
     const label = name || (untimedBackground ? "Fundo" : clipId) ||
       summary || (background ? "Fundo" : className ? node.nodeName + "." + className : node.nodeName);
@@ -376,6 +376,16 @@ export function duplicateStudioLayer(source: string, ordinal: number): string {
   return source.slice(0, loc.endOffset) + source.slice(loc.startOffset, loc.endOffset) + source.slice(loc.endOffset);
 }
 
+const pureTranslatePx = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)px`;
+const translateFunction = new RegExp(String.raw`^translate\(\s*${pureTranslatePx}(?:\s*,\s*${pureTranslatePx})?\s*\)$`, "i");
+const translateAxisFunction = new RegExp(String.raw`^translate[XY]\(\s*${pureTranslatePx}\s*\)$`, "i");
+const translateProperty = new RegExp(String.raw`^${pureTranslatePx}(?:\s+${pureTranslatePx})?$`, "i");
+
+/** Deslocamento puro em px: move a caixa sem alterar a pintura do fundo separado. */
+function pureTranslation(property: string, value: string): boolean {
+  return property === "transform" ? translateFunction.test(value) || translateAxisFunction.test(value) : property === "translate" && translateProperty.test(value);
+}
+
 /** Analisa a cascata estática de cartões com múltiplas classes, recusando seletores ambíguos. */
 function separateMultiClassBackground(source: string, node: P5Node, nodes: P5Node[]): string | undefined {
   const loc = node.sourceCodeLocation;
@@ -383,8 +393,8 @@ function separateMultiClassBackground(source: string, node: P5Node, nodes: P5Nod
   const classes = new Set((attr(node, "class") ?? "").split(/\s+/).filter(Boolean));
   if (classes.size < 2 || nodes.some(n => n.nodeName === "link" || n.nodeName === "script" || n.attrs?.some(a => a.name.startsWith("on")))) return undefined;
   const values = new Map<string, { value: string; score: number; order: number }>();
-  let order = 0, unsafe = false;
-  const paints = new Set(["position", "background", "background-color", "border", "border-radius", "box-shadow"]);
+  let order = 0, unsafe = false, glassUnsafe = false;
+  const paints = new Set(["position", "background", "background-color", "border", "border-radius", "box-shadow", "backdrop-filter"]);
   const relevant = new Set([...paints, "animation", "animation-name", "transition", "filter", "backdrop-filter", "mix-blend-mode", "isolation", "z-index"]);
   for (const sheet of nodes.filter(n => n.nodeName === "style")) {
     const css = (sheet.childNodes ?? []).map(n => n.value ?? "").join("");
@@ -418,8 +428,11 @@ function separateMultiClassBackground(source: string, node: P5Node, nodes: P5Nod
         rule.block.children.forEach(decl => {
           if (decl.type !== "Declaration") { unsafe = true; return; }
           const property = decl.property.toLowerCase();
-          if (!relevant.has(property)) { if (/^(?:background|border|box-shadow|animation|transition|filter|mask|clip|mix-blend|isolation)/.test(property)) unsafe = true; return; }
           const value = generateCss(decl.value);
+          if (/^(?:opacity|transform|transform-origin|translate|rotate|scale|clip-path|mask(?:-.+)?)$/.test(property) &&
+              !pureTranslation(property, value) &&
+              !(property === "opacity" && /^(?:1(?:\.0+)?|100(?:\.0+)?%)$/.test(value))) glassUnsafe = true;
+          if (!relevant.has(property)) { if (/^(?:background|border|box-shadow|animation|transition|filter|mask|clip|mix-blend|isolation)/.test(property)) unsafe = true; return; }
           if (!paints.has(property) || /(?:var\(|url\(|currentcolor|inherit|initial|revert|unset)/i.test(value) || cssLexer.matchProperty(property, value).error) { unsafe = true; return; }
           const score = specificity + (decl.important ? 10000 : 0);
           const previous = values.get(property);
@@ -438,15 +451,16 @@ function separateMultiClassBackground(source: string, node: P5Node, nodes: P5Nod
   const border = get("border");
   const radius = get("border-radius");
   const shadow = get("box-shadow");
+  const backdrop = get("backdrop-filter");
   const borderMatch = border?.match(/^(\d+)px\s+solid\s+(.+)$/i);
   if (unsafe || (get("background") && get("background-color")) || !background ||
       !/^(?:#[0-9a-f]{3,8}|rgba?\([\d.,%\s]+\))$/i.test(background) ||
       !["absolute", "relative", "fixed"].includes(get("position") ?? "") ||
       (border && !borderMatch) || (radius && !/^\d+px$/i.test(radius)) ||
-      (shadow && /(?:var\(|url\(|currentcolor)/i.test(shadow))) return undefined;
+      (shadow && /(?:var\(|url\(|currentcolor)/i.test(shadow)) || (backdrop && (glassUnsafe || !/^blur\((?:\d+(?:\.\d+)?|\.\d+)px\)$/i.test(backdrop)))) return undefined;
   const size = borderMatch ? Number(borderMatch[1]) : 0;
-  const style = `all:initial!important;display:block!important;visibility:inherit!important;transform:none!important;opacity:1!important;position:absolute!important;left:-${size}px!important;top:-${size}px!important;width:calc(100% + ${size * 2}px)!important;height:calc(100% + ${size * 2}px)!important;box-sizing:border-box!important;z-index:-1!important;background-color:${background}!important${border ? `;border:${border}!important` : ""}${radius ? `;border-radius:${radius}!important` : ""}${shadow ? `;box-shadow:${shadow}!important` : ""}`;
-  const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: "background:transparent!important;border-color:transparent!important;box-shadow:none!important;isolation:isolate!important" } });
+  const style = `all:initial!important;display:block!important;visibility:inherit!important;transform:none!important;opacity:1!important;position:absolute!important;left:-${size}px!important;top:-${size}px!important;width:calc(100% + ${size * 2}px)!important;height:calc(100% + ${size * 2}px)!important;box-sizing:border-box!important;z-index:-1!important;background-color:${background}!important${border ? `;border:${border}!important` : ""}${radius ? `;border-radius:${radius}!important` : ""}${shadow ? `;box-shadow:${shadow}!important` : ""}${backdrop ? `;backdrop-filter:${backdrop}!important` : ""}`;
+  const replacements = attributeReplacements(source, loc.startTag, loc.attrs, { clipId: "", attributes: { style: `background:transparent!important;border-color:transparent!important;box-shadow:none!important;isolation:isolate!important${backdrop ? ";backdrop-filter:none!important" : ""}` } });
   replacements.push({ start: loc.startTag.endOffset, end: loc.startTag.endOffset, text: `<div data-ff-background="" data-ff-label="Fundo" aria-hidden="true" style="${escapeAttribute(style)}"></div>` });
   return applyReplacements(source, replacements);
 }
@@ -663,13 +677,94 @@ export function applyPatches(source: string, patches: ClipPatch[]): string {
 
 /** Preserva os relógios autorais quando uma edição altera a borda final. */
 export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
+  const phaseClip = flatten(loadComposition(source).clips).find(item => item.id === patch.clipId);
+  const phaseAttrs = patch.attributes;
+  let interpolationOffsetGenerated = false;
+  let interpolationWindowGenerated = false;
+  let reverseWindowGenerated = false;
+  let curveWindowGenerated = false;
+  let curveOffsetGenerated = false;
+  let stabilizationWindowGenerated = false;
+  if (phaseClip?.tag === "video" && phaseClip.videoStabilize !== undefined && !phaseClip.reversePlayback && !phaseClip.speedCurve && !phaseClip.frameInterpolation &&
+      phaseClip.fadeDuration === undefined && phaseAttrs && Object.hasOwn(phaseAttrs,"data-duration")) {
+    const duration=phaseAttrs["data-duration"]===null ? NaN : Number(phaseAttrs["data-duration"]);
+    const previous=phaseClip.start !== undefined && phaseClip.end !== undefined ? phaseClip.end-phaseClip.start : NaN;
+    if(!Number.isFinite(duration) || duration<=0 || !Number.isFinite(previous) || duration>previous ||
+       (duration<previous && (Object.keys(phaseAttrs).length!==1 || phaseClip.audioRole === "voice" || phaseClip.volumeExtensionKeyframes?.length || phaseClip.keyframes?.some(point=>point.volume!==undefined)))) {
+      throw new EditError("E_TRIM_UNSUPPORTED",`clip "${patch.clipId}": não foi possível preservar a janela de estabilização`);
+    }
+    if(duration<previous){
+      stabilizationWindowGenerated=true;
+      patch={...patch,attributes:{...phaseAttrs,"data-fade-elapsed":"0","data-fade-duration":String(Number(previous.toFixed(12)))}};
+    }
+  }
+  if (phaseClip?.tag === "video" && phaseClip.reversePlayback && phaseClip.speedCurve && !phaseClip.frameInterpolation && phaseAttrs && Object.hasOwn(phaseAttrs, "data-duration")) {
+    const duration = phaseAttrs["data-duration"] === null ? NaN : Number(phaseAttrs["data-duration"]);
+    const previous = phaseClip.start !== undefined && phaseClip.end !== undefined ? phaseClip.end - phaseClip.start : NaN;
+    const windowDuration = phaseClip.fadeDuration ?? previous;
+    const offset = phaseClip.offset + clipSourceTimeAt(previous, phaseClip.playbackRate, phaseClip.speedCurve) - clipSourceTimeAt(duration, phaseClip.playbackRate, phaseClip.speedCurve);
+    if (Object.keys(phaseAttrs).length !== 1 || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(previous) ||
+        !Number.isFinite(offset) || offset < 0 || !Number.isFinite(windowDuration) || (phaseClip.fadeElapsed ?? 0) + duration > windowDuration + 1e-9 ||
+        (phaseClip.fadeDuration === undefined && phaseClip.volumeExtensionKeyframes?.length)) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": não foi possível preservar a janela invertida da curva`);
+    }
+    curveWindowGenerated = phaseClip.fadeDuration === undefined;
+    curveOffsetGenerated = true;
+    patch = { ...patch, attributes: { ...phaseAttrs, "data-offset": String(Number(offset.toFixed(12))),
+      ...(curveWindowGenerated ? { "data-fade-elapsed": "0", "data-fade-duration": String(Number(windowDuration.toFixed(12))) } : {}) } };
+  }
+  if (phaseClip?.tag === "video" && phaseClip.reversePlayback && !phaseClip.speedCurve && !phaseClip.frameInterpolation &&
+      !phaseClip.videoPhase && phaseClip.fadeDuration === undefined && phaseAttrs && Object.hasOwn(phaseAttrs,"data-duration")) {
+    const duration = phaseAttrs["data-duration"] === null ? NaN : Number(phaseAttrs["data-duration"]);
+    const previous = phaseClip.start !== undefined && phaseClip.end !== undefined ? phaseClip.end - phaseClip.start : NaN;
+    const offset = phaseClip.offset + (previous - duration) * phaseClip.playbackRate;
+    if (Object.keys(phaseAttrs).length !== 1 || !Number.isFinite(duration) || duration <= 0 || !Number.isFinite(previous) || duration > previous ||
+        !Number.isFinite(offset) || offset < 0 || phaseClip.audioRole === "voice" || phaseClip.volumeExtensionKeyframes?.length || phaseClip.keyframes?.some(point => point.volume !== undefined)) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": não foi possível preservar a janela invertida`);
+    }
+    reverseWindowGenerated = true;
+    patch = { ...patch, attributes: { ...phaseAttrs, "data-offset": String(Number(offset.toFixed(12))),
+      "data-fade-elapsed": "0", "data-fade-duration": String(Number(previous.toFixed(12))),
+      "data-video-phase-elapsed": "0", "data-video-phase-duration": String(Number(previous.toFixed(12))) } };
+  }
+  if (phaseClip?.frameInterpolation && phaseClip.reversePlayback && phaseAttrs &&
+      Object.keys(phaseAttrs).length === 1 && Object.hasOwn(phaseAttrs, "data-duration")) {
+    const duration = phaseAttrs["data-duration"] === null ? NaN : Number(phaseAttrs["data-duration"]);
+    const previous = phaseClip.start !== undefined && phaseClip.end !== undefined ? phaseClip.end - phaseClip.start : NaN;
+    const offset = phaseClip.offset + (previous - duration) * phaseClip.playbackRate;
+    const windowDuration = phaseClip.fadeDuration ?? previous;
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(offset) || offset < 0 ||
+        !Number.isFinite(windowDuration) || (phaseClip.fadeElapsed ?? 0) + duration > windowDuration + 1e-9 ||
+        (phaseClip.fadeDuration === undefined && (phaseClip.audioRole === "voice" || phaseClip.volumeExtensionKeyframes?.length || phaseClip.keyframes?.some(point => point.volume !== undefined)))) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": borda final fora da janela de interpolação`);
+    }
+    interpolationWindowGenerated = phaseClip.fadeDuration === undefined;
+    patch = { ...patch, attributes: { ...phaseAttrs, "data-offset": String(Number(offset.toFixed(12))),
+      ...(interpolationWindowGenerated ? { "data-fade-elapsed": "0", "data-fade-duration": String(Number(windowDuration.toFixed(12))) } : {}) } };
+    interpolationOffsetGenerated = true;
+  } else if (phaseClip?.frameInterpolation && phaseClip.reversePlayback && phaseClip.fadeDuration === undefined && phaseAttrs && Object.hasOwn(phaseAttrs, "data-duration")) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": altere a duração isoladamente para preservar a janela de interpolação`);
+  }
+  if (phaseClip?.videoPhase && phaseAttrs && Object.hasOwn(phaseAttrs, "data-duration") &&
+      !["data-start", "data-offset", "data-playback-rate", "data-speed-curve", "data-playback-reverse", "data-frame-interpolation", "data-video-phase-elapsed", "data-video-phase-duration"].some(key => Object.hasOwn(phaseAttrs, key))) {
+    const duration = phaseAttrs["data-duration"] === null ? NaN : Number(phaseAttrs["data-duration"]);
+    const previous = phaseClip.start !== undefined && phaseClip.end !== undefined ? phaseClip.end - phaseClip.start : NaN;
+    const offset = phaseClip.offset + (phaseClip.reversePlayback ? (previous - duration) * phaseClip.playbackRate : 0);
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(offset) || offset < 0 ||
+        phaseClip.videoPhase.elapsed + duration > phaseClip.videoPhase.duration + 1e-9) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": borda final fora da janela visual original`);
+    }
+    patch = { ...patch, attributes: { ...phaseAttrs, "data-offset": String(Number(offset.toFixed(12))) } };
+  } else if (phaseClip?.videoPhase && phaseAttrs && ["data-duration", "data-offset", "data-playback-rate", "data-speed-curve", "data-playback-reverse", "data-frame-interpolation", "data-video-phase-elapsed", "data-video-phase-duration"].some(key => Object.hasOwn(phaseAttrs, key))) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${patch.clipId}": alteração incompatível com a fase visual preservada`);
+  }
   const applyChecked = (next: ClipPatch): string => {
     const result = applyPatches(source, [next]);
     const clip = flatten(loadComposition(result).clips).find(item => item.id === patch.clipId);
     const node = findClips(parseSource(result), patch.clipId)[0];
     const originalNode = findClips(parseSource(source), patch.clipId)[0];
     const alreadyAnchored = originalNode && attr(originalNode, "data-fade-duration") !== undefined;
-    if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined && !alreadyAnchored &&
+    if (clip?.isMedia && node && attr(node, "data-fade-duration") !== undefined && !alreadyAnchored && !interpolationWindowGenerated && !reverseWindowGenerated && !curveWindowGenerated && !stabilizationWindowGenerated &&
         (clip.playbackRate !== 1 || clip.keyframes?.some(point => point.volume !== undefined) || clip.volumeExtensionKeyframes?.length)) {
       throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": âncora de fade incompatível com automação de volume ou velocidade`);
     }
@@ -678,7 +773,22 @@ export function applyStudioClipPatch(source: string, patch: ClipPatch): string {
   const attrs = patch.attributes;
   if (attrs && ["data-duration", "data-offset", "data-playback-rate", "data-fade-in", "data-fade-out", "data-fade-duration", "data-fade-elapsed", "data-keyframes", "data-volume-keyframes", "data-volume-elapsed", "data-volume-window-start", "data-volume-window-duration", "data-volume-extension-keyframes", "data-audio-role"].some(key => Object.hasOwn(attrs, key))) {
     const clip = flatten(loadComposition(source).clips).find(item => item.id === patch.clipId);
-    if (clip?.fadeDuration !== undefined) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": edição incompatível com âncora de fade`);
+    const visualWindowOnly = clip?.videoPhase &&
+      Object.hasOwn(attrs, "data-duration") && Object.keys(attrs).every(key => ["data-duration", "data-offset"].includes(key));
+    const interpolatedWindowOnly = clip?.frameInterpolation && Object.hasOwn(attrs, "data-duration") &&
+      ((!clip.reversePlayback && Object.keys(attrs).length === 1) ||
+       (clip.reversePlayback && interpolationOffsetGenerated && Object.keys(attrs).every(key => ["data-duration", "data-offset"].includes(key))));
+    const curveWindowOnly = clip?.speedCurve && clip.reversePlayback && curveOffsetGenerated && Object.hasOwn(attrs, "data-duration") &&
+      Object.keys(attrs).every(key => ["data-duration", "data-offset"].includes(key));
+    const stabilizationWindowOnly = clip?.tag === "video" && clip.videoStabilize !== undefined && !clip.reversePlayback && !clip.speedCurve && !clip.frameInterpolation &&
+      Object.hasOwn(attrs, "data-duration") && Object.keys(attrs).length === 1;
+    const roleOnly = Object.hasOwn(attrs, "data-audio-role") && Object.keys(attrs).every(key => ["data-audio-role", "data-volume", "data-audio-eq"].includes(key));
+    if (clip?.fadeDuration !== undefined && (interpolatedWindowOnly || curveWindowOnly || stabilizationWindowOnly)) {
+      const duration = attrs["data-duration"] === null ? NaN : Number(attrs["data-duration"]);
+      if (!Number.isFinite(duration) || duration <= 0 || (clip.fadeElapsed ?? 0) + duration > clip.fadeDuration + 1e-9) {
+        throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": borda final fora da janela de interpolação`);
+      }
+    } else if (clip?.fadeDuration !== undefined && !visualWindowOnly && !roleOnly) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clip.id}": edição incompatível com âncora de fade`);
   }
   if (!attrs || !Object.hasOwn(attrs, "data-duration")) return applyChecked(patch);
   const composition = loadComposition(source);
@@ -927,13 +1037,13 @@ export function extractClipAudio(source: string, request: { clipId: string; newI
   const node = location.node;
   if (clip.tag !== "video" || clip.hasAudio !== true || !clip.mediaSrc || !attr(node, "src")) return fail("clip precisa ser vídeo com src e áudio habilitado");
   if (clip.isSubComposition || clip.children.length > 0 || (node.childNodes ?? []).some((child) => child.nodeName !== "#text" || (child.value ?? "").trim() !== "")) return fail("vídeo com filhos não é suportado");
-  if ((attr(node, "data-keyframes") !== undefined || attr(node, "data-volume-keyframes") !== undefined)) return fail("vídeo com keyframes não é suportado");
   if (composition.audioMixer?.some((item) => item.solo === true)) return fail("desative o solo no mixer antes de separar o áudio");
   const visual = composition.audioMixer?.find((item) => item.group === "visual" && item.track === clip.track);
   const audio = composition.audioMixer?.find((item) => item.group === "audio" && item.track === clip.track);
   if ((visual?.mute ? 0 : visual?.gain ?? 1) !== (audio?.mute ? 0 : audio?.gain ?? 1)) return fail("mixer das faixas visual e de áudio altera o ganho");
-  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-speed-curve", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-audio-eq", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-fade-source-padding", "data-audio-role", "data-track"];
-  const attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
+  const names = ["src", "data-start", "data-duration", "data-offset", "data-playback-rate", "data-speed-curve", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-volume-keyframes", "data-volume-elapsed", "data-volume-window-start", "data-volume-window-duration", "data-volume-extension-keyframes", "data-audio-eq", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "data-fade-source-padding", "data-audio-role", "data-track"];
+  let attrs = names.flatMap((name) => { const value = attr(node, name); return value === undefined ? [] : [` ${name}="${escapeAttribute(value)}"`]; }).join("");
+  if (clip.keyframes?.length && attr(node, "data-volume-keyframes") === undefined) attrs += ` data-volume-keyframes="${escapeAttribute(JSON.stringify(clip.keyframes))}"`;
   const element = `<audio data-clip-id="${escapeAttribute(newId)}"${attrs}></audio>`;
   const lineStart = source.lastIndexOf("\n", location.start - 1) + 1;
   const lead = source.slice(lineStart, location.start);
@@ -1086,15 +1196,22 @@ export function splitClip(source: string, request: SplitRequest): string {
       `corte em ${seconds(at)}s fora do clip "${clipId}" (${seconds(clip.start)}s a ${seconds(clip.end)}s)`,
     );
   }
+  let splitVideoPhase = clip.videoPhase;
+  if (clip.tag === "video" && !clip.freezeFrame && !clip.speedCurve && !clip.videoPhase && !clip.frameInterpolation) {
+    // O FPS da fonte pode diferir do da composição e só é conhecido na sondagem.
+    splitVideoPhase = { elapsed: 0, duration: clip.end - clip.start };
+  }
   const elapsed = clip.fadeElapsed ?? 0;
   const originalDuration = clip.fadeDuration ?? (clip.end - clip.start);
   const insideFade = (clip.fadeIn !== undefined && elapsed + at - clip.start < clip.fadeIn) ||
     (clip.fadeOut !== undefined && elapsed + at - clip.start > Math.max(0, originalDuration - clip.fadeOut));
   const roleWindow = clip.audioRole === "music" || clip.audioRole === "voice";
-  const needsWindow = roleWindow || insideFade || clip.fadeDuration !== undefined ||
+  const retimedWindow = (clip.tag === "audio" || clip.tag === "video") && (clip.playbackRate !== 1 || clip.speedCurve !== undefined);
+  const stabilizationWindow = clip.tag === "video" && clip.videoStabilize !== undefined && !clip.reversePlayback && !clip.speedCurve;
+  const needsWindow = roleWindow || retimedWindow || stabilizationWindow || insideFade || clip.fadeDuration !== undefined || splitVideoPhase !== undefined ||
     (clip.fadeOut !== undefined && at - clip.start < clip.fadeOut) ||
     (clip.fadeIn !== undefined && clip.end - at < clip.fadeIn);
-  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (roleWindow || clip.fadeIn !== undefined || clip.fadeOut !== undefined);
+  const anchored = needsWindow && (clip.tag === "audio" || clip.tag === "video") && (roleWindow || retimedWindow || stabilizationWindow || clip.fadeIn !== undefined || clip.fadeOut !== undefined || clip.fadeDuration !== undefined || splitVideoPhase !== undefined);
   if ((insideFade || clip.fadeDuration !== undefined) && !anchored) {
     throw new EditError("E_SPLIT_UNSUPPORTED", `clip "${clipId}": corte dentro de fade com velocidade ou automação: comportamento não comprovado`);
   }
@@ -1105,44 +1222,50 @@ export function splitClip(source: string, request: SplitRequest): string {
   const referrers = referrersOf(all, new Set([clipId]), source, "E_SPLIT_UNSUPPORTED");
 
   const first = at - clip.start;
+  const splitSeconds = (value: number) => String(Number(value.toFixed(12)));
+  const splitRefSuffix = (offset: number) => offset > 0 ? ` + ${splitSeconds(offset)}` : offset < 0 ? ` - ${splitSeconds(-offset)}` : "";
   const splitIncoming = incoming && partner?.end !== undefined && at < partner.end;
   const copyAttributes: Record<string, string | null> = {
     "data-clip-id": newId,
     "data-start": clipId,
-    "data-duration": seconds(clip.end - at),
+    "data-duration": splitSeconds(clip.end - at),
     "data-fade-in": null,
     "data-transition": null,
     "data-transition-duration": null,
     "data-transition-elapsed": null,
     "data-transition-partner-trim-offset": null,
   };
+  if (splitVideoPhase) {
+    copyAttributes["data-video-phase-elapsed"] = String(Number((splitVideoPhase.elapsed + first).toFixed(12)));
+    copyAttributes["data-video-phase-duration"] = String(splitVideoPhase.duration);
+  }
   if (splitIncoming && partnerId !== undefined && partner?.end !== undefined) {
     const overlap = partner.end - clip.start;
     const transitionElapsed = clip.transitionElapsed ?? 0;
-    copyAttributes["data-start"] = `${partnerId}${refSuffix(-(partner.end - at))}`;
+    copyAttributes["data-start"] = `${partnerId}${splitRefSuffix(-(partner.end - at))}`;
     copyAttributes["data-transition"] = attr(originalNode, "data-transition")!;
-    copyAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? overlap);
-    copyAttributes["data-transition-elapsed"] = seconds(transitionElapsed + first);
+    copyAttributes["data-transition-duration"] = splitSeconds(clip.transitionDuration ?? overlap);
+    copyAttributes["data-transition-elapsed"] = splitSeconds(transitionElapsed + first);
     if (clip.transitionPartnerTrimOffset !== undefined && clip.transitionPartnerTrimOffset > first) {
-      copyAttributes["data-transition-partner-trim-offset"] = seconds(clip.transitionPartnerTrimOffset - first);
+      copyAttributes["data-transition-partner-trim-offset"] = splitSeconds(clip.transitionPartnerTrimOffset - first);
     }
   }
   if (anchored) {
-    copyAttributes["data-fade-in"] = attr(originalNode, "data-fade-in") ?? null;
-    copyAttributes["data-fade-elapsed"] = seconds(elapsed + first);
-    copyAttributes["data-fade-duration"] = seconds(originalDuration);
+    copyAttributes["data-fade-in"] = clip.fadeIn !== undefined && elapsed + first < clip.fadeIn ? attr(originalNode, "data-fade-in") ?? null : null;
+    copyAttributes["data-fade-elapsed"] = splitSeconds(elapsed + first);
+    copyAttributes["data-fade-duration"] = splitSeconds(originalDuration);
   }
   if (composition.motion[clipId] !== undefined) {
-    copyAttributes["data-animation-elapsed"] = seconds((clip.animationElapsed ?? 0) + first);
-    copyAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+    copyAttributes["data-animation-elapsed"] = splitSeconds((clip.animationElapsed ?? 0) + first);
+    copyAttributes["data-animation-duration"] = splitSeconds(clip.animationDuration ?? (clip.end - clip.start));
   }
   if (clip.keyframes !== undefined) {
-    copyAttributes["data-volume-elapsed"] = seconds((clip.volumeElapsed ?? 0) + first);
-    copyAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
-    copyAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
+    copyAttributes["data-volume-elapsed"] = splitSeconds((clip.volumeElapsed ?? 0) + first);
+    copyAttributes["data-volume-window-start"] = splitSeconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    copyAttributes["data-volume-window-duration"] = splitSeconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
   const sourceAt = (time: number) => clipSourceTimeAt(time, clip.playbackRate, clip.speedCurve);
-  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame && !clip.reversePlayback) copyAttributes["data-offset"] = seconds(clip.offset + sourceAt(first));
+  if ((clip.tag === "video" || clip.tag === "audio") && !clip.freezeFrame && !clip.reversePlayback) copyAttributes["data-offset"] = splitSeconds(clip.offset + sourceAt(first));
   if (clip.speedCurve) copyAttributes["data-speed-curve"] = JSON.stringify({ ...clip.speedCurve, elapsed: clip.speedCurve.elapsed + first });
   const copy = applyPatches(source.slice(location.start, location.end), [{ clipId, attributes: copyAttributes,
     ...(clip.speedCurve ? { singleQuoted: ["data-speed-curve"] } : {}) }]);
@@ -1152,34 +1275,38 @@ export function splitClip(source: string, request: SplitRequest): string {
   const separator = /^[ \t]*$/.test(lead) ? `\n${lead}` : "";
   const inserted = source.slice(0, location.end) + separator + copy + source.slice(location.end);
 
-  const firstAttributes: Record<string, string | null> = { "data-duration": seconds(first), "data-fade-out": null };
-  if (clip.reversePlayback) firstAttributes["data-offset"] = seconds(clip.offset + (clip.speedCurve ? sourceAt(clip.end - clip.start) - sourceAt(first) : (clip.end - at) * clip.playbackRate));
+  const firstAttributes: Record<string, string | null> = { "data-duration": splitSeconds(first), "data-fade-out": null };
+  if (splitVideoPhase) {
+    firstAttributes["data-video-phase-elapsed"] = String(splitVideoPhase.elapsed);
+    firstAttributes["data-video-phase-duration"] = String(splitVideoPhase.duration);
+  }
+  if (clip.reversePlayback) firstAttributes["data-offset"] = splitSeconds(clip.offset + (clip.speedCurve ? sourceAt(clip.end - clip.start) - sourceAt(first) : (clip.end - at) * clip.playbackRate));
   if (splitIncoming && partner?.end !== undefined) {
-    firstAttributes["data-transition-duration"] = seconds(clip.transitionDuration ?? (partner.end - clip.start));
-    firstAttributes["data-transition-elapsed"] = seconds(clip.transitionElapsed ?? 0);
+    firstAttributes["data-transition-duration"] = splitSeconds(clip.transitionDuration ?? (partner.end - clip.start));
+    firstAttributes["data-transition-elapsed"] = splitSeconds(clip.transitionElapsed ?? 0);
   }
   if (anchored) {
-    firstAttributes["data-fade-out"] = attr(originalNode, "data-fade-out") ?? null;
-    firstAttributes["data-fade-elapsed"] = seconds(elapsed);
-    firstAttributes["data-fade-duration"] = seconds(originalDuration);
+    firstAttributes["data-fade-out"] = clip.fadeOut !== undefined && elapsed + first > Math.max(0, originalDuration - clip.fadeOut) ? attr(originalNode, "data-fade-out") ?? null : null;
+    firstAttributes["data-fade-elapsed"] = splitSeconds(elapsed);
+    firstAttributes["data-fade-duration"] = splitSeconds(originalDuration);
   }
   if (composition.motion[clipId] !== undefined) {
-    firstAttributes["data-animation-elapsed"] = seconds(clip.animationElapsed ?? 0);
-    firstAttributes["data-animation-duration"] = seconds(clip.animationDuration ?? (clip.end - clip.start));
+    firstAttributes["data-animation-elapsed"] = splitSeconds(clip.animationElapsed ?? 0);
+    firstAttributes["data-animation-duration"] = splitSeconds(clip.animationDuration ?? (clip.end - clip.start));
   }
   if (clip.keyframes !== undefined) {
-    firstAttributes["data-volume-window-start"] = seconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
-    firstAttributes["data-volume-window-duration"] = seconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
+    firstAttributes["data-volume-window-start"] = splitSeconds(clip.volumeWindowStart ?? clip.volumeElapsed ?? 0);
+    firstAttributes["data-volume-window-duration"] = splitSeconds(clip.volumeWindowDuration ?? (clip.end - clip.start));
   }
   const patches: ClipPatch[] = [{ clipId, attributes: firstAttributes }];
   for (const referrer of referrers) {
     const offset = referrer.startExpr.kind === "reference" ? referrer.startExpr.offset : 0;
-    const attributes: Record<string, string | null> = { "data-start": `${newId}${refSuffix(offset)}` };
+    const attributes: Record<string, string | null> = { "data-start": `${newId}${splitRefSuffix(offset)}` };
     if (splitOutgoing.includes(referrer)) {
-      attributes["data-transition-duration"] = seconds(referrer.transitionDuration ?? -offset);
-      attributes["data-transition-elapsed"] = seconds(referrer.transitionElapsed ?? 0);
+      attributes["data-transition-duration"] = splitSeconds(referrer.transitionDuration ?? -offset);
+      attributes["data-transition-elapsed"] = splitSeconds(referrer.transitionElapsed ?? 0);
       if (referrer.transitionPartnerTrimOffset !== undefined && referrer.start !== undefined) {
-        attributes["data-transition-partner-trim-offset"] = seconds(at - referrer.start);
+        attributes["data-transition-partner-trim-offset"] = splitSeconds(at - referrer.start);
       }
     }
     patches.push({ clipId: referrer.id, attributes });
@@ -1408,10 +1535,26 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   }
   const delta = start - clip.start;
   if (delta === 0) return source;
-  if (clip.tag === "video" && clip.reversePlayback && !clip.speedCurve) {
-    const advance = delta * clip.playbackRate * composition.fps.num / composition.fps.den;
-    if (clip.frameInterpolation || Math.abs(advance - Math.round(advance)) > 1e-8) {
-      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": o aparo de vídeo invertido cairia entre quadros da fonte; escolha outro ponto ou use uma curva de velocidade`);
+  if (delta < 0 && clip.hasAudio && clip.fadeDuration === undefined && (clip.playbackRate !== 1 || clip.speedCurve !== undefined) &&
+      (!clip.videoPhase || clip.videoPhase.elapsed + delta < -1e-9) &&
+      (clip.reversePlayback || clip.offset + clipSourceTimeAt(delta, clip.playbackRate, clip.speedCurve) >= -1e-9)) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": extensão de áudio com velocidade alterada ainda não preserva a referência original`);
+  }
+  if (delta < 0 && clip.videoStabilize && (!clip.videoPhase || clip.videoPhase.elapsed + delta < -1e-9) &&
+      (clip.reversePlayback || clip.offset + clipSourceTimeAt(delta, clip.playbackRate, clip.speedCurve) >= -1e-9)) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": extensão anterior à janela de estabilização ainda não preserva a trajetória`);
+  }
+  if (clip.frameInterpolation && delta < 0 && clip.fadeDuration === undefined) {
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há janela de interpolação anterior ao início original`);
+  }
+  let nextVideoPhase = clip.videoPhase;
+  if (clip.tag === "video" && !clip.freezeFrame && !clip.speedCurve && !clip.frameInterpolation) {
+    if (nextVideoPhase || delta > 0 || !clip.reversePlayback) {
+      const elapsed = (nextVideoPhase?.elapsed ?? 0) + delta;
+      if (elapsed < -1e-9 && clip.reversePlayback) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há fase visual anterior ao início original`);
+      nextVideoPhase = { elapsed: clip.reversePlayback ? Math.max(0, elapsed) : elapsed, duration: nextVideoPhase?.duration ?? clip.end - clip.start };
+    } else if (delta < 0) {
+      throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não há fase visual anterior ao início original`);
     }
   }
   if (delta !== 0 && clip.keyframes !== undefined) {
@@ -1432,15 +1575,42 @@ export function trimClipStart(source: string, request: TrimStartRequest): string
   const media = clip.tag === "video" || clip.tag === "audio";
   const crossesFade = media && clip.fadeDuration === undefined && delta !== 0 && ((clip.fadeIn !== undefined && clip.fadeIn > 0 && delta < clip.fadeIn) ||
       (clip.fadeOut !== undefined && clip.fadeOut > 0 && (clip.fadeOut > clip.end - clip.start || start > clip.end - clip.fadeOut)));
-  const anchorNewFade = crossesFade && delta > 0 && !clip.freezeFrame &&
-    (!clip.reversePlayback || clip.tag === "audio" || clip.speedCurve !== undefined) &&
-    !clip.volumeExtensionKeyframes?.length && clip.audioRole !== "voice";
+  const anchorReverseAudio = media && clip.hasAudio && clip.reversePlayback && !clip.speedCurve && clip.fadeDuration === undefined && delta > 0 && !clip.fadeIn && !clip.fadeOut;
+  const anchorRetimedAudio = media && clip.hasAudio && !clip.reversePlayback && !clip.speedCurve && clip.playbackRate !== 1 && clip.fadeDuration === undefined && delta > 0;
+  const anchorInterpolation = clip.frameInterpolation !== undefined && clip.fadeDuration === undefined && delta > 0;
+  const anchorStabilization = clip.tag === "video" && clip.videoStabilize !== undefined && !clip.frameInterpolation && !clip.reversePlayback && !clip.speedCurve &&
+    clip.fadeDuration === undefined && delta > 0 && !clip.volumeExtensionKeyframes?.length;
+  if (clip.tag === "video" && clip.videoStabilize !== undefined && !clip.frameInterpolation && !clip.reversePlayback && !clip.speedCurve &&
+      clip.fadeDuration === undefined && delta > 0 && !anchorStabilization)
+    throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": não foi possível preservar a janela de estabilização neste aparo`);
+  const anchorNewFade = (crossesFade || anchorReverseAudio || anchorRetimedAudio || anchorInterpolation || anchorStabilization) && delta > 0 && !clip.freezeFrame &&
+    (!clip.reversePlayback || clip.tag === "audio" || clip.speedCurve !== undefined || nextVideoPhase !== undefined || anchorReverseAudio || anchorInterpolation) &&
+    !clip.volumeExtensionKeyframes?.length && (clip.audioRole !== "voice" || anchorStabilization || anchorRetimedAudio || (clip.tag === "video" && clip.reversePlayback && clip.speedCurve !== undefined));
   if (crossesFade && !anchorNewFade) {
     throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": aparo atravessa ou desloca fade de áudio; ajuste o fade antes de aparar`);
   }
+  if (anchorReverseAudio && !anchorNewFade) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": janela de áudio invertido não comprovada`);
+  if (anchorRetimedAudio && !anchorNewFade) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": janela de áudio acelerado não comprovada`);
+  if (anchorInterpolation && !anchorNewFade) throw new EditError("E_TRIM_UNSUPPORTED", `clip "${clipId}": janela de interpolação não comprovada`);
   const preciseSeconds = (value: number) => value.toFixed(12).replace(/\.?0+$/, "");
   const attributes: Record<string, string | null> = { "data-duration": preciseSeconds(clip.end - start) };
+  if (nextVideoPhase && preciseSeconds(nextVideoPhase.elapsed) === "0" &&
+      preciseSeconds(clip.end - start) === preciseSeconds(nextVideoPhase.duration)) {
+    attributes["data-video-phase-elapsed"] = null;
+    attributes["data-video-phase-duration"] = null;
+  } else if (nextVideoPhase) {
+    attributes["data-video-phase-elapsed"] = preciseSeconds(nextVideoPhase.elapsed);
+    attributes["data-video-phase-duration"] = preciseSeconds(nextVideoPhase.duration);
+  }
   if (delta !== 0 && clip.fadeDuration !== undefined) attributes["data-fade-elapsed"] = preciseSeconds(Math.max(0, fadeElapsed));
+  if (clip.videoPhase && clip.fadeDuration !== undefined && !clip.fadeIn && !clip.fadeOut &&
+      clip.audioRole === undefined && clip.keyframes === undefined && !clip.volumeExtensionKeyframes?.length &&
+      preciseSeconds(clip.fadeDuration) === preciseSeconds(clip.videoPhase.duration) &&
+      preciseSeconds(clip.fadeElapsed ?? 0) === preciseSeconds(clip.videoPhase.elapsed) &&
+      preciseSeconds(Math.max(0, fadeElapsed)) === "0" && preciseSeconds(clip.end - start) === preciseSeconds(clip.fadeDuration)) {
+    attributes["data-fade-elapsed"] = null;
+    attributes["data-fade-duration"] = null;
+  }
   if (anchorNewFade) {
     attributes["data-fade-elapsed"] = preciseSeconds(delta);
     attributes["data-fade-duration"] = preciseSeconds(clip.end - clip.start);
@@ -1716,6 +1886,8 @@ export function duplicateLinkedClips(source: string, request: {
   groupId: string;
   newGroupId: string;
   newIds: ReadonlyMap<string, string>;
+  /** Início do grupo copiado; omitido duplica após o último membro. */
+  at?: number;
 }): DuplicateResult {
   const fail = (message: string): never => { throw new EditError("E_COPY_UNSUPPORTED", message); };
   const members = linkedClipMembers(source, request.groupId);
@@ -1736,7 +1908,8 @@ export function duplicateLinkedClips(source: string, request: {
   if (roots.some(clip => clip.start === undefined || clip.end === undefined)) return fail("todos os membros precisam de início e fim resolvidos");
   const start = Math.min(...roots.map(clip => clip.start!));
   const end = Math.max(...roots.map(clip => clip.end!));
-  const delta = end - start;
+  if (request.at !== undefined && (!Number.isFinite(request.at) || request.at < 0)) return fail("início da cópia precisa ser um número não negativo");
+  const delta = request.at === undefined ? end - start : request.at - start;
   if (composition.duration.kind === "authored" && end + delta - composition.duration.seconds > 1e-12) {
     return fail("a cópia ultrapassaria a duração fixa. Aumente a duração no painel Composição ou escolha duração derivada.");
   }
@@ -1846,6 +2019,7 @@ export function setPlaybackDirection(source: string, clipId: string, reverse: bo
   const group = links.get(clipId);
   const members = group ? composition.clips.filter(clip => links.get(clip.id) === group) : [selected];
   for (const clip of members) {
+    if (clip.videoPhase && Boolean(clip.reversePlayback) !== reverse) throw new EditError("E_MEDIA_REVERSE_INVALID", `"${clip.id}" possui fase visual preservada; alteração de direção ainda não é suportada`);
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.freezeFrame || clip.isSubComposition || !clip.mediaSrc ||
         clip.authoredDuration === undefined || clip.start === undefined || clip.end === undefined) {
       throw new EditError("E_MEDIA_REVERSE_INVALID", `"${clip.id}" precisa ser mídia com duração explícita e sem congelamento`);
@@ -1878,6 +2052,7 @@ export function setSpeedCurve(source: string, clipId: string, points: unknown): 
   const members = group ? composition.clips.filter(clip => links.get(clip.id) === group) : [selected];
   const patches: ClipPatch[] = [];
   for (const clip of members) {
+    if (clip.videoPhase) throw new EditError(code, `"${clip.id}" possui fase visual preservada; alteração da curva ainda não é suportada.`);
     if ((clip.tag !== "audio" && clip.tag !== "video") || clip.freezeFrame || clip.isSubComposition || !clip.mediaSrc ||
         clip.authoredDuration === undefined || clip.start === undefined || clip.end === undefined ||
         selected.start === undefined || selected.end === undefined ||
@@ -1992,7 +2167,8 @@ export function insertFreezeFrame(source: string, clipId: string, frame: number,
   const freezeId = freshId();
   const resume = roots.get(resumeId)!;
   const resumeDuration = resume.end! - resume.start!;
-  const freezeWindow = resume.speedCurve && curveFrameWindow(resumeDuration, resume.offset, resume.speedCurve, resume.reversePlayback === true, composition.fps);
+  const freezeCurve = visualSpeedCurve(resume);
+  const freezeWindow = freezeCurve && curveFrameWindow(resumeDuration, resume.offset, freezeCurve, resume.reversePlayback === true, composition.fps);
   const holdOffset = freezeWindow ? seconds((resume.reversePlayback ? freezeWindow.last : freezeWindow.first) * frameSeconds) : resume.reversePlayback ?
     seconds((Math.round(resume.offset / frameSeconds) + Math.max(0, Math.ceil(resumeDuration * resume.playbackRate / frameSeconds - 1e-9) - 1)) * frameSeconds) : undefined;
   next = duplicateClip(next, { clipId: resumeId, at, newId: freezeId }).source;
@@ -2000,7 +2176,7 @@ export function insertFreezeFrame(source: string, clipId: string, frame: number,
   next = applyPatches(next, [{ clipId: freezeId, attributes: {
     "data-freeze-frame": "true", "data-duration": seconds(length), "data-has-audio": "false", "data-ff-link-group": null,
     ...(holdOffset === undefined ? {} : { "data-offset": holdOffset }),
-    "data-playback-reverse": null, "data-speed-curve": null,
+    "data-playback-reverse": null, "data-speed-curve": null, "data-video-phase-elapsed": null, "data-video-phase-duration": null,
     "data-frame-interpolation": null, "data-video-stabilize": null, "data-audio-role": null,
     "data-fade-in": null, "data-fade-out": null, "data-fade-elapsed": null, "data-fade-duration": null,
     "data-fade-source-padding": null,
@@ -2111,11 +2287,11 @@ export function removeTimelineInterval(source: string, start: number, end: numbe
   for (const clip of remaining.clips) {
     const target = plans.get(clip.id)!;
     if (retimedHosts.has(clip.id) && intersects(clip)) {
-      patches.push({ clipId: clip.id, attributes: { "data-duration": seconds(target.end - target.start) } });
+      patches.push({ clipId: clip.id, attributes: { "data-duration": copyTime(target.end - target.start) } });
     }
     const expr = clip.startExpr;
     if (expr.kind === "absolute") {
-      if (Math.abs(target.start - clip.start!) > epsilon) patches.push({ clipId: clip.id, attributes: { "data-start": seconds(target.start) } });
+      if (Math.abs(target.start - clip.start!) > epsilon) patches.push({ clipId: clip.id, attributes: { "data-start": copyTime(target.start) } });
       continue;
     }
     const reference = plans.get(expr.refId);
@@ -2125,7 +2301,7 @@ export function removeTimelineInterval(source: string, start: number, end: numbe
     }
     const offset = target.start - reference.end;
     if (Math.abs(offset - expr.offset) > epsilon) {
-      patches.push({ clipId: clip.id, attributes: { "data-start": `${expr.refId}${refSuffix(offset)}` } });
+      patches.push({ clipId: clip.id, attributes: { "data-start": copyTimeReference(expr.refId, offset) } });
     }
   }
   result = applyPatches(result, patches);

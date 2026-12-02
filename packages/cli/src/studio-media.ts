@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, open, rename, stat, lstat, unlink } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { fileSha256, probeDuration, probeVideo, resolveChrome } from "@frankframes/engine";
+import { fileSha256, probeVideoWithAudio, resolveChrome } from "@frankframes/engine";
 import puppeteer from "puppeteer-core";
 import type { VideoOrientation } from "@frankframes/engine";
 
@@ -156,6 +156,8 @@ export interface MeasuredMedia {
   duration: number;
   /** Só vídeo: rotação e dimensões de exibição (EDT-86), as mesmas que o render usa. */
   orientation?: VideoOrientation;
+  /** Duração da primeira faixa de áudio embutida, quando informada pela mídia. */
+  audioDuration?: number;
 }
 
 /**
@@ -236,13 +238,17 @@ export async function measureMedia(ffprobe: string, file: string, kind: MediaKin
     } finally { if (acquired) release(); else void previous.then(release); }
   }
   if (kind === "audio") {
-    const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "--", file], { signal });
-    const result = JSON.parse(stdout) as { streams?: unknown[] };
+    const { stdout } = await promisify(execFile)(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index,duration:format=duration", "-of", "json", "--", file], { signal });
+    const result = JSON.parse(stdout) as { streams?: Array<{duration?:string}>; format?: {duration?:string} };
     if (!Array.isArray(result.streams) || result.streams.length === 0) throw new Error("arquivo não contém faixa de áudio; escolha uma fonte de áudio válida");
-    return { duration: await probeDuration(ffprobe, file, signal) };
+    const streamDuration = Number(result.streams[0]?.duration);
+    const duration = Number(Number.isFinite(streamDuration) && streamDuration > 0 ? result.streams[0]?.duration : result.format?.duration);
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error("duração da faixa de áudio inválida");
+    return { duration };
   }
-  const { duration, rotation, mirrored, displayWidth, displayHeight } = await probeVideo(ffprobe, file, signal);
-  return { duration, orientation: { rotation, mirrored, displayWidth, displayHeight } };
+  const probe = await probeVideoWithAudio(ffprobe, file, signal);
+  const { duration, rotation, mirrored, displayWidth, displayHeight } = probe.video;
+  return { duration, orientation: { rotation, mirrored, displayWidth, displayHeight }, ...(probe.audioDuration === undefined ? {} : { audioDuration: probe.audioDuration }) };
 }
 
 function escapeAttribute(value: string): string {

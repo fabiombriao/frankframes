@@ -3,11 +3,43 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
-import { CEF_FRAME_LIMIT, CEF_RGB24_FRAME_LIMIT, cefFrameLimit, cefMetadataReader, CefTerminationError, cefProgressLines, requireCefTermination, runCef } from "../src/cef-render.ts";
+import { CEF_FRAME_LIMIT, CEF_RGB24_FRAME_LIMIT, cefFrameLimit, cefMetadataReader, CefTerminationError, cefProgressLines, requireCefTermination, renderCefLayers, runCef } from "../src/cef-render.ts";
+
+test("espera experimental recusa helper antigo antes de iniciar captura", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-defer-compat-"));
+  const previous = process.env.FRANKFRAMES_CEF_DEFER_SETTLE;
+  const previousSettle = process.env.FRANKFRAMES_CEF_SETTLE_FRAMES;
+  try {
+    await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
+    const helper = join(root, "helper.js");
+    await writeFile(helper, 'console.log("FF_CEF_MARKER_RGB24_V1")');
+    process.env.FRANKFRAMES_CEF_DEFER_SETTLE = "1";
+    delete process.env.FRANKFRAMES_CEF_SETTLE_FRAMES;
+    await assert.rejects(renderCefLayers({ executable: helper, total: 1, sparse: true,
+      sources: [{}], viewport: { width: 1, height: 1 }, fps: { num: 30, den: 1 } } as Parameters<typeof renderCefLayers>[0]),
+      /atualize o helper CEF para usar a espera experimental/);
+  } finally {
+    if (previous === undefined) delete process.env.FRANKFRAMES_CEF_DEFER_SETTLE; else process.env.FRANKFRAMES_CEF_DEFER_SETTLE = previous;
+    if (previousSettle === undefined) delete process.env.FRANKFRAMES_CEF_SETTLE_FRAMES; else process.env.FRANKFRAMES_CEF_SETTLE_FRAMES = previousSettle;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CEF recusa shader que falhou mesmo quando o processo retorna sucesso", async () => {
+  const root=await mkdtemp(join(tmpdir(),"ff-cef-shader-error-"));
+  try {
+    await copyFile(process.execPath,join(root,"ff-cef-supervisor.exe"));
+    const helper=join(root,"helper.js");
+    await writeFile(helper,"process.stderr.write(\"shaderc compile status 'error' (2 errors)\\nFailed executing hook, disabling\\n\")");
+    await assert.rejects(runCef(helper,[],root,5000),/shader/i);
+    await writeFile(helper,"process.stderr.write('shaderc compile status success (0 errors, 0 warnings)\\n')");
+    await assert.doesNotReject(runCef(helper,[],root,5000));
+  } finally {await rm(root,{recursive:true,force:true});}
+});
 
 test("trace incremental grava exatamente as linhas fragmentadas", async () => {
   const root = await mkdtemp(join(tmpdir(), "ff-cef-trace-"));
@@ -96,11 +128,37 @@ test("cancelamento real após textura CEF Vulkan libera o diretório", { timeout
     await closed;
     assert.match(error, /(?:^|\r?\n)FF_CEF_JOB_TERMINATED_V1(?:\r?\n|$)/);
     assert.doesNotMatch(output + error, /OnPaint|software callbacks=[1-9]/i);
+    assert.equal((await readdir(root)).filter(name => /^cef-root-\d+-\d+$/.test(name)).length, 1, "CEF deve usar raiz de cache exclusiva dentro da pasta de trabalho");
     await rm(root, { recursive: true });
   } finally {
     child.stdin.end();
     await new Promise<void>((done) => server.close(() => done()));
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CEF cria raízes distintas para execuções sucessivas no mesmo diretório", { timeout: 45000 }, async t => {
+  if (process.platform !== "win32") return t.skip("CEF Vulkan disponível neste aceite apenas no Windows");
+  const executable = process.env.FRANKFRAMES_CEF_TEST_EXE;
+  if (!executable) return t.skip("informe FRANKFRAMES_CEF_TEST_EXE para executar o aceite GPU");
+  const root = await mkdtemp(join(tmpdir(), "ff-cef-raízes-"));
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end(req.url === "/page" ? `<body style="background:#39c"><script>window.__ff={ready:Promise.resolve(),seek:async()=>{},settle:async()=>{}};window.__ffCefProbeInspect=()=>({});</script>` : `<style>body{margin:0}iframe{border:0}</style><iframe id="composition" src="/page" width="64" height="64"></iframe>`);
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as {port:number}).port;
+  try {
+    for (let i = 0; i < 2; i++) {
+      const result = await runCef(executable, [`http://127.0.0.1:${port}/`, "64", "64", "1", "30", "1"], root, 15000);
+      assert.match(result.stdout, /frames=1 .*software=0/);
+      const roots = (await readdir(root)).filter(name => /^cef-root-\d+-\d+$/.test(name));
+      assert.equal(roots.length, i + 1);
+      for (const name of roots) assert.ok((await readdir(join(root, name))).length > 0, `raiz CEF vazia: ${name}`);
+    }
+  } finally {
+    await new Promise<void>(done => server.close(() => done()));
+    await rm(root, {recursive:true, force:true});
   }
 });
 
@@ -178,13 +236,15 @@ test("falha no callback encerra supervisor e preserva o erro", { timeout: 10000 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("limite de stdout interrompe supervisor e conserva diagnóstico", { timeout: 20000 }, async () => {
+test("limite de stdout interrompe supervisor e conserva diagnóstico", { timeout: 90000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "ff-cef-limit-"));
   try {
     await copyFile(process.execPath, join(root, "ff-cef-supervisor.exe"));
     const helper = join(root, "helper.js");
     await writeFile(helper, `const chunk = 'x'.repeat(1024*1024); let n=0; function send() { while(n++ < 70) if (!process.stdout.write(chunk)) return process.stdout.once('drain', send); } process.stdin.resume(); process.stdin.on('end', () => { console.error('diagnostico\\nFF_CEF_JOB_TERMINATED_V1'); process.exit(0); }); send();`);
-    await assert.rejects(runCef(helper, [], root, 15000), (error: any) => /limite|código/.test(error.message) && /diagnostico/.test(error.stderr));
+    // A cópia do binário e o fluxo de 70 MiB levam ~14 s isolados; com a máquina carregada, 15 s apertava
+    // antes do limite de stdout ser atingido. O prazo maior mantém o cenário do limite, não o de timeout.
+    await assert.rejects(runCef(helper, [], root, 60000), (error: any) => /limite|código/.test(error.message) && /diagnostico/.test(error.stderr));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

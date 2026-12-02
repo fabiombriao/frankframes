@@ -131,12 +131,17 @@ export const MEDIA_SHIM_SOURCE = `(() => {
         box = video.getBoundingClientRect();
       }
 
-      const img = document.createElement("img");
+      const img = document.createElement(clip.videoProxy ? "video" : "img");
       if (manifest.layered) {
         const size = clip.orientation;
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size.displayWidth +
           '" height="' + size.displayHeight + '"/>';
         img.src = "data:image/svg+xml," + encodeURIComponent(svg);
+      } else if (clip.videoProxy) {
+        img.muted = true;
+        img.playsInline = true;
+        img.preload = "auto";
+        img.src = "/__ff_media/" + clip.dir + "/proxy.mp4";
       } else {
         img.src = "/__ff_media/" + clip.dir + "/000000.jpg";
       }
@@ -201,19 +206,40 @@ export const MEDIA_SHIM_SOURCE = `(() => {
     for (const entry of entries) {
       const local = seconds - entry.clip.start;
       const curve = entry.clip.speedCurve;
-      const raw = entry.clip.freezeFrame ? 0 : curve ?
+      const proxy = entry.clip.videoProxy;
+      const raw = proxy ? proxy.timelineClock && Number.isInteger(proxy.firstTimelineFrame)
+        ? Math.floor((seconds + 1e-9) * proxy.fps) - proxy.firstTimelineFrame
+        : Math.floor((proxy.elapsed + local) * (proxy.timelineClock ? 1 : entry.clip.playbackRate) * proxy.fps + 1e-9) : entry.clip.freezeFrame ? 0 : curve ?
         Math.floor(sourceTimeAt(curve.elapsed + local, 1, curve.points) * fps + 1e-9) - entry.clip.advanceBefore :
         Math.floor(local * entry.clip.playbackRate * fps + 1e-9);
       const index = entry.clip.reversePlayback ? entry.clip.frameCount - 1 - raw : raw;
       const frame = Math.max(0, Math.min(entry.clip.frameCount - 1, index));
       if (frame === entry.lastFrame) continue;
-      entry.img.src = "/__ff_media/" + entry.clip.dir + "/" + String(frame).padStart(6, "0") + ".jpg";
       const img = entry.img;
       decoding.add(img);
+      if (!proxy) img.src = "/__ff_media/" + entry.clip.dir + "/" + String(frame).padStart(6, "0") + ".jpg";
       const url = img.src;
       requested.push(url);
+      const wait = (target, event) => new Promise((resolve, reject) => {
+        const timer = window.__ff.realSetTimeout(() => finish(new Error("tempo esgotado ao buscar proxy de vídeo")), 15000);
+        const done = () => finish();
+        const failed = () => finish(new Error("falha ao carregar proxy de vídeo"));
+        function finish(error) {
+          window.__ff.realClearTimeout(timer); target.removeEventListener(event, done); target.removeEventListener("error", failed);
+          error ? reject(error) : resolve();
+        }
+        target.addEventListener(event, done, { once: true }); target.addEventListener("error", failed, { once: true });
+      });
+      const decode = async () => {
+        if (!proxy) return img.decode();
+        if (img.readyState < 1) await wait(img, "loadedmetadata");
+        const time = Math.min((frame + 0.1) / proxy.fps, Math.max(0, img.duration - 0.000001));
+        if (Math.abs(img.currentTime - time) > 0.000001) {
+          const seek = wait(img, "seeked"); img.currentTime = time; await seek;
+        } else if (img.readyState < 2) await wait(img, "loadeddata");
+      };
       pending.push(
-        img.decode().then(
+        decode().then(
           () => {
             decoding.delete(img);
             entry.lastFrame = frame;
@@ -221,7 +247,7 @@ export const MEDIA_SHIM_SOURCE = `(() => {
           (error) => {
             decoding.delete(img);
             entry.lastFrame = -1;
-            throw new Error("frame de mídia não carregou: " + url, { cause: error });
+            throw new Error("frame de mídia não carregou: " + url + ": " + (error && error.message ? error.message : String(error)), { cause: error });
           },
         ),
       );

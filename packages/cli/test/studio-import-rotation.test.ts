@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { resolveFfmpeg } from "@frankframes/producer";
+import { physicalVideoGpuPolicy, resolveFfmpeg } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 
@@ -23,7 +23,8 @@ const HTML = `<!doctype html>
 /** Vídeo 160x96 gravado em paisagem e regravado só no contêiner com a Display Matrix pedida (sem libx264). */
 async function makeVideo(ffmpeg: string, dir: string, name: string, flags: string[]): Promise<Buffer> {
   const base = join(dir, `${name}-base.mp4`);
-  await run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=160x96:r=10:d=1", "-c:v", "mpeg4", "-q:v", "3", "-pix_fmt", "yuv420p", "-y", base]);
+  const encoder = await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4";
+  await run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=160x96:r=10:d=1", "-c:v", encoder, "-pix_fmt", "yuv420p", "-y", base]);
   const out = join(dir, `${name}.mp4`);
   await run(ffmpeg, ["-hide_banner", "-loglevel", "error", ...flags, "-i", base, "-c", "copy", "-y", out]);
   return readFile(out);

@@ -515,6 +515,9 @@ export async function runAcceptance(options: AcceptOptions): Promise<AcceptRepor
   }
 
   const specs = parseKeyframeSpec(options.spec, { width: mp4.width, height: mp4.height, seconds: mp4.formatSeconds });
+  // Valida a dependência antes de medir qualquer quadro: spec com palavra não pode falhar por mídia depois.
+  if (specs.some(spec => spec.kind === "caption" && spec.t === CAPTION_WORD) && options.captionsHtml === undefined)
+    throw new AcceptError("E_ACCEPT_ARGS", "o spec tem legenda com t=\"palavra\" mas faltou --captions", "passe `--captions out/aceite-a001/legendas.html`");
   const offset = sourceOffsetOf(specs);
   const size = { width: mp4.width, height: mp4.height };
   const sourceFrame = sourceProbe.fps.den / sourceProbe.fps.num;
@@ -533,10 +536,7 @@ export async function runAcceptance(options: AcceptOptions): Promise<AcceptRepor
     for (const [index, raw] of specs.entries()) {
       let spec = raw;
       if (spec.kind === "caption" && spec.t === CAPTION_WORD) {
-        if (options.captionsHtml === undefined) {
-          throw new AcceptError("E_ACCEPT_ARGS", "o spec tem legenda com t=\"palavra\" mas faltou --captions", "passe `--captions out/aceite-a001/legendas.html`");
-        }
-        spec = { ...spec, t: captionInstant(captionSegments(options.captionsHtml)) };
+        spec = { ...spec, t: captionInstant(captionSegments(options.captionsHtml!)) };
       }
       const t = spec.t as number;
       const final: FrameRef = { file: options.final, t };

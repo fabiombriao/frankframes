@@ -1,5 +1,6 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { spawn } from "node:child_process";
+import { hasShaderFailure } from "@frankframes/engine";
 import { closeSync, openSync, writeSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
@@ -93,6 +94,9 @@ export function runCef(executable: string, args: string[], cwd: string, timeout:
       if (timedOut || outputLimit || code !== 0 || stdout.length > 64 << 20 || stderr.length > 64 << 20) {
         return reject(Object.assign(new Error(timedOut ? "supervisor CEF excedeu o prazo" : `supervisor CEF terminou com código ${code}`), { code, stdout, stderr }));
       }
+      if (hasShaderFailure(stderr)) {
+        return reject(Object.assign(new Error("shader Vulkan falhou durante a exportação CEF"), { stdout, stderr }));
+      }
       resolvePromise({ stdout, stderr });
     });
   });
@@ -117,6 +121,9 @@ export async function cefFrameLimit(executable: string, signal?: AbortSignal): P
 
 export async function cefSupportsHtmlOnly(executable: string, signal?: AbortSignal): Promise<boolean> {
   return (await cefCapabilities(executable, signal)).includes("FF_CEF_HTML_ONLY_V1");
+}
+export async function cefSupportsIsolatedRoot(executable: string, signal?: AbortSignal): Promise<boolean> {
+  return (await cefCapabilities(executable, signal)).includes("FF_CEF_ISOLATED_ROOT_V1");
 }
 const wrapperName = "__ff_cef_render.html";
 
@@ -238,12 +245,14 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
     const limit = await cefFrameLimit(options.executable, options.signal);
     if (options.total > limit) throw new LayeredError(`CEF suporta até ${limit} frames por composição; atualize o helper se necessário`);
   }
-  if (options.sources.some(({ timing }) => timing.orientation.mirrored)) throw new LayeredError("CEF não suporta fontes espelhadas");
   const { viewport, fps, total, signal } = options;
   const htmlOnly = options.sources.length === 0;
   const experimentalSettle = process.env.FRANKFRAMES_CEF_SETTLE_FRAMES;
   const settleFrames = !htmlOnly && options.sparse && (experimentalSettle === "0" || experimentalSettle === "1")
     ? Number(experimentalSettle) : 2;
+  const deferSettle = !htmlOnly && options.sparse && settleFrames === 2 && process.env.FRANKFRAMES_CEF_DEFER_SETTLE === "1";
+  if (deferSettle && !(await cefCapabilities(options.executable, signal)).includes("FF_CEF_DEFER_SETTLE_V1"))
+    throw new LayeredError("atualize o helper CEF para usar a espera experimental condicionada");
   const entryName = basename(options.entry);
   const inspect = htmlOnly
     ? `<script>window.__ffCefProbeInspect = () => document.querySelector("video, iframe, object, embed")
@@ -274,17 +283,63 @@ export async function renderCefLayers(options: CefOptions): Promise<CefStatistic
   const html = page.replace("</head>", () => inspect + "</head>");
   const virtualPath = resolve(options.entryDir, wrapperName);
   let background: string | undefined;
+  let baseBackgroundLayers: string[] | undefined;
+  let baseImages: Array<{index:number;url:string}> = [];
   const server = await startServer(options.entryDir, {
     page: { path: entryName, html },
     ...(options.manifest === undefined ? {} : { manifest: options.manifest }),
     readFile: (path) => {
       if (path !== virtualPath) return readFile(path);
-      const style = background?.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+      const escapeStyle = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+      const style = background === undefined ? undefined : baseBackgroundLayers ? "background:white" : escapeStyle(background);
+      const layers = baseBackgroundLayers?.map((layer,index)=>`<div data-ff-bg-layer="${index}" style="position:absolute;inset:0;${escapeStyle(layer)}"></div>`).join("") ?? "";
+      const imageData = JSON.stringify(baseImages).replaceAll("<", "\\u003c");
+      const ready = baseImages.length ? `<script>
+window.__ffCefBackgroundReady=Promise.all(${imageData}.map(async ({index,url})=>{
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+  try {
+    const response=await fetch(url,{signal:controller.signal,cache:'no-store'});
+    if(!response.ok || !response.body) throw new Error('imagem de fundo indisponível');
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>25165824){await reader.cancel();throw new Error('imagem de fundo grande demais');}chunks.push(value);}
+    if(size<3)throw new Error('imagem de fundo vazia');
+    const path=new URL(url).pathname,png=/\.png$/i.test(path),webp=/\.webp$/i.test(path),blob=new Blob(chunks,{type:png?'image/png':webp?'image/webp':'image/jpeg'}),head=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+    if(png){
+      if(head.length<8 || ![137,80,78,71,13,10,26,10].every((v,i)=>head[i]===v))throw new Error('imagem de fundo não é PNG válido');
+      let pos=8,count=0,ended=false;
+      while(pos+12<=size && ++count<=100000){
+        const chunk=new Uint8Array(await blob.slice(pos,pos+8).arrayBuffer()),length=new DataView(chunk.buffer).getUint32(0),type=String.fromCharCode(...chunk.slice(4));
+        if(length>size-pos-12 || (count===1 && (type!=='IHDR' || length!==13)))throw new Error('estrutura PNG inválida');
+        if(['acTL','fcTL','fdAT'].includes(type))throw new Error('imagem PNG animada não suportada');
+        pos+=length+12;if(type==='IEND'){if(length!==0 || pos!==size)throw new Error('estrutura PNG inválida');ended=true;break;}
+      }
+      if(!ended)throw new Error('estrutura PNG inválida');
+    }else if(webp){
+      if(head.length!==12 || String.fromCharCode(...head.slice(0,4))!=='RIFF' || String.fromCharCode(...head.slice(8,12))!=='WEBP' || new DataView(head.buffer).getUint32(4,true)!==size-8)throw new Error('imagem de fundo não é WebP válido');
+      let pos=12,count=0;
+      while(pos+8<=size && ++count<=100000){
+        const chunk=new Uint8Array(await blob.slice(pos,pos+9).arrayBuffer()),type=String.fromCharCode(...chunk.slice(0,4)),length=new DataView(chunk.buffer).getUint32(4,true),padded=length+(length%2);
+        if(padded>size-pos-8)throw new Error('estrutura WebP inválida');
+        if(type==='ANIM' || type==='ANMF' || (type==='VP8X' && length>=1 && (chunk[8]&2)!==0))throw new Error('imagem WebP animada não suportada');
+        pos+=8+padded;
+      }
+      if(pos!==size || count>100000)throw new Error('estrutura WebP inválida');
+    }else if(head[0]!==255 || head[1]!==216 || head[2]!==255) throw new Error('imagem de fundo não é JPEG válido');
+    const objectUrl=URL.createObjectURL(blob);
+    const image=new Image();image.src=objectUrl;await image.decode();
+    const layer=document.querySelector('[data-ff-bg-layer="'+index+'"]');if(!layer)throw new Error('camada de fundo ausente');
+    layer.style.backgroundImage='url("'+objectUrl+'")';
+  } finally {clearTimeout(timer);}
+}));// ignora-erro: a rejeição da prontidão do fundo chega por __ffCefBackgroundReady ao capturador
+window.__ffCefBackgroundReady.catch(()=>{});
+</script>` : "";
       return Promise.resolve(Buffer.from(`<!doctype html><meta charset="utf-8">
 <style>html,body{margin:0;overflow:hidden;background:transparent}iframe{display:block;border:0${htmlOnly ? ";background:white" : ""}}</style>
 ${settleFrames === 2 ? "" : `<script>window.__ffCefSettleFrames=${settleFrames};</script>`}
+${deferSettle ? "<script>window.__ffCefDeferSettle=true;</script>" : ""}
 ${clockAdapter}
-${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;${style}"></div>`}
+${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;left:0;top:0;width:${viewport.width}px;height:${viewport.height}px;${style}">${layers}</div>`}
+${ready}
 <iframe id="composition" src="/${encodeURIComponent(entryName)}" width="${viewport.width}" height="${viewport.height}"${style === undefined ? "" : ' style="visibility:hidden"'}></iframe>`));
     },
   });
@@ -323,8 +378,22 @@ ${style === undefined ? "" : `<div id="ff-cef-background" style="position:fixed;
       await execute("--scan", "na inspeção da cena", metadata);
       frames = metadata.finish();
     }
-    background = frames[0]?.background;
-    if (frames.some((frame) => frame.background !== background)) throw new LayeredError("o gradiente de fundo precisa ser estático");
+    const foregroundBackground = frames[0]?.background;
+    if (frames.some((frame) => frame.background !== foregroundBackground)) throw new LayeredError("o gradiente de fundo precisa ser estático");
+    const baseBackground = frames.find(frame => frame.baseBackground !== undefined)?.baseBackground;
+    if (baseBackground !== undefined && (foregroundBackground !== undefined || frames.some(frame => frame.baseBackground !== undefined && frame.baseBackground !== baseBackground)))
+      throw new LayeredError("o gradiente atrás do vídeo precisa ser estático e não pode compartilhar a textura com outro fundo");
+    if (baseBackground !== undefined) {
+      const layers: unknown = JSON.parse(baseBackground);
+      if (!Array.isArray(layers) || layers.length === 0 || layers.length > 3 || layers.some(layer => typeof layer !== "string")) throw new LayeredError("camadas de fundo inválidas");
+      baseBackgroundLayers = layers;
+      const images = frames.find(frame => frame.baseImages?.length)?.baseImages ?? [];
+      if (frames.some(frame => frame.baseImages?.length && JSON.stringify(frame.baseImages) !== JSON.stringify(images))) throw new LayeredError("imagens de fundo mudaram durante a captura");
+      if (images.some(image => !Number.isSafeInteger(image.index) || image.index < 0 || image.index >= layers.length || (()=>{try { const url=new URL(image.url);return url.origin!==new URL(server.url).origin || !/\.(?:jpe?g|png|webp)$/i.test(url.pathname); } catch { return true; }})()) || new Set(images.map(image=>image.index)).size!==images.length) throw new LayeredError("imagem de fundo inválida ou fora do projeto");
+      if (images.length && !(await cefCapabilities(options.executable, signal)).includes("FF_CEF_BACKGROUND_READY_V1")) throw new LayeredError("atualize o helper CEF para validar imagens de fundo");
+      baseImages = images;
+    }
+    background = baseBackground ?? foregroundBackground;
     await writeCefRenderPlan({
       ffmpeg: options.ffmpeg,
       ffprobe: options.ffprobe,

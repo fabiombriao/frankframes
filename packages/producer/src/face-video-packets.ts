@@ -1,10 +1,12 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";
+import { createInterface } from "node:readline";
 
 const run = promisify(execFile);
-const MAX_INDEX_BYTES = 64 * 1024 * 1024;
+const MAX_METADATA_BYTES = 64 * 1024 * 1024;
+const MAX_SELECTED_PACKETS = 1_000_000;
 
 export interface FaceVideoPacket {
   offset: number;
@@ -24,6 +26,73 @@ interface FaceVideoBatch {
   offset: number;
   end: number;
   packets: FaceVideoPacket[];
+}
+
+/** Seleciona em ordem de decodificação, mantendo o GOP inicial e um GOP após o trecho. */
+export async function selectFacePackets(lines: AsyncIterable<string>, fileSize: number, from: number, to: number, enough?: () => void, maxPackets = MAX_SELECTED_PACKETS): Promise<FaceVideoPacket[]> {
+  const packets: FaceVideoPacket[] = [];
+  let trailingGroup = false;
+  for await (const line of lines) {
+    const fields = Object.fromEntries(line.split("|").map(item => item.split("=", 2)));
+    const size = Number(fields.size), offset = Number(fields.pos), timestamp = Math.round(Number(fields.pts_time) * 1e6);
+    if (!Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(offset) || offset < 0 ||
+        offset + size > fileSize || !Number.isSafeInteger(timestamp) || !fields.flags) {
+      throw new Error("pacote de vídeo sem posição ou tempo válido");
+    }
+    const type = fields.flags.includes("K") ? "key" : "delta";
+    if (type === "key") {
+      if (timestamp >= to && packets.length > 0) {
+        if (trailingGroup) { enough?.(); break; }
+        trailingGroup = true;
+      }
+      if (timestamp <= from) packets.length = 0;
+    }
+    if (packets.length > 0 || type === "key") {
+      if (packets.length >= maxPackets) throw new Error("índice de rastreio ultrapassa o limite de pacotes; divida o trecho em partes menores");
+      packets.push({ offset, size, timestamp, type });
+    }
+  }
+  if (packets.length === 0 || !packets.some(packet => packet.timestamp < to)) throw new Error("nenhum pacote decodificável no trecho");
+  return packets;
+}
+
+export async function readSelectedPackets(ffprobe: string, args: string[], fileSize: number, from: number, to: number, signal?: AbortSignal): Promise<FaceVideoPacket[]> {
+  signal?.throwIfAborted();
+  const child = spawn(ffprobe, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  let spawnError: Error | undefined, stderr = "", stoppedEarly = false, closed = false;
+  const finished = new Promise<number | null>(resolve => {
+    child.on("error", error => { spawnError = error; });
+    child.once("close", code => { closed = true; resolve(code); });
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", data => { stderr = (stderr + String(data)).slice(-16384); });
+  const stop = () => { if (!closed) child.kill(); };
+  signal?.addEventListener("abort", stop, { once: true });
+  if (signal?.aborted) stop();
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  try {
+    const packets = await selectFacePackets(lines, fileSize, from, to, () => { stoppedEarly = child.kill(); });
+    const status = await finished;
+    signal?.throwIfAborted();
+    if (spawnError) throw spawnError;
+    if (!stoppedEarly && status !== 0) throw new Error(`ffprobe falhou ao ler pacotes (${status}): ${stderr.trim()}`);
+    return packets;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (child.stdout.readableEnded) {
+      const status = await finished;
+      signal?.throwIfAborted();
+      if (spawnError) throw spawnError;
+      if (!stoppedEarly && status !== 0) throw new Error(`ffprobe falhou ao ler pacotes (${status}): ${stderr.trim()}`);
+    }
+    if (spawnError) throw spawnError;
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    lines.close();
+    stop();
+    await finished;
+  }
 }
 
 /** Agrupa somente bytes vizinhos e conserva a ordem de decodificação. */
@@ -75,7 +144,7 @@ export async function indexFaceVideo(ffprobe: string, input: string, start: numb
     throw new Error("intervalo inválido para rastreio");
   }
   const base = ["-v", "error", "-nofind_stream_info", "-select_streams", "v:0"];
-  const options = { signal, windowsHide: true, maxBuffer: MAX_INDEX_BYTES };
+  const options = { signal, windowsHide: true, maxBuffer: MAX_METADATA_BYTES };
   const metadata = await run(ffprobe, [...base, "-show_data", "-show_entries",
     "stream=codec_name,codec_tag_string,extradata,width,height,start_time,duration:stream_side_data=rotation:format=format_name", "-of", "json", input], options);
   const { streams, format } = JSON.parse(metadata.stdout) as {
@@ -101,31 +170,8 @@ export async function indexFaceVideo(ffprobe: string, input: string, start: numb
     ...codecConfig(stream), codedWidth: width, codedHeight: height, hardwareAcceleration: "prefer-hardware",
   };
   const { size: fileSize } = await stat(input);
-  const response = await run(ffprobe, [...base, "-show_entries", "packet=pts_time,size,pos,flags", "-of", "compact=p=0", input], options);
   const from = Math.round((origin + start) * 1e6);
   const to = Math.round((origin + start + length) * 1e6);
-  const packets: FaceVideoPacket[] = [];
-  let trailingGroup = false;
-  for (const line of response.stdout.trim().split(/\r?\n/)) {
-    const fields = Object.fromEntries(line.split("|").map(item => item.split("=", 2)));
-    const size = Number(fields.size);
-    const offset = Number(fields.pos);
-    const pts = Number(fields.pts_time);
-    const timestamp = Math.round(pts * 1e6);
-    if (!Number.isSafeInteger(size) || size <= 0 || !Number.isSafeInteger(offset) || offset < 0 ||
-        offset + size > fileSize || !Number.isSafeInteger(timestamp) || !fields.flags) {
-      throw new Error("pacote de vídeo sem posição ou tempo válido");
-    }
-    const type = fields.flags.includes("K") ? "key" : "delta";
-    if (type === "key") {
-      if (timestamp >= to && packets.length > 0) {
-        if (trailingGroup) break;
-        trailingGroup = true;
-      }
-      if (timestamp <= from) packets.length = 0;
-    }
-    if (packets.length > 0 || type === "key") packets.push({ offset, size, timestamp, type });
-  }
-  if (packets.length === 0 || !packets.some(packet => packet.timestamp < to)) throw new Error("nenhum pacote decodificável no trecho");
+  const packets = await readSelectedPackets(ffprobe, [...base, "-show_entries", "packet=pts_time,size,pos,flags", "-of", "compact=p=0", input], fileSize, from, to, signal);
   return { config, duration: length, firstTimestamp: from, packets };
 }

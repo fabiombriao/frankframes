@@ -8,18 +8,34 @@ import { promisify } from "node:util";
 import { resolveChrome } from "@frankframes/engine";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
-import { cropForVideo, writeCefRenderPlan } from "../src/layered-encode.ts";
+import { cropForVideo, sameStabilizationWindow, writeCefRenderPlan } from "../src/layered-encode.ts";
 import { cefStatistics, requireCefStartFrame } from "../src/cef-render.ts";
 import { prepare, renderComposition } from "../src/render.ts";
 
-test("plano CEF recusa fonte espelhada enquanto não puder representá-la", async t => {
+test("margem de congelamento só é aplicada dentro da duração sondada", async t => {
+  const directory=await tempDir(t,"ff-cef-freeze-boundary-");
+  const video={clipId:"v",fit:"cover" as const,position:[.5,.5] as [number,number],zoom:1,fx:.5,fy:.5,filter:"none"};
+  for(const item of [{offset:2.475,duration:2.5,expected:true},{offset:2.5,duration:2.5,expected:false},{offset:2.6,duration:2.5,expected:false},{offset:2.475,duration:undefined,expected:false}]){
+    await writeCefRenderPlan({capture:{frames:[{video,glass:[]}],hashes:new Map(),rgbFrames:new Set(),background:false},
+      sources:[{input:'source.mp4',...(item.duration===undefined?{}:{sourceDuration:item.duration}),timing:{clipId:'v',start:0,offset:item.offset,duration:1,playbackRate:1,freezeFrame:true,orientation:{rotation:0,mirrored:false,displayWidth:256,displayHeight:256}}}],
+      viewport:{width:256,height:256},fps:{num:30000,den:1001},directory,outPath:join(directory,'out.mp4'),codec:'av1',preset:'draft',warnings:[]});
+    const graph=await readFile(join(directory,'cef.plan'),'utf8');
+    assert.equal(graph.includes('tpad=stop_mode=clone:stop_duration=0.066733333,fps=30000/1001'),item.expected,JSON.stringify(item));
+    assert.doesNotMatch(graph,/hwdownload|hwupload/);
+  }
+});
+
+test("plano CEF aplica espelhamento Vulkan depois da rotação", async t => {
   const directory = await tempDir(t, "ff-cef-mirror-guard-");
   const video = { clipId: "v", fit: "cover" as const, position: [.5, .5] as [number, number], zoom: 1, fx: .5, fy: .5, filter: "none" };
-  await assert.rejects(writeCefRenderPlan({
+  await writeCefRenderPlan({
     capture: { frames: [{ video, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false },
     sources: [{ input: "mirror.mp4", timing: { clipId: "v", start: 0, offset: 0, duration: 1, playbackRate: 1, orientation: { rotation: -180, mirrored: true, displayWidth: 256, displayHeight: 256 } } }],
     viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [],
-  }), /espelhada/);
+  });
+  const plan = await readFile(join(directory, "cef.plan"), "utf8");
+  assert.match(plan, /rotate=180[^\n]*vflip_vulkan/);
+  assert.doesNotMatch(plan, /hwdownload|hwupload/);
 });
 
 test("CEF antigo com offset falha com orientação acionável", () => {
@@ -29,6 +45,17 @@ test("CEF antigo com offset falha com orientação acionável", () => {
   assert.doesNotThrow(() => requireCefStartFrame("", 0));
 });
 const run = promisify(execFile);
+
+test("junção preserva a origem da janela de estabilização", () => {
+  const orientation={rotation:0 as const,mirrored:false,displayWidth:256,displayHeight:256};
+  const a={input:"a.mp4",videoStabilize:50,timing:{clipId:"a",start:0,offset:.2,duration:1,playbackRate:1,orientation},stabilizationWindow:{elapsed:0,duration:2}};
+  const b={...a,timing:{...a.timing,clipId:"b",start:1,offset:1.2},stabilizationWindow:{elapsed:1,duration:2}};
+  assert.equal(sameStabilizationWindow(a,b),true);
+  assert.equal(sameStabilizationWindow(a,{...b,stabilizationWindow:{elapsed:1,duration:3}}),false);
+  assert.equal(sameStabilizationWindow(a,{...b,stabilizationWindow:undefined}),false);
+  assert.equal(sameStabilizationWindow({...a,stabilizationWindow:undefined},{...b,stabilizationWindow:undefined}),false);
+  assert.equal(sameStabilizationWindow({...a,videoStabilize:undefined,stabilizationWindow:undefined},{...b,videoStabilize:undefined,stabilizationWindow:undefined}),true);
+});
 
 test("CEF compõe HTML puro com zero fontes e sem transferência dos quadros ao host", async (t) => {
   const directory = await tempDir(t, "ff-cef-html-plan-");
@@ -67,6 +94,19 @@ test("CEF usa texturas no grafo Vulkan e passa as dimensões da barra ao shader"
   assert.match(plan, /colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv[^\n]*,format=vulkan\[out\]/);
   assert.doesNotMatch(plan, /hwupload|hwdownload|ffconcat|\.png|rawvideo/);
   assert.deepEqual((await readdir(directory)).sort(), ["cef.plan", "layers.filter", "progress.hook"]);
+});
+
+test("CEF compõe gradiente atrás do vídeo e rejeita textura compartilhada", async t => {
+  const directory=await tempDir(t,'ff-cef-underlay-plan-');
+  const video={clipId:'v',fit:'cover' as const,position:[.5,.5] as [number,number],zoom:1,fx:.5,fy:.5,filter:'none'};
+  const frame={video,glass:[],baseOpacity:.5,baseColor:[255,255,255] as [number,number,number],baseBackground:'background-image:linear-gradient(red,blue)'};
+  const options={capture:{frames:[frame],hashes:new Map(),rgbFrames:new Set<number>(),background:true},sources:[{input:'source.mp4',timing:{clipId:'v',start:0,offset:0,duration:1,playbackRate:1,orientation:{rotation:0 as const,mirrored:false,displayWidth:256,displayHeight:256}}}],viewport:{width:256,height:256},fps:{num:30,den:1},directory,outPath:join(directory,'out.mp4'),codec:'av1' as const,preset:'draft' as const,warnings:[]};
+  await writeCefRenderPlan(options);
+  const graph=await readFile(join(directory,'layers.filter'),'utf8');
+  assert.match(graph,/\[cefbackground\]\[base-alpha\]libplacebo/);
+  assert.doesNotMatch(graph,/hwupload|hwdownload|rawvideo/);
+  await assert.rejects(writeCefRenderPlan({...options,capture:{...options.capture,background:false}}),/textura de fundo ausente/);
+  await assert.rejects(writeCefRenderPlan({...options,capture:{...options.capture,frames:[{...frame,background:'background-image:linear-gradient(black,transparent)'}]}}),/textura.*compartilhada/);
 });
 
 test("CEF comparte a fonte e aplica os recortes em duas metades do retrato", async (t) => {
@@ -390,13 +430,13 @@ test("CEF compõe duas fontes com opacidade variável e tempos independentes", a
   assert.doesNotMatch(plan, /hwdownload|hwupload/);
   const translated = { ...top, translation: [12, 0] as [number, number] };
   const lower = { ...video, translation: [-4, 2] as [number, number] };
-  await writeCefRenderPlan({ capture: { frames: [{ video: lower, videoLayers: [{ video: lower, opacity: 1 }, { video: translated, opacity: .5 }], glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }, { input: "b.mp4", timing: { ...timing, clipId: "b" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
+  await writeCefRenderPlan({ capture: { frames: [{ video: lower, baseColor: [20, 30, 40], videoLayers: [{ video: lower, opacity: 1 }, { video: translated, opacity: .5 }], glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }, { input: "b.mp4", timing: { ...timing, clipId: "b" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] });
   const translatedPlan = await readFile(join(directory, "cef.plan"), "utf8");
-  assert.match(translatedPlan, /custom_shader_path=video-translation-0\.hook/);
-  assert.match(translatedPlan, /custom_shader_path=video-translation-1\.hook/);
-  assert.match(translatedPlan, /custom_shader_path=video-black\.hook/);
+  assert.match(translatedPlan, /custom_shader_path=base-opacity\.hook/);
+  assert.match(translatedPlan, /custom_shader_path=video-upper-translation\.hook/);
+  assert.doesNotMatch(translatedPlan, /custom_shader_path=video-black\.hook/);
   assert.doesNotMatch(translatedPlan, /hwdownload|hwupload/);
-  await assert.rejects(writeCefRenderPlan({ capture: { frames: [{ video: lower, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] }), /translação exige CEF e duas fontes/);
+  await assert.rejects(writeCefRenderPlan({ capture: { frames: [{ video: lower, glass: [] }], hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "a.mp4", timing: { ...timing, clipId: "a" } }], viewport: { width: 256, height: 256 }, fps: { num: 4, den: 1 }, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "high", warnings: [] }), /fundo sólido compatível/);
 
 });
 
@@ -429,6 +469,34 @@ test("CEF reúne somente metades contínuas com os mesmos quadros da fonte", asy
   await writeCefRenderPlan({ capture: { frames: [video, { ...video, clipId: "b" }, { ...video, clipId: "b" }, { ...video, clipId: "b" }].map(item => ({ video: item, glass: [] })), hashes: new Map(), rgbFrames: new Set(), background: false }, sources: [{ input: "same.mp4", timing: { ...first, duration: 0.333333, playbackRate: 1.25 } }, { input: "same.mp4", timing: { ...second, start: 0.333333, offset: 0.416666, duration: 1, playbackRate: 1.25 } }], viewport: { width: 256, height: 256 }, fps: { num: 30, den: 1 }, startFrame: 9, directory, outPath: join(directory, "out.mp4"), codec: "av1", preset: "draft", warnings: [] });
   const phaseMismatch = (await readFile(join(directory, "cef.plan"), "utf8")).replaceAll("\r\n", "\n");
   assert.equal(phaseMismatch.split("\n")[4], "2"); assert.match(phaseMismatch, /concat=n=2/);
+  const cut = Number((31 * 1001 / 30000).toFixed(12));
+  await writeCefRenderPlan({ capture: { frames: Array.from({length:12},(_,i)=>({ video:i<5 ? video : {...video,clipId:"b"}, glass: [] })), hashes:new Map(), rgbFrames:new Set(), background:false }, sources:[
+    { input:"same.mp4", timing:{...first,start:0,offset:0.4,duration:cut,playbackRate:1} },
+    { input:"same.mp4", timing:{...second,start:cut,offset:Number((0.4+cut).toFixed(12)),duration:Number((2-cut).toFixed(12)),playbackRate:1} },
+  ], viewport:{width:256,height:256}, fps:{num:30000,den:1001}, startFrame:26, directory, outPath:join(directory,"out.mp4"),codec:"av1",preset:"draft",warnings:[] });
+  const fractional = (await readFile(join(directory,"cef.plan"),"utf8")).replaceAll("\r\n","\n");
+  assert.equal(fractional.split("\n")[4],"1", "um vídeo contínuo deve usar uma só entrada quando os quadros coincidem");
+});
+
+test("CEF reúne interpolação somente em trechos contínuos com a mesma qualidade", async t => {
+  const directory=await tempDir(t,"ff-cef-interpolation-continuous-");
+  const video={clipId:"a",fit:"cover" as const,position:[.5,.5] as [number,number],zoom:1,fx:.5,fy:.5,filter:"none"};
+  const orientation={rotation:0 as const,mirrored:false,displayWidth:256,displayHeight:256};
+  const build=async (quality:"fast"|"medium",offset:number,window?:{first:{elapsed:number;duration:number};second:{elapsed:number;duration:number}})=>{
+    await writeCefRenderPlan({capture:{frames:[video,{...video,clipId:"b"},{...video,clipId:"b"}].map(item=>({video:item,glass:[]})),hashes:new Map(),rgbFrames:new Set(),background:false},sources:[
+      {input:"same.mp4",timing:{clipId:"a",start:0,offset:0,duration:1,playbackRate:.5,orientation},frameInterpolation:"fast",...(window?{interpolationWindow:window.first}:{})},
+      {input:"same.mp4",timing:{clipId:"b",start:1,offset,duration:1,playbackRate:.5,orientation},frameInterpolation:quality,...(window?{interpolationWindow:window.second}:{})}],
+      viewport:{width:256,height:256},fps:{num:24,den:1},startFrame:23,directory,outPath:join(directory,"out.mp4"),codec:"av1",preset:"draft",warnings:[]});
+    return (await readFile(join(directory,"cef.plan"),"utf8")).replaceAll("\r\n","\n");
+  };
+  const same=await build("fast",.5); assert.equal(same.split("\n")[4],"1"); assert.doesNotMatch(same,/concat=n=2/);
+  for(const plan of [await build("medium",.5),await build("fast",.6)]){
+    assert.equal(plan.split("\n")[4],"2"); assert.match(plan,/concat=n=2/);
+  }
+  const shared=await build("fast",.5,{first:{elapsed:0,duration:2},second:{elapsed:1,duration:2}});
+  assert.equal(shared.split("\n")[4],"1");
+  const different=await build("fast",.5,{first:{elapsed:0,duration:2},second:{elapsed:1,duration:3}});
+  assert.equal(different.split("\n")[4],"2");
 });
 
 test("CEF prolonga o último PTS selecionado antes de reamostrar", async t => {

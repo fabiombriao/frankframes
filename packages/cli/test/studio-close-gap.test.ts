@@ -45,7 +45,7 @@ test("Studio fecha lacuna, preserva vínculos, desfaz, refaz e informa erro apó
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     const v = '.clip-bar[data-clip-id="v"]';
     const select = async () => {
       await page.waitForSelector(v);

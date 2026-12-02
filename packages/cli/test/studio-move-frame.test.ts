@@ -17,7 +17,7 @@ test("desloca seleção vinculada um quadro, desfaz, refaz e reabre", async t =>
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     await page.locator('.clip-bar[data-clip-id="v"]').click();
     const response = page.waitForResponse(r => r.url().endsWith('/api/clips/move-batch'));
@@ -54,7 +54,7 @@ test("deslocamento de quadros mantém vínculos em FPS fracionário", async t =>
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     await page.locator('.clip-bar[data-clip-id="a"]').click();
     for (let i = 0; i < 3; i++) {
       const response = page.waitForResponse(r => r.url().endsWith('/api/clips/move-batch'));

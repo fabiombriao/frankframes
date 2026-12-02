@@ -55,7 +55,7 @@
         <dd id="compositionFps">--</dd>
       </div>
     </dl>
-    <p id="trackingReview" hidden>O rastreio recuperou um rosto distante. A associação por posição pode ter seguido outra pessoa; revise e corrija os keyframes de foco.</p>
+    <p id="trackingReview" hidden>O rastreio perdeu ou recuperou um rosto em alguns momentos. A associação por posição pode ter seguido outra pessoa; revise e corrija os keyframes de foco.</p>
     <p id="connection" class="connection" role="status" aria-live="polite">conectando</p>
   </header>
 
@@ -68,6 +68,7 @@
       <button id="reframeAnalyze" type="submit" class="tool-button">Analisar rostos</button>
     </form>
     <p id="reframeStatus" role="status"></p>
+    <ul id="reframeGaps" aria-label="Amostras sem foco para revisar" hidden></ul>
     <label><input id="reframeSwap" type="checkbox"> Colocar a pessoa da direita em cima</label>
     <div class="export-actions">
       <button id="reframeClose" type="button" class="tool-button">Fechar</button>
@@ -567,12 +568,15 @@
             </select>
           </label>
           <label id="denoiseField" hidden>
-            <span>Redução de ruído na exportação (0–10)</span>
+            <span>Redução de ruído (0–10)</span>
             <input id="fieldDenoise" aria-label="Intensidade da redução de ruído de imagem" name="data-video-denoise" type="number" min="0" max="10" step="any" inputmode="decimal">
+            <small>A prévia mostra o efeito em clipes compatíveis. Nos demais, confira o resultado exportado.</small>
+            <small id="denoisePreviewStatus" role="status" aria-live="polite"></small>
           </label>
           <label id="stabilizeField" hidden>
-            <span>Estabilização na exportação (0–100%)</span>
+            <span>Estabilização (0–100%)</span>
             <input id="fieldStabilize" aria-label="Intensidade da estabilização" name="data-video-stabilize" type="number" min="0" max="100" step="any" inputmode="decimal">
+            <small>A prévia mostra a estabilização em clipes compatíveis. Nos demais, confira o resultado exportado.</small>
           </label>
           <label id="matteField" hidden>
             <span>Remoção de fundo na exportação (0–100%)</span>
@@ -797,13 +801,14 @@
         <label id="exportAccelerationField" class="text-field">
           <span>Aceleração de vídeo</span>
           <select id="exportAcceleration" name="acceleration">
-            <option value="strict" selected>Exigir CEF e Vulkan na GPU</option>
-            <option value="vram">Tentar GPU e VRAM</option>
-            <option value="standard">Padrão (pode usar CPU)</option>
+            <option value="strict" selected>Automática: GPU quando disponível</option>
+            <option value="vram" hidden>Compatibilidade</option>
+            <option value="standard" hidden>Compatibilidade</option>
           </select>
         </label>
-        <p id="exportAccelerationNote" class="field-note">A opção inicial interrompe o export se a rota de GPU não estiver disponível. As outras opções podem usar CPU.</p>
+        <p id="exportAccelerationNote" class="field-note">Com GPU detectada, exige CEF/Vulkan; só usa CPU se a ausência de GPU for confirmada.</p>
         <p id="exportCapability" class="field-note" role="status" aria-live="polite"></p>
+        <div id="exportCoverage" class="diagnostics" role="status" aria-live="polite"></div>
         <div id="exportResolution" hidden>
           <label id="exportFpsField" class="text-field">
             <span>FPS do arquivo</span>

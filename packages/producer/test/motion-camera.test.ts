@@ -131,7 +131,7 @@ async function probeVideo(session: Session): Promise<VideoProbe> {
     const img = document.querySelector("img[data-ff-media]");
     const motion = document.getAnimations().filter((a) => a.id === "ff-motion");
     return {
-      videoHidden: video.style.display === "none",
+      videoHidden: getComputedStyle(video).visibility === "hidden",
       images: document.querySelectorAll("img[data-ff-media]").length,
       motionOnImg: motion.filter((a) => a.effect.target.tagName === "IMG").length,
       motionOnVideo: motion.filter((a) => a.effect.target.tagName === "VIDEO").length,

@@ -272,12 +272,21 @@ function contiguousAudioWindows(clips: AudioClip[]): AudioClip[] {
   const plain = (clip: AudioClip) => clip.start >= 0 && clip.offset >= 0 && clip.duration > 0 &&
     clip.playbackRate === 1 && !clip.speedCurve && !clip.reversePlayback && clip.role === undefined &&
     !clip.fadeIn && !clip.fadeOut && clip.fadeDuration === undefined && clip.fadeElapsed === undefined &&
-    !clip.fadeSourcePadding && !clip.keyframes?.length && !clip.volumeExtensionKeyframes?.length;
+    !clip.fadeSourcePadding && !clip.volumeExtensionKeyframes?.length;
   const sameTime = (a: number, b: number) => Math.abs(a - b) <= 8 * Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+  const sameAutomation = (a: AudioClip, b: AudioClip) => {
+    if (!a.keyframes?.length && !b.keyframes?.length) return true;
+    if (!a.keyframes?.length || !b.keyframes?.length || a.audioEq || b.audioEq ||
+        a.volumeWindowStart === undefined || b.volumeWindowStart === undefined ||
+        a.volumeWindowDuration === undefined || b.volumeWindowDuration === undefined) return false;
+    return JSON.stringify(a.keyframes) === JSON.stringify(b.keyframes) &&
+      sameTime(a.volumeWindowStart, b.volumeWindowStart) && sameTime(a.volumeWindowDuration, b.volumeWindowDuration) &&
+      sameTime((a.volumeElapsed ?? 0) + a.duration, b.volumeElapsed ?? 0);
+  };
   const windows: AudioClip[] = [];
   for (const clip of clips) {
     const previous = windows.at(-1);
-    if (previous && plain(previous) && plain(clip) && previous.file === clip.file && previous.volume === clip.volume &&
+    if (previous && plain(previous) && plain(clip) && sameAutomation(previous, clip) && previous.file === clip.file && previous.volume === clip.volume &&
         sameTime(previous.start + previous.duration, clip.start) && sameTime(previous.offset + previous.duration, clip.offset)) {
       windows[windows.length - 1] = { ...previous, duration: clip.start + clip.duration - previous.start };
     } else {
@@ -338,7 +347,7 @@ export function buildAudioGraph(
     if (missing > 0) chain.push(`adelay=${Math.round(missing * sampleRate)}S:all=1`);
     if (clip.reversePlayback || clip.fadeSourcePadding) {
       const samples = Math.round(inputDuration * sampleRate);
-      if (clip.fadeDuration !== undefined) chain.push(`apad=whole_len=${samples}`, `atrim=end_sample=${samples}`);
+      if (clip.reversePlayback || clip.fadeDuration !== undefined) chain.push(`apad=whole_len=${samples}`, `atrim=end_sample=${samples}`);
     }
     if (clip.reversePlayback) {
       chain.push("areverse", "asetpts=N/SR/TB");
@@ -700,7 +709,11 @@ export async function mixAudio(options: MixOptions): Promise<{ outPath: string; 
       const start = Math.round(options.startSeconds * sampleRate);
       const end = Math.round((options.startSeconds + options.totalSeconds) * sampleRate);
       const encode = async (gain = 0) => {
-        await run(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", full, "-af", `atrim=start_sample=${start}:end_sample=${end},asetpts=PTS-STARTPTS${gain === 0 ? "" : `,volume=${gain}dB`}`, ...codecArgs(format), "-y", options.outPath], { maxBuffer: 16 << 20, ...(options.signal !== undefined ? { signal: options.signal } : {}) });
+        // O encoder AAC precisa de amostras anteriores para formar a primeira
+        // janela; timestamps negativos preservam esse contexto fora do trecho.
+        const preroll = format === "aac" ? Math.min(start, Math.round(sampleRate / 10)) : 0;
+        const pts = preroll ? `(N-${preroll})/SR/TB` : "PTS-STARTPTS";
+        await run(options.ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", full, "-af", `atrim=start_sample=${start - preroll}:end_sample=${end},asetpts=${pts}${gain === 0 ? "" : `,volume=${gain}dB`}`, ...codecArgs(format), ...(preroll ? ["-avoid_negative_ts", "disabled", "-use_editlist", "1"] : []), "-y", options.outPath], { maxBuffer: 16 << 20, ...(options.signal !== undefined ? { signal: options.signal } : {}) });
       };
       await encode();
       if (format !== "wav" && options.loudness !== false && !mixed.warnings.some((warning) => warning.includes("áudio silencioso"))) {

@@ -172,7 +172,7 @@ function buildClip(
   const curveRaw = attr(node, "data-speed-curve");
   let speedCurve: SpeedCurve | undefined;
   if (curveRaw !== undefined) {
-    try { speedCurve = parseSpeedCurve(JSON.parse(curveRaw)); } catch { /* diagnóstico abaixo */ }
+    try { speedCurve = parseSpeedCurve(JSON.parse(curveRaw)); } catch { /* ignora-erro: JSON inválido é diagnosticado logo abaixo */ }
     const span = duration !== undefined ? clipSourceTimeAt(duration, rate, speedCurve) : 0;
     if (speedCurve === undefined || !(span > 0 && Number.isFinite(span)) || (tag !== "video" && tag !== "audio") || !attr(node, "src")?.trim() ||
         attr(node, "data-freeze-frame") !== undefined || attr(node, "data-frame-interpolation") !== undefined) {
@@ -208,7 +208,7 @@ function buildClip(
     try {
       const points: unknown = JSON.parse(rawVolumeKeyframes);
       valid = Array.isArray(points) && points.every((point: unknown) => typeof point === "object" && point !== null && !Array.isArray(point) && Object.keys(point).every(key => key === "time" || key === "volume") && "volume" in point);
-    } catch { /* diagnóstico abaixo */ }
+    } catch { /* ignora-erro: JSON inválido é diagnosticado logo abaixo */ }
     if (!valid || (ownKeyframes?.volume.length ?? 0) > 0) diagnostics.push(diag(CODES.KEYFRAME_INVALID, "error", `data-volume-keyframes inválido ou conflitante em "${id}"`, { clipId: id, hint: "use somente time e volume e remova volume de data-keyframes" }));
   }
   const volumePoints = separateVolume?.volume ?? ownKeyframes?.volume ?? [];
@@ -365,7 +365,7 @@ function buildClip(
   const grade = attr(node, "data-video-grade");
   if (grade !== undefined) {
     try { if (tag === "video" && attr(node, "src")?.trim()) clip.videoGrade = parseVideoGrade(JSON.parse(grade)); }
-    catch { /* diagnóstico abaixo */ }
+    catch { /* ignora-erro: JSON inválido é diagnosticado logo abaixo */ }
     if (clip.videoGrade === undefined) diagnostics.push(diag(CODES.VIDEO_GRADE_INVALID, "error", `ajuste de cor inválido em "${id}"`, {
       clipId: id, hint: "declare um objeto de ajustes em vídeo com src e use uma LUT .cube dentro do projeto",
     }));
@@ -373,7 +373,7 @@ function buildClip(
   const overlay = attr(node, "data-video-overlay");
   if (overlay !== undefined) {
     try { if (tag === "video" && attr(node, "src")?.trim()) clip.videoOverlay = parseVideoOverlay(JSON.parse(overlay)); }
-    catch { /* diagnóstico abaixo */ }
+    catch { /* ignora-erro: JSON inválido é diagnosticado logo abaixo */ }
     if (clip.videoOverlay === undefined) diagnostics.push(diag(CODES.VIDEO_OVERLAY_INVALID, "error", `sobreposição de vídeo inválida em "${id}"`, {
       clipId: id, hint: "declare posição, tamanho, opacidade e máscara normalizados em vídeo com src",
     }));
@@ -423,7 +423,7 @@ function buildClip(
         return Object.keys(p).length === 2 && typeof p.time === "number" && Number.isFinite(p.time) && p.time >= 0 &&
           typeof p.volume === "number" && Number.isFinite(p.volume) && p.volume >= 0;
       })) points = value;
-    } catch { /* diagnóstico abaixo */ }
+    } catch { /* ignora-erro: JSON inválido é diagnosticado logo abaixo */ }
     if (points === undefined || windowStart === undefined || windowDuration === undefined || windowStart < 0 || windowDuration <= 0 ||
         keyframes === undefined || new Set(points.map(p => p.time)).size !== points.length ||
         points.some(p => (p.time >= windowStart && p.time <= windowStart + windowDuration) || keyframes.some(original => original.time === p.time))) {
@@ -533,6 +533,14 @@ function buildClip(
     } else {
       clip.reversePlayback = true;
     }
+  }
+  const videoPhaseElapsed = attr(node, "data-video-phase-elapsed"), videoPhaseDuration = attr(node, "data-video-phase-duration");
+  if (videoPhaseElapsed !== undefined || videoPhaseDuration !== undefined) {
+    const elapsed = num(videoPhaseElapsed), duration = num(videoPhaseDuration);
+    if (tag !== "video" || clip.freezeFrame || clip.speedCurve || clip.frameInterpolation || clip.authoredDuration === undefined ||
+        elapsed === undefined || (elapsed < 0 && clip.reversePlayback) || duration === undefined || duration <= 0 || elapsed + clip.authoredDuration > duration + 1e-9) {
+      diagnostics.push(diag(CODES.NUMBER_INVALID, "error", `fase visual inválida em "${id}"`, { clipId: id, hint: "use uma janela visual válida em vídeo sem congelamento, curva ou interpolação" }));
+    } else clip.videoPhase = { elapsed, duration };
   }
   if (preservePitch !== undefined) {
     if ((tag !== "audio" && tag !== "video") || (preservePitch !== "true" && preservePitch !== "false")) {

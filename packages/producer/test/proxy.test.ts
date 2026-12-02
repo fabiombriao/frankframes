@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { acquireProxyPublicationLock, generateProxy, ProxyError } from "../src/proxy.ts";
 import { resolveFfmpeg } from "../src/ffmpeg.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
+import { physicalVideoGpuPolicy } from "../src/video-gpu-policy.ts";
 
 test("aceite CUDA: proxy preserva a orientação de um MOV e reutiliza o AV1", { timeout: 90000 }, async t => {
   const fixture = process.env.FRANKFRAMES_PROXY_ROTATED_VIDEO;
@@ -67,7 +68,7 @@ test("limite temporário rejeita geração sem apagar temporário alheio", async
     const cacheDir = join(dir, "cache");
     await mkdir(join(cacheDir, ".other.partial"), { recursive: true });
     await writeFile(join(cacheDir, ".other.partial", "active"), "preservado");
-    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", "mpeg4", source]);
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
     await assert.rejects(generateProxy({ source, cacheDir, ffmpeg, ffprobe, maxTemporaryBytes: 1 }), (error: unknown) => error instanceof ProxyError && error.code === "E_PROXY_LIMIT");
     assert.equal(await readFile(join(cacheDir, ".other.partial", "active"), "utf8"), "preservado");
     assert.deepEqual((await readdir(cacheDir)).filter((name) => name.endsWith(".partial")), [".other.partial"]);
@@ -80,7 +81,8 @@ test("proxy real preserva fonte, reutiliza cache e invalida mudança", async () 
     const { ffmpeg, ffprobe } = await resolveFfmpeg();
     const source = join(dir, "vídeo original.mp4");
     const cacheDir = join(dir, "cache separado");
-    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "1", "-c:v", "mpeg4", source]);
+    const fixtureEncoder = await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4";
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "1", "-c:v", fixtureEncoder, source]);
     const original = await readFile(source);
     const first = await generateProxy({ source, cacheDir, ffmpeg, ffprobe });
     assert.equal(first.cached, false);
@@ -169,7 +171,7 @@ test("cache rejeita outro vídeo válido e publicação concorrente é íntegra"
     const source = join(dir, "source.mp4");
     const other = join(dir, "other.mp4");
     for (const [file, color] of [[source, "red"], [other, "blue"]] as const)
-      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `color=${color}:size=320x180:rate=10:duration=1`, "-c:v", "mpeg4", file]);
+      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `color=${color}:size=320x180:rate=10:duration=1`, "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", file]);
     const options = { source, cacheDir: join(dir, "cache"), ffmpeg, ffprobe };
     const [a, b] = await Promise.all([generateProxy(options), generateProxy(options)]);
     assert.equal(a.file, b.file);
@@ -184,7 +186,7 @@ test("cancelar um publicador não remove o resultado concorrente", async () => {
   try {
     const { ffmpeg, ffprobe } = await resolveFfmpeg();
     const source = join(dir, "source.mp4");
-    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=3", "-c:v", "mpeg4", source]);
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=3", "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
     const options = { source, cacheDir: join(dir, "cache"), ffmpeg, ffprobe };
     const controller = new AbortController();
     const canceledJob = generateProxy({ ...options, signal: controller.signal }).then(() => null, (error: unknown) => error);
@@ -208,7 +210,7 @@ test("cancelar um publicador não remove o resultado concorrente", async () => {
   try {
     const { ffmpeg, ffprobe } = await resolveFfmpeg();
     const source = join(dir, "source.mp4");
-    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", "mpeg4", source]);
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
     const options = { source, cacheDir: join(dir, "cache"), ffmpeg, ffprobe, maxCacheBytes: 1 };
     await assert.rejects(generateProxy(options), (error: unknown) => error instanceof ProxyError && error.code === "E_PROXY_LIMIT");
     assert.deepEqual(await readdir(options.cacheDir), [".publish-lock.sqlite"]);
@@ -221,7 +223,7 @@ test("cancelar um publicador não remove o resultado concorrente", async () => {
   try {
     const { ffmpeg, ffprobe } = await resolveFfmpeg();
     const source = join(dir, "small.mp4");
-    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1", "-c:v", "mpeg4", source]);
+    execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1", "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
     try {
       const result = await generateProxy({ source, cacheDir: join(dir, "cache"), ffmpeg, ffprobe });
       if (result.route === "cpu") { t.skip("sem GPU NVIDIA"); return; }
@@ -250,13 +252,51 @@ try {
   execFileSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "-e", script], { stdio: "pipe" });
 });
 
+test("EDT-127: proxy dentro da vaga já adquirida não lê a fonte duas vezes antes do probe", () => {
+  const script = `import {mock} from 'node:test';import assert from 'node:assert/strict';
+import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
+const dir=await mkdtemp(join(tmpdir(),'ff-proxy-slot-hash-'));const source=join(dir,'source.mp4');await writeFile(source,'amostra');
+process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR=dir;
+const fs=await import('node:fs');let reads=0;
+mock.module('node:fs',{namedExports:{...fs,createReadStream:(file,...args)=>{if(file===source)reads++;return fs.createReadStream(file,...args)}}});
+const policy=await import('@frankframes/encode');
+mock.module('@frankframes/encode',{namedExports:{...policy,detectFfmpeg:async()=>{throw new Error('probe interrompido')}}});
+const {generateProxy}=await import(${JSON.stringify(new URL('../src/proxy.ts', import.meta.url).href)});
+const {withVideoGpuSlot}=await import(${JSON.stringify(new URL('../src/gpu-slot.ts', import.meta.url).href)});
+try {await assert.rejects(withVideoGpuSlot(()=>generateProxy({source,cacheDir:join(dir,'cache'),ffmpeg:'fake',ffprobe:'fake'})),{code:'E_PROXY_IO'});assert.equal(reads,1);}
+finally {const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));await rm(dir,{recursive:true,force:true});}`;
+  execFileSync(process.execPath,["--experimental-test-module-mocks","--input-type=module","-e",script],{stdio:"pipe"});
+});
+
+test("EDT-127: proxy revalida fonte se a reserva inicial expirar durante a leitura", () => {
+  const script=`import {mock} from 'node:test';import assert from 'node:assert/strict';import {Readable} from 'node:stream';
+import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
+const dir=await mkdtemp(join(tmpdir(),'ff-proxy-expired-slot-'));const source=join(dir,'source.mp4');await writeFile(source,'original');process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR=dir;
+const fs=await import('node:fs');let reads=0;const readDone=Promise.withResolvers(),resume=Promise.withResolvers(),waiting=Promise.withResolvers();
+mock.module('node:fs',{namedExports:{...fs,createReadStream:(file,...args)=>{const inner=fs.createReadStream(file,...args);if(file!==source)return inner;const count=++reads;
+  return Readable.from((async function*(){for await(const chunk of inner)yield chunk;if(count===1){readDone.resolve();await resume.promise;}})());}}});
+const sqlite=await import('node:sqlite');const exec=sqlite.DatabaseSync.prototype.exec;
+sqlite.DatabaseSync.prototype.exec=function(sql){try{return exec.call(this,sql)}catch(e){if(sql==='BEGIN IMMEDIATE' && ((e.errcode&255)===5 || (e.errcode&255)===6))waiting.resolve();throw e;}};
+const {generateProxy}=await import(${JSON.stringify(new URL('../src/proxy.ts', import.meta.url).href)});
+const {withVideoGpuSlot}=await import(${JSON.stringify(new URL('../src/gpu-slot.ts', import.meta.url).href)});
+const held=Promise.withResolvers(),release=Promise.withResolvers();let job;
+try {
+  await withVideoGpuSlot(async()=>{job=generateProxy({source,cacheDir:join(dir,'cache'),ffmpeg:'fake',ffprobe:'fake'}).then(()=>null,e=>e);await readDone.promise;});
+  const holder=withVideoGpuSlot(async()=>{held.resolve();await release.promise;});await held.promise;resume.resolve();
+  await Promise.race([waiting.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('não aguardou nova vaga')),5000))]);
+  await writeFile(source,'alterado');release.resolve();await holder;
+  const error=await job;assert.equal(error?.code,'E_PROXY_CHANGED');assert.equal(reads,2);
+} finally {resume.resolve();release.resolve();const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));await rm(dir,{recursive:true,force:true});}`;
+  execFileSync(process.execPath,["--experimental-test-module-mocks","--input-type=module","-e",script],{stdio:"pipe",timeout:15000});
+});
+
 test("publicadores de fontes distintas disputam uma vaga no cache", async () => {
   const dir = await mkdtemp(join(tmpdir(), "proxy-vaga-"));
   try {
     const { ffmpeg, ffprobe } = await resolveFfmpeg();
     const sources = [join(dir, "a.mp4"), join(dir, "b.mp4")];
     for (const [i, source] of sources.entries())
-      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `color=${i ? "blue" : "red"}:size=320x180:rate=10:duration=1`, "-c:v", "mpeg4", source]);
+      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `color=${i ? "blue" : "red"}:size=320x180:rate=10:duration=1`, "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
     const cacheDir = join(dir, "cache");
     const results = await Promise.allSettled(sources.map((source) => generateProxy({ source, cacheDir, ffmpeg, ffprobe, maxCacheEntries: 1 })));
     const success = results.filter((result) => result.status === "fulfilled");
@@ -279,7 +319,7 @@ test("fonte alterada durante espera do lock não publica nem reutiliza concorren
       const source = join(dir, `source-${winner}.mp4`);
       const cacheDir = join(dir, `cache-${winner}`);
       await mkdir(cacheDir);
-      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", "mpeg4", source]);
+      execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-c:v", await physicalVideoGpuPolicy("PROXY") === "nvidia" ? "h264_nvenc" : "mpeg4", source]);
       const release = await acquireProxyPublicationLock(cacheDir);
       const script = `import { DatabaseSync } from 'node:sqlite';
 const exec = DatabaseSync.prototype.exec;
@@ -297,7 +337,11 @@ try { await generateProxy(JSON.parse(process.argv[1])); console.log('SUCCESS'); 
       try {
         await waiting;
         if (winner) {
-          const partial = (await readdir(cacheDir)).find((name) => name.endsWith(".partial"));
+          let partial: string | undefined;
+          for (let attempt = 0; attempt < 100 && partial === undefined; attempt++) {
+            partial = (await readdir(cacheDir)).find((name) => name.endsWith(".partial"));
+            if (partial === undefined) await new Promise((resolve) => setTimeout(resolve, 50));
+          }
           assert.ok(partial);
           // Simula outro publicador que venceu enquanto este processo aguardava.
           const { createHash } = await import("node:crypto");

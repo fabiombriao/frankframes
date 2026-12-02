@@ -1,10 +1,12 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { isAbsolute, join } from "node:path";
 import { EncodePolicyError } from "@frankframes/encode";
 import type { FfmpegPair, RenderOptions, RenderResult } from "@frankframes/producer";
+import { resolveFfmpeg } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
 import { ExportError, createExporter } from "../src/studio-export.ts";
 import type { ExportJob, ExporterOptions } from "../src/studio-export.ts";
@@ -46,6 +48,7 @@ async function withExporter(
     const exporter = createExporter({
       entry,
       resolveFfmpeg: async () => PAIR,
+      detectGpu: async () => "nvidia",
       guard: async () => {},
       reveal: async () => {},
       onEvent: (job) => events.push(job),
@@ -69,6 +72,48 @@ async function rejection(promise: Promise<unknown>): Promise<ExportError> {
   assert.fail("esperava rejeição");
 }
 
+test("Studio verifica fonte curta antes de iniciar exportação e recusa revisão antiga", async () => {
+  await withTempDir("ff-export-coverage-",async dir=>{
+    const entry=join(dir,"index.html"),pair=await resolveFfmpeg();
+    execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:duration=1","-y",join(dir,"a.wav")],{windowsHide:true});
+    await writeFile(entry,'<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="2"></audio></main>');
+    const studio=await startStudio({entry,rememberProject:false});
+    try{
+      const revision=((await (await fetch(new URL("/api/composition",studio.url))).json()) as {revision:string}).revision;
+      const post=(value:string)=>fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision:value})});
+      const stale=await post("antiga");assert.equal(stale.status,409);
+      const response=await post(revision);assert.equal(response.status,200,await response.clone().text());
+      const result=await response.json() as {revision:string;warnings:string[]};assert.equal(result.revision,revision);
+      assert.ok(result.warnings.some(w=>w.includes('"a"')&&w.includes('faixa tem 1 s')),JSON.stringify(result));
+      const selected=await fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision,frameRange:{startFrame:0,endFrame:1}})});
+      assert.equal(selected.status,200,await selected.clone().text());
+      assert.ok(((await selected.json()) as {warnings:string[]}).warnings.some(w=>w.includes('faixa tem 1 s')));
+      const cover=await fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision,cover:true,frameRange:{startFrame:0,endFrame:1}})});
+      assert.equal(cover.status,200,await cover.clone().text());
+      assert.ok(!((await cover.json()) as {warnings:string[]}).warnings.some(w=>w.includes('áudio')));
+      const invalid=await fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({revision,frameRange:{startFrame:0,endFrame:10000}})});
+      assert.equal(invalid.status,400);assert.equal(((await invalid.json()) as {code:string}).code,'E_FRAME_RANGE');
+      const jobs=await (await fetch(new URL("/api/export",studio.url))).json() as {jobs:unknown[]};assert.deepEqual(jobs.jobs,[]);
+      await mkdir(join(dir,"sequences"));await copyFile(join(dir,"a.wav"),join(dir,"sequences","a.wav"));
+      await writeFile(join(dir,"sequences","outra.html"),'<main data-composition-id="outra" data-width="640" data-height="360" data-duration="2"><audio data-clip-id="b" src="a.wav" data-duration="2"></audio></main>');
+      const sequences=await (await fetch(new URL("/api/export/sequences",studio.url))).json() as {sequences:Array<{id:string;revision:string}>};
+      const other=sequences.sequences.find(item=>item.id==='sequences/outra.html')!;assert.ok(other);
+      const batch=await fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sequence:other.id,revision:other.revision})});
+      assert.equal(batch.status,200,await batch.clone().text());assert.ok(((await batch.json()) as {warnings:string[]}).warnings.some(w=>w.includes('"b"')));
+      const outside=await fetch(new URL("/api/export/coverage",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({sequence:"../outside.html",revision:other.revision})});assert.equal(outside.status,404);
+    }finally{await studio.close();}
+  });
+});
+
+test("export: aviso de fonte curta aparece durante o job e permanece no resultado", async () => {
+  const warning='O clipe "v" solicita vídeo até 3 s, mas a fonte tem 2.8 s.';
+  await withExporter({render:async options=>{options.onWarning?.(warning);options.onWarning?.(warning);return {...RESULT,warnings:[warning]};}},async (exporter,_dir,events)=>{
+    await exporter.start({preset:"draft",output:"a.mp4"});await exporter.idle();
+    assert.ok(events.some(job=>job.status==="running" && job.warnings.includes(warning)),JSON.stringify(events));
+    assert.equal(exporter.job()!.warnings.filter(item=>item===warning).length,1);
+  });
+});
+
 test("export: pedido de VRAM chega ao produtor e parâmetros inválidos são recusados", async () => {
   const calls: RenderOptions[] = [];
   await withExporter({ render: async (options) => { calls.push(options); return RESULT; } }, async (exporter) => {
@@ -79,6 +124,37 @@ test("export: pedido de VRAM chega ao produtor e parâmetros inválidos são rec
     await exporter.idle();
     assert.equal(calls[0]?.vram, true);
     assert.equal(calls[0]?.gpu, "hardware");
+  });
+});
+
+test("Studio força rota estrita com GPU e só permite CPU com ausência comprovada", async () => {
+  const calls: RenderOptions[] = [];
+  await withExporter({ detectGpu: async () => "nvidia", render: async options => { calls.push(options); return RESULT; } }, async exporter => {
+    await exporter.start({ preset: "draft", output: "a.mp4", vram: false, strictVram: false }); await exporter.idle();
+    assert.deepEqual([calls[0]?.gpu, calls[0]?.vram, calls[0]?.strictVram], ["hardware", true, true]);
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "b.webm", codec: "vp9" }))).code, "E_EXPORT_GPU_CODEC");
+  });
+  await withExporter({ detectGpu: async () => "cpu", render: async options => { calls.push(options); return RESULT; } }, async exporter => {
+    await exporter.start({ preset: "draft", output: "cpu.mp4", vram: true, strictVram: true }); await exporter.idle();
+    assert.deepEqual([calls.at(-1)?.vram, calls.at(-1)?.strictVram], [false, false]);
+  });
+  await withExporter({ detectGpu: async () => { throw new Error("sondagem inconclusiva"); } }, async exporter => {
+    await assert.rejects(exporter.start({ preset: "draft", output: "x.mp4" }), /sondagem inconclusiva/);
+    assert.equal(exporter.jobs().length, 0);
+  });
+});
+
+test("API do Studio informa GPU inconclusiva sem iniciar render", async () => {
+  await withTempDir("ff-studio-gpu-error-", async dir => {
+    const entry=join(dir,"index.html");await writeFile(entry,HTML);
+    let calls=0;
+    const studio=await startStudio({entry,exportOptions:{detectGpu:async()=>{throw new Error("sonda inconclusiva");},render:async()=>{calls++;return RESULT;}}});
+    try {
+      const response=await fetch(new URL("/api/export",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({preset:"draft",output:"x.mp4"})});
+      assert.equal(response.status,503);
+      const body=await response.json() as {code:string;message:string};assert.equal(body.code,"E_GPU_POLICY");assert.match(body.message,/sonda inconclusiva/);
+      const state=await(await fetch(new URL("/api/export",studio.url))).json() as {jobs:unknown[]};assert.equal(state.jobs.length,0);assert.equal(calls,0);
+    } finally {await studio.close();}
   });
 });
 
@@ -105,8 +181,10 @@ test("export: rota efetiva de vídeo permanece disponível no job concluído", a
 
 test("export: segundo pedido com um em andamento é E_EXPORT_BUSY", async () => {
   const seen = { calls: 0 } as { signal?: AbortSignal; calls: number };
-  await withExporter({ render: holdUntilAbort(seen) }, async (exporter) => {
+  const started = Promise.withResolvers<void>(), hold = holdUntilAbort(seen);
+  await withExporter({ render: options => { started.resolve(); return hold(options); } }, async (exporter) => {
     await exporter.start({ preset: "draft", output: "a.mp4" });
+    await started.promise;
     const error = await rejection(exporter.start({ preset: "draft", output: "b.mp4" }));
     assert.equal(error.code, "E_EXPORT_BUSY");
     assert.equal(error.status, 409);
@@ -286,6 +364,7 @@ test("export: h264 sem opt-in falha com o erro da guarda de licença", async () 
   const seen = { calls: 0 } as { signal?: AbortSignal; calls: number };
   await withExporter(
     {
+      detectGpu: async () => "cpu",
       render: holdUntilAbort(seen),
       guard: async () => {
         throw new EncodePolicyError("E_H264_NOT_OPTED_IN", "H.264 exige FRANKFRAMES_ALLOW_H264=1");
@@ -371,6 +450,26 @@ test("export: destino existente sem overwrite é E_EXPORT_EXISTS; com overwrite 
   });
 });
 
+test("export: não substitui a mídia usada pela composição", async () => {
+  let calls = 0;
+  await withExporter({ render: async () => { calls++; return RESULT; } }, async (exporter, dir) => {
+    const source = HTML.replace('<div data-clip-id="a" data-start="0" data-duration="1" class="clip">Primeiro</div>', '<video data-clip-id="a" data-start="0" data-duration="1" src="origem.mp4"></video>');
+    await writeFile(join(dir, "comp.html"), source);
+    await writeFile(join(dir, "origem.mp4"), "mídia original");
+    const error = await rejection(exporter.start({ preset: "draft", output: "origem.mp4", overwrite: true }));
+    assert.equal(error.code, "E_EXPORT_OUTPUT_INVALID");
+    await link(join(dir, "origem.mp4"), join(dir, "alias.mp4"));
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "alias.mp4", overwrite: true }))).code, "E_EXPORT_OUTPUT_INVALID");
+    const parent = HTML.replace('class="clip">Primeiro', 'class="clip" data-composition-src="filho.html">');
+    await writeFile(join(dir, "filho.html"), source);
+    await writeFile(join(dir, "comp.html"), parent);
+    assert.equal((await rejection(exporter.start({ preset: "draft", output: "origem.mp4", overwrite: true }))).code, "E_EXPORT_OUTPUT_INVALID");
+    assert.equal(calls, 0);
+    assert.equal(await readFile(join(dir, "origem.mp4"), "utf8"), "mídia original");
+    assert.equal(await readFile(join(dir, "comp.html"), "utf8"), parent);
+  });
+});
+
 test("export: intervalo validado chega ao produtor e VRAM parcial é estrita", async () => {
   const calls: RenderOptions[] = [];
   await withExporter({ render: async (options) => { calls.push(options); return RESULT; } }, async (exporter) => {
@@ -384,7 +483,7 @@ test("export: intervalo validado chega ao produtor e VRAM parcial é estrita", a
     await exporter.start({ preset: "draft", output: "b.mp4", vram: true });
     await exporter.idle();
     assert.equal(calls[1]?.frameRange, undefined);
-    assert.equal(calls[1]?.strictVram, false);
+    assert.equal(calls[1]?.strictVram, true);
   });
 });
 
@@ -469,11 +568,13 @@ test("export: abre somente arquivo concluído e informa quando foi removido", as
 
 test("revisão iPhone: exige aceite, compartilha reserva e cancela", async () => {
   let called = 0;
-  await withExporter({ review: async options => { called++; await new Promise<void>((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new DOMException("cancelado", "AbortError")), { once: true })); } }, async exporter => {
+  const started = Promise.withResolvers<void>();
+  await withExporter({ review: async options => { called++; started.resolve(); await new Promise<void>((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new DOMException("cancelado", "AbortError")), { once: true })); } }, async exporter => {
     assert.equal((await rejection(exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: false }))).code, "E_H264_NOT_OPTED_IN");
     assert.equal((await rejection(exporter.startReview({ input: "master.mp4", output: "master.mp4", allowH264: true }))).code, "E_REVIEW_DESTINATION");
     assert.equal(called, 0);
     await exporter.startReview({ input: "master.mp4", output: "copia.mp4", allowH264: true });
+    await started.promise;
     assert.equal(exporter.job()?.kind, "review");
     assert.equal((await rejection(exporter.start({ preset: "draft", output: "out.mp4" }))).code, "E_EXPORT_BUSY");
     await exporter.cancel();
@@ -486,11 +587,13 @@ test("API revisão iPhone: repassa caminhos e opt-in ao produtor simulado", asyn
   await withTempDir("ff-review-api-", async dir => {
     const entry = join(dir, "comp.html"); await writeFile(entry, HTML);
     let received: Parameters<NonNullable<ExporterOptions["review"]>>[0] | undefined;
-    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => PAIR, review: async options => { received = options; } } });
+    const started = Promise.withResolvers<void>();
+    const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => PAIR, review: async options => { received = options; started.resolve(); } } });
     try {
       const post = (body: unknown) => fetch(new URL("api/export/iphone-review", studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       assert.equal((await post({ input: "master.mp4", output: "review.mp4" })).status, 400);
       assert.equal((await post({ input: "master.mp4", output: "review.mp4", allowH264: true })).status, 202);
+      await started.promise;
       assert.equal(received?.input, join(dir, "master.mp4"));
       assert.equal(received?.output, join(dir, "review.mp4"));
       assert.equal(received?.allowH264, true);

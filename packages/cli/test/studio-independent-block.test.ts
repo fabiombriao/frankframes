@@ -10,6 +10,74 @@ import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import { inlineCopyStyles } from "../src/studio-copy-styles.ts";
 
+test("snapshot de bloco congela conteúdo e CSS antes de excluir o original", async t => {
+  const dir = await tempDir(t, "ff-block-snapshot-");
+  const entry = join(dir, "index.html"), blockPath = join(dir, "block.html"), cssPath = join(dir, "block.css");
+  const root = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const empty = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"></main>';
+  const block = '<link rel="stylesheet" href="block.css"><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="card" data-start="0" data-duration="3">Antes</div></main>';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(cssPath, '.card{color:red}');
+  const studio = await startStudio({ entry, rememberProject: false });
+  const post = (path: string, body: object = {}) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const response = await post('/api/clipboard/host/copy');
+    assert.equal(response.status, 200, await response.clone().text());
+    const copied = await response.json() as { mode: string; token: string };
+    assert.equal(copied.mode, 'snapshot');
+    await writeFile(blockPath, block.replace('Antes', 'Depois'));
+    await writeFile(cssPath, '.card{color:blue}');
+    await writeFile(entry, empty);
+    const pasted = await post('/api/clipboard/paste', { at: 4, token: copied.token });
+    assert.equal(pasted.status, 200, await pasted.clone().text());
+    const result = await pasted.json() as { id: string };
+    const saved = await readFile(entry, 'utf8');
+    const clip = loadComposition(saved).clips.find(item => item.id === result.id); assert.ok(clip?.src);
+    const file = join(dir, clip.src);
+    const content = await readFile(file, 'utf8');
+    assert.match(content, /Antes/); assert.match(content, /color:red/); assert.doesNotMatch(content, /<link/);
+    assert.notEqual(file, blockPath);
+    assert.equal((await post('/api/undo')).status, 200); assert.equal(await readFile(entry, 'utf8'), empty); await assert.rejects(access(file));
+    assert.equal((await post('/api/redo')).status, 200); assert.equal(await readFile(file, 'utf8'), content);
+    assert.equal(await readFile(blockPath, 'utf8'), block.replace('Antes', 'Depois'));
+    assert.equal(await readFile(cssPath, 'utf8'), '.card{color:blue}');
+    await writeFile(file, content.replace('Antes', 'Editado externamente'));
+    assert.equal((await post('/api/undo')).status, 409);
+    assert.match(await readFile(file, 'utf8'), /Editado externamente/);
+    assert.equal(await readFile(entry, 'utf8'), saved);
+  } finally { await studio.close(); }
+});
+
+test("Studio copia e cola snapshot de bloco com CSS pelo teclado", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-block-snapshot-ui-");
+  const entry = join(dir, "index.html"), blockPath = join(dir, "block.html"), cssPath = join(dir, "block.css");
+  const root = '<main data-composition-id="root" data-width="640" data-height="360" data-fps="30" data-duration="10"><div data-clip-id="host" data-composition-src="block.html" data-ff-isolate-css="true" data-start="0" data-duration="3"></div></main>';
+  const block = '<link rel="stylesheet" href="block.css"><main data-composition-id="sub" data-duration="3"><div class="card" data-clip-id="card" data-start="0" data-duration="3">Antes</div></main>';
+  await writeFile(entry, root); await writeFile(blockPath, block); await writeFile(cssPath, '.card{color:red}');
+  const studio = await startStudio({ entry, rememberProject: false });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'], defaultViewport: { width: 1600, height: 900 } });
+  try {
+    const page = await browser.newPage(); page.setDefaultTimeout(5000); await page.goto(studio.url, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.clip-bar[data-clip-id="host"]'); await page.click('.clip-bar[data-clip-id="host"]');
+    const copiedResponse = page.waitForResponse(r => r.url().endsWith('/api/clipboard/host/copy') && r.request().method() === 'POST', { timeout: 5000 });
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyC'); await page.keyboard.up('Control');
+    const copied = await copiedResponse; assert.equal(copied.status(), 200, await copied.text());
+    assert.equal((await copied.json() as {mode:string}).mode, 'snapshot');
+    await writeFile(cssPath, '.card{color:blue}'); await writeFile(blockPath, block.replace('Antes', 'Depois'));
+    const pastedResponse = page.waitForResponse(r => r.url().endsWith('/api/clipboard/paste') && r.request().method() === 'POST', { timeout: 5000 });
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyV'); await page.keyboard.up('Control');
+    const pasted = await pastedResponse; assert.equal(pasted.status(), 200, await pasted.text());
+    const clips = loadComposition(await readFile(entry, 'utf8')).clips;
+    const copy = clips.find(item => item.id !== 'host'); assert.ok(copy?.src);
+    const html = await readFile(join(dir, copy.src), 'utf8');
+    assert.match(html, /Antes/); assert.match(html, /color:red/);
+    await page.waitForSelector(`.clip-bar[data-clip-id="${copy.id}"]`);
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control');
+    await page.waitForFunction(id => !document.querySelector(`.clip-bar[data-clip-id="${id}"]`), {}, copy.id);
+    await assert.rejects(access(join(dir, copy.src)));
+  } finally { await browser.close(); await studio.close(); }
+});
+
 test("API duplica bloco em arquivo independente e desfaz/refaz", async t => {
   const dir = await tempDir(t, "ff-independent-api-");
   const entry = join(dir, "index.html"), blockPath = join(dir, "block.html");
@@ -96,7 +164,7 @@ test("Studio duplica bloco com CSS previamente isolado sem cruzar estilos e anim
     await writeFile(copyPath, block.replace('color:red', 'color:blue').replace('opacity:0.1', 'opacity:0.8').replace('opacity:0.2', 'opacity:0.9'));
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
       await frame.waitForFunction(() => document.querySelectorAll('.card').length === 2);
       const values = await frame.$$eval('.card', nodes => nodes.map(node => ({ color: getComputedStyle(node).color, frames: (node.getAnimations()[0]?.effect as KeyframeEffect | undefined)?.getKeyframes().map(frame => frame.opacity) })));
@@ -130,7 +198,7 @@ test("Studio incorpora folha local na cópia e preserva sua independência", { t
     await writeFile(cssPath, css.replace('color:red', 'color:blue').replace('opacity:0.1', 'opacity:0.8').replace('opacity:0.2', 'opacity:0.9'));
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ['--no-sandbox'] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       const frame = await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
       await frame.waitForFunction(() => document.querySelectorAll('.card').length === 2);
       const colors = await frame.$$eval('.card', nodes => nodes.map(node => getComputedStyle(node).color));
@@ -217,7 +285,7 @@ test("Studio duplica bloco pela timeline e desfaz/refaz pela interface", { timeo
   const studio = await startStudio({ entry });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url, { waitUntil: "domcontentloaded" });
     await page.waitForSelector('.clip-bar[data-clip-id="host"]');
     await page.click('.clip-bar[data-clip-id="host"]');

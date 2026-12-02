@@ -299,7 +299,7 @@ test("navegador expõe os dois eixos de um ponto uniforme", { timeout: 60000 }, 
   await withStudio(async (server) => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       const result = await page.evaluate(async () => {
         const modulePath = "/motion.js";
@@ -330,7 +330,7 @@ test("preview de escala por eixo sobrevive à reabertura e undo", { timeout: 600
     let studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const capture = async () => {
         await page.goto(new URL("/preview", studio.url).href);
         await page.waitForSelector("[data-ff-scrub]");
@@ -366,7 +366,7 @@ test("timeline e frame preservados após aparos e reabertura", { timeout: 60000 
     let studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const frame = async () => {
         await page.goto(new URL("/preview", studio.url).href);
         await page.waitForSelector("[data-ff-scrub]");
@@ -406,7 +406,7 @@ test("interface informa bloqueio de volume sem bloquear propriedade visual", { t
   await withStudio(async (server) => {
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       const result = await page.evaluate(async () => {
         const path = "/motion.js";

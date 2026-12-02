@@ -30,7 +30,7 @@ test("EDT-123: bloquear faixa pelo mouse preserva os clipes ao editar outra pelo
   });
   const composition = async () => await (await fetch(new URL("/api/composition", studio.url))).json() as { revision: string; trackLocks: string[] };
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     await page.goto(studio.url);
     const lock = '[data-row-key="text:1"] .track-lock';
     await page.waitForSelector(lock);
@@ -71,6 +71,45 @@ test("EDT-123: bloquear faixa pelo mouse preserva os clipes ao editar outra pelo
   }
 });
 
+test("EDT-123: atalhos da prévia funcionam antes de todos os recursos carregarem", { timeout: 30000 }, async t => {
+  const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
+  const dir = await tempDir(t, "ff-track-lock-loading-");
+  const entry = join(dir, "index.html");
+  await writeFile(entry, '<!doctype html><main data-composition-id="c" data-width="640" data-height="360" data-fps="30" data-duration="5"><div data-clip-id="a" data-track="1" data-start="0" data-duration="2">Um</div><img src="delayed.png"></main>');
+  const studio = await startStudio({ entry, rememberProject: false });
+  const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 930 } });
+  try {
+    const page=await browser.newPage(); page.setDefaultTimeout(60_000);
+    await page.setRequestInterception(true);
+    page.on("request", request => { if (!request.url().endsWith("/delayed.png")) void request.continue(); });
+    await page.goto(studio.url,{waitUntil:"domcontentloaded"});
+    await page.waitForSelector('.clip-bar[data-clip-id="a"]');
+    await page.focus('.clip-bar[data-clip-id="a"]'); await page.keyboard.press("Enter");
+    await page.evaluate(()=>{(window as any).__previousPreview=(document.querySelector('#player') as HTMLIFrameElement).contentDocument;});
+    const first=page.waitForResponse(r=>r.url().endsWith('/api/tracks/lock') && r.request().method()==='POST',{timeout:3000});
+    await page.keyboard.down('Shift');await page.keyboard.press('KeyL');await page.keyboard.up('Shift');
+    assert.equal((await first).status(),200);
+    await page.waitForFunction(()=>{const doc=(document.querySelector('#player') as HTMLIFrameElement)?.contentDocument;return doc && doc !== (window as any).__previousPreview && doc.querySelector('[data-ff-scrub]');});
+    const frame=await (await page.waitForSelector('#player'))!.contentFrame(); assert.ok(frame);
+    await frame.waitForSelector('[data-ff-scrub]');
+    assert.equal(await frame.evaluate(()=>document.readyState),"interactive");
+    await frame.evaluate(()=>{document.body.tabIndex=-1;document.body.focus();});
+    await page.evaluate(()=>{(window as any).__previousPreview=(document.querySelector('#player') as HTMLIFrameElement).contentDocument;});
+    const response=page.waitForResponse(r=>r.url().endsWith('/api/tracks/lock') && r.request().method()==='POST',{timeout:3000});
+    await page.keyboard.down('Shift');await page.keyboard.press('KeyL');await page.keyboard.up('Shift');
+    assert.equal((await response).status(),200);
+    assert.deepEqual(readCompositionTrackLocks(await readFile(entry,"utf8")),[]);
+    await page.waitForFunction(()=>{const doc=(document.querySelector('#player') as HTMLIFrameElement)?.contentDocument;return doc && doc !== (window as any).__previousPreview && doc.querySelector('[data-ff-scrub]');});
+    const refreshed=await (await page.waitForSelector('#player'))!.contentFrame();assert.ok(refreshed);
+    assert.equal(await refreshed.evaluate(()=>document.readyState),"interactive");
+    await refreshed.evaluate(()=>{document.body.tabIndex=-1;document.body.focus();});
+    const undo=page.waitForResponse(r=>r.url().endsWith('/api/undo') && r.request().method()==='POST',{timeout:3000});
+    await page.keyboard.down('Control');await page.keyboard.press('KeyZ');await page.keyboard.up('Control');
+    assert.equal((await undo).status(),200);
+    assert.deepEqual(readCompositionTrackLocks(await readFile(entry,"utf8")),["text:1"]);
+  } finally { await browser.close(); await studio.close(); }
+});
+
 test("EDT-123: Shift+L alterna a trava da faixa selecionada com histórico", { timeout: 45000 }, async t => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
   const dir = await tempDir(t, "ff-track-lock-shortcut-");
@@ -80,7 +119,7 @@ test("EDT-123: Shift+L alterna a trava da faixa selecionada com histórico", { t
   const studio = await startStudio({ entry, rememberProject: false });
   const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1500, height: 930 } });
   try {
-    const page = await browser.newPage(); await page.goto(studio.url);
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
     await page.focus('.clip-bar[data-clip-id="a"]'); await page.keyboard.press("Enter");
     const lock = '[data-row-key="text:1"] .track-lock';
     const send = async (label: string) => {

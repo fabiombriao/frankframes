@@ -2,6 +2,7 @@ import { sceneGpuPolicy } from "./studio-scene-gpu.ts";
 import { createVideoThumbnailer, detectVulkanScenes, generateProxy, ProxyError } from "@frankframes/producer";
 import type { ProxyResult } from "@frankframes/producer";
 import { runStudioPreviewExtraction, runStudioPrimary, runStudioProxy, StudioProxies, studioVideoStamp } from "./studio-proxy.ts";
+import { streamStudioMedia } from "./studio-media-stream.ts";
 import { changedLockedTrack, clipKind, clipTrackKey } from "./studio-track-locks.ts";
 import { adjustTimeline } from "./studio-timeline-adjust.ts";
 import { createGenerationJobs } from "./studio-generate-jobs.ts";
@@ -10,7 +11,14 @@ import { outputFormat } from "./generate-context.ts";
 import type { GenerateOptions } from "./generate.ts";
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { parse } from "parse5";
-import { createReadStream, readFileSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
+
+/** `stat` de um caminho que pode não existir; outros erros de FS continuam falhando. */
+async function statIfExists(path: string): Promise<Stats | undefined> {
+  try { return await stat(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+}
+import type { Stats } from "node:fs";
+import { createReadStream, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -71,6 +79,8 @@ import {
   MAX_DEPTH,
   prepare,
   probeVram,
+  physicalVideoGpuPolicy,
+  toErrorPayload,
   PreviewAudioError,
   readCaptionFile,
   renderPreviewAudio,
@@ -97,12 +107,13 @@ import { captionsSrt, captionsSrtCanReimport } from "./studio/inspector.js";
 import { HistoryStaleError } from "./studio-history.ts";
 import { StudioProjectHistory } from "./studio-project-history.ts";
 import { createStudioProject, resolveStudioProject, StudioProjectError, StudioProjects } from "./studio-projects.ts";
-import { TransactionConflictError } from "./studio-change-manifest.ts";
+import { parseChangeManifest, TransactionConflictError } from "./studio-change-manifest.ts";
 import { JournalError, readJournal, withJournalLock } from "./studio-transaction-journal.ts";
 import { BrandKitError, brandMarkup, brandMetadata, brandObject, brandRaster, brandStickerRef, listBrandKits, maxStickerBytes, parseBrandAsset, readBrandKit, readBrandSticker, saveBrandKit, storeBrandSticker } from "./studio-brand.ts";
 import { planIndependentBlockCopy } from "./studio-duplicate-block.ts";
 import { inlineCopyStyles } from "./studio-copy-styles.ts";
-import { readTransactionFile, recoverTransaction } from "./studio-transaction.ts";
+import { pendingTransaction, readTransactionFile, recoverTransaction } from "./studio-transaction.ts";
+import { findRelocatedPartialJournal } from "./studio-relocated-journal.ts";
 import { planTranscriptCuts, resolveProvider, TranscribeError, transcriptReviewWords, wordsToTimeline } from "@frankframes/transcribe";
 import type { ProviderConfig, Segment, Word } from "@frankframes/transcribe";
 import { discoverCachedModels, isModelId, resolveCachedModel } from "./studio-models.ts";
@@ -149,6 +160,8 @@ export interface StudioOptions {
   reframeAnalyze?: typeof analyzeFaces;
   transcribeMeasure?: (source: string, signal: AbortSignal) => Promise<number>;
   transcribeExtract?: (source: string, offset: number, duration: number, signal: AbortSignal, run: (file: string) => Promise<void>) => Promise<void>;
+  /** Instrumentação para testar mudanças da mídia enquanto a aplicação aguarda a fila. */
+  beforeTranscriptionQueue?: () => Promise<void>;
   /** Cache isolado para testes. */
   modelCacheDir?: string;
   /** Permite controlar a medição da biblioteca em testes. */
@@ -156,6 +169,8 @@ export interface StudioOptions {
   proxyCacheDir?: string;
   thumbnailCacheDir?: string;
   proxyGenerate?: (file: string, signal: AbortSignal) => Promise<ProxyResult>;
+  /** Instrumentação para testes da espera por recursos de proxy. */
+  onProxyQueued?: () => void;
   /** Instrumentação para testes da preparação do preview. */
   beforePreviewAudio?: () => Promise<void>;
   /** Instrumentação isolada da detecção de cenas em testes. */
@@ -465,11 +480,32 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   let projectRemembered = sharedProjects !== undefined;
   const transactionDir = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(await realpath(entryDir)).digest("hex"));
   await mkdir(transactionDir, { recursive: true });
+  // A pasta pode ter sido renomeada após uma queda. Segure primeiro o journal
+  // da localização atual para impedir que outra sessão escreva durante a recuperação.
+  withJournalLock(transactionDir, () => {
+    let marker;
+    try { marker = pendingTransaction(entryDir); }
+    catch(error) {
+      if(error instanceof JournalError && error.code === "E_JOURNAL_INVALID") {
+        if(readJournal(transactionDir)) return;
+        const origin=findRelocatedPartialJournal(entryDir,join(tmpdir(),"frankframes-studio-transactions"));
+        if(origin){recoverTransaction(entryDir,origin,undefined,{allowMoved:true});return;}
+      }
+      throw error;
+    }
+    if (!marker || marker.journal === realpathSync(transactionDir)) return;
+    const expected = join(tmpdir(), "frankframes-studio-transactions", createHash("sha256").update(marker.project).digest("hex"));
+    let origin: string;
+    try { origin = realpathSync(expected); }
+    catch { throw new JournalError("E_JOURNAL_MISSING", "o journal da transação pendente não foi encontrado; preserve o projeto para recuperação"); }
+    if (origin !== marker.journal) throw new JournalError("E_JOURNAL_PROJECT", "local do journal não corresponde ao projeto original");
+    recoverTransaction(entryDir, origin, undefined, { allowMoved: true });
+  });
   recoverTransaction(entryDir, transactionDir, undefined, { allowAbsent: true });
 
   type Pending = {
     clipId: string; revision: string; file: string; sourcePath: string; mediaHash: string;
-    provider: NonNullable<ProviderConfig["provider"]>; canTranslate: boolean; segments: Segment[]; words: Word[];
+    provider: NonNullable<ProviderConfig["provider"]>; canTranslate: boolean; segments: Segment[]; words: Word[]; uncertainWords?: Word[];
   };
   // Guardar JSON limita também a sobrecarga de muitos objetos pequenos.
   const pendingTranscriptions = new Map<string, { json: string; expires: number; timer: NodeJS.Timeout }>();
@@ -502,7 +538,7 @@ export async function startStudio(options: StudioOptions, sharedProjects?: Studi
   let watcher: FSWatcher | undefined;
   let debounce: NodeJS.Timeout | undefined;
   const previewLifetime = new AbortController();
-  let preview: { mtimeMs: number; revision: number; proxyKey: string; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer> } | undefined;
+  let preview: { mtimeMs: number; revision: number; proxyKey: string; prepared: PreparedComposition; html: string; layers: Map<string, StudioLayer>; interpolated: Map<string, { file: string; source: string; stamp: string }>; luts: Map<string,string> } | undefined;
   /** Escritas fora do arquivo de entrada (legendas): o `mtime` dele não muda, então o cache do preview conta aqui. */
   let revision = 0;
   const history = new StudioProjectHistory(entryDir, transactionDir, entryPath);
@@ -751,20 +787,45 @@ data: ${JSON.stringify(job)}
     }
   };
 
+  const lutsUnchanged = async (luts: Map<string,string>): Promise<boolean> => {
+    for (const [file, stamp] of luts) if (await studioVideoStamp(file) !== stamp) return false;
+    return true;
+  };
   const loadPreview = async (): Promise<NonNullable<typeof preview>> => {
     const current = await stat(entryPath);
     const activeProxies = await proxies.snapshot();
     const proxyKey = JSON.stringify([...activeProxies].map(([file, proxy]) => [file, proxy.key]).sort());
     // Lida antes do `prepare`: uma escrita durante a preparação deixa o cache vencido.
     const seen = revision;
-    if (preview !== undefined && preview.mtimeMs === current.mtimeMs && preview.revision === seen && preview.proxyKey === proxyKey) {
-      return preview;
+    const cached = preview;
+    if (cached !== undefined && cached.mtimeMs === current.mtimeMs && cached.revision === seen && cached.proxyKey === proxyKey && await lutsUnchanged(cached.luts) && preview === cached) {
+      return cached;
     }
     const layers = new Map<string, StudioLayer>();
+    const interpolated = new Map<string, { file: string; source: string; stamp: string }>();
+    const luts = new Map<string,string>();
     const prepared = await prepare({
       entry: entryPath,
+      readGradeLut: async (root, src) => {
+        const file = inside(root, src);
+        if (!file) throw new Error("A LUT deve estar dentro do projeto.");
+        const before = await studioVideoStamp(file);
+        const cube = await readProjectCube(root, src);
+        if (!before || before !== await studioVideoStamp(file)) throw new ProxyError("E_PROXY_CHANGED", "A LUT mudou durante a leitura.", "Atualize a prévia.");
+        luts.set(file, before);
+        return cube;
+      },
       previewProxyFor: file => activeProxies.get(file),
       schedulePreviewProxyExtraction: runStudioPreviewExtraction,
+      previewInterpolatedProxy: async (source, interpolation) => {
+        const stamp = await studioVideoStamp(source);
+        if (!stamp) throw new ProxyError("E_PROXY_SOURCE", "Arquivo de vídeo ausente.", "Atualize a Biblioteca.");
+        const pair = await resolveFfmpeg();
+        const proxy = await runStudioPreviewExtraction(signal => generateProxy({ ...pair, source, interpolation, cacheDir: options.proxyCacheDir ?? assetPath("cache", "proxies"), signal }), previewLifetime.signal);
+        if (await studioVideoStamp(source) !== stamp) throw new ProxyError("E_PROXY_CHANGED", "O vídeo foi substituído durante a geração.", "Atualize a Biblioteca e tente novamente.");
+        interpolated.set(proxy.key, { file: proxy.file, source, stamp });
+        return proxy;
+      },
       signal: previewLifetime.signal,
       readSource: (file) => readLocked(file, "utf8"),
       annotateSource: (source, file, host) => {
@@ -781,6 +842,7 @@ data: ${JSON.stringify(job)}
     });
     await options.beforePreviewAudio?.();
     const audio = await previewAudioConfig(prepared);
+    if (!await lutsUnchanged(luts)) throw new ProxyError("E_PROXY_CHANGED", "A LUT mudou durante a preparação.", "Atualize a prévia.");
     const html = injectEngine(prepared.compiledHtml, {
       manifest: prepared.manifest,
       fontsBase: "/__ff_fonts",
@@ -790,7 +852,7 @@ data: ${JSON.stringify(job)}
       // `autoplay: false`: o Studio abre pausado no 0 (§9d); só a recarga pós-edição restaura o play.
       preview: { fps: prepared.fps, frames: prepared.totalFrames, id: prepared.composition.id, reload: false, autoplay: false, clickToToggle: true },
     }).replace(/<head[^>]*>/i, (head) => `${head}<base href="${SITE_PREFIX}">`);
-    preview = { mtimeMs: current.mtimeMs, revision: seen, proxyKey, prepared, html, layers };
+    preview = { mtimeMs: current.mtimeMs, revision: seen, proxyKey, prepared, html, layers, interpolated, luts };
     return preview;
   };
 
@@ -1377,7 +1439,8 @@ data: ${JSON.stringify(job)}
       sendJson(res, 200, {
         token, duration: analysis.duration, adapter: analysis.adapter, decoder: analysis.videoDecoder,
         samples: analysis.samples.length, left: tracks.left.found, right: tracks.right.found,
-        review: tracks.left.recovered || tracks.right.recovered,
+        review: tracks.left.recovered || tracks.right.recovered || tracks.left.missed || tracks.right.missed,
+        missedRanges: { left: tracks.left.missedRanges, right: tracks.right.missedRanges },
       });
     } finally {
       res.off("close", disconnect);
@@ -1398,6 +1461,7 @@ data: ${JSON.stringify(job)}
     const next = faceComposition(item.media, item.offset, item.duration, item.tracks, swap, item.audio);
     await validatedTree(next, "O reenquadramento deixaria a composição inválida.");
     await safeProjectFile(item.file);
+    // ignora-erro: falha ao reler a identidade é tratada como mídia alterada e exige nova análise
     if (await identifyFaceSource(item.file).catch(() => null) !== item.identity) {
       throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Analise o trecho novamente.");
     }
@@ -1457,7 +1521,7 @@ data: ${JSON.stringify(job)}
     }
     type ReviewNode = { attrs?: { name: string; value: string }[]; childNodes?: ReviewNode[] };
     const hasReview = (node: ReviewNode): boolean =>
-      (node.attrs?.some(a => a.name === "data-portrait-stack") === true && node.attrs?.some(a => a.name === "data-tracking-review" && a.value === "reacquisition") === true) ||
+      (node.attrs?.some(a => a.name === "data-portrait-stack") === true && node.attrs?.some(a => a.name === "data-tracking-review" && ["reacquisition", "occlusion"].includes(a.value)) === true) ||
       (node.childNodes?.some(hasReview) ?? false);
     return {
       trackingReview: hasReview(parse(source) as ReviewNode),
@@ -1940,7 +2004,7 @@ data: ${JSON.stringify(job)}
     }
   };
 
-  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle, preserveText = false): Promise<void> => {
+  const insertCaptions = async (segments: Parameters<typeof buildCaptionComposition>[0], name: string, res: ServerResponse, expected?: string, style?: import("@frankframes/producer").CaptionStyle, preserveText = false, verifyMedia?: () => Promise<void>): Promise<void> => {
     const source = await readLocked(entryPath, "utf8");
     if (expected !== undefined && sourceRevision(source) !== expected) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
     const root = findRootClose(source);
@@ -1971,6 +2035,7 @@ data: ${JSON.stringify(job)}
       const markup = `\n  ${subCompositionMarkup(id, src, 0, duration, topTrack(source))}\n`;
       const next = source.slice(0, root.index) + markup + source.slice(root.index);
       await validatedTree(next, "o SRT deixaria o contrato inválido");
+      await verifyMedia?.();
       if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou; transcreva novamente.");
       await commit(`importar ${name}`, source, next);
       sendJson(res, 200, { ok: true, id, src, duration, reused: !created, history: history.state() });
@@ -2000,12 +2065,14 @@ data: ${JSON.stringify(job)}
       if (selected !== undefined && (!Array.isArray(selected) || selected.some(value => !Number.isSafeInteger(value)))) {
         throw new ReplyError(400, "E_TRANSCRIPT_CUT", "Seleção de palavras inválida.");
       }
-      if (selected?.length && await hashMedia(pending.file, signal) !== pending.mediaHash) {
+      if (await hashMedia(pending.file, signal) !== pending.mediaHash) {
         throw new ReplyError(409, "E_SOURCE_STALE", "A mídia mudou. Transcreva o clipe novamente.");
       }
       const window = { start: clip.start, offset: clip.offset, playbackRate: clip.playbackRate, duration: clip.end - clip.start, speedCurve: clip.speedCurve };
       try {
-        const words = transcriptReviewWords(pending.words, window);
+        const uncertain = wordsToTimeline(pending.uncertainWords ?? [], window);
+        const words = transcriptReviewWords(pending.words, window).map(word => ({...word, ...(uncertain.some(item => item.start===word.start && item.end===word.end && item.word===word.word) ? {uncertain:true,suggested:false} : {})}));
+        if (Array.isArray(selected) && words.some(word => word.uncertain && selected.includes(word.index))) throw hintedError(400, "E_TRANSCRIBE_TIMING", "Uma palavra selecionada termina fora do trecho e não pode ser cortada com precisão.", "Amplie o trecho e transcreva novamente antes de cortar essa palavra.");
         const cuts = planTranscriptCuts(words, selected ?? [], window, composition.fps);
         let next = source;
         const captionChanges = new Map<string, { before: string; after: string }>();
@@ -2151,14 +2218,14 @@ data: ${JSON.stringify(job)}
           throw new ReplyError(502, "E_TRANSLATION_FAILED", "Não foi possível traduzir todas as legendas. Confira o modelo de tradução do provedor e tente novamente.");
         }
       }
+      await options.beforeTranscriptionQueue?.();
       await serial(async () => {
         signal.throwIfAborted();
         if (pendingTranscriptions.get(token) !== item || item.expires <= Date.now()) {
           throw new ReplyError(409, "E_TRANSCRIBE_EXPIRED", "A transcrição expirou ou já foi aplicada.");
         }
-        if (target) await checkSource();
         signal.throwIfAborted();
-        await insertCaptions(cues, target ? "legendas bilíngues" : "transcrição", res, pending.revision, preset, target !== undefined);
+        await insertCaptions(cues, target ? "legendas bilíngues" : "transcrição", res, pending.revision, preset, target !== undefined, async () => { await checkSource(); });
         removePending(token);
       });
     } catch (error) {
@@ -2354,11 +2421,17 @@ data: ${JSON.stringify(job)}
         sendJson(res, 200, { active: false });
         return;
       }
-      const result = await runStudioProxy(controller.signal, signal => proxies.enable(file, async () => {
-        if (options.proxyGenerate) return options.proxyGenerate(file, signal);
-        const pair = await ffmpegPair();
-        return generateProxy({ ...pair, source: file, cacheDir: options.proxyCacheDir ?? assetPath("cache", "proxies"), signal });
-      }, signal));
+      const result = await proxies.enable(file, verifySource => {
+        options.onProxyQueued?.();
+        return runStudioProxy(controller.signal, async signal => {
+          signal.throwIfAborted();
+          await verifySource();
+          signal.throwIfAborted();
+          if (options.proxyGenerate) return options.proxyGenerate(file, signal);
+          const pair = await ffmpegPair();
+          return generateProxy({ ...pair, source: file, cacheDir: options.proxyCacheDir ?? assetPath("cache", "proxies"), signal });
+        });
+      }, controller.signal);
       scheduleChange();
       sendJson(res, 200, { active: true, proxy: { key: result.key, route: result.route }, cached: result.cached });
     } catch (error) {
@@ -2447,20 +2520,55 @@ data: ${JSON.stringify(job)}
       const duration = clipDuration(clip);
       if (duration === null || !Number.isFinite(duration))
         throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "duração do clip não resolvida; defina data-duration");
-      let measured: number;
+      let measured: number, embeddedAudioDuration: number | undefined;
       try {
-        measured = options.measureLibraryMedia ? await options.measureLibraryMedia(realFile, item.kind) : (await measureMedia(await ffprobePath(), realFile, item.kind)).duration;
+        if (options.measureLibraryMedia) measured = await options.measureLibraryMedia(realFile, item.kind);
+        else {
+          const info = await measureMedia(await ffprobePath(), realFile, item.kind);
+          measured = info.duration;
+          embeddedAudioDuration = info.audioDuration;
+        }
         if (!Number.isFinite(measured) || measured <= 0) throw new Error("duração medida inválida");
       } catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
       if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "o arquivo mudou durante a edição; atualize e tente novamente");
       await safeProjectFile(file);
       if (await realpath(file) !== realFile)
         throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a medição; tente novamente");
-      const required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : clipSourceTimeAt(duration, clip.playbackRate, clip.speedCurve));
+      let required = clip.offset + (clip.freezeFrame ? composition.fps.den / composition.fps.num : clipSourceTimeAt(duration, clip.playbackRate, clip.speedCurve));
+      let audioRequired = required;
+      // O compositor reconstrói a janela original de interpolação/estabilização,
+      // não apenas os quadros que permaneceram visíveis após o aparo.
+      const originalWindow = clip.fadeDuration !== undefined && (clip.frameInterpolation !== undefined ||
+        (clip.videoStabilize !== undefined && !clip.reversePlayback && !clip.speedCurve));
+      if (originalWindow) {
+        const elapsed = clip.fadeElapsed ?? 0;
+        const extent = clip.reversePlayback ? duration + elapsed : clip.fadeDuration! - elapsed;
+        required = Math.max(required, clip.offset + extent * clip.playbackRate);
+      }
+      if (clip.hasAudio && clip.fadeDuration !== undefined && !clip.speedCurve) {
+        const elapsed = clip.fadeElapsed ?? 0;
+        const before = clip.reversePlayback ? Math.max(0, clip.fadeDuration - duration - elapsed) : elapsed;
+        const start = clip.offset - before * clip.playbackRate;
+        const padding = clip.reversePlayback || clip.fadeSourcePadding ? Math.max(0, -start) : 0;
+        audioRequired = Math.max(audioRequired, Math.max(0, start) + clip.fadeDuration * clip.playbackRate - padding);
+      }
+      if (clip.hasAudio && clip.speedCurve) {
+        const curve = clip.speedCurve, curveEnd = curve.points.at(-1)!.time;
+        const fadeStart = curve.elapsed - (clip.fadeElapsed ?? 0);
+        const start = Math.min(0, fadeStart);
+        const end = Math.max(curveEnd, fadeStart + (clip.fadeDuration ?? duration), curve.elapsed + duration);
+        const sourceAt = (time: number) => sourceTimeAt(time, 1, curve.points);
+        const origin = clip.offset - (clip.reversePlayback ? sourceAt(curveEnd) - sourceAt(curve.elapsed + duration) : sourceAt(curve.elapsed));
+        audioRequired = Math.max(audioRequired, clip.reversePlayback ? origin + sourceAt(curveEnd) - sourceAt(start) : origin + sourceAt(end));
+      }
+      required = Math.max(required, audioRequired);
       // O ffprobe serializa duração em microssegundos e a soma dos tempos é binária.
       const tolerance = 0.5e-6 + Number.EPSILON * Math.max(measured, required);
       if (!Number.isFinite(required) || required - measured > tolerance)
         throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `mídia ${src} tem ${measured} s; o clip precisa de ${required} s (offset ${clip.offset} s, duração ${duration} s, velocidade ${clip.playbackRate})`);
+      if (item.kind === "video" && clip.hasAudio && embeddedAudioDuration !== undefined &&
+          audioRequired - embeddedAudioDuration > 0.5e-6 + Number.EPSILON * Math.max(audioRequired, embeddedAudioDuration))
+        throw new ReplyError(400, "E_MEDIA_TOO_SHORT", `áudio de ${src} tem ${embeddedAudioDuration} s; o clip precisa de ${audioRequired} s`);
     }
     let next: string;
     try { next = applyPatches(source, [{ clipId, attributes: { src } }]); }
@@ -2487,13 +2595,15 @@ data: ${JSON.stringify(job)}
     if (!item || !item.kind) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "fonte não suportada ou não listada");
     if (!item.available) throw new ReplyError(404, "E_MEDIA_MISSING", `arquivo de mídia não encontrado: ${src}`);
     const file = subCompositionPath(src)!;
+    await safeProjectFile(file);
+    const realFile = await realpath(file);
+    const mediaHash = await hashMedia(realFile);
     let duration = IMAGE_SECONDS;
     if (item.kind === "img") {
-      await safeProjectFile(file);
-      try { await measureImageRequest(file, res); }
+      try { await measureImageRequest(realFile, res); }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível ler ${src}: ${(error as Error).message}`); }
     } else {
-      try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(file, item.kind) : (await measureMedia(await ffprobePath(), file, item.kind)).duration; }
+      try { duration = options.measureLibraryMedia ? await options.measureLibraryMedia(realFile, item.kind) : (await measureMedia(await ffprobePath(), realFile, item.kind)).duration; }
       catch (error) { throw new ReplyError(400, "E_MEDIA_PROBE", `não foi possível medir ${src}: ${(error as Error).message}`); }
     }
     let offset = 0;
@@ -2511,6 +2621,12 @@ data: ${JSON.stringify(job)}
     const id = nextClipId(source);
     const next = source.slice(0, root.index) + `\n  ${mediaMarkup(item.kind, id, src, start, duration, offset)}\n` + source.slice(root.index);
     validated(next, "a mídia deixaria o contrato inválido");
+    try {
+      await safeProjectFile(file);
+      if (await realpath(file) !== realFile || await hashMedia(realFile) !== mediaHash) throw new Error("mídia alterada");
+    } catch {
+      throw new ReplyError(409, "E_EDIT_CONFLICT", "a mídia mudou durante a edição; tente novamente");
+    }
     await commit(`inserir ${src}`, source, next);
     sendJson(res, 200, { ok: true, id, duration, history: history.state() });
   };
@@ -2673,7 +2789,7 @@ data: ${JSON.stringify(job)}
   };
 
   // A área de transferência pertence à sessão do servidor e conserva a versão capturada.
-  const clipSnapshots = new Map<string, { source: string; id: string }>();
+  const clipSnapshots = new Map<string, { source: string; id: string; members: string[]; luts?: Map<string, string>; block?: { content: string; src: string } }>();
   const maxClipSnapshots = 4;
   const maxSnapshotSourceLength = 1_000_000;
   const snapshotCopy = async (id: string, req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -2682,22 +2798,97 @@ data: ${JSON.stringify(job)}
     try {
       const composition = validated(source, "composição inválida");
       if (source.length > maxSnapshotSourceLength) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "composição muito grande para snapshot em memória");
-      topLevelClip(composition, id, "E_COPY_UNSUPPORTED");
-      refuseLinkedTiming(source, [id]);
-      const location = locateClip(source, id);
-      const node = location.node as any;
-      const allowed = new Set(["data-clip-id", "data-start", "data-duration", "data-track", "style"]);
-      if (node.nodeName !== "div" || node.childNodes?.some((child: any) => child.nodeName !== "#text") ||
-          node.attrs.some((a: any) => !allowed.has(a.name)) ||
-          !node.attrs.some((a: any) => a.name === "data-duration" && /^(?:\d+)(?:\.\d+)?$/.test(a.value)) ||
-          node.attrs.some((a: any) => a.name === "style" && /url\s*\(|var\s*\(|animation|@|\\/i.test(a.value)) ||
-          /<(?:style|script|link)\b/i.test(source)) {
-        throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia aceita apenas div simples com texto e estilos inline, sem dependências externas");
+      const host = topLevelClip(composition, id, "E_COPY_UNSUPPORTED");
+      const group = clipLinkGroups(source).get(id);
+      if (host.isSubComposition && host.src && !group) {
+        const node = locateClip(source, id).node as { attrs?: Array<{ name: string; value: string }> };
+        const isolated = node.attrs?.some(a => a.name === "data-ff-isolate-css" && a.value === "true") === true;
+        const blockFile = subCompositionPath(host.src);
+        if (!blockFile || host.src.includes("\\") || host.src.startsWith("./") || /<(?:style|script|link)\b/i.test(source)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "bloco com dependências externas na composição principal");
+        await safeProjectFile(blockFile);
+        const original = await readIfPresent(blockFile);
+        if (original === undefined) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "arquivo do bloco não encontrado");
+        if (/<(?:script|base)\b|data-composition-src\s*=/i.test(original) || (/<(?:style|link)\b/i.test(original) && !isolated)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "bloco exige estilos isolados e não pode conter scripts ou subcomposições aninhadas");
+        let content = original;
+        let sources = new Map<string, string>();
+        if (isolated) {
+          try {
+            const prepared = await inlineCopyStyles(entryDir, blockFile, original, async file => { await safeProjectFile(file); return readLocked(file, "utf8"); });
+            content = prepared.html; sources = prepared.sources;
+          } catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", `não foi possível capturar os estilos: ${(error as Error).message}`); }
+        }
+        if (source.length + content.length > maxSnapshotSourceLength) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "bloco muito grande para snapshot em memória");
+        await validatedTree(source, "bloco copiado inválido", new Map([[blockFile, content]]));
+        if (await readLocked(entryPath, "utf8") !== source || await readLocked(blockFile, "utf8") !== original) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição ou o bloco mudou durante a cópia");
+        for (const [file, previous] of sources) if (await readLocked(file, "utf8") !== previous) throw new ReplyError(409, "E_EDIT_CONFLICT", "uma folha de estilo mudou durante a cópia");
+        const token = crypto.randomUUID();
+        if (clipSnapshots.size >= maxClipSnapshots) clipSnapshots.delete(clipSnapshots.keys().next().value!);
+        clipSnapshots.set(token, { source, id, members: [id], block: { content, src: host.src } });
+        sendJson(res, 200, { ok: true, id, token, mode: "snapshot", count: 1, sharedMedia: true });
+        return;
+      }
+      const members = group ? linkedClipMembers(source, group) : [id];
+      if (group && members.length < 2) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "grupo incompleto");
+      let sharedMedia = false;
+      const luts = new Map<string, string>();
+      for (const member of members) {
+        const memberClip = topLevelClip(composition, member, "E_COPY_UNSUPPORTED");
+        const lutSrc = memberClip.videoGrade?.lut?.src;
+        if (lutSrc && !luts.has(lutSrc)) {
+          try {
+            const file = join(entryDir, lutSrc);
+            await safeProjectFile(file);
+            const info = await lstat(file);
+            if (!info.isFile() || info.size > MAX_CUBE_BYTES) throw new Error("LUT ausente ou grande demais");
+            const content = readTransactionFile(entryDir, lutSrc);
+            if (content === null || Buffer.byteLength(content, "utf8") !== info.size) throw new Error("LUT alterada ou inválida");
+            parseCubeLut(content);
+            luts.set(lutSrc, content);
+          } catch { throw new ReplyError(400, "E_COPY_UNSUPPORTED", "não foi possível capturar a LUT"); }
+        }
+        const location = locateClip(source, member);
+        const node = location.node as any;
+        const allowed = new Set(["data-clip-id", "data-start", "data-duration", "data-track", "style", "data-enter", "data-exit", "data-emphasis", "data-keyframes", "data-animation-elapsed", "data-animation-duration"]);
+        if (group) for (const name of ["data-ff-link-group", "data-transition", "data-transition-duration", "data-transition-elapsed", "data-transition-partner-trim-offset"]) allowed.add(name);
+        const media = node.nodeName === "audio" || node.nodeName === "video";
+        const image = node.nodeName === "img";
+        const asset = media || image;
+        sharedMedia ||= asset;
+        if (media) for (const name of ["src", "data-offset", "data-playback-rate", "data-speed-curve", "data-preserve-pitch", "data-playback-reverse", "data-volume", "data-audio-eq", "data-keyframes", "data-volume-keyframes", "data-volume-elapsed", "data-volume-window-start", "data-volume-window-duration", "data-volume-extension-keyframes", "data-has-audio", "data-audio-role", "data-fade-in", "data-fade-out", "data-fade-elapsed", "data-fade-duration", "muted", "playsinline", "preload"]) allowed.add(name);
+        if (node.nodeName === "video") for (const name of ["data-video-phase-elapsed", "data-video-phase-duration", "data-video-denoise", "data-video-stabilize", "data-video-matte", "data-frame-interpolation", "data-video-grade", "data-freeze-frame", "data-video-overlay"]) allowed.add(name);
+        if (image) for (const name of ["src", "alt", "data-keyframes"]) allowed.add(name);
+        const src = asset ? node.attrs.find((a: any) => a.name === "src")?.value : undefined;
+        if ((!asset && node.nodeName !== "div") || node.childNodes?.some((child: any) => child.nodeName !== "#text" || (asset && (child.value ?? "").trim())) ||
+            node.attrs.some((a: any) => !allowed.has(a.name)) ||
+            (asset && (typeof src !== "string" || !src || /^(?:[a-z][a-z0-9+.-]*:|[\\/])/i.test(src) || /[?#%\\]/.test(src) || src.split("/").some((part: string) => part === ".."))) ||
+            (!group && asset && !node.attrs.some((a: any) => a.name === "data-start" && /^(?:\d+)(?:\.\d+)?$/.test(a.value))) ||
+            !node.attrs.some((a: any) => a.name === "data-duration" && /^(?:\d+)(?:\.\d+)?$/.test(a.value)) ||
+            node.attrs.some((a: any) => a.name === "style" && /url\s*\(|var\s*\(|animation|@|\\/i.test(a.value)) ||
+            /<(?:style|script|link)\b/i.test(source)) {
+          throw new ReplyError(400, "E_COPY_UNSUPPORTED", "cópia aceita texto simples ou mídia local simples, sem dependências externas");
+        }
+      }
+      if (source.length + [...luts.values()].reduce((sum, content) => sum + Buffer.byteLength(content, "utf8"), 0) > MAX_CUBE_BYTES) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "LUTs grandes demais para snapshot");
+      if (luts.size) {
+        if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou durante a cópia");
+        for (const [path, content] of luts) if (readTransactionFile(entryDir, path) !== content) throw new ReplyError(409, "E_EDIT_CONFLICT", "a LUT mudou durante a cópia");
+      }
+      if (group) {
+        let reserved = source;
+        const newIds = new Map<string, string>();
+        for (const member of members) {
+          const newId = nextClipId(reserved);
+          reserved += ` data-clip-id="${newId}"`;
+          newIds.set(member, newId);
+        }
+        const starts = members.map(member => composition.clips.find(clip => clip.id === member)?.start);
+        if (starts.some(start => start === undefined)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "início de grupo não resolvido");
+        duplicateLinkedClips(source, { groupId: group, newGroupId: `group-${crypto.randomUUID()}`, newIds, at: Math.min(...starts as number[]) });
       }
       const token = crypto.randomUUID();
       if (clipSnapshots.size >= maxClipSnapshots) clipSnapshots.delete(clipSnapshots.keys().next().value!);
-      clipSnapshots.set(token, { source, id });
-      sendJson(res, 200, { ok: true, id, token, mode: "snapshot" });
+      clipSnapshots.set(token, { source, id, members, ...(luts.size ? { luts } : {}) });
+      sendJson(res, 200, { ok: true, id, token, mode: "snapshot", count: members.length, sharedMedia });
     } catch (error) {
       if ((error instanceof ReplyError && ["E_COPY_UNSUPPORTED", "E_LINKED_TIMING_UNSUPPORTED"].includes(error.code)) || error instanceof EditError) {
         sendJson(res, 200, { ok: true, id, mode: "reference" });
@@ -2715,16 +2906,103 @@ data: ${JSON.stringify(job)}
     if (/<(?:style|script|link)\b/i.test(source)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "a composição agora contém dependências não suportadas");
     const root = findRootClose(source);
     if (!root) throw new ReplyError(400, "E_ROOT_NOT_FOUND", "raiz não encontrada");
-    const id = nextClipId(source + "\n" + clipSnapshot.source);
-    let copy: ReturnType<typeof duplicateClip>;
-    try { copy = duplicateClip(clipSnapshot.source, { clipId: clipSnapshot.id, at, newId: id }); }
-    catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
-    const location = locateClip(copy.source, id);
-    const next = source.slice(0, root.index) + "\n  " + copy.source.slice(location.start, location.end) + "\n" + source.slice(root.index);
+    if (clipSnapshot.block) {
+      const id = nextClipId(source + "\n" + clipSnapshot.source);
+      const src = clipSnapshot.block.src;
+      const slash = src.lastIndexOf("/");
+      const copySrc = `${slash < 0 ? "" : src.slice(0, slash + 1)}ff-copy-${crypto.randomUUID()}.html`;
+      const copyFile = join(entryDir, copySrc);
+      await safeProjectFile(copyFile);
+      let planned: ReturnType<typeof planIndependentBlockCopy>;
+      try { planned = planIndependentBlockCopy({ entryPath: entryName, entry: clipSnapshot.source, block: clipSnapshot.block.content, copyPath: copySrc, clipId: clipSnapshot.id, newId: id, at }); }
+      catch (error) { throw new ReplyError(400, "E_COPY_UNSUPPORTED", (error as Error).message); }
+      const frozenEntry = planned.manifest.changes.find(item => item.path === entryName)!.after!;
+      const location = locateClip(frozenEntry, id);
+      const next = source.slice(0, root.index) + "\n  " + frozenEntry.slice(location.start, location.end) + "\n" + source.slice(root.index);
+      const composition = await validatedTree(next, "colar deixaria o contrato inválido", new Map([[copyFile, clipSnapshot.block.content]]));
+      preserveLinkedTiming(source, next);
+      if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
+      await protectTrackEdit(source, next);
+      const manifest = parseChangeManifest({ version: 1, changes: [
+        { path: copySrc, before: null, after: clipSnapshot.block.content },
+        { path: entryName, before: source, after: next },
+      ] });
+      await fileSerial(entryPath, async () => { history.commit(`colar ${clipSnapshot.id}`, manifest); });
+      subCompositionChanged();
+      sendJson(res, 200, { ok: true, id, duration: durationOf(composition), warnings: planned.warnings, history: history.state() });
+      return;
+    }
+    const captured = loadComposition(clipSnapshot.source);
+    const anchor = captured.clips.find(clip => clip.id === clipSnapshot.id)?.start;
+    if (anchor === undefined) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "início do clip copiado indisponível");
+    let reserved = source + "\n" + clipSnapshot.source;
+    const ids = new Map<string, string>();
+    const groupId = clipSnapshot.members.length > 1 ? `group-${crypto.randomUUID()}` : null;
+    const snippets: string[] = [];
+    for (const member of clipSnapshot.members) {
+      const id = nextClipId(reserved);
+      reserved += ` data-clip-id="${id}"`;
+      ids.set(member, id);
+    }
+    if (groupId) {
+      const originalGroup = clipLinkGroups(clipSnapshot.source).get(clipSnapshot.id)!;
+      const roots = clipSnapshot.members.map(member => captured.clips.find(clip => clip.id === member)!);
+      if (roots.some(clip => clip.start === undefined || at + clip.start - anchor < 0)) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "a cópia começaria antes da timeline");
+      let copy: ReturnType<typeof duplicateLinkedClips>;
+      try {
+        copy = duplicateLinkedClips(clipSnapshot.source, { groupId: originalGroup, newGroupId: groupId, newIds: ids, at: Math.min(...roots.map(clip => clip.start!)) });
+        const copied = loadComposition(copy.source);
+        const patches = [...ids.values()].flatMap(id => {
+          const clip = copied.clips.find(item => item.id === id)!;
+          return clip.startExpr.kind === "reference" ? [] : [{ clipId: id, attributes: { "data-start": String(Number((at + clip.start! - anchor).toFixed(12))) } }];
+        });
+        copy.source = applyPatches(copy.source, patches);
+      } catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+      for (const member of clipSnapshot.members) {
+        const location = locateClip(copy.source, ids.get(member)!);
+        snippets.push(copy.source.slice(location.start, location.end));
+      }
+    } else {
+      const member = clipSnapshot.id;
+      const id = ids.get(member)!;
+      const start = captured.clips.find(clip => clip.id === member)?.start;
+      if (start === undefined) throw new ReplyError(400, "E_COPY_UNSUPPORTED", "início de membro copiado indisponível");
+      let copy: ReturnType<typeof duplicateClip>;
+      try {
+        copy = duplicateClip(clipSnapshot.source, { clipId: member, at: at + start - anchor, newId: id });
+      } catch (error) { if (error instanceof EditError) throw new ReplyError(400, error.code, error.message); throw error; }
+      const location = locateClip(copy.source, id);
+      snippets.push(copy.source.slice(location.start, location.end));
+    }
+    const id = ids.get(clipSnapshot.id)!;
+    let next = source.slice(0, root.index) + "\n  " + snippets.join("\n  ") + "\n" + source.slice(root.index);
+    const lutChanges: Array<{path:string;before:null;after:string}> = [];
+    if (clipSnapshot.luts?.size) {
+      const paths = new Map<string, string>();
+      for (const [path, content] of clipSnapshot.luts) {
+        const slash = path.lastIndexOf("/");
+        const destination = `${slash < 0 ? "" : path.slice(0, slash + 1)}ff-copy-${crypto.randomUUID()}.cube`;
+        await safeProjectFile(join(entryDir, destination));
+        paths.set(path, destination); lutChanges.push({path:destination,before:null,after:content});
+      }
+      const copied = loadComposition(next);
+      const patches = [...ids.values()].flatMap(id => {
+        const grade = copied.clips.find(clip => clip.id === id)?.videoGrade;
+        const destination = grade?.lut && paths.get(grade.lut.src);
+        return grade && grade.lut && destination ? [{clipId:id,attributes:{"data-video-grade":JSON.stringify({...grade,lut:{...grade.lut,src:destination}})},singleQuoted:["data-video-grade"]}] : [];
+      });
+      next = applyPatches(next, patches);
+    }
     const composition = validated(next, "colar deixaria o contrato inválido");
+    if (groupId) preserveLinkedTiming(source, unlinkClips(next, [...ids.values()]));
     if (await readLocked(entryPath, "utf8") !== source) throw new ReplyError(409, "E_EDIT_CONFLICT", "a composição mudou; recarregue");
-    await commit(`colar ${clipSnapshot.id}`, source, next);
-    sendJson(res, 200, { ok: true, id, duration: durationOf(composition), warnings: [], history: history.state() });
+    if (lutChanges.length) {
+      if (!groupId) preserveLinkedTiming(source, next);
+      await protectTrackEdit(source, next);
+      const manifest = parseChangeManifest({version:1,changes:[...lutChanges,{path:entryName,before:source,after:next}]});
+      await fileSerial(entryPath, async () => { history.commit(`colar ${clipSnapshot.id}`, manifest); });
+    } else await commit(`colar ${clipSnapshot.id}`, source, next, entryPath, !!groupId);
+    sendJson(res, 200, { ok: true, id, ...(groupId ? { ids: [...ids.values()] } : {}), duration: durationOf(composition), warnings: [], history: history.state() });
   };
 
   /**
@@ -3464,33 +3742,7 @@ data: ${JSON.stringify(job)}
           throw new ReplyError(409, "E_PROXY_STALE", "O proxy desta prévia deixou de estar ativo. Atualize a Biblioteca.");
         }
         const file = proxy?.file ?? source;
-        const size = (await stat(file)).size;
-        const range = req.headers.range;
-        let start = 0; let end = size - 1;
-        if (range !== undefined) {
-          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-          const first = match?.[1] ?? ""; const last = match?.[2] ?? "";
-          const n = Number(first); const m = Number(last);
-          if (!match || size === 0 || (!first && !last) || (first && (!Number.isSafeInteger(n) || n >= size)) || (last && !Number.isSafeInteger(m)) || (!first && m === 0) || (first && last && m < n)) {
-            res.writeHead(416, { "Content-Range": `bytes */${size}` }); res.end(); return;
-          }
-          if (!first) start = Math.max(0, size - m);
-          else { start = n; if (last) end = Math.min(end, m); }
-        }
-        res.writeHead(range ? 206 : 200, {
-          "Content-Type": MIME[extname(file).toLowerCase()] ?? "application/octet-stream",
-          "Content-Length": Math.max(0, end - start + 1), "Accept-Ranges": "bytes",
-          ...(item.kind === "video" ? { "Cache-Control": "no-store" } : {}),
-          ...(range ? { "Content-Range": `bytes ${start}-${end}/${size}` } : {}),
-        });
-        if (size === 0) { res.end(); return; }
-        const stream = createReadStream(file, { start, end });
-        const closed = new Promise<void>((resolve) => stream.once("close", resolve));
-        streams.add(closed);
-        void closed.then(() => streams.delete(closed));
-        stream.on("error", (error) => res.destroy(error));
-        res.on("close", () => stream.destroy());
-        stream.pipe(res);
+        await streamStudioMedia(req, res, file, MIME[extname(file).toLowerCase()] ?? "application/octet-stream", streams, item.kind === "video");
         return;
       }
       if (pathname === "/api/layers") {
@@ -3592,7 +3844,20 @@ data: ${JSON.stringify(job)}
         return;
       }
       if (pathname.startsWith(MEDIA_PREFIX)) {
-        await serveAsset(res, preview === undefined ? undefined : preview.prepared.mediaDir, pathname.slice(MEDIA_PREFIX.length));
+        const checkedPreview = preview;
+        if (checkedPreview && !await lutsUnchanged(checkedPreview.luts)) {
+          if (preview === checkedPreview) preview = undefined;
+          throw new ReplyError(409, "E_PROXY_STALE", "A LUT da prévia mudou; atualize a prévia.");
+        }
+        const interpolatedKey = /^([a-f0-9]{64})\/proxy\.mp4$/.exec(pathname.slice(MEDIA_PREFIX.length))?.[1];
+        const videoProxy = interpolatedKey ? preview?.interpolated.get(interpolatedKey) : undefined;
+        if (videoProxy) {
+          if (await studioVideoStamp(videoProxy.source) !== videoProxy.stamp) {
+            preview = undefined;
+            throw new ReplyError(409, "E_PROXY_STALE", "A fonte do proxy mudou; atualize a prévia.");
+          }
+          await streamStudioMedia(req, res, videoProxy.file, "video/mp4", streams, true);
+        } else await serveAsset(res, preview === undefined ? undefined : preview.prepared.mediaDir, pathname.slice(MEDIA_PREFIX.length));
         return;
       }
       if (pathname.startsWith(SITE_PREFIX)) {
@@ -3663,7 +3928,7 @@ data: ${JSON.stringify(job)}
           const file = subCompositionPath(clip.mediaSrc);
           if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
           await safeProjectFile(file);
-          if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
+          if (!(await statIfExists(file))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
         }
         sendJson(res, 202, { id: generationInspections.start(inspectionStart[1]!, source) });
         return;
@@ -3707,7 +3972,7 @@ data: ${JSON.stringify(job)}
             const file = subCompositionPath(clip.mediaSrc);
             if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
             await safeProjectFile(file);
-            if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
+            if (!(await statIfExists(file))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
           }
           const activePreviewProxies = await proxies.snapshot();
           const prepared = await prepare({
@@ -3737,7 +4002,7 @@ data: ${JSON.stringify(job)}
             const file = subCompositionPath(clip.mediaSrc);
             if (!file) throw new ReplyError(400, "E_MEDIA_UNSUPPORTED", "A composição gerada usa mídia fora do projeto.");
             await safeProjectFile(file);
-            if (!(await stat(file).catch(() => null))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
+            if (!(await statIfExists(file))?.isFile()) throw new ReplyError(400, "E_MEDIA_MISSING", `Mídia não encontrada: ${clip.mediaSrc}`);
           }
           if (await readLocked(entryPath, "utf8") !== before) throw new ReplyError(409, "E_SOURCE_STALE", "A composição mudou durante a aplicação.");
           await commit("aplicar geração", before, html, entryPath, true);
@@ -3859,6 +4124,7 @@ data: ${JSON.stringify(job)}
           });
           const partLimit = provider === "groq" || provider === "openai-compatible" ? 600 : duration;
           const parts: Array<{ start: number; end: number; result: NonNullable<typeof result> }> = [];
+          const uncertainWords: Word[] = [];
           const overlap = partLimit === 600 ? 2 : 0;
           for (let elapsed = 0; elapsed < duration;) {
             const length = Math.min(partLimit, duration - elapsed);
@@ -3866,12 +4132,18 @@ data: ${JSON.stringify(job)}
             if (!Number.isFinite(partOffset) || partOffset + length <= partOffset) throw new Error("Intervalo de transcrição inválido.");
             await extract(realFile, partOffset, length, controller.signal, async file => {
               const transcribe = () => transcriber.transcribe(file, { language: language as string | undefined, signal: controller.signal });
-              const part = await (provider === "faster-whisper" || provider === "local" ? runStudioPrimary(transcribe, controller.signal) : transcribe());
+              let part = await (provider === "faster-whisper" || provider === "local" ? runStudioPrimary(transcribe, controller.signal) : transcribe());
               controller.signal.throwIfAborted();
-              for (const item of [...part.segments, ...(part.words ?? [])]) {
-                if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw new Error("Tempos de transcrição inválidos.");
+              const last = part.words?.at(-1);
+              if (elapsed+length>=duration && last && Number.isFinite(last.start) && Number.isFinite(last.end) && last.start>=0 && last.start<length && last.end>length && last.end<=length+1) {
+                const bounded = {...last,end:length};
+                part = {...part,words:[...part.words!.slice(0,-1),bounded]};
+                uncertainWords.push({...bounded,start:bounded.start+partOffset,end:bounded.end+partOffset});
               }
-              if (part.words?.some(word => word.end <= word.start)) throw new Error("Palavra sem duração na transcrição.");
+              for (const item of [...part.segments, ...(part.words ?? [])]) {
+                if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || item.end > length || !Number.isFinite(item.end + partOffset)) throw hintedError(502, "E_TRANSCRIBE_TIMING", "O provedor retornou tempos fora do trecho enviado.", "Amplie o trecho de áudio ou tente outro provedor; revise os tempos antes de aplicar cortes ou legendas.");
+              }
+              if (part.words?.some(word => word.end <= word.start)) throw hintedError(502, "E_TRANSCRIBE_TIMING", "O provedor retornou uma palavra sem duração válida.", "Amplie o trecho de áudio ou tente outro provedor; revise os tempos antes de aplicar cortes ou legendas.");
               if (part.words?.length && part.segments.length) {
                 const tokens = (text: string) => text.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
                 if (tokens(part.words.map(w => w.word).join(" ")) !== tokens(part.segments.map(s => s.text).join(" ")))
@@ -3927,8 +4199,9 @@ data: ${JSON.stringify(job)}
           const revision = sourceRevision(transcriptionSource);
           const canTranslate = typeof transcriber.translate === "function";
           savePending(token, { clipId, revision, file: realFile, sourcePath: file!, mediaHash, provider: provider as Pending["provider"], canTranslate,
-            segments: result.segments, words: result.words ?? [] });
-          sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision, canTranslate });
+            segments: result.segments, words: result.words ?? [], ...(uncertainWords.length ? {uncertainWords} : {}) });
+          sendJson(res, 200, { clipId, ...result, words: result.words ?? [], token, revision, canTranslate,
+            ...(uncertainWords.length ? {warnings:["O fim da última palavra ultrapassou o áudio enviado. A legenda termina no limite do trecho; amplie e transcreva novamente antes de cortar essa palavra."]} : {}) });
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof ReplyError) throw error;
@@ -4331,6 +4604,43 @@ data: ${JSON.stringify(job)}
         await serial(() => importMedia(url, req, res));
         return;
       }
+      if (pathname === "/api/export/coverage") {
+        const body = objectBody(await bodyJson(req));
+        if (typeof body.revision !== "string") throw new ExportError(400, "E_BODY_INVALID", "Informe a revisão da composição.");
+        if (body.sequence !== undefined && typeof body.sequence !== "string") throw new ExportError(400, "E_BODY_INVALID", "Informe a sequência válida.");
+        const sequence = body.sequence === undefined ? undefined : (await exportSequences()).find(item => item.id === body.sequence);
+        if (body.sequence !== undefined && sequence === undefined) throw new ExportError(404, "E_SEQUENCE_MISSING", "Sequência não encontrada no projeto.");
+        const sourceEntry = sequence?.file ?? entryPath;
+        await safeProjectFile(sourceEntry);
+        const source = await readLocked(sourceEntry, "utf8");
+        if (sourceRevision(source) !== body.revision) throw new ExportError(409, "E_EXPORT_STALE", "A composição mudou; atualize antes de verificar as fontes.");
+        if (body.useSelection !== undefined && typeof body.useSelection !== "boolean") throw new ExportError(400, "E_BODY_INVALID", "Seleção inválida.");
+        if (body.cover !== undefined && typeof body.cover !== "boolean") throw new ExportError(400, "E_BODY_INVALID", "Tipo de saída inválido.");
+        if (body.useSelection === true && body.frameRange !== undefined) throw new ExportError(400, "E_BODY_INVALID", "Informe apenas um intervalo.");
+        const coverageFrameRange = body.useSelection === true ? savedExportFrameRange(source) : exportFrameRange(body.frameRange);
+        if (body.useSelection === true && coverageFrameRange === undefined) throw new ExportError(400, "E_BODY_INVALID", "A sequência não possui seleção salva.");
+        const abort = new AbortController();
+        const disconnected = () => { if (!res.writableFinished) abort.abort(); };
+        res.on("close", disconnected);
+        if (res.destroyed) disconnected();
+        try {
+          const warnings: string[] = [];
+          await prepare({ entry: sourceEntry, layered: true, signal: abort.signal,
+            ...(coverageFrameRange ? { coverageFrameRange } : {}),
+            ...(body.cover === true ? { coverageOmitAudio: true } : {}),
+            readSource: file => file === sourceEntry ? Promise.resolve(source) : readLocked(file, "utf8"),
+            onWarning: warning => warnings.push(warning) });
+          if (abort.signal.aborted) return;
+          await safeProjectFile(sourceEntry);
+          if (sourceRevision(await readLocked(sourceEntry, "utf8")) !== body.revision)
+            throw new ExportError(409, "E_EXPORT_STALE", "A composição mudou durante a verificação das fontes.");
+          sendJson(res, 200, { revision: body.revision, warnings });
+        } catch (error) {
+          if (errorCode(error) === "E_FRAME_RANGE") throw new ExportError(400, "E_FRAME_RANGE", (error as Error).message);
+          throw error;
+        } finally { res.off("close", disconnected); }
+        return;
+      }
       if (pathname === "/api/export/preflight") {
         const body = objectBody(await bodyJson(req));
         if (!["av1", "vp9", "h264"].includes(String(body.codec)) || !["draft", "standard", "high"].includes(String(body.preset))) {
@@ -4342,12 +4652,17 @@ data: ${JSON.stringify(job)}
         const outputFps = exportOutputFps(body.outputFps, body.codec === "av1");
         const outputColorProfile = exportOutputColorProfile(body.outputColorProfile, body.codec === "av1");
         if (body.omitCaptions !== undefined && typeof body.omitCaptions !== "boolean") throw new ExportError(400, "E_BODY_INVALID", '"omitCaptions" precisa ser booleano');
+        if (body.cover !== undefined && typeof body.cover !== "boolean") throw new ExportError(400, "E_BODY_INVALID", '"cover" precisa ser booleano');
         const abort = new AbortController();
         res.once("close", () => { if (!res.writableEnded) abort.abort(); });
         let result;
         try {
-          result = await probeVram({
+          let gpuRoute: "nvidia" | "cpu";
+          try { gpuRoute = await (options.exportOptions?.detectGpu ?? (() => physicalVideoGpuPolicy("FRAMES", undefined, process.platform, abort.signal)))(); }
+          catch (error) { if (abort.signal.aborted) return; throw new ExportError(503, "E_GPU_POLICY", `Não foi possível selecionar a rota de vídeo: ${toErrorPayload(error).message}`); }
+          const probed = await probeVram({
             entry: entryPath,
+            ...(gpuRoute === "cpu" ? { gpu: "software" as const } : {}),
             codec: body.codec as "av1" | "vp9" | "h264",
             preset: body.preset as "draft" | "standard" | "high",
             signal: abort.signal,
@@ -4358,6 +4673,9 @@ data: ${JSON.stringify(job)}
             ...(outputFps === undefined ? {} : { outputFps }),
             ...(outputColorProfile === undefined ? {} : { outputColorProfile }),
           });
+          result = gpuRoute === "cpu" ? (body.cover === true || targetVideoBitrate !== undefined || outputSize !== undefined || outputFps !== undefined || outputColorProfile !== undefined
+            ? { available: false, cef: false, proof: "unavailable", route: "cpu", reason: "as opções selecionadas exigem GPU CEF/Vulkan" }
+            : { available: true, cef: false, proof: "pending", route: "cpu" }) : { ...probed, route: "cef-vulkan" };
         } catch (error) {
           if (errorCode(error) === "E_FRAME_RANGE") throw new ExportError(400, "E_FRAME_RANGE", (error as Error).message);
           throw error;

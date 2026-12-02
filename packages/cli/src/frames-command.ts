@@ -1,6 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { basename, extname, resolve } from "node:path";
 import { FramesError, inspectFrames, resolveFfmpeg } from "@frankframes/producer";
+import { withStudioGpuSlot } from "./studio-gpu-slot.ts";
 
 const USAGE = "uso: frankframes frames <video.mp4|.webm> [--at 10%,50%,90%|1.5,3] [-o pasta] [--stats-only] [--json]";
 const DEFAULT_AT = "10%,50%,90%";
@@ -47,7 +48,8 @@ export async function runFramesCommand(argv: string[]): Promise<number> {
   }
   try {
     const pair = await resolveFfmpeg();
-    const report = await inspectFrames({ ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, input: resolve(args.input), at: args.at, outDir: resolve(args.out), statsOnly: args.statsOnly });
+    process.stderr.write("Aguardando recursos de vídeo, se ocupados…\n");
+    const report = await withStudioGpuSlot(() => inspectFrames({ ffmpeg: pair.ffmpeg, ffprobe: pair.ffprobe, input: resolve(args.input), at: args.at, outDir: resolve(args.out), statsOnly: args.statsOnly }));
     if (args.json) {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {

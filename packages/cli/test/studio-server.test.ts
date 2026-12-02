@@ -1,7 +1,7 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -39,6 +39,40 @@ interface CompositionPayload {
   }>;
   diagnostics: unknown[];
 }
+
+for(const crashPoint of ["lut","timeline"] as const) test(`EDT-125: recupera snapshot de LUT interrompido em ${crashPoint} com mídia e histórico`, {timeout:30000}, async t => {
+  const dir=await tempDir(t,"ff-lut-recovery-"),entry=join(dir,"index.html"),assets=join(dir,"assets"); await mkdir(assets);
+  const media=Buffer.from("mídia original"),lut='LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n';
+  await writeFile(join(dir,"source.mp4"),media); await writeFile(join(assets,"look.cube"),lut);
+  const source=`<main data-composition-id="c" data-duration="10"><video data-clip-id="a" data-start="0" data-duration="2" data-video-grade='{"lut":{"src":"assets/look.cube"}}' src="source.mp4"></video></main>`; await writeFile(entry,source);
+  const moduleUrl=new URL("../src/studio-server.ts",import.meta.url).href;
+  const script=`import fs from 'node:fs';
+    import {syncBuiltinESMExports} from 'node:module';
+    import {basename} from 'node:path';
+    const {startStudio}=await import(${JSON.stringify(moduleUrl)});
+    const studio=await startStudio({entry:process.argv[1],rememberProject:false});
+    const post=(path,body)=>fetch(new URL(path,studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const copy=await (await post('/api/clipboard/a/copy',{})).json();
+    if(copy.mode!=='snapshot') throw new Error(JSON.stringify(copy));
+    const link=fs.linkSync; fs.linkSync=(from,to)=>{link(from,to);if(process.argv[2]==='lut'&&basename(to).startsWith('ff-copy-')&&to.endsWith('.cube'))process.exit(23)};
+    const rename=fs.renameSync; fs.renameSync=(from,to)=>{rename(from,to);if(process.argv[2]==='timeline'&&to===process.argv[1]&&basename(from).startsWith('.ff-transaction-'))process.exit(23)}; syncBuiltinESMExports();
+    const result=await post('/api/clipboard/paste',{token:copy.token,at:4}); console.error(result.status,await result.text()); await studio.close();`;
+  const crashed=spawnSync(process.execPath,["--input-type=module","-e",script,entry,crashPoint],{encoding:"utf8",windowsHide:true,timeout:15000});
+  assert.equal(crashed.status,23,crashed.stderr || String(crashed.error ?? ""));
+  if(crashPoint==="lut") assert.equal(await readFile(entry,"utf8"),source);
+  else assert.notEqual(await readFile(entry,"utf8"),source);
+  assert.equal((await readdir(assets)).filter(name=>name.startsWith("ff-copy-")).length,1);
+  const studio=await startStudio({entry,rememberProject:false});
+  const post=(route:string)=>fetch(new URL(route,studio.url),{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+  try {
+    const recovered=await readFile(entry,"utf8"),clips=loadComposition(recovered).clips;
+    const copied=clips.find(clip=>clip.id!=="a"); const path=copied?.videoGrade?.lut?.src;
+    assert.ok(path && path!=="assets/look.cube"); assert.equal(await readFile(join(dir,path),"utf8"),lut);
+    assert.deepEqual(await readFile(join(dir,"source.mp4")),media); assert.equal(await readFile(join(assets,"look.cube"),"utf8"),lut);
+    assert.equal((await post('/api/undo')).status,200); assert.equal(await readFile(entry,"utf8"),source); await assert.rejects(readFile(join(dir,path)),{code:"ENOENT"});
+    assert.equal((await post('/api/redo')).status,200); assert.equal(await readFile(entry,"utf8"),recovered); assert.equal(await readFile(join(dir,path),"utf8"),lut);
+  } finally {await studio.close();}
+});
 
 test("EDT-125: o Studio recupera uma edição interrompida antes de servir a composição", async t => {
   const dir = await tempDir(t, "ff-studio-recovery-");

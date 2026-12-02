@@ -79,7 +79,29 @@ test("chave muda com janela e com conteúdo", () => {
   assert.notEqual(frameCacheKey({ ...base, vulkan: true, gradeKey: "basic" }), frameCacheKey({ ...base, vulkan: true, gradeKey: "lut" }));
   assert.notEqual(frameCacheKey(base), frameCacheKey({ ...base, cudaFilters: [] }));
   assert.notEqual(frameCacheKey({ ...base, cudaFilters: [] }), frameCacheKey({ ...base, cudaFilters: ["transpose_cuda=clock"] }));
+  assert.notEqual(frameCacheKey({ ...base, vulkan: true, vulkanFilters: [] }), frameCacheKey({ ...base, vulkan: true, vulkanFilters: ["transpose_vulkan=clock"] }));
+  const thumb = { ...base, thumbnailMaxEdge: 256 };
+  assert.notEqual(frameCacheKey(thumb), frameCacheKey({ ...thumb, cudaFilters: [] }));
+  assert.notEqual(frameCacheKey({ ...thumb, cudaFilters: [] }), frameCacheKey({ ...thumb, vulkanFilters: ["vflip_vulkan"] }));
+  assert.notEqual(frameCacheKey({ ...thumb, vulkanFilters: [] }), frameCacheKey({ ...thumb, vulkanFilters: ["vflip_vulkan"] }));
   assert.equal(frameCacheKey(base), frameCacheKey({ ...base }));
+});
+
+test("cache separa extrações Vulkan com filtros diferentes", {timeout:120_000}, async t => {
+  const input=process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
+  if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1" || !input) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_ACCEPTANCE_VIDEO");
+  const ffmpeg=assetPath("ffmpeg","bin",process.platform==="win32"?"ffmpeg.exe":"ffmpeg");
+  const dir=await tempDir(t,"ff-cache-"),root=join(dir,"cache");
+  const base={ffmpeg,input,outDir:join(dir,"unused"),root,fps:{num:30,den:1},offset:0,duration:.2,frames:3};
+  const first=await extractFramesCached({...base,vulkanFilters:[]});
+  const resized=await extractFramesCached({...base,vulkanFilters:["scale_vulkan=w=320:h=180"]});
+  assert.equal(first.hit,false); assert.equal(resized.hit,false); assert.notEqual(first.dir,resized.dir);
+  const repeated=await extractFramesCached({...base,vulkanFilters:["scale_vulkan=w=320:h=180"]});
+  assert.equal(repeated.hit,true); assert.equal(repeated.dir,resized.dir);
+  const ffprobe=assetPath("ffmpeg","bin",process.platform==="win32"?"ffprobe.exe":"ffprobe");
+  const result=await run(ffprobe,["-v","error","-show_entries","stream=width,height","-of","json",join(resized.dir,"000000.jpg")]);
+  const stream=(JSON.parse(result.stdout) as {streams:{width:number;height:number}[]}).streams[0]!;
+  assert.deepEqual([stream.width,stream.height],[320,180]);
 });
 
 test("evicção remove o mais antigo até caber no teto", async (t) => {

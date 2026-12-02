@@ -21,12 +21,14 @@ export function experimentalVideoTranslationSequenceShader(
   if (!frames.length || !Number.isSafeInteger(startFrame) || startFrame < 0 || startFrame >= frames.length ||
       frames.some(({ x, y, opacity }) => !safeTranslation(x) || !safeTranslation(y) || !Number.isFinite(opacity) || opacity < 0 || opacity > 1))
     throw new RangeError("E_VIDEO_TRANSLATION: sequência ou quadro inicial inválido");
-  const data = Buffer.alloc(frames.length * 16);
+  const bufferLength = Math.max(2, frames.length);
+  const data = Buffer.alloc(bufferLength * 16);
   frames.forEach(({ x, y, opacity }, i) => {
     data.writeFloatLE(x, i * 16); data.writeFloatLE(y, i * 16 + 4); data.writeFloatLE(opacity, i * 16 + 8);
   });
+  if (frames.length === 1) data.copy(data, 16, 0, 16);
   return `//!BUFFER translation_data
-//!VAR vec4 values[${frames.length}]
+//!VAR vec4 values[${bufferLength}]
 //!STORAGE
 ${data.toString("hex")}
 

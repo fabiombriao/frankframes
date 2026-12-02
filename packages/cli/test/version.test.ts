@@ -12,7 +12,8 @@ const PACKAGE_JSON = fileURLToPath(new URL("../package.json", import.meta.url));
 const version = (JSON.parse(readFileSync(PACKAGE_JSON, "utf8")) as { version: string }).version;
 
 function run(...args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 60_000 });
+  // O CLI carrega node:sqlite (cache de GPUs); o aviso experimental não é saída do comando.
+  const result = spawnSync(process.execPath, ["--no-warnings", CLI, ...args], { encoding: "utf8", timeout: 60_000 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -42,7 +43,7 @@ test("package.json sem version: falha com E_VERSION_UNREADABLE, dica e exit 1", 
   try {
     cpSync(fileURLToPath(new URL("../src", import.meta.url)), join(base, "src"), { recursive: true });
     writeFileSync(join(base, "package.json"), JSON.stringify({ name: "@frankframes/cli", type: "module" }));
-    const result = spawnSync(process.execPath, [join(base, "src", "cli.ts"), "--version"], { encoding: "utf8", timeout: 60_000 });
+    const result = spawnSync(process.execPath, ["--no-warnings", join(base, "src", "cli.ts"), "--version"], { encoding: "utf8", timeout: 60_000 });
     assert.equal(result.status, 1, result.stderr);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, /^E_VERSION_UNREADABLE: package\.json sem campo version/);
@@ -57,7 +58,7 @@ test("sem package.json ao lado de src/ também falha com E_VERSION_UNREADABLE", 
   try {
     cpSync(fileURLToPath(new URL("../src", import.meta.url)), join(base, "src"), { recursive: true });
     // Nenhum package.json em `base`: a leitura falha com ENOENT.
-    const result = spawnSync(process.execPath, [join(base, "src", "cli.ts"), "-v"], { encoding: "utf8", timeout: 60_000 });
+    const result = spawnSync(process.execPath, ["--no-warnings", join(base, "src", "cli.ts"), "-v"], { encoding: "utf8", timeout: 60_000 });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /^E_VERSION_UNREADABLE: /);
   } finally {

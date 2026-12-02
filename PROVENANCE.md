@@ -33,15 +33,16 @@ uso, cópia ou redistribuição. Componentes de terceiros mantêm suas licenças
 |---|---|---|
 | `parse5` | MIT | parser HTML do contrato |
 | `puppeteer-core` | Apache-2.0 | controla o Chrome headless shell pinado (`packages/engine`); só protocolo CDP, sem código do Chrome embutido |
+| `css-tree` | MIT | parser e gerador de CSS do produtor (transitivas `mdn-data` CC0-1.0 e `source-map-js` BSD-3-Clause) |
 | `typescript` | Apache-2.0 | apenas build/checagem |
 | `@types/node` | MIT | tipos |
 | `libsvtav1` | BSD-3-Clause (encoder) | AV1 |
 | `libvpx` | BSD-3-Clause | VP9 |
 | `libopenh264` | BSD-2-Clause | H.264 opt-in, binário pré-compilado da Cisco |
 
-As transitivas de produção (`puppeteer-core`, `parse5`) estão em `THIRD-PARTY-NOTICES.md`, e
+As transitivas de produção (`puppeteer-core`, `parse5`, `css-tree`) estão em `THIRD-PARTY-NOTICES.md`, e
 `node scripts/third-party.ts --check` reprova o gate de release se alguma faltar lá ou tiver licença fora
-de MIT/ISC/Apache-2.0/BSD-2-Clause/BSD-3-Clause/0BSD/BlueOak-1.0.0.
+de MIT/ISC/Apache-2.0/BSD-2-Clause/BSD-3-Clause/0BSD/BlueOak-1.0.0/CC0-1.0.
 
 Bibliotecas de terceiros não tornam este código derivado. Uso de biblioteca exige atribuição, não
 abertura do nosso código.

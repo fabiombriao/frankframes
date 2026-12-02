@@ -117,3 +117,21 @@ test("sonda Vulkan amplia a textura mínima na GPU até a resolução solicitada
     assert.doesNotMatch(filter, /hwdownload/);
   });
 });
+
+test("sonda verifica espelhamento Vulkan da fonte e informa falha sem fallback", async () => {
+  const { probeLayeredVram } = await import("../src/layered-encode.ts");
+  const { withTempDir } = await import("../../../scripts/test-support/temp.ts");
+  await withTempDir("ff-probe-mirror-", async dir => {
+    const sources = [{ input: "espelhado.mp4", timing: { orientation: { rotation: 0, displayWidth: 128, displayHeight: 64, mirrored: true } } }] as Parameters<typeof probeLayeredVram>[1];
+    const commands: string[][] = [];
+    const reason = await probeLayeredVram("fake", sources, { width: 128, height: 64 }, { num: 30, den: 1 }, "draft", dir, undefined, async (_exe, args) => {
+      commands.push(args);
+      if (args.includes("espelhado.mp4")) throw new Error("filtro indisponível");
+    });
+    const sourceCommand = commands.find(args => args.includes("espelhado.mp4"));
+    assert.ok(sourceCommand);
+    assert.match(sourceCommand[sourceCommand.indexOf("-vf") + 1]!, /vflip_vulkan/);
+    assert.match(reason!, /falha na decodificação Vulkan/i);
+    assert.equal(commands.filter(args => args.includes("espelhado.mp4")).length, 1);
+  });
+});

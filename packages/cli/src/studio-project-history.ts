@@ -106,7 +106,11 @@ export class StudioProjectHistory {
       if (!info.isDirectory() || info.isSymbolicLink()) throw new HistorySnapshotError();
     }
     const next = JSON.stringify(index);
-    const transaction = [...changes];
+    const transaction: FileChange[] = [];
+    // Um índice inválido ou divergente pode conter histórico recuperável. Guarde
+    // seus bytes antes de substituí-lo, na mesma transação da próxima edição.
+    if (this.notice && this.indexRaw !== null) transaction.push({ path: this.directory + "/recovery-" + randomUUID() + ".json", before: null, after: this.indexRaw });
+    transaction.push(...changes);
     if (record) transaction.push({ path: this.recordPath(index.records.at(-1)!), before: null, after: JSON.stringify(record) });
     transaction.push({ path: this.indexPath, before: this.indexRaw, after: next });
     const obsolete = this.index.records.filter(id => !index.records.includes(id));
@@ -164,6 +168,7 @@ export class StudioProjectHistory {
       if (error instanceof HistoryStaleError) {
         this.history = new StudioHistory();
         this.index = emptyIndex();
+        this.notice = { code: error.code, message: error.message };
       }
       throw error;
     }

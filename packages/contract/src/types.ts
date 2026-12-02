@@ -53,6 +53,8 @@ export interface RawClip {
   offset: number;
   playbackRate: number;
   speedCurve?: SpeedCurve;
+  /** Janela de amostragem visual original; elapsed pode ser negativo em vídeo normal estendido. */
+  videoPhase?: { elapsed: number; duration: number };
   /** Quando false, o áudio muda de tom com a velocidade. Ausente preserva o tom. */
   preservePitch?: boolean;
   /** Vídeo mantém apenas o quadro de data-offset e fica mudo. */

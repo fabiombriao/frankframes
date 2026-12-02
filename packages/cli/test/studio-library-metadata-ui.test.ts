@@ -17,7 +17,7 @@ test("metadados da prévia acompanham a fonte e não alteram o projeto", { timeo
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#librarySelect option')).some(o => o.textContent?.includes('imagem.png')));
       const selectSource = async (name: string) => { const value = await page.$$eval('#librarySelect option', (els, n) => (els.find(e => e.textContent?.includes(n)) as HTMLOptionElement).value, name); await page.select('#librarySelect', value); };
       await selectSource('imagem.png');
@@ -59,7 +59,7 @@ test("áudio e vídeo exibem metadados reais e ignoram eventos de fontes anterio
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.click("#libraryButton");
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.click("#libraryButton");
       await page.waitForFunction(() => Array.from(document.querySelectorAll("#librarySelect option")).some(o => o.textContent?.includes("video.mp4")));
       const select = async (name: string) => {
         const value = await page.$$eval("#librarySelect option", (options, n) => (options.find(o => o.textContent?.includes(n)) as HTMLOptionElement).value, name);

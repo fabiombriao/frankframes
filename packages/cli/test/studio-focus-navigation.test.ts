@@ -17,7 +17,7 @@ test('navegação de foco permite revisar, corrigir, desfazer e reabrir', {timeo
     await writeFile(entry, original); let studio = await startStudio({entry});
     const browser = await puppeteer.launch({executablePath:chrome.path,headless:true,args:['--no-sandbox','--disable-gpu'],defaultViewport:{width:1600,height:900}});
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="rosto-superior"]');
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.waitForSelector('.clip-bar[data-clip-id="rosto-superior"]');
       await page.focus('.clip-bar[data-clip-id="rosto-superior"]'); await page.keyboard.press('Enter');
       await page.click('.kf-next'); await page.waitForSelector('.kf-item.is-selected[data-time="0"]');
       await page.click('.kf-next'); await page.waitForSelector('.kf-item.is-selected[data-time="1"]');

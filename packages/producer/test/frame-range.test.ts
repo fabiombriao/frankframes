@@ -1,14 +1,41 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { linkSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "../../../scripts/test-support/temp.ts";
 import { buildAudioGraph } from "../src/audio.ts";
 import { renderComposition, RenderError } from "../src/render.ts";
+import { resolveFfmpeg } from "../src/ffmpeg.ts";
 
 const html = `<!doctype html><style>html,body{margin:0} #box{width:64px;height:64px;background:red;animation:move 1s linear both}@keyframes move{to{transform:translateX(40px)}}</style><main data-composition-id="range" data-root="true" data-width="128" data-height="64" data-fps="10" data-duration="1"><div id="box"></div></main>`;
 const invalid = (error: unknown) => error instanceof RenderError && error.code === "E_FRAME_RANGE";
+
+test("render recusa mídia original como destino antes da captura", async t => {
+  const dir = await tempDir(t, "ff-output-source-");
+  const entry = join(dir, "index.html"), media = join(dir, "source.mp4");
+  await writeFile(entry, '<main data-composition-id="c" data-root="true" data-width="128" data-height="64" data-fps="10" data-duration="1"><audio data-clip-id="a" data-duration="1" src="source.mp4"></audio></main>');
+  await writeFile(media, "mídia original");
+  await assert.rejects(renderComposition({ entry, outPath: media, gpu: "software", workers: 1 }), (error: unknown) => error instanceof RenderError && error.code === "E_EXPORT_OUTPUT_INVALID");
+  assert.equal(await readFile(media, "utf8"), "mídia original");
+});
+
+test("render revalida destino alterado antes da publicação", {timeout:60_000}, async t => {
+  const dir = await tempDir(t, "ff-output-late-"), entry = join(dir, "index.html"), media = join(dir, "source.wav"), output = join(dir, "out.mp4");
+  const pair = await resolveFfmpeg();
+  execFileSync(pair.ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.5", "-y", media], {windowsHide:true});
+  const original = await readFile(media);
+  await writeFile(entry, '<main data-composition-id="c" data-root="true" data-width="128" data-height="64" data-fps="10" data-duration="0.5"><audio data-clip-id="a" data-duration="0.5" src="source.wav"></audio></main>');
+  let linked = false;
+  await assert.rejects(renderComposition({ entry, outPath: output, ...pair, gpu: "software", workers: 1, preset: "draft", loudness: false,
+    onProgress: (stage, percent) => { if (stage === "assemble" && percent === 92 && !linked) { linkSync(media, output); linked = true; } },
+  }), (error: unknown) => error instanceof RenderError && error.code === "E_EXPORT_OUTPUT_INVALID" && error.stage === "assemble");
+  assert.ok(linked);
+  assert.deepEqual(await readFile(media), original);
+  assert.deepEqual(await readFile(output), original);
+});
 
 test("intervalo valida opções e recusa camadas sem CEF", async () => {
   const base = { entry: "missing.html", outPath: "out.mp4" };

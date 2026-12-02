@@ -2,15 +2,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadComposition } from "@frankframes/contract";
 import { resolveChrome } from "@frankframes/engine";
-import { renderComposition, renderPreviewAudio, resolveFfmpeg } from "@frankframes/producer";
+import { editMulticam, renderComposition, renderPreviewAudio, resolveFfmpeg } from "@frankframes/producer";
 import puppeteer from "puppeteer-core";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
 import { syncMulticamAudio } from "../src/studio-multicam.ts";
 import { startStudio } from "../src/studio-server.ts";
+import { compareA001Quality } from "../../../scripts/bench/a001-quality.ts";
+import { planVideoFrames } from "../../producer/src/video-timing.ts";
 
 const fps = 30;
 const rate = 16_000;
@@ -60,6 +62,98 @@ test("sincronismo de áudio encontra os dois sinais do deslocamento e recusa sil
   });
 });
 
+test("multicâmera preserva quadros temporais e fala de A001 nas trocas", {timeout:180_000}, async t => {
+  const video=process.env.FRANKFRAMES_ACCEPTANCE_VIDEO;
+  if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1"||!video)return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE e FRANKFRAMES_ACCEPTANCE_VIDEO");
+  const pair=await resolveFfmpeg();
+  await withTempDir("ff-multicam-moving-gpu-",async dir=>{
+    const entry=join(dir,"index.html"),main=join(dir,"main.mov"),alt=join(dir,"alt.mov");
+    await copyFile(video,main);await copyFile(video,alt);
+    const source='<main data-composition-id="c" data-width="320" data-height="180" data-fps="30" data-duration="2" data-audio-normalization="false"><video data-clip-id="cam" src="main.mov" data-start="0" data-duration="2" data-offset="0.1" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main>';
+    await writeFile(entry,source);const studio=await startStudio({entry,rememberProject:false});
+    try{
+      const before=join(dir,"before.mp4"),after=join(dir,"after.mp4");
+      const render=(outPath:string)=>renderComposition({entry,outPath,codec:"av1",preset:"draft",gpu:"hardware",vram:true,strictVram:true,workers:1,loudness:false});
+      assert.equal((await render(before)).videoRoute,"cef-vulkan");
+      const revision=((await (await fetch(new URL("/api/composition",studio.url))).json()) as {revision:string}).revision;
+      const response=await fetch(new URL("/api/multicam/apply",studio.url),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({clipId:"cam",alternate:"alt.mov",revision,shift:0,frames:[15,30,45],startWithAlternate:false})});
+      assert.equal(response.status,200,await response.clone().text());
+      const original=loadComposition(source).clips[0]!,segments=loadComposition(await readFile(entry,"utf8")).clips.filter(clip=>clip.tag==="video"),fps={num:30,den:1};
+      const frameAt=(clip:typeof original,n:number)=>{const plan=planVideoFrames({...clip,start:clip.start!,duration:clip.end!-clip.start!},fps,n,n+1,0);return plan.seekFrame+plan.requested[0]!.raw;};
+      for(let n=0;n<60;n++){
+        const segment=segments.find(clip=>clip.start!<=n/30+1e-8&&clip.end!>n/30+1e-8);assert.ok(segment,`quadro ${n}`);
+        assert.equal(frameAt(segment,n),frameAt(original,n),`fonte no quadro ${n}`);
+      }
+      assert.equal((await render(after)).videoRoute,"cef-vulkan");
+      const comparison=await compareA001Quality({candidate:after,comparison:before,sceneStarts:[0,14,15,29,30,44,45,59]},pair);
+      assert.ok(comparison.scenes.every(scene=>scene.minimumFrameDb==="inf"||Number(scene.minimumFrameDb)>=35),JSON.stringify(comparison.scenes));
+      const difference=(candidateFrame:number,referenceFrame:number)=>{
+        const graph=`[0:v]trim=start_frame=${candidateFrame}:end_frame=${candidateFrame+1},setpts=PTS-STARTPTS[a];[1:v]trim=start_frame=${referenceFrame}:end_frame=${referenceFrame+1},setpts=PTS-STARTPTS[b];[a][b]blend_vulkan=all_mode=difference,libplacebo=w=16:h=16:format=rgba,hwdownload,format=rgba[out]`;
+        const bytes=execFileSync(pair.ffmpeg,["-v","error","-xerror","-init_hw_device","vulkan=vk:NVIDIA","-filter_hw_device","vk","-hwaccel","vulkan","-hwaccel_device","vk","-hwaccel_output_format","vulkan","-i",after,"-hwaccel","vulkan","-hwaccel_device","vk","-hwaccel_output_format","vulkan","-i",before,"-filter_complex",graph,"-map","[out]","-frames:v","1","-f","rawvideo","pipe:1"],{maxBuffer:4096,windowsHide:true});
+        assert.equal(bytes.length,1024);let total=0;for(let i=0;i<bytes.length;i+=4)total+=bytes[i]!+bytes[i+1]!+bytes[i+2]!;return total;
+      };
+      for(const frame of [20,35,50]){
+        const values=[difference(frame,frame-1),difference(frame,frame),difference(frame,frame+1)];
+        t.diagnostic(JSON.stringify({frame,neighborDifference:values,readbackBytes:3072}));
+        assert.ok(values[1]!<=Math.min(values[0]!,values[2]!),`possível deslocamento no quadro ${frame}: ${values}`);
+      }
+      const pcm=(file:string)=>execFileSync(pair.ffmpeg,["-v","error","-i",file,"-vn","-ac","1","-ar","48000","-f","s16le","pipe:1"],{maxBuffer:2_000_000,windowsHide:true});
+      const a=pcm(before),b=pcm(after);assert.ok(a.length>100000);assert.deepEqual(b,a);
+      t.diagnostic(JSON.stringify({scenes:comparison.scenes,readbackBytes:comparison.videoReadbackBytes,audioSamples:a.length/2,audioIdentical:true}));
+    } finally {await studio.close();}
+  });
+});
+
+test("multicâmera preserva quadros de fonte temporal com FPS diferente", {timeout:180_000}, async t => {
+  if(process.env.FRANKFRAMES_GPU_ACCEPTANCE!=="1")return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE para usar CEF/Vulkan");
+  const {ffmpeg}=await resolveFfmpeg();
+  await withTempDir("ff-multicam-signal-gpu-",async dir=>{
+    const colors=["230,25,25","25,230,25","25,25,230","230,230,25","230,25,230","25,230,230","25,25,25"];
+    const keys=Array.from({length:60},(_,i)=>`${i*100/60}%{background:rgb(${colors[i%colors.length]})}`).join("");
+    const signal=join(dir,"signal.html"),signalVideo=join(dir,"signal.mp4"),main=join(dir,"main.mp4"),alt=join(dir,"alt.mp4"),delayed=join(dir,"delayed.mp4"),voice=join(dir,"voice.wav");
+    await writeFile(signal,`<style>html,body{margin:0}@keyframes signal{${keys}}.signal{position:absolute;inset:0;animation:signal 2.5s steps(1,end) infinite}</style><main data-composition-id="signal" data-width="256" data-height="256" data-fps="24" data-duration="2.5"><div class="signal" data-clip-id="signal" data-duration="2.5"></div></main>`);
+    const gpu={gpu:"hardware" as const,vram:true,strictVram:true,codec:"av1" as const,preset:"draft" as const,workers:1,loudness:false as const};
+    assert.equal((await renderComposition({entry:signal,outPath:signalVideo,...gpu})).videoRoute,"cef-vulkan");
+    await writeFile(voice,voiceLikePcm());
+    execFileSync(ffmpeg,["-v","error","-i",signalVideo,"-i",voice,"-map","0:v:0","-map","1:a:0","-c:v","copy","-c:a","aac","-shortest",main],{windowsHide:true});
+    await copyFile(main,alt);
+    const source='<main data-composition-id="c" data-width="256" data-height="256" data-fps="30" data-duration="1" data-audio-normalization="false"><video data-clip-id="cam" src="main.mp4" data-start="0" data-duration="1" data-offset="0.137" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video></main>';
+    const montage=editMulticam(source,{clipId:"cam",audioId:"sound",alternate:{src:"alt.mp4",duration:2.5,shift:0},startWithAlternate:false,cuts:[{time:1/30,id:"c1"},{time:10/30,id:"c2"},{time:20/30,id:"c3"}]});
+    const render=async(name:string,markup:string)=>{const entry=join(dir,name+".html"),outPath=join(dir,name+".mp4");await writeFile(entry,markup);const result=await renderComposition({entry,outPath,...gpu});assert.equal(result.videoRoute,"cef-vulkan");return outPath;};
+    const before=await render("before",source),after=await render("after",montage);
+    const trace=(file:string)=>{const bytes=execFileSync(ffmpeg,["-v","error","-init_hw_device","vulkan=vk:NVIDIA","-filter_hw_device","vk","-hwaccel","vulkan","-hwaccel_device","vk","-hwaccel_output_format","vulkan","-i",file,"-vf","scale_vulkan=w=2:h=2,hwdownload,format=nv12","-frames:v","30","-f","rawvideo","pipe:1"],{maxBuffer:1024,windowsHide:true});assert.equal(bytes.length,180);return Array.from({length:30},(_,i)=>bytes[i*6]!);};
+    const a=trace(before),b=trace(after);assert.ok(new Set(a).size>4,"a fonte precisa mudar ao longo do tempo");
+    assert.ok(a.every((value,i)=>Math.abs(value-b[i]!)<8),`mudança inesperada de quadro: ${JSON.stringify({a,b})}`);
+    execFileSync(ffmpeg,["-v","error","-xerror","-init_hw_device","vulkan=vk:NVIDIA","-filter_hw_device","vk","-hwaccel","vulkan","-hwaccel_device","vk","-hwaccel_output_format","vulkan","-i",signalVideo,"-i",voice,"-filter_complex","[0:v]tpad=start=12:start_mode=clone[v];[1:a]adelay=500:all=1[a]","-map","[v]","-map","[a]","-c:v","av1_vulkan","-bf","0","-c:a","aac","-shortest",delayed],{windowsHide:true});
+    const alignment=await syncMulticamAudio(ffmpeg,main,delayed,0,2.5,new AbortController().signal);
+    assert.ok(alignment&&Math.abs(alignment.shift-0.5)<=0.02,JSON.stringify(alignment));
+    t.diagnostic(`Atraso sugerido pelo áudio: ${alignment.shift} s; confiança ${alignment.score}.`);
+    const delayedMontage=editMulticam(source,{clipId:"cam",audioId:"sound",alternate:{src:"delayed.mp4",duration:3,shift:alignment.shift},startWithAlternate:false,cuts:[{time:1/30,id:"c1"},{time:10/30,id:"c2"},{time:20/30,id:"c3"}]});
+    const shifted=trace(await render("shifted",delayedMontage));
+    assert.ok(a.every((value,i)=>Math.abs(value-shifted[i]!)<8),`atraso compensado alterou quadros: ${JSON.stringify({a,shifted})}`);
+    const wrongMontage=editMulticam(source,{clipId:"cam",audioId:"sound",alternate:{src:"delayed.mp4",duration:3,shift:0.5+1/24},startWithAlternate:false,cuts:[{time:1/30,id:"c1"},{time:10/30,id:"c2"},{time:20/30,id:"c3"}]});
+    const wrong=trace(await render("wrong",wrongMontage));
+    assert.ok(a.some((value,i)=>Math.abs(value-wrong[i]!)>=8),"o controle com atraso errado deve revelar dessincronização");
+    const reverseSource=source.replace('data-offset="0.137"','data-offset="0.137" data-playback-rate="1.5" data-playback-reverse="true"');
+    const reverseMontage=editMulticam(reverseSource,{clipId:"cam",audioId:"sound",alternate:{src:"delayed.mp4",duration:3,shift:alignment.shift},startWithAlternate:false,cuts:[{time:1/30,id:"c1"},{time:10/30,id:"c2"},{time:20/30,id:"c3"}]});
+    const reverseBeforeFile=await render("reverse-before",reverseSource),reverseAfterFile=await render("reverse-after",reverseMontage);
+    const reverseBefore=trace(reverseBeforeFile),reverseAfter=trace(reverseAfterFile);
+    assert.ok(reverseBefore.every((value,i)=>Math.abs(value-reverseAfter[i]!)<8),`reversão ou velocidade alterou quadros: ${JSON.stringify({reverseBefore,reverseAfter})}`);
+    const pcm=(file:string)=>execFileSync(ffmpeg,["-v","error","-i",file,"-vn","-ac","1","-ar","48000","-f","s16le","pipe:1"],{maxBuffer:1_000_000,windowsHide:true});
+    const audioBefore=pcm(reverseBeforeFile),audioAfter=pcm(reverseAfterFile);assert.ok(audioBefore.length>=90000&&audioBefore.some(byte=>byte!==0));assert.deepEqual(audioAfter,audioBefore);
+    for(const reverse of [false,true]){
+      const curve=`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":1,"rate":1.5}]}'`;
+      const curveSource=source.replace('data-offset="0.137"',`data-offset="0.137" ${curve} ${reverse?'data-playback-reverse="true"':''}`);
+      const curveMontage=editMulticam(curveSource,{clipId:"cam",audioId:"sound",alternate:{src:"delayed.mp4",duration:3,shift:alignment.shift},startWithAlternate:false,cuts:[{time:1/30,id:"c1"},{time:10/30,id:"c2"},{time:20/30,id:"c3"}]});
+      const one=await render(`curve-${reverse}-before`,curveSource),two=await render(`curve-${reverse}-after`,curveMontage);
+      const visualBefore=trace(one),visualAfter=trace(two);
+      assert.ok(visualBefore.every((value,i)=>Math.abs(value-visualAfter[i]!)<8),`curva reverse=${reverse}: ${JSON.stringify({visualBefore,visualAfter})}`);
+      const audio=pcm(one);assert.ok(audio.length>=90000&&audio.some(byte=>byte!==0));assert.deepEqual(pcm(two),audio,`áudio curva reverse=${reverse}`);
+    }
+    t.diagnostic("300 quadros comparados por luminância reduzida; 1800 bytes lidos ao host.");
+  });
+});
+
 test("montagem multicâmera exporta trocas no quadro e preserva a fala em CEF/Vulkan", { timeout: 180_000 }, async t => {
   if (!process.env.FRANKFRAMES_GPU_ACCEPTANCE) return t.skip("defina FRANKFRAMES_GPU_ACCEPTANCE para rodar em GPU NVIDIA");
   const { ffmpeg } = await resolveFfmpeg();
@@ -89,7 +183,7 @@ test("montagem multicâmera exporta trocas no quadro e preserva a fala em CEF/Vu
       let shift = 0;
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 1000 } });
       try {
-        const page = await browser.newPage();
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000);
         await page.setRequestInterception(true);
         page.on("request", req => {
           // A interface usa apenas o controle de busca aqui. Os pixels são verificados no render Vulkan abaixo.

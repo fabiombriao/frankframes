@@ -17,7 +17,7 @@ test("divisão de entrada e saída preserva prévia e histórico", { timeout: 60
     let studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 800, height: 500 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const sample = async (cut?: number) => {
         await page.goto(new URL("/preview", studio.url).href);
         await page.waitForFunction(() => !!(window as any).__ff?.seek);
@@ -60,7 +60,7 @@ test("divisão de ênfase preserva escala na prévia e histórico", { timeout: 6
     let studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const sample = async (split: boolean) => {
         await page.goto(new URL("/preview", studio.url).href); await page.waitForFunction(() => !!(window as any).__ff?.seek);
         const values: string[] = [];

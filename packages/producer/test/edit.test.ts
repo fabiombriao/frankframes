@@ -1,12 +1,88 @@
 // FrankFrames — proprietário. Ver LICENSE na raiz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, duplicateLinkedClips, editComposition, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, setPlaybackDirection, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
+import { applyStudioClipPatch, applyPatches, applyTransition, clipLinkGroups, deleteClip, duplicateClip, duplicateLinkedClips, editComposition, editMulticam, EditError, insertFreezeFrame, readCompositionFrameRange, readCompositionMarkers, removeTimelineInterval, setPlaybackDirection, setSpeedCurve, splitClip, splitLinkedClips, trimClipStart } from "../src/edit.ts";
 import { loadComposition, sampleTracks } from "@frankframes/contract";
 import { keyframeExpression } from "../src/audio.ts";
 import { editKeyframes, type KeyframeRequest } from "../src/keyframes-edit.ts";
 import { annotateCompiled } from "../src/compile.ts";
 import { planVideoFrames, reverseWindowFrames } from "../src/video-timing.ts";
+
+test("corte por quadros preserva janelas vinculadas em frações de segundo",()=>{
+  for(const fps of [{num:24,den:1},{num:30,den:1},{num:30000,den:1001}])for(const [left,right] of [[10,13],[17,22]]){
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="5"><video data-clip-id="v" data-ff-link-group="g" src="source.mov" data-duration="5" data-has-audio="false"></video><audio data-clip-id="a" data-ff-link-group="g" src="source.mov" data-duration="5"></audio></main>`;
+    const start=left!*fps.den/fps.num,end=right!*fps.den/fps.num;let id=0;const edited=removeTimelineInterval(source,start,end,()=>`cut-${++id}`),comp=loadComposition(edited);
+    assert.equal(comp.ok,true);const clips=comp.clips.filter(clip=>clip.start!==undefined&&clip.start>0);assert.equal(clips.length,2);
+    for(const clip of clips){assert.ok(Math.abs(clip.start!-start)<1e-9);assert.ok(Math.abs(clip.offset-end)<1e-9);assert.ok(Math.abs(clip.end!-(5-(end-start)))<1e-9);}
+  }
+  const referenced='<main data-composition-id="c" data-fps="30" data-duration="5"><video data-clip-id="v" src="v.mp4" data-duration="5" data-has-audio="false"></video><div data-clip-id="title" data-start="v - 2.2" data-duration="0.2">Texto</div></main>';
+  let id=0;const result=loadComposition(removeTimelineInterval(referenced,10/30,13/30,()=>`ref-${++id}`));
+  assert.ok(Math.abs(result.clips.find(clip=>clip.id==='title')!.start!-2.7)<1e-9);
+});
+
+test("multicâmera mantém fase visual com velocidade, curva e direção", () => {
+  const fps={num:30,den:1};
+  for(const reverse of [false,true]) for(const rate of [0.5,1,1.5]) for(const curved of [false,true]) for(const sourceFps of [{num:24,den:1},{num:30,den:1}]){
+    const curve=curved?`data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":2,"rate":1.5}]}'`:"";
+    const source=`<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="main.mp4" data-duration="2" data-offset="0.137" data-playback-rate="${rate}" ${reverse?'data-playback-reverse="true"':''} ${curve}></video></main>`;
+    const result=editMulticam(source,{clipId:"v",audioId:"audio",alternate:{src:"alt.mp4",duration:10,shift:0.5},startWithAlternate:false,cuts:[{time:1/30,id:"v1"},{time:20/30,id:"v2"},{time:41/30,id:"v3"}]});
+    const reference=clipsOf(source).get("v")!,clips=loadComposition(result).clips.filter(clip=>clip.tag==="video");
+    const at=(clip:typeof reference,n:number)=>{const plan=planVideoFrames({...clip,start:clip.start!,duration:clip.end!-clip.start!},fps,n,n+1,0,undefined,sourceFps);return plan.reverseWindow?plan.reverseWindow.last-plan.requested[0]!.raw:plan.seekFrame+plan.requested[0]!.raw;};
+    for(let n=0;n<60;n++){
+      const clip=clips.find(c=>c.start!<=n/30+1e-8&&c.end!>n/30+1e-8);assert.ok(clip);
+      assert.equal(at(clip,n),at(reference,n)+(clip.mediaSrc==="alt.mp4"?sourceFps.num/2:0),`reverse=${reverse} rate=${rate} curve=${curved} fps=${sourceFps.num} frame=${n}`);
+    }
+  }
+});
+
+test("estender vídeo preserva quadros anteriores com FPS de fonte diferente", () => {
+  const fps={num:30,den:1},sourceFps={num:24,den:1};
+  const source='<main data-composition-id="c" data-fps="30" data-duration="3"><video data-clip-id="v" src="v.mp4" data-start="1" data-duration="2" data-offset="0.5" data-has-audio="false"></video></main>';
+  const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const before=read(source), extended=read(trimClipStart(source,{clipId:"v",start:29/30}));
+  const frame=(clip:typeof before,n:number)=>{const p=planVideoFrames(clip,fps,n,n+1,0,undefined,sourceFps);return p.seekFrame+p.requested[0]!.raw;};
+  for(let n=30;n<90;n++) assert.equal(frame(extended,n),frame(before,n),`quadro ${n}`);
+});
+
+test("extensão de mídia acelerada com áudio sem janela original é recusada", () => {
+  for (const tag of ["video","audio"]) {
+    const source=`<main data-composition-id="c" data-duration="3"><${tag} data-clip-id="v" src="v.mp4" data-start="1" data-duration="2" data-offset="1" data-playback-rate="1.5"></${tag}></main>`;
+    assert.throws(()=>trimClipStart(source,{clipId:"v",start:.5}),{code:"E_TRIM_UNSUPPORTED"});
+  }
+});
+
+test("extensão de vídeo estabilizado além da janela original é recusada", () => {
+  const source='<main data-composition-id="c" data-duration="3"><video data-clip-id="v" src="v.mp4" data-start="1" data-duration="2" data-offset="1" data-has-audio="false" data-video-stabilize="50"></video></main>';
+  assert.throws(()=>trimClipStart(source,{clipId:"v",start:.5}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("aparo e divisão preservam a fase quando a fonte tem FPS diferente da composição", () => {
+  const fps={num:30,den:1};
+  for (const sourceFps of [{num:24,den:1},{num:25,den:1},{num:30000,den:1001}]) for (const rate of [.5,1,2]) {
+    const source=`<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-offset="0.137" data-playback-rate="${rate}" data-has-audio="false"></video></main>`;
+    const cut=1/(30*rate);
+    const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const before=read(source), trimmed=read(trimClipStart(source,{clipId:"v",start:cut})), divided=read(splitClip(source,{clipId:"v",at:cut,newId:"v2"}),"v2");
+    const frame=(clip:typeof before,n:number)=>{const plan=planVideoFrames(clip,fps,n,n+1,0,undefined,sourceFps);return plan.seekFrame+plan.requested[0]!.raw;};
+    for(let n=Math.ceil(cut*30-1e-9);n<60;n++) { assert.equal(frame(trimmed,n),frame(before,n),`aparo ${sourceFps.num}/${sourceFps.den} ${rate} ${n}`); assert.equal(frame(divided,n),frame(before,n),`divisão ${sourceFps.num}/${sourceFps.den} ${rate} ${n}`); }
+  }
+});
+
+test("estabilização ancora aparos e não altera duração idêntica em voz", () => {
+  const source='<main data-composition-id="c" data-fps="24" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="2" data-video-stabilize="60"></video></main>';
+  const trimmed=trimClipStart(source,{clipId:"v",start:.25});
+  const clip=loadComposition(trimmed).clips[0]!;
+  assert.equal(clip.fadeDuration,2);assert.equal(clip.fadeElapsed,.25);
+  const shorter=applyStudioClipPatch(trimmed,{clipId:"v",attributes:{"data-duration":"1"}});
+  assert.equal(loadComposition(shorter).clips[0]!.fadeDuration,2);
+  assert.throws(()=>applyStudioClipPatch(shorter,{clipId:"v",attributes:{"data-duration":"1.76"}}),{code:"E_TRIM_UNSUPPORTED"});
+  const voice=source.replace('data-video-stabilize="60"','data-video-stabilize="60" data-audio-role="voice"');
+  assert.equal(applyStudioClipPatch(voice,{clipId:"v",attributes:{"data-duration":"2"}}),voice);
+  const volume=applyStudioClipPatch(voice,{clipId:"v",attributes:{"data-duration":"2","data-volume":"0.5"}});
+  assert.equal(loadComposition(volume).clips[0]!.volume,.5);
+  const voiceTrim=trimClipStart(voice,{clipId:"v",start:.25});
+  assert.equal(loadComposition(voiceTrim).clips[0]!.fadeDuration,2);
+});
 
 test("EDT-142 reverte a janela inteira e conserva seus limites em aparo, divisão e pausa", () => {
   const source = '<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="2" data-offset="1" data-playback-rate="2" data-ff-link-group="take"></video><audio data-clip-id="a" src="a.wav" data-start="0" data-duration="2" data-offset="2" data-playback-rate="2" data-ff-link-group="take"></audio></main>';
@@ -483,6 +559,17 @@ test("split preserva a janela do fade em mídia com velocidade alterada", () => 
   for (const at of [1.5, 4.5]) assert.doesNotThrow(() => splitClip(SPLIT_SOURCE, { clipId: "v", at, newId: "x" }));
 });
 
+test("split fracionário preserva a origem da mídia e as fases de volume e motion", () => {
+  const cut = 31 * 1001 / 30000;
+  const source = `<main data-composition-id="c" data-duration="4" data-fps="30000/1001"><video data-clip-id="v" src="a.mp4" data-start="0" data-duration="3" data-offset="0.4" data-enter="surgir dur=0.5" data-volume-keyframes='[{"time":0,"volume":0},{"time":3,"volume":1}]'></video></main>`;
+  const split = splitClip(source, { clipId: "v", at: cut, newId: "b" });
+  const second = clipOf(split, "b");
+  assert.ok(Math.abs(second.start! - cut) < 1e-11, "posição da divisão");
+  assert.ok(Math.abs(second.offset - (0.4 + cut)) < 1e-11, "origem da mídia");
+  assert.ok(Math.abs(second.animationElapsed! - cut) < 1e-11, "fase do motion");
+  assert.ok(Math.abs(second.volumeElapsed! - cut) < 1e-11, "fase da automação");
+});
+
 /* ------------------------- applyTransition (EDT-54) ------------------------- */
 
 function clipOf(source: string, id: string) {
@@ -756,9 +843,9 @@ test("aparar vídeo: início, duração e offset (× taxa) mudam e o fim fica pa
   assert.equal(v.authoredDuration, 3);
   // 1 s de timeline a 2× = 2 s de fonte a mais: 0,5 + 2.
   assert.equal(v.offset, 2.5);
-  assert.equal(v.fadeIn, undefined, "fade de entrada já terminou");
-  // Os tempos e o fade de entrada concluído mudam.
-  assert.equal(out, TRIM.replace(`data-start="1" data-duration="4" data-offset="0.5"`, `data-start="2" data-duration="3" data-offset="2.5"`).replace(` data-fade-in="0.5"`, ""));
+  assert.equal(v.fadeIn, .5, "fade original permanece na janela de áudio ancorada");
+  assert.deepEqual([v.fadeElapsed,v.fadeDuration],[1,4]);
+  assert.deepEqual(v.videoPhase,{elapsed:1,duration:4});
 });
 
 test("aparar não move ninguém: quem começa no fim do clip e quem referencia outro clip ficam onde estavam", () => {
@@ -786,7 +873,7 @@ test("aparar clip com início por referência soma o deslocamento ao offset da r
 });
 
 test("aparar para a esquerda devolve material à mídia (offset diminui) até a borda da fonte", () => {
-  const source = TRIM.replace(`data-offset="0.5"`, `data-offset="1"`).replace(` data-fade-in="0.5"`, "");
+  const source = TRIM.replace(`data-offset="0.5"`, `data-offset="1" data-has-audio="false"`).replace(` data-fade-in="0.5"`, "");
   const out = trimClipStart(source, { clipId: "v", start: 0.75 });
   const v = clipsOf(out).get("v")!;
   assert.equal(v.start, 0.75);
@@ -1124,7 +1211,8 @@ test("aparo preserva fades de áudio ou recusa trechos sem equivalência", () =>
   }
   assert.throws(() => trimClipStart(source, { clipId: "v", start: 0.9 }), (e: unknown) => e instanceof EditError && e.code === "E_TRIM_UNSUPPORTED");
   const clip = clipsOf(trimClipStart(source, { clipId: "v", start: 2 })).get("v")!;
-  assert.equal(clip.fadeIn, undefined);
+  assert.equal(clip.fadeIn, .5);
+  assert.deepEqual([clip.fadeElapsed,clip.fadeDuration],[1,4]);
   assert.equal(clip.fadeOut, 1);
 });
 
@@ -1159,18 +1247,309 @@ test("aparo invertido em fade preserva quadros, offset e retorno da borda", () =
     assert.deepEqual([restored.fadeElapsed,restored.offset],[0,.5]);
   }
   const constant='<main data-composition-id="c" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset="0.5" data-playback-reverse="true" data-playback-rate="1.5" data-fade-in="1"></video></main>';
-  assert.throws(()=>trimClipStart(constant,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
+  assert.deepEqual(clipsOf(trimClipStart(constant,{clipId:"v",start:.25})).get("v")!.videoPhase,{elapsed:.25,duration:4});
+  assert.deepEqual(clipsOf(trimClipStart(constant,{clipId:"v",start:.4})).get("v")!.videoPhase,{elapsed:.4,duration:4});
 });
 
-test("aparo invertido sem fade recusa fase fracionária e mantém fase alinhada", () => {
+test("aparo invertido sem fade preserva fase fracionária e mantém fase alinhada", () => {
   const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-start="0" data-duration="4" data-offset="0.5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
-  assert.throws(()=>trimClipStart(source,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
-  const cut=trimClipStart(source,{clipId:"v",start:1});
+  const cut=trimClipStart(source,{clipId:"v",start:.25});
   const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
   const a=read(source),b=read(cut),fps={num:30,den:1};
-  for(let frame=30;frame<120;frame++){
+  assert.deepEqual(b.videoPhase,{elapsed:.25,duration:4});
+  assert.equal(b.speedCurve,undefined);
+  for(let frame=8;frame<120;frame++){
     const sample=(timing:typeof a)=>{const plan=planVideoFrames(timing,fps,frame,frame+1,0);return plan.reverseWindow!.last-plan.requested[0]!.raw;};
     assert.equal(sample(b),sample(a),`quadro ${frame}`);
+  }
+  const second=trimClipStart(cut,{clipId:"v",start:.5});
+  assert.deepEqual(read(second).videoPhase,{elapsed:.5,duration:4});
+  const restored=trimClipStart(second,{clipId:"v",start:0});
+  assert.equal(read(restored).videoPhase,undefined);
+  assert.doesNotThrow(()=>setPlaybackDirection(restored,"v",false));
+  assert.doesNotThrow(()=>splitClip(restored,{clipId:"v",at:1,newId:"v2"}));
+  for(let frame=0;frame<120;frame++){
+    const sample=(timing:typeof a)=>{const plan=planVideoFrames(timing,fps,frame,frame+1,0);return plan.reverseWindow!.last-plan.requested[0]!.raw;};
+    assert.equal(sample(read(restored)),sample(a),`restauração quadro ${frame}`);
+  }
+  assert.doesNotThrow(()=>splitClip(cut,{clipId:"v",at:1,newId:"v2"}));
+  assert.throws(()=>setPlaybackDirection(cut,"v",false),{code:"E_MEDIA_REVERSE_INVALID"});
+  assert.throws(()=>setSpeedCurve(cut,"v",[{time:0,rate:1},{time:3.75,rate:2}]),{code:"E_MEDIA_SPEED_CURVE_INVALID"});
+  assert.throws(()=>applyStudioClipPatch(cut,{clipId:"v",attributes:{"data-playback-rate":"2"}}),{code:"E_TRIM_UNSUPPORTED"});
+  const aligned=trimClipStart(source,{clipId:"v",start:1});
+  assert.deepEqual(read(aligned).videoPhase,{elapsed:1,duration:4},"o FPS da fonte pode ser diferente do FPS da composição");
+  assert.doesNotThrow(()=>splitClip(aligned,{clipId:"v",at:2,newId:"v2"}));
+});
+
+test("fase visual preserva quadros em velocidades e FPS fracionários", () => {
+  for(const fps of [{num:24,den:1},{num:30,den:1},{num:24000,den:1001},{num:30000,den:1001}]) for(const rate of [.5,1,1.5,2]) for(const duration of [2,2.03,4.1]) for(const start of [.2,.25,.4]){
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="5"><video data-clip-id="v" src="v.mp4" data-duration="${duration}" data-offset=".5" data-playback-reverse="true" data-playback-rate="${rate}"></video></main>`;
+    const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source),cutSource=trimClipStart(source,{clipId:"v",start}),cut=read(cutSource);
+    const restored=read(trimClipStart(cutSource,{clipId:"v",start:0}));
+    assert.equal(restored.videoPhase,undefined,`fase residual: ${fps.num}/${fps.den}, taxa ${rate}, duração ${duration}, aparo ${start}`);
+    for(let frame=0;frame<Math.floor(duration*fps.num/fps.den);frame++){
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+      assert.equal(sample(restored),sample(original),`restauração: ${fps.num}/${fps.den}, taxa ${rate}, duração ${duration}, aparo ${start}, quadro ${frame}`);
+    }
+    for(let frame=Math.ceil(start*fps.num/fps.den);frame<Math.floor(duration*fps.num/fps.den);frame++){
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+      assert.equal(sample(cut),sample(original),`${fps.num}/${fps.den}, taxa ${rate}, duração ${duration}, aparo ${start}, quadro ${frame}`);
+    }
+  }
+});
+
+test("vídeo normal preserva a fase visual ao aparar e dividir em velocidades fracionárias", () => {
+  for (const fps of [{num:24,den:1},{num:30000,den:1001}]) for (const rate of [.5,1,1.5,2]) for (const start of [.2,.25,.4,.5]) {
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="3"><video data-clip-id="v" src="v.mp4" data-duration="3" data-offset=".137" data-playback-rate="${rate}"></video></main>`;
+    const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source),trimmed=read(trimClipStart(source,{clipId:"v",start})),second=read(splitClip(source,{clipId:"v",at:start,newId:"v2"}),"v2");
+    for(let frame=Math.ceil(start*fps.num/fps.den);frame<Math.floor(3*fps.num/fps.den);frame++) {
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.seekFrame+p.requested[0]!.raw;};
+      assert.equal(sample(trimmed),sample(original),`aparo ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+      assert.equal(sample(second),sample(original),`divisão ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+    }
+  }
+});
+
+test("denoise preserva a fase visual ao aparar e dividir em velocidades fracionárias", () => {
+  for (const fps of [{num:24,den:1},{num:30000,den:1001}]) for (const rate of [.5,1,1.5,2]) for (const start of [.2,.25,.4,.5]) {
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="3"><video data-clip-id="v" src="v.mp4" data-duration="3" data-offset=".137" data-video-denoise="4" data-playback-rate="${rate}"></video></main>`;
+    const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source),trimmed=read(trimClipStart(source,{clipId:"v",start})),second=read(splitClip(source,{clipId:"v",at:start,newId:"v2"}),"v2");
+    for(let frame=Math.ceil(start*fps.num/fps.den);frame<Math.floor(3*fps.num/fps.den);frame++) {
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.seekFrame+p.requested[0]!.raw;};
+      assert.equal(sample(trimmed),sample(original),`aparo ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+      assert.equal(sample(second),sample(original),`divisão ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+    }
+  }
+});
+
+test("desligar denoise preserva a fase após aparo e divisão", () => {
+  const fps={num:30000,den:1001};
+  const source='<main data-composition-id="c" data-fps="30000/1001" data-duration="3"><video data-clip-id="v" src="v.mp4" data-duration="3" data-offset=".137" data-video-denoise="4" data-playback-rate="1.5"></video></main>';
+  const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const original=read(source), trimmed=trimClipStart(source,{clipId:"v",start:0.5});
+  const disabledTrim=applyStudioClipPatch(trimmed,{clipId:"v",attributes:{"data-video-denoise":"0"}});
+  const split=splitClip(source,{clipId:"v",at:0.5,newId:"v2"});
+  const disabledSplit=applyStudioClipPatch(split,{clipId:"v2",attributes:{"data-video-denoise":"0"}});
+  assert.ok(read(disabledTrim).videoPhase); assert.ok(read(disabledSplit,"v2").videoPhase);
+  for(let frame=Math.ceil(.5*fps.num/fps.den);frame<Math.floor(3*fps.num/fps.den);frame++) {
+    const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.seekFrame+p.requested[0]!.raw;};
+    assert.equal(sample(read(disabledTrim)),sample(original)); assert.equal(sample(read(disabledSplit,"v2")),sample(original));
+  }
+  const restored=read(trimClipStart(disabledTrim,{clipId:"v",start:0}));
+  assert.equal(restored.videoPhase,undefined);
+});
+
+test("estabilização preserva a fase visual ao aparar e dividir em velocidades fracionárias", () => {
+  for (const fps of [{num:24,den:1},{num:30000,den:1001}]) for (const rate of [.5,1,1.5,2]) for (const start of [.2,.25,.4]) {
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="3"><video data-clip-id="v" src="v.mp4" data-duration="3" data-offset=".137" data-video-stabilize="50" data-playback-rate="${rate}"></video></main>`;
+    const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source),trimmed=read(trimClipStart(source,{clipId:"v",start}));
+    const split=splitClip(source,{clipId:"v",at:start,newId:"v2"}),second=read(split,"v2");
+    for(let frame=Math.ceil(start*fps.num/fps.den);frame<Math.floor(3*fps.num/fps.den);frame++) {
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.seekFrame+p.requested[0]!.raw;};
+      assert.equal(sample(trimmed),sample(original),`aparo ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+      assert.equal(sample(second),sample(original),`divisão ${fps.num}/${fps.den} ${rate} ${start} quadro ${frame}`);
+    }
+  }
+});
+
+test("desligar estabilização mantém fase em aparo, divisão e congelamento", () => {
+  const fps={num:30,den:1};
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="3" data-offset=".137" data-video-stabilize="50" data-playback-rate="1.5"></video></main>';
+  const cut=trimClipStart(source,{clipId:"v",start:.25});
+  const disabled=applyStudioClipPatch(cut,{clipId:"v",attributes:{"data-video-stabilize":null}});
+  assert.equal(loadComposition(disabled).ok,true);
+  const twice=trimClipStart(disabled,{clipId:"v",start:.4});
+  const split=splitClip(twice,{clipId:"v",at:1,newId:"v2"});
+  const read=(html:string,id="v")=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const original=read(source), second=read(split,"v2");
+  const sample=(timing:typeof original,frame:number)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.seekFrame+p.requested[0]!.raw;};
+  for(let frame=30;frame<89;frame++) assert.equal(sample(second,frame),sample(original,frame));
+  let id=0;const frozen=insertFreezeFrame(disabled,"v",30,15,()=>`hold${++id}`);
+  assert.ok(Math.abs(read(frozen.source,frozen.freezeId).offset-sample(original,30)/30)<.000001);
+});
+
+test("fase visual só aceita janela válida em vídeo sem congelamento ou curva", () => {
+  const base='<main data-composition-id="c" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="3" data-playback-reverse="true" data-video-phase-elapsed="1" data-video-phase-duration="4"></video></main>';
+  assert.deepEqual(clipsOf(base).get("v")!.videoPhase,{elapsed:1,duration:4});
+  assert.equal(loadComposition(base.replace('data-playback-reverse="true"','')).ok,true);
+  for(const source of [base.replace('data-video-phase-elapsed="1"','data-video-phase-elapsed="-1"'),base.replace('data-video-phase-duration="4"','data-video-phase-duration="3"'),base.replace('data-playback-reverse="true"','data-freeze-frame="true"'),base.replace('data-video-phase-duration="4"',''),base.replace('data-playback-reverse="true"',`data-playback-reverse="true" data-speed-curve='{"points":[{"time":0,"rate":1},{"time":4,"rate":1}]}'`)]) {
+    assert.equal(loadComposition(source).ok,false,source);
+  }
+});
+
+test("borda final de vídeo invertido com fase preserva quadros e permite restauração", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset=".5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
+  const cut=trimClipStart(source,{clipId:"v",start:.25});
+  const shortened=applyStudioClipPatch(cut,{clipId:"v",attributes:{"data-duration":"2.5"}});
+  const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const original=read(source),changed=read(shortened),fps={num:30,den:1};
+  assert.equal(changed.offset,2.375);
+  for(let frame=8;frame<82;frame++){
+    const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(changed),sample(original),`quadro ${frame}`);
+  }
+  const restored=applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"3.75"}});
+  assert.equal(read(restored).offset,.5);
+  assert.throws(()=>applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"4"}}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("primeiro aparo final invertido em curva preserva quadros e permite restaurar", () => {
+  const source=`<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset=".5" data-playback-reverse="true" data-speed-curve='{"points":[{"time":0,"rate":0.5},{"time":4,"rate":2.5}]}' data-fade-in="1" data-fade-out="1"></video></main>`;
+  const shortened=applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"3.25"}});
+  const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const before=read(source),after=read(shortened),fps={num:30,den:1};
+  assert.deepEqual([after.offset,after.fadeElapsed,after.fadeDuration],[2.234375,0,4]);
+  for(let frame=0;frame<97;frame++){
+    const sample=(timing:typeof before)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(after),sample(before),`quadro ${frame}`);
+  }
+  const restored=read(applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"4"}}));
+  assert.deepEqual([restored.end,restored.offset],[4,.5]);
+  assert.throws(()=>applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"4.1"}}),{code:"E_TRIM_UNSUPPORTED"});
+  const left=trimClipStart(source,{clipId:"v",start:.5});
+  const both=applyStudioClipPatch(left,{clipId:"v",attributes:{"data-duration":"2.75"}});
+  const leftClip=read(left),bothClip=read(both);
+  for(let frame=15;frame<97;frame++){
+    const sample=(timing:typeof before)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(bothClip),sample(leftClip),`duas bordas, quadro ${frame}`);
+  }
+  const bothRestored=read(applyStudioClipPatch(both,{clipId:"v",attributes:{"data-duration":"3.5"}}));
+  assert.deepEqual([bothRestored.end,bothRestored.offset],[leftClip.end,leftClip.offset]);
+});
+
+test("primeiro aparo final invertido constante conserva quadros e áudio", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset=".5" data-playback-reverse="true" data-playback-rate="1.5" data-fade-in="1" data-fade-out="1"></video></main>';
+  const shortened=applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"3.25"}});
+  const read=(html:string)=>{const c=clipsOf(html).get("v")!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const before=read(source),after=read(shortened),fps={num:30,den:1};
+  assert.deepEqual([after.offset,after.fadeElapsed,after.fadeDuration,after.videoPhase],[1.625,0,4,{elapsed:0,duration:4}]);
+  for(let frame=0;frame<97;frame++){
+    const sample=(timing:typeof before)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(after),sample(before),`quadro ${frame}`);
+  }
+  const restored=read(applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"4"}}));
+  assert.deepEqual([restored.end,restored.offset],[4,.5]);
+});
+
+test("borda final de vídeo interpolado mantém a janela original", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-frame-interpolation="medium"></video></main>';
+  const trimmed=trimClipStart(source,{clipId:"v",start:.25});
+  const shortened=applyStudioClipPatch(trimmed,{clipId:"v",attributes:{"data-duration":"1.25"}});
+  const clip=clipsOf(shortened).get("v")!;
+  assert.deepEqual([clip.start,clip.end,clip.offset,clip.fadeElapsed,clip.fadeDuration],[.25,1.5,.125,.25,2]);
+  const restored=applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"1.75"}});
+  assert.equal(clipsOf(restored).get("v")!.end,2);
+  assert.throws(()=>applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"1.8"}}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("borda final interpolada preserva fades ancorados", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-frame-interpolation="medium" data-fade-in="1" data-fade-out="1"></video></main>';
+  const trimmed=trimClipStart(source,{clipId:"v",start:.25});
+  const shortened=applyStudioClipPatch(trimmed,{clipId:"v",attributes:{"data-duration":"1.25"}});
+  const c=clipsOf(shortened).get("v")!;
+  assert.deepEqual([c.fadeIn,c.fadeOut,c.fadeElapsed,c.fadeDuration],[1,1,.25,2]);
+  const restored=applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"1.75"}});
+  assert.equal(clipsOf(restored).get("v")!.end,2);
+});
+
+test("aparo inicial interpolado invertido preserva janela e permite restauração", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-playback-reverse="true" data-frame-interpolation="medium" data-fade-in="1" data-fade-out="1"></video></main>';
+  const first=trimClipStart(source,{clipId:"v",start:.25});
+  const next=trimClipStart(first,{clipId:"v",start:.5});
+  const c=clipsOf(next).get("v")!;
+  assert.deepEqual([c.start,c.end,c.offset,c.fadeElapsed,c.fadeDuration,c.videoPhase],[.5,2,0,.5,2,undefined]);
+  const restored=clipsOf(trimClipStart(next,{clipId:"v",start:0})).get("v")!;
+  assert.deepEqual([restored.start,restored.end,restored.offset,restored.fadeElapsed],[0,2,0,0]);
+  const shifted=source.replace('data-duration="2" data-playback-rate','data-start="0.5" data-duration="2" data-playback-rate');
+  assert.throws(()=>trimClipStart(shifted,{clipId:"v",start:.25}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("borda final interpolada invertida preserva janela e offset", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-playback-reverse="true" data-frame-interpolation="medium" data-fade-in="1" data-fade-out="1"></video></main>';
+  const trimmed=trimClipStart(source,{clipId:"v",start:.25});
+  const shortened=applyStudioClipPatch(trimmed,{clipId:"v",attributes:{"data-duration":"1.25"}});
+  const c=clipsOf(shortened).get("v")!;
+  assert.deepEqual([c.start,c.end,c.offset,c.fadeElapsed,c.fadeDuration],[.25,1.5,.25,.25,2]);
+  const restored=clipsOf(applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"1.75"}})).get("v")!;
+  assert.deepEqual([restored.end,restored.offset],[2,0]);
+  assert.throws(()=>applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"1.8"}}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("primeiro aparo final interpolado invertido ancora a janela original", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-playback-reverse="true" data-frame-interpolation="medium" data-fade-in="1" data-fade-out="1"></video></main>';
+  const shortened=applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"1.5"}});
+  const c=clipsOf(shortened).get("v")!;
+  assert.deepEqual([c.start,c.end,c.offset,c.fadeElapsed,c.fadeDuration],[0,1.5,.25,0,2]);
+  const restored=clipsOf(applyStudioClipPatch(shortened,{clipId:"v",attributes:{"data-duration":"2"}})).get("v")!;
+  assert.deepEqual([restored.end,restored.offset],[2,0]);
+  assert.throws(()=>applyStudioClipPatch(source,{clipId:"v",attributes:{"data-duration":"1.5","data-offset":"0"}}),{code:"E_TRIM_UNSUPPORTED"});
+});
+
+test("divisão interpolada invertida preserva janela nas duas metades", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="2"><video data-clip-id="v" src="v.mp4" data-duration="2" data-playback-rate="0.5" data-playback-reverse="true" data-frame-interpolation="medium" data-fade-in="1" data-fade-out="1"></video></main>';
+  for(const initial of [source,trimClipStart(source,{clipId:"v",start:.25})]){
+    const divided=splitClip(initial,{clipId:"v",at:.8,newId:"v2"});
+    const a=clipsOf(divided).get("v")!,b=clipsOf(divided).get("v2")!;
+    assert.deepEqual([a.end,a.offset,a.fadeDuration,b.start,b.offset,b.fadeElapsed,b.fadeDuration],[.8,.6,2,.8,0,.8,2]);
+  }
+});
+
+test("divisão de vídeo invertido sem fase preserva emendas alinhadas e fracionárias", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset=".5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
+  const read=(html:string,id:string)=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const original=read(source,"v"),fps={num:30,den:1};
+  for(const at of [.25,25/30,1]){
+  const result=splitClip(source,{clipId:"v",at,newId:"v2"});
+  for(let frame=0;frame<120;frame++){
+    const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(read(result,frame/30<at?"v":"v2")),sample(original),`corte ${at}, quadro ${frame}`);
+  }
+  if(at===.25) assert.deepEqual([read(result,"v").fadeDuration,read(result,"v2").fadeDuration],[4,4]);
+  }
+});
+
+test("divisão fracionária conserva fase visual nas duas metades", () => {
+  const source='<main data-composition-id="c" data-fps="30" data-duration="4"><video data-clip-id="v" src="v.mp4" data-duration="4" data-offset=".5" data-playback-reverse="true" data-playback-rate="1.5"></video></main>';
+  const trimmed=trimClipStart(source,{clipId:"v",start:.25});
+  const divided=splitClip(trimmed,{clipId:"v",at:1.1,newId:"v2"});
+  const read=(html:string,id:string)=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+  const original=read(source,"v"),fps={num:30,den:1};
+  for(let frame=8;frame<120;frame++){
+    const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+    assert.equal(sample(read(divided,frame<33?"v":"v2")),sample(original),`quadro ${frame}`);
+  }
+  assert.equal(read(divided,"v").fadeDuration,4);
+  assert.equal(read(divided,"v2").fadeDuration,4);
+});
+
+test("divisão direta invertida conserva quadros em diferentes taxas e durações", () => {
+  for(const fps of [{num:24,den:1},{num:30,den:1},{num:24000,den:1001},{num:30000,den:1001}]) for(const rate of [.5,1,1.5,2]) for(const duration of [2.03,4.1]) for(const at of [.8,1.1,25*fps.den/fps.num]){
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="5"><video data-clip-id="v" src="v.mp4" data-duration="${duration}" data-offset=".5" data-playback-reverse="true" data-playback-rate="${rate}"></video></main>`;
+    const divided=splitClip(source,{clipId:"v",at,newId:"v2"});
+    const read=(html:string,id:string)=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source,"v"),second=read(divided,"v2");
+    for(let frame=0;frame<Math.floor(duration*fps.num/fps.den);frame++){
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+      assert.equal(sample(read(divided,frame*fps.den/fps.num+1e-12<second.start?"v":"v2")),sample(original),`${fps.num}/${fps.den}, ${rate}x, duração ${duration}, corte ${at}, quadro ${frame}`);
+    }
+  }
+});
+
+test("divisão com fase preserva quadros em diferentes taxas e durações", () => {
+  for(const fps of [{num:24,den:1},{num:30,den:1},{num:24000,den:1001},{num:30000,den:1001}]) for(const rate of [.5,1,1.5,2]) for(const duration of [2.03,4.1]) for(const splitAt of [.8,1.1]){
+    const source=`<main data-composition-id="c" data-fps="${fps.num}/${fps.den}" data-duration="5"><video data-clip-id="v" src="v.mp4" data-duration="${duration}" data-offset=".5" data-playback-reverse="true" data-playback-rate="${rate}"></video></main>`;
+    const trimmed=trimClipStart(source,{clipId:"v",start:.23});
+    const divided=splitClip(trimmed,{clipId:"v",at:splitAt,newId:"v2"});
+    const read=(html:string,id:string)=>{const c=clipsOf(html).get(id)!;return {...c,start:c.start!,duration:c.end!-c.start!};};
+    const original=read(source,"v");
+    for(let frame=Math.ceil(.23*fps.num/fps.den);frame<Math.floor(duration*fps.num/fps.den);frame++){
+      const sample=(timing:typeof original)=>{const p=planVideoFrames(timing,fps,frame,frame+1,0);return p.reverseWindow!.last-p.requested[0]!.raw;};
+      assert.equal(sample(read(divided,frame*fps.den/fps.num<splitAt?"v":"v2")),sample(original),`${fps.num}/${fps.den}, ${rate}x, duração ${duration}, corte ${splitAt}, quadro ${frame}`);
+    }
   }
 });
 
@@ -1257,6 +1636,18 @@ test("duplicar grupo preserva âncora relativa de transição após aparo", () =
   assert.equal(composition.ok, true, JSON.stringify(composition.diagnostics));
   assert.equal(composition.clips.find(c => c.id === "b2")!.transitionPartnerTrimOffset, 0.5);
   assert.equal(composition.clips.find(c => c.id === "a2")!.start! - composition.clips.find(c => c.id === "b2")!.start!, 0.5);
+});
+
+test("duplicar grupo em posição explícita mantém transição e respeita duração", () => {
+  const source = '<main data-composition-id="main" data-duration="10"><div data-clip-id="a" data-ff-link-group="g" data-start="0" data-duration="2"></div><div data-clip-id="b" data-ff-link-group="g" data-start="a - 1" data-duration="2" data-transition="empurrar"></div></main>';
+  const request = { groupId: "g", newGroupId: "g2", newIds: new Map([["a", "a2"], ["b", "b2"]]) };
+  const result = loadComposition(duplicateLinkedClips(source, { ...request, at: 5 }).source);
+  const a = result.clips.find(clip => clip.id === "a2")!, b = result.clips.find(clip => clip.id === "b2")!;
+  assert.equal(a.start, 5); assert.equal(b.start, 6);
+  assert.equal(b.startExpr.kind, "reference");
+  if (b.startExpr.kind === "reference") assert.equal(b.startExpr.refId, "a2");
+  assert.throws(() => duplicateLinkedClips(source, { ...request, at: -1 }), /não negativo/);
+  assert.throws(() => duplicateLinkedClips(source, { ...request, at: 8 }), /duração fixa/);
 });
 
 test("divisões após aparo da saída preservam as janelas da transição", () => {
@@ -1464,7 +1855,8 @@ test("corte fracionário com velocidade aceita arredondamento da fonte sem aceit
   const source = '<main data-composition-id="c" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="2" data-playback-rate="1.25" data-audio-role="voice"></audio></main>';
   const split = splitClip(source, { clipId: "a", at: 0.333333, newId: "b" });
   assert.equal(loadComposition(split).ok, true, JSON.stringify(loadComposition(split).diagnostics));
-  const invalid = split.replace('data-offset="0.416666"', 'data-offset="0.41"');
+  assert.equal(clipOf(split, "b").offset, 0.41666625);
+  const invalid = split.replace('data-offset="0.41666625"', 'data-offset="0.41"');
   assert.notEqual(invalid, split);
   assert.equal(loadComposition(invalid).ok, false);
 });

@@ -9,6 +9,7 @@ import { expectedFontFiles } from "@frankframes/engine";
 import { listBlocks } from "@frankframes/catalog";
 import { assertFfmpegAllowed, detectFfmpeg } from "@frankframes/encode";
 import { resolveFfmpeg, resolveCefExecutable, CefInstallationError } from "@frankframes/producer";
+import { cefStatus } from "./cef-status.ts";
 
 const STARTER = `<!doctype html>
 <html lang="pt-BR">
@@ -114,7 +115,7 @@ export async function runDoctor(): Promise<number> {
 
   try {
     const cef = await resolveCefExecutable();
-    line("cef", cef ? `disponível ${cef} (GPU ainda não verificada)` : "opcional — não instalado ou plataforma não suportada");
+    line("cef", await cefStatus(cef));
   } catch (error) {
     if (!(error instanceof CefInstallationError)) throw error;
     line("cef", `indisponível — ${error.message}`);

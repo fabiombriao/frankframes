@@ -18,7 +18,7 @@ test("âncora de motion pelo inspetor persiste e chega ao preview e compilador",
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     const post = (path: string, body: unknown) => fetch(new URL(path, studio.url), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       const value = await page.evaluate(async () => {
         const moduleUrl = "/motion.js"; const { renderMotionSection } = await import(moduleUrl);
         const presets = await (await fetch("/api/motion/presets")).json();

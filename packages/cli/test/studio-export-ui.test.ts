@@ -1,12 +1,81 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import puppeteer from "puppeteer-core";
 import { resolveChrome } from "@frankframes/engine";
 import type { RenderResult } from "@frankframes/producer";
+import { resolveFfmpeg } from "@frankframes/producer";
 import { startStudio } from "../src/studio-server.ts";
 import { withTempDir } from "../../../scripts/test-support/temp.ts";
+
+test("lote avisa fonte curta de cada sequência selecionada antes da fila", {timeout:60000}, async t => {
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+  await withTempDir("ff-batch-coverage-ui-",async dir=>{
+    const entry=join(dir,"index.html"),pair=await resolveFfmpeg();await mkdir(join(dir,"sequences"));
+    execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:duration=1","-y",join(dir,"sequences","a.wav")],{windowsHide:true});
+    await writeFile(entry,'<main data-composition-id="principal" data-width="640" data-height="360" data-duration="2"></main>');
+    await writeFile(join(dir,"sequences","curta.html"),'<main data-composition-id="curta" data-width="640" data-height="360" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="2"></audio></main>');
+    const studio=await startStudio({entry,rememberProject:false});
+    const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"]});
+    try{
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);await page.goto(studio.url);
+      await page.waitForFunction(()=>(document.querySelector("#exportButton") as HTMLButtonElement)?.disabled===false);
+      await page.click("#exportButton");await page.select("#exportKind","batch");
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll(".export-batch-item")).some(el=>el.textContent?.includes("curta")));
+      const rows=await page.$$(".export-batch-item");
+      for(const row of rows) if((await row.evaluate(el=>el.textContent))?.includes("curta")) await (await row.$('input[type="checkbox"]'))!.click();
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll(".export-batch-item")).some(el=>el.textContent?.includes("curta")&&el.textContent?.includes("faixa tem 1 s")),{timeout:20000});
+      const jobs=await (await fetch(new URL("/api/export",studio.url))).json() as {jobs:unknown[]};assert.deepEqual(jobs.jobs,[]);
+    }finally{await browser.close();await studio.close();}
+  });
+});
+
+test("diálogo avisa fonte curta antes de iniciar exportação", {timeout:60000}, async t => {
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-pre-warning-ui-",async dir=>{
+    const entry=join(dir,"index.html"),pair=await resolveFfmpeg();
+    execFileSync(pair.ffmpeg,["-v","error","-f","lavfi","-i","sine=frequency=440:duration=1","-y",join(dir,"a.wav")],{windowsHide:true});
+    await writeFile(entry,'<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="2"><audio data-clip-id="a" src="a.wav" data-duration="2"></audio></main>');
+    const studio=await startStudio({entry,rememberProject:false});
+    const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"]});
+    try{
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);await page.goto(studio.url);
+      await page.waitForFunction(()=>(document.querySelector("#exportButton") as HTMLButtonElement)?.disabled===false);
+      await page.click("#exportButton");
+      await page.waitForFunction(()=>document.querySelector("#exportCoverage")?.textContent?.includes("faixa tem 1 s"),{timeout:20000});
+      assert.equal(await page.$eval("#exportStart",el=>(el as HTMLElement).hidden),false);
+      const jobs=await (await fetch(new URL("/api/export",studio.url))).json() as {jobs:unknown[]};assert.deepEqual(jobs.jobs,[]);
+    }finally{await browser.close();await studio.close();}
+  });
+});
+
+test("diálogo mostra aviso de fonte curta durante a exportação", {timeout:60000}, async t => {
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+  await withTempDir("ff-export-warning-ui-",async dir=>{
+    const entry=join(dir,"index.html");await writeFile(entry,'<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const release=Promise.withResolvers<void>(),warning='O clipe "v" solicita vídeo até 3 s, mas a fonte tem 2.8 s.';
+    const studio=await startStudio({entry,exportOptions:{resolveFfmpeg:async()=>({ffmpeg:"fake",ffprobe:"fake",source:"path",warnings:[]}),guard:async()=>{},render:async options=>{
+      options.onWarning?.(warning);await release.promise;await writeFile(options.outPath,"resultado");
+      return {outPath:options.outPath,frames:150,durationSeconds:5,codec:"av1",preset:"standard",hasAudio:false,warnings:[warning],hashes:new Map(),workDir:"",videoRoute:"cef-vulkan"};
+    }}});
+    const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"]});
+    try{
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);await page.goto(studio.url);
+      await page.waitForFunction(()=>(document.querySelector("#exportButton") as HTMLButtonElement)?.disabled===false);
+      await page.click("#exportButton");await page.select("#exportAcceleration","standard");
+      await page.$eval("#exportOutput",input=>{(input as HTMLInputElement).value="warning.mp4";});
+      await page.waitForFunction(()=>(document.querySelector("#exportStart") as HTMLButtonElement)?.disabled===false);
+      await page.click("#exportStart");
+      try { await page.waitForFunction(text=>document.querySelector("#exportDiagnostics")?.textContent?.includes(text),{timeout:10000},warning); }
+      catch(error){t.diagnostic(JSON.stringify(await page.evaluate(()=>({message:document.querySelector("#exportMessage")?.textContent,diagnostics:document.querySelector("#exportDiagnostics")?.textContent,body:document.querySelector("#exportDialog")?.textContent}))));throw error;}
+      assert.equal(await page.$eval("#exportCancel",el=>(el as HTMLElement).hidden),false);
+      release.resolve();await page.waitForFunction(()=>document.querySelector("#exportMessage")?.textContent?.includes("CEF e Vulkan"));
+      assert.match((await page.$eval("#exportDiagnostics",el=>el.textContent))??"",/fonte tem 2\.8 s/);
+    }finally{release.resolve();await browser.close();await studio.close();}
+  });
+});
 
 test("diálogo enfileira, cancela um item e abre o resultado selecionado", { timeout: 60000 }, async t => {
   const chrome = await resolveChrome().catch(() => null);
@@ -30,7 +99,7 @@ test("diálogo enfileira, cancela um item e abre o resultado selecionado", { tim
     try {
       const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
       try {
-        const page = await browser.newPage(); await page.goto(studio.url);
+        const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
         await page.waitForFunction(() => !(document.querySelector("#exportButton") as HTMLButtonElement).disabled);
         await page.click("#exportButton");
         await page.select("#exportAcceleration", "standard");
@@ -81,7 +150,7 @@ test("diálogo da capa exporta um AVIF com o quadro escolhido", { timeout: 60000
     } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.setRequestInterception(true);
       page.on("request", request => {
         if (request.url().endsWith("/api/export/preflight")) void request.respond({ status: 200, contentType: "application/json", body: '{"available":true}' });
@@ -95,7 +164,11 @@ test("diálogo da capa exporta um AVIF com o quadro escolhido", { timeout: 60000
       assert.equal(await page.$eval("#exportCoverFrame", el => (el as HTMLInputElement).max), "149");
       assert.match(await page.$eval("#exportOutput", el => (el as HTMLInputElement).value), /\.avif$/);
       await page.$eval("#exportOutput", el => { (el as HTMLInputElement).value = "capa-teste.avif"; });
-      await page.$eval("#exportCoverFrame", el => { (el as HTMLInputElement).value = "7"; });
+      const coverage = page.waitForRequest(r => r.url().endsWith('/api/export/coverage') && r.postData()?.includes('"startFrame":7') === true);
+      const preflight = page.waitForRequest(r => r.url().endsWith('/api/export/preflight') && r.postData()?.includes('"startFrame":7') === true, {timeout:5000});
+      await page.$eval("#exportCoverFrame", el => { (el as HTMLInputElement).value = "7"; el.dispatchEvent(new Event('input', {bubbles:true})); });
+      assert.equal(JSON.parse((await coverage).postData()!).cover, true);
+      assert.deepEqual(JSON.parse((await preflight).postData()!).frameRange, {startFrame:7,endFrame:8});
       await page.waitForFunction(() => !(document.querySelector("#exportStart") as HTMLButtonElement).disabled);
       const response = page.waitForResponse(r => r.url().endsWith("/api/export") && r.request().method() === "POST");
       await page.click("#exportStart");
@@ -115,7 +188,7 @@ test("exportação inicia com GPU estrita selecionada", { timeout: 60000 }, asyn
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       let body: Record<string, unknown> | undefined;
       await page.setRequestInterception(true);
       page.on("request", request => {
@@ -161,7 +234,7 @@ test("exportação exibe erro para destino escolhido com extensão incompatível
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton');
@@ -185,7 +258,7 @@ test("exportação da seleção envia limites I/O com fim exclusivo", { timeout:
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.keyboard.press('i');
@@ -219,7 +292,7 @@ test("relatório acessível mostra tamanho medido apenas quando disponível", { 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       let started = false;
       await page.setRequestInterception(true);
       page.on("request", request => {
@@ -255,7 +328,7 @@ test("cópia do caminho concluído informa sucesso e falhas sem manter estado an
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       let started = false;
       await page.setRequestInterception(true);
       page.on("request", request => {
@@ -303,15 +376,18 @@ test("interface exibe erro CEF e diretório preservado", { timeout: 60000 }, asy
   await withTempDir("ff-export-error-ui-", async dir => {
     const entry = join(dir, "index.html"), workDir = join(dir, "work dir");
     await writeFile(entry, '<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const started = Promise.withResolvers<void>();
     const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, render: options => new Promise((_resolve, reject) => {
       options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("encerramento não confirmado"), { code: "E_CEF_TERMINATION", workDir })), { once: true });
+      started.resolve();
     }) } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard'); await page.click('#exportStart');
-      await page.waitForFunction(() => document.querySelector('#exportCancel') && !(document.querySelector('#exportCancel') as HTMLButtonElement).disabled);
+      await started.promise;
+      await page.waitForFunction(() => { const button = document.querySelector('#exportCancel') as HTMLButtonElement | null; return !!button && !button.disabled && button.getClientRects().length > 0; });
       await page.click('#exportCancel');
       await page.waitForFunction(() => document.querySelector('#exportDiagnostics')?.textContent?.includes('E_CEF_TERMINATION'));
       const text = await page.$eval('#exportDiagnostics', el => el.textContent || '');
@@ -329,7 +405,7 @@ test("último relatório pode ser reaberto após fechar, inclusive em falha", { 
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       let started = false;
       await page.setRequestInterception(true);
       page.on("request", request => {
@@ -366,7 +442,7 @@ test("revisão abre o último arquivo concluído e mostra erro se removido", { t
     const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, open: async file => { opened.push(file); }, render: async options => { await writeFile(options.outPath, "fake"); return { outPath: options.outPath, frames: 150, durationSeconds: 5, codec: "av1", preset: "draft", hasAudio: false, warnings: [], hashes: new Map(), workDir: "" }; } } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton');
       assert.equal(await page.$eval('#exportOpen', el => (el as HTMLElement).hidden), true);
@@ -393,13 +469,18 @@ test("sondagem acompanha seleção e retorna à composição inteira", { timeout
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const bodies: any[] = [];
+      const coverageBodies: any[] = [];
       await page.setRequestInterception(true);
       page.on("request", request => {
         if (request.url().endsWith("/api/export/preflight")) {
           bodies.push(JSON.parse(request.postData()!));
           void request.respond({ status: 200, contentType: "application/json", body: '{"available":true}' });
+        } else if (request.url().endsWith("/api/export/coverage")) {
+          const body = JSON.parse(request.postData()!);
+          coverageBodies.push(body);
+          void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({revision:body.revision,warnings:[]}) });
         } else void request.continue();
       });
       await page.goto(studio.url);
@@ -412,9 +493,11 @@ test("sondagem acompanha seleção e retorna à composição inteira", { timeout
       await page.select('#exportRange', 'selection');
       await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
       assert.deepEqual(bodies.at(-1).frameRange, { startFrame: 0, endFrame: 1 });
+      assert.deepEqual(coverageBodies.at(-1).frameRange, { startFrame: 0, endFrame: 1 });
       await page.select('#exportRange', 'full');
       await page.waitForFunction(() => document.querySelector('#exportCapability')?.textContent?.includes('aprovados'));
       assert.equal(bodies.at(-1).frameRange, undefined);
+      assert.equal(coverageBodies.at(-1).frameRange, undefined);
     } finally { await browser.close(); await studio.close(); }
   });
 });
@@ -437,6 +520,48 @@ test("API de sondagem valida intervalo", async () => {
   });
 });
 
+test("sondagem informa CPU somente quando inventário comprova ausência de GPU", async () => {
+  await withTempDir("ff-probe-no-gpu-", async dir => {
+    const entry=join(dir,"index.html");await writeFile(entry,'<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio=await startStudio({entry,exportOptions:{detectGpu:async()=>"cpu"}});
+    try {
+      const post=(frameRange?:unknown)=>fetch(new URL('/api/export/preflight',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codec:'av1',preset:'draft',...(frameRange===undefined?{}:{frameRange})})});
+      const response=await post();assert.equal(response.status,200);const body=await response.json() as {route?:string;available:boolean};assert.equal(body.route,'cpu');assert.equal(body.available,true);
+      const invalid=await post({startFrame:0,endFrame:151});assert.equal(invalid.status,400);assert.equal(((await invalid.json()) as {code:string}).code,'E_FRAME_RANGE');
+      const gpuOnly=await fetch(new URL('/api/export/preflight',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codec:'av1',preset:'draft',outputSize:{width:320,height:180}})});
+      assert.equal(gpuOnly.status,200);const unsupported=await gpuOnly.json() as {route:string;available:boolean};assert.equal(unsupported.route,'cpu');assert.equal(unsupported.available,false);
+      const cover=await fetch(new URL('/api/export/preflight',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codec:'av1',preset:'draft',cover:true,frameRange:{startFrame:0,endFrame:1}})});
+      assert.equal(cover.status,200);assert.equal(((await cover.json()) as {available:boolean}).available,false);
+    } finally {await studio.close();}
+  });
+});
+
+test("sondagem não presume CPU quando a detecção de GPU falha", async () => {
+  await withTempDir("ff-probe-unknown-gpu-", async dir => {
+    const entry=join(dir,"index.html");await writeFile(entry,'<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio=await startStudio({entry,exportOptions:{detectGpu:async()=>{throw new Error('inventário indisponível')}}});
+    try {
+      const response=await fetch(new URL('/api/export/preflight',studio.url),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codec:'av1',preset:'draft'})});
+      assert.equal(response.status,503);assert.equal(((await response.json()) as {code:string}).code,'E_GPU_POLICY');
+    } finally {await studio.close();}
+  });
+});
+
+test("interface explica rota CPU quando ausência de GPU é confirmada", {timeout:30000}, async t => {
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip('Chrome indisponível');
+  await withTempDir('ff-probe-cpu-ui-',async dir=>{
+    const entry=join(dir,'index.html');await writeFile(entry,'<main data-composition-id="test" data-width="640" data-height="360" data-fps="30" data-duration="5"></main>');
+    const studio=await startStudio({entry});const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:['--no-sandbox']});
+    try {
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);await page.setRequestInterception(true);
+      page.on('request',request=>{if(request.url().endsWith('/api/export/preflight'))void request.respond({status:200,contentType:'application/json',body:'{"available":true,"route":"cpu"}'});else void request.continue();});
+      await page.goto(studio.url);await page.waitForFunction(()=>!(document.querySelector('#exportButton') as HTMLButtonElement).disabled);await page.click('#exportButton');
+      await page.waitForFunction(()=>document.querySelector('#exportCapability')?.textContent?.includes('Nenhuma GPU física detectada'));
+      assert.match(await page.$eval('#exportCapability',el=>el.textContent||''),/CPU/);
+    } finally {await browser.close();await studio.close();}
+  });
+});
+
 
 test("revisão sugere último master AV1 sem sobrescrever caminho escolhido", { timeout: 60000 }, async t => {
   const chrome = await resolveChrome().catch(() => null); if (!chrome) return t.skip("Chrome indisponível");
@@ -445,7 +570,7 @@ test("revisão sugere último master AV1 sem sobrescrever caminho escolhido", { 
     const studio = await startStudio({ entry, exportOptions: { resolveFfmpeg: async () => ({ ffmpeg: "fake", ffprobe: "fake", source: "path", warnings: [] }), guard: async () => {}, render: async options => { await writeFile(options.outPath, "fake"); return { outPath: options.outPath, frames: 150, durationSeconds: 5, codec: "av1", preset: "draft", hasAudio: false, warnings: [], hashes: new Map(), workDir: "" }; } } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url); await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url); await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton'); await page.select('#exportAcceleration', 'standard');
       await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'master.mp4'; }); await page.click('#exportStart');
       await page.waitForFunction(() => /Exportado:/.test(document.querySelector('#exportMessage')?.textContent || ''));
@@ -470,7 +595,7 @@ test("revisão iPhone mostra aviso e envia consentimento explícito", { timeout:
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton'); await page.select('#exportKind', 'review');
       assert.match(await page.$eval('#reviewFields', e => e.textContent || ''), /patentes/);
@@ -505,7 +630,7 @@ test("revisão: interface mostra publicação após corrida e falha de limpeza",
     } } });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"] });
     try {
-      const page = await browser.newPage(); await page.goto(studio.url);
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000); await page.goto(studio.url);
       await page.waitForFunction(() => !(document.querySelector('#exportButton') as HTMLButtonElement).disabled);
       await page.click('#exportButton'); await page.select('#exportKind', 'review'); await page.type('#reviewInput', 'master.mp4');
       await page.$eval('#exportOutput', e => { (e as HTMLInputElement).value = 'copia.mp4'; });

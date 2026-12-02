@@ -57,8 +57,8 @@ uso:
   frankframes iphone-review <master> -o <revisão.mp4> --allow-h264
   frankframes reframe <vídeo> -o <pasta> [--start S] [--duration S] [--swap]
   frankframes studio <arquivo.html> [--port N]
-  frankframes transcribe <audio> [--provider local|groq|openai-compatible] [--language pt] [--json]
-  frankframes captions <audio> [-o legenda.html] [--size 1920x1080] [--language pt] [--motion "<preset de entrada>"] [--caption-style classic|box|karaoke|outline|glow]
+  frankframes transcribe <audio> [--provider local|faster-whisper|groq|openai-compatible] [--language pt] [--json]
+  frankframes captions <audio> [-o legenda.html] [--provider local|faster-whisper|groq|openai-compatible] [--size 1920x1080] [--language pt] [--motion "<preset de entrada>"] [--caption-style classic|box|karaoke|outline|glow]
                                     [--max-words N]  (karaokê: até N palavras por legenda, padrão 4; juntar para
                                                       dar o tempo mínimo na tela, 0,4 s ou o da mola, pode passar de N)
   frankframes models install whisper-large-v3-turbo

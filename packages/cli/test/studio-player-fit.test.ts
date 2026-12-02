@@ -91,7 +91,7 @@ test("EDT-87: com um bloco vertical o iframe tem o viewport 1080x1920 e o quadro
     const chrome = await resolveChrome();
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url, { waitUntil: "domcontentloaded" });
       const read = (): Promise<{ iframeW: number; iframeH: number; frameW: number; frameH: number; panelW: number; panelH: number; left: number; top: number }> =>
         page.evaluate(() => {
@@ -158,7 +158,7 @@ test("Studio: clique busca o quadro, preview alterna play e texto autoral manté
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       const frame = await (await page.waitForSelector("#player"))!.contentFrame();
       assert.ok(frame);
@@ -226,7 +226,7 @@ test("EDT-128: painéis e avanço por quadro em telas estreitas", { timeout: 60_
     const server = await startStudio({ entry: join(dir, "index.html") });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       for (const width of [1440, 980, 430]) {
         await page.setViewport({ width, height: 900 });
         await page.goto(server.url);
@@ -272,7 +272,7 @@ test("EDT-128: busca exata após zoom e rolagem em três larguras", { timeout: 6
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       for (const width of [1440, 980, 430]) {
         await page.setViewport({ width, height: 900 });
         await page.goto(server.url);
@@ -305,6 +305,40 @@ test("EDT-128: busca exata após zoom e rolagem em três larguras", { timeout: 6
   });
 });
 
+test("EDT-128: clique no clipe busca quadro fracionário após zoom e rolagem", {timeout:60000}, async t=>{
+  const chrome=await resolveChrome().catch(()=>null);if(!chrome)return t.skip("Chrome indisponível");
+  await withTempDir("ff-clip-seek-fractional-",async dir=>{
+    const entry=join(dir,"index.html"),original='<main data-composition-id="c" data-width="640" data-height="360" data-fps="30000/1001" data-duration="12"><div data-clip-id="clip" data-start="1" data-duration="10">Teste</div><output id="quadro">0</output><script>function showFrame(ms){document.getElementById("quadro").textContent=String(Math.round(ms*30000/1001/1000));requestAnimationFrame(showFrame)}requestAnimationFrame(showFrame)</script></main>';
+    await writeFile(entry,original);const server=await startStudio({entry,rememberProject:false});
+    const browser=await puppeteer.launch({executablePath:chrome.path,headless:true,args:["--no-sandbox"]});
+    try{
+      const page=await browser.newPage(); page.setDefaultTimeout(60_000);
+      for(const width of [1440,980,430]){
+        await page.setViewport({width,height:900});await page.goto(server.url);
+        const frame=await (await page.waitForSelector("#player"))!.contentFrame();assert.ok(frame);await frame.waitForSelector("[data-ff-scrub]");
+        await page.waitForSelector('.clip-bar[data-clip-id="clip"]');if(width<=1120)await page.click('[data-panel="timeline"]');
+        await page.click("#zoomIn");await page.click("#zoomIn");
+        const geometry=await page.$eval("#timelineScroll",el=>{
+          el.scrollLeft=(el.scrollWidth-el.clientWidth)*0.4;
+          const view=el.getBoundingClientRect(),r=document.getElementById("ruler")!.getBoundingClientRect(),bar=document.querySelector('.clip-bar[data-clip-id="clip"]')!.getBoundingClientRect();
+          const left=Math.max(bar.left+12,view.left+125),right=Math.min(bar.right-12,view.right-5);
+          const points=[0.3,0.7].map(p=>{const x=Math.round(left+(right-left)*p);return {x,expected:Math.round((x-r.left)/r.width*12*30000/1001)};});
+          return {scroll:el.scrollLeft,y:bar.top+bar.height/2,left,right,points};
+        });
+        assert.ok(geometry.scroll>0&&geometry.right>geometry.left,JSON.stringify({width,...geometry}));
+        for(const point of geometry.points){
+          await page.mouse.click(point.x,geometry.y);
+          await frame.waitForFunction(index=>(document.querySelector('[data-ff-scrub]') as HTMLInputElement).value===String(index),{timeout:5000,polling:50},point.expected);
+          await frame.waitForFunction(index=>document.getElementById('quadro')?.textContent===String(index),{timeout:5000,polling:50},point.expected);
+          await page.waitForFunction(index=>Math.abs(parseFloat(document.getElementById('playhead')!.style.left)-document.getElementById('ruler')!.getBoundingClientRect().width*index/(12*30000/1001))<0.2,{timeout:5000},point.expected);
+        }
+        assert.equal(await page.$eval("#timelineScroll",el=>el.scrollLeft),geometry.scroll);
+      }
+      assert.equal(await readFile(entry,"utf8"),original);
+    }finally{await browser.close();await server.close();}
+  });
+});
+
 test("EDT-136: ganho em dB e papel são gravados pelo inspetor real", async (t) => {
   let chrome;
   try { chrome = await resolveChrome(); } catch (error) { t.skip(`Chrome indisponível: ${(error as Error).message}`); return; }
@@ -314,7 +348,7 @@ test("EDT-136: ganho em dB e papel são gravados pelo inspetor real", async (t) 
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url, { waitUntil: "domcontentloaded" });
       await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
       await page.click('.clip-bar[data-clip-id="clip"]');
@@ -347,7 +381,7 @@ test("EDT-120: exclusão múltipla preserva demais clips e Ctrl+Z restaura", { t
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1280, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="b"]');
       const selected = () => page.$$eval('.clip-bar.is-selected', bars => bars.map(bar => (bar as HTMLElement).dataset.clipId).sort());
@@ -398,7 +432,7 @@ test("EDT-136: fades no inspetor, validação, histórico e reabertura", { timeo
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(server.url);
       await page.waitForSelector('.clip-bar[data-clip-id="clip"]');
       await page.click('.clip-bar[data-clip-id="clip"]');
@@ -437,7 +471,7 @@ test("Studio descarta composição antiga que chega depois de desfazer fade", { 
     const server = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.evaluateOnNewDocument(() => {
         const w = window as any;
         const originalFetch = window.fetch;

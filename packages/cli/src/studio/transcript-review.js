@@ -52,6 +52,7 @@ export function setupTranscriptReview(player, applyCuts) {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.dataset.wordIndex = String(word.index);
+      checkbox.disabled = word.uncertain === true;
       checkbox.checked = selected.has(word.index);
       checkbox.onchange = () => {
         if (checkbox.checked) selected.add(word.index); else selected.delete(word.index);
@@ -60,7 +61,7 @@ export function setupTranscriptReview(player, applyCuts) {
       };
       label.append(checkbox, document.createTextNode(word.word.trim()));
       const detail = document.createElement("small");
-      detail.textContent = word.start.toFixed(2) + "s" + (word.suggested ? " · Sugestão" : "");
+      detail.textContent = word.start.toFixed(2) + "s" + (word.uncertain ? " · Fim incerto; amplie o trecho" : word.suggested ? " · Sugestão" : "");
       item.append(label, detail);
       list.append(item);
     }

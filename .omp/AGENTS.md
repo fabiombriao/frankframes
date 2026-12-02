@@ -36,8 +36,8 @@ Node ≥ 22.18 (TypeScript roda direto, sem build). Nada de bundler.
 
 1. **Contrato inválido bloqueia o render.** Nunca "renderizou com sucesso e saiu errado".
 2. **Duração não é estimada**: autoral, derivada ou `unresolved` com a lista exata do que falta.
-3. **Determinismo é teste**: seek independente de ordem, hash por frame. GPU é padrão (`auto`), SwiftShader é fallback; igualdade de hash só é prometida em `software`, no mesmo SO e arquitetura com o browser pinado (goldens por plataforma em `catalog/goldens/<win64|linux64>`).
-4. **Vídeo nunca é decodificado pelo Chrome**: frames extraídos por FFmpeg, `<video>` vira `<img>`.
+3. **Determinismo é teste**: seek independente de ordem, hash por frame. Com GPU física, CLI de render deve exigir CEF/Vulkan estrito e falhar se indisponível; não usar fallback em CPU. CPU só após ausência física comprovada. Igualdade de hash em software depende do mesmo SO, arquitetura e browser pinado (goldens em `catalog/goldens/<win64|linux64>`).
+4. **Exportação e prévia têm rotas distintas**: o render usa as rotas de mídia descritas no contrato e deve informar a rota efetiva. Na prévia interpolada do Studio, um proxy AV1 silencioso pode ser reproduzido pelo Chrome; ativar a GPU no navegador não comprova, por si só, que o decoder escolhido seja de hardware. Não declarar ausência de cópias internas do driver sem medição.
 5. **Tempo resolvido pelo compilador**, não pelo runtime: `data-ff-start`/`data-ff-end`/`data-ff-comp-start`.
 6. **Assets são pinados por hash** e vivem em `vendor/` (ou `FRANKFRAMES_HOME`).
 7. **Spec antes do código**: `docs/contract.md` é a fonte de verdade; mudança de comportamento muda a spec no mesmo commit.
@@ -55,7 +55,7 @@ Node ≥ 22.18 (TypeScript roda direto, sem build). Nada de bundler.
 | Tema | Decisão |
 |---|---|
 | Contêiner/codec | MP4 com AV1 por padrão; VP9/WebM muxa Opus; H.264 no render via `libopenh264`; revisão iPhone usa `h264_nvenc` por preferência atual do titular pela GPU, ambos com opt-in e aviso de patente |
-| GPU | `auto` = hardware quando existe, SwiftShader quando não |
+| GPU | Render CLI: CEF/Vulkan estrito em NVIDIA detectada; CPU somente com ausência comprovada de GPU; GPU sem rota suportada falha com diagnóstico |
 | CI | gate local (`scripts/ci.ts`); **GitHub Actions proibido** (`.omp/RULES.md`) |
 | Plataformas | `win64` e `linux64` com browser e FFmpeg pinados por SHA-256; outra plataforma falha alto. Gate Linux em Docker (`scripts/linux/gate.ts`) |
 | Transcrição | local só por comando explícito; nunca baixa sozinho |
@@ -63,6 +63,11 @@ Node ≥ 22.18 (TypeScript roda direto, sem build). Nada de bundler.
 | Distribuição | tarball único `@frankframes/cli` compilado por `scripts/build-release.ts`, instalado com `npm i -g`; os pacotes do monorepo seguem TS sem build; sem instalador nativo (`docs/release.md`) |
 
 ## Jira
+
+Regra obrigatória do titular: ao concluir um cartão e seus critérios funcionais com testes locais,
+registre a evidência e mova imediatamente para Feito; gate e publicação do conjunto são
+acompanhados separadamente. Não marque Feito quando faltarem requisitos ou evidências de aceite.
+Confira comentários e código antes de começar para evitar repetir trabalho existente.
 
 Projeto **EDT** (`https://ia2bhub.atlassian.net`). Backlog em `jira/backlog.json` é a fonte de verdade;
 sincronize com `node scripts/jira.ts seed|sync|list|show`. Credenciais em `.env` (ignorado).

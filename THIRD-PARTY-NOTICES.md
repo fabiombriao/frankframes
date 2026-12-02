@@ -63,7 +63,7 @@ MediaPipe BlazeFace Full Range publicado com licença Apache-2.0. [Código e lic
 A remoção de fundo usa localmente o MediaPipe Selfie Segmenter (Square), também sob Apache-2.0.
 [Ficha, licença e procedência do modelo de segmentação](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square).
 
-### Transitivas de puppeteer-core e de parse5
+### Transitivas de puppeteer-core, parse5 e css-tree
 
 Mesmos termos de cada licença abaixo; o texto integral e o aviso de copyright de cada pacote ficam no
 `LICENSE` dele, dentro do `node_modules` instalado.
@@ -71,6 +71,9 @@ Mesmos termos de cada licença abaixo; o texto integral e o aviso de copyright d
 | Pacote | Versões | Licença | Copyright |
 |---|---|---|---|
 | @puppeteer/browsers | 3.2.7 | Apache-2.0 | The Chromium Authors |
+| css-tree | 3.2.1 | MIT | Roman Dvornov |
+| mdn-data | 2.27.1 | CC0-1.0 | Mozilla e colaboradores do MDN |
+| source-map-js | 1.3.0 | BSD-3-Clause | Valentin Semenov |
 | chromium-bidi | 157.0.8090-0 | Apache-2.0 | The Chromium Authors |
 | webdriver-bidi-protocol | 1.0.2 | Apache-2.0 | Google Inc. |
 | devtools-protocol | 0.0.1717327 | BSD-3-Clause | The Chromium Authors |

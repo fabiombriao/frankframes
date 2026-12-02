@@ -50,7 +50,8 @@ test("vídeo dentro de sub-composição entra no manifesto com início absoluto"
   assert.equal(prepared.manifest.clips.length, 1);
 
   const clip = prepared.manifest.clips[0]!;
-  assert.equal(clip.clipId, "v");
+  // Descendentes de subcomposição usam o data-ff-instance-id do host, não o id autoral (contract §2229).
+  assert.match(clip.clipId, /^ff:[a-f0-9]{64}$/, `id interno esperado, obtido ${clip.clipId}`);
   assert.ok(Math.abs(clip.start - 1) < 1e-6, `início absoluto esperado 1s, obtido ${clip.start}`);
   assert.ok(clip.frameCount >= 28 && clip.frameCount <= 31, `frames extraídos: ${clip.frameCount}`);
 });

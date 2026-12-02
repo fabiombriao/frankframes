@@ -9,7 +9,7 @@ test('inspeção de translação respeita limiar e composição CSS', async t =>
   try { chrome = await resolveChrome(); } catch { return t.skip('Chrome não encontrado'); }
   const browser = await puppeteer.launch({executablePath:chrome.path, headless:true, args:['--no-sandbox','--disable-gpu'], defaultViewport:{width:256,height:256}});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); page.setDefaultTimeout(60_000);
     for (const [css, expected] of [
       ['transform:translate(0.0009px,-0.0009px)', undefined],
       ['transform:translate(0.001px,-0.001px)', [0.001,-0.001]],

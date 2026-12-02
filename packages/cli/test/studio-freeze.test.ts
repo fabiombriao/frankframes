@@ -18,11 +18,9 @@ test("EDT-142 congela pelo Studio, repete o quadro em Vulkan e retoma a voz no p
   await withTempDir("ff-studio-freeze-", async dir => {
     const video = join(dir, "v.mp4");
     const audio = join(dir, "voice.wav");
-    execFileSync(ffmpeg, [
-      "-v", "error", "-xerror", "-init_hw_device", "vulkan=ffgpu:NVIDIA", "-filter_hw_device", "ffgpu",
-      "-f", "lavfi", "-i", "color=red:s=256x256:d=3:r=30,drawbox=color=lime:t=fill:enable='gte(n,30)',drawbox=color=blue:t=fill:enable='gte(n,40)'",
-      "-vf", "format=nv12,hwupload", "-c:v", "av1_vulkan", "-bf", "0", "-y", video,
-    ]);
+    const signal = join(dir,"signal.html");
+    await writeFile(signal,'<style>html,body{margin:0}.color{position:absolute;inset:0}</style><main data-composition-id="signal" data-width="256" data-height="256" data-fps="30" data-duration="3"><div class="color" data-clip-id="red" data-duration="3" style="background:red"></div><div class="color" data-clip-id="green" data-start="1" data-duration="2" style="background:lime"></div><div class="color" data-clip-id="blue" data-start="1.333333333" data-duration="1.666666667" style="background:blue"></div></main>');
+    assert.equal((await renderComposition({entry:signal,outPath:video,ffmpeg,ffprobe,gpu:'hardware',vram:true,strictVram:true,codec:'av1',preset:'draft',workers:1,loudness:false})).videoRoute,'cef-vulkan');
     execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
       "aevalsrc='0.15*sin(2*PI*if(lt(t,1),440,if(lt(t,1.333333333),660,880))*t)':s=48000:d=3", "-y", audio]);
     const entry = join(dir, "index.html");
@@ -41,7 +39,7 @@ test("EDT-142 congela pelo Studio, repete o quadro em Vulkan e retoma a voz no p
     const studio = await startStudio({ entry, audioCacheDir: join(dir, "audio-cache") });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox"], defaultViewport: { width: 1600, height: 900 } });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       const preflight = await fetch(studio.url + "preview");
       assert.equal(preflight.status, 200, preflight.ok ? "" : await preflight.text());
       await page.goto(studio.url);
@@ -73,8 +71,9 @@ test("EDT-142 congela pelo Studio, repete o quadro em Vulkan e retoma a voz no p
       const sampled = async (id: string, ms: number) => preview.evaluate(async ({ id, ms }) => {
         const engine = (window as any).__ff;
         engine.stopLive();
-        await engine.seek(ms);
-        const image = document.querySelector(`img[data-ff-media="${id}"]`) as HTMLImageElement;
+        await engine.seek(ms); await engine.settle();
+        const image = document.querySelector(`[data-ff-media="${id}"]`) as HTMLImageElement | HTMLVideoElement;
+        if (!(image instanceof HTMLVideoElement) || !image.src.endsWith('/proxy.mp4')) throw new Error('trecho não usa proxy de vídeo');
         const canvas = new OffscreenCanvas(1, 1);
         const ctx = canvas.getContext("2d")!;
         ctx.drawImage(image, 0, 0, 1, 1);

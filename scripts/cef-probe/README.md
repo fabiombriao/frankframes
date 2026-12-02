@@ -47,6 +47,18 @@ O `--vram` também encontra o executável em `cef/win64/ff-cef-probe.exe` abaixo
 `cmake --install out/cef-probe/repro --config Release --prefix vendor/cef`.
 Ao atualizar uma instalação antiga, reconstrua os dois executáveis e repita a instalação no mesmo prefixo; `setup` e `doctor` avisam se o supervisor estiver ausente. O CEF é opcional nesses comandos. Uma execução CEF iniciada falha se não puder usar GPU.
 
+O helper que anuncia `FF_CEF_ISOLATED_ROOT_V1` cria uma raiz de cache exclusiva para cada processo
+sob seu diretório de trabalho, em vez de compartilhar o diretório padrão do CEF com outros aplicativos.
+No render, essa raiz fica nos temporários e é removida após o encerramento confirmado do supervisor;
+`--keep` a conserva para diagnóstico. Executando a sonda diretamente, a pasta `cef-root-*` fica no
+diretório de trabalho e pode ser removida após o término do processo. Instalações antigas continuam
+usando o comportamento anterior até reconstruir e instalar o helper atualizado. Isolamento de cache
+não impede disputa por VRAM ou falhas do driver.
+`frankframes doctor` e `frankframes setup --check` avisam quando o helper não anuncia essa capacidade
+ou quando a verificação falha; o aviso não testa a GPU nem transforma o CEF opcional em requisito do setup.
+
+Para vídeo com opacidade sobre fundo JPEG, PNG ou WebP local estático, o helper precisa anunciar `FF_CEF_BACKGROUND_READY_V1`: ele aguarda a leitura e decodificação da imagem antes da captura. Um helper anterior retorna erro solicitando atualização. APNG e WebP animado são recusados. Essas operações da imagem usam memória do navegador; a composição de vídeo testada segue em CEF/Vulkan. O executável instalado em `vendor/cef` é local e não acompanha os arquivos versionados: outro computador precisa obter ou compilar e instalar um helper atualizado.
+
 Para composições sem fonte de vídeo, o helper que anuncia `FF_CEF_HTML_ONLY_V1` recebe um plano
 com zero fontes. O grafo consome apenas a textura da composição. Há um único passe de captura e
 encode Vulkan. A área transparente do documento recebe o branco da captura integral, com os

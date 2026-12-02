@@ -386,14 +386,20 @@ test("EDT-120 aparo vinculado preserva sincronismo, revisão e histórico", asyn
     assert.equal(await readFile(entry, "utf8"), source);
     assert.equal((await post("api/clips/v/trim", {start: 0, revision: initial.revision})).status, 400);
     assert.equal(await readFile(entry, "utf8"), source);
-    assert.equal((await post("api/clips/v/trim", {start: 1.25, revision: initial.revision})).status, 400);
+    // Fase visual ancorada: o aparo fracionário preserva os relógios de fade e volume (edit.test.ts).
+    assert.equal((await post("api/clips/v/trim", {start: 1.25, revision: initial.revision})).status, 200);
+    assert.equal((await post("api/undo", {})).status, 200);
     assert.equal(await readFile(entry, "utf8"), source);
-    const response = await post("api/clips/v/trim", {start: 2, revision: initial.revision});
+    const current = await info();
+    const response = await post("api/clips/v/trim", {start: 2, revision: current.revision});
     assert.equal(response.status, 200, await response.clone().text());
     const result = await info();
     assert.deepEqual(result.clips.map(c => [c.id, c.start, c.end, c.offset]), [["v", 2, 5, 4], ["a", 2, 5, 3], ["n", 8, 9, 0]]);
     const trimmed = await readFile(entry, "utf8");
-    assert.doesNotMatch(trimmed, /data-fade-in/);
+    // Janela ancorada conserva o relógio do fade; com elapsed 1 o fade-in de 0,5 s já passou.
+    assert.match(trimmed, /data-fade-in="0.5"/);
+    assert.match(trimmed, /data-fade-duration="4"/);
+    assert.match(trimmed, /data-fade-elapsed="1"/);
     assert.match(trimmed, /data-fade-out="1"/);
     assert.equal((await post("api/undo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), source);
     assert.equal((await post("api/redo", {})).status, 200); assert.equal(await readFile(entry, "utf8"), trimmed);

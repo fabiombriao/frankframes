@@ -17,7 +17,7 @@ test("ajuda de atalhos não aciona comandos enquanto aberta", { timeout: 45000 }
     const studio = await startStudio({ entry });
     const browser = await puppeteer.launch({ executablePath: chrome.path, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(); page.setDefaultTimeout(60_000);
       await page.goto(studio.url);
       await page.focus("#shortcutsButton");
       await page.keyboard.press("Space");

@@ -1,5 +1,7 @@
 # Transcrição (política de custo)
 
+Os comandos `transcribe` e `captions` aguardam a vaga compartilhada de GPU quando o provedor resolvido é local. Ctrl+C cancela a espera; provedores remotos não ficam na fila local. Essa coordenação não comprova que um executável Whisper externo foi compilado com suporte à GPU.
+
 Transcrição **nunca** é pré-requisito do render. Quem não usa legenda não paga o disco nem o download.
 
 ## Regra dura: opt-in explícito
@@ -21,6 +23,8 @@ Sem modelo e sem provedor, o comando de transcrição falha com instrução — 
 3. `OPENAI_API_KEY` / base URL compatível.
 4. Modelo local presente → `whisper.cpp` como processo.
 5. Nada disso → erro `E_TRANSCRIBE_UNAVAILABLE` com as três opções e o tamanho de cada uma.
+
+No CLI, uma escolha explícita consulta a configuração de ambiente e `.env` usada pelo Studio; para `openai-compatible`, são usadas `OPENAI_BASE_URL` e `OPENAI_API_KEY`. Nome explícito inválido é recusado, inclusive na API, sem escolher outro serviço.
 
 ## Interface
 
@@ -74,6 +78,10 @@ se aplica.
 
 No Studio, ao escolher Groq ou OpenAI-compatible e iniciar a transcrição, as variáveis do processo têm precedência; se faltarem, o Studio lê as variáveis do provedor no `.env` do diretório em que foi iniciado. A leitura não altera o ambiente global e a mídia só é enviada após a ação de transcrever ou gerar legendas.
 
+Se o provedor marcar o fim da última palavra até um segundo depois do áudio enviado, o Studio limita essa palavra ao fim do trecho e exibe um aviso. A legenda pode ser gerada com esse limite, mas a palavra fica bloqueada para corte por transcrição: amplie a janela e transcreva novamente para revisar seu tempo. Outros tempos inválidos são recusados com `E_TRANSCRIBE_TIMING`.
+
+O aceite opt-in `packages/cli/test/studio-captions-groq-gpu.test.ts` usa áudio autorizado, Groq e GPU NVIDIA. Ele aciona o botão de geração com o modelo karaokê, confere palavras e tempos recebidos, caixas dentro do quadro, destaque único, undo/redo e exportação CEF/Vulkan. Com A001 H697 em 320×180 e 360×640, oito palavras foram verificadas e três amostras da prévia diferiram em média 5,40–6,23 e 4,59–5,31 níveis RGB da exportação; Chrome reportou D3D11VideoDecoder. Cada execução leu 124.416 bytes de amostras para comparação. O áudio é enviado ao provedor remoto; não há avaliação humana da precisão, da legibilidade ou do sincronismo percebido, nem prova de ausência de cópias internas do driver.
+
 ## Estado do modo local
 
 Na saída JSON local, entradas com mais de uma palavra são segmentos, não palavras com tempo individual. Se houver alguma entrada assim, `words` é omitido. O Studio e `captions` podem gerar legendas por frase; sem tempos individuais, o modelo karaokê não destaca cada palavra.
@@ -107,6 +115,12 @@ O instalador **não** contém modelo nem binário de transcrição. `uninstall` 
 
 Selecione **Faster Whisper (local, CUDA)**. Configure no ambiente ou no `.env` do diretório de inicialização `FRANKFRAMES_FASTER_WHISPER_PYTHON` (executável Python com faster-whisper instalado), `FRANKFRAMES_FASTER_WHISPER_MODEL` (caminho absoluto para snapshot CTranslate2 já instalado) e `FRANKFRAMES_FASTER_WHISPER_CUDA_PATHS` (diretórios absolutos das bibliotecas CUDA, separados por `;` no Windows ou `:` no Linux). Não há download, upload ou fallback para CPU. Para usar o vendor principal, defina `FRANKFRAMES_HOME` como a raiz que contém `ffmpeg`.
 
+Os comandos `frankframes transcribe audio.mp4 --provider faster-whisper --language pt --json` e `frankframes captions audio.mp4 --provider faster-whisper --language pt -o legenda.html` usam a mesma configuração local. É necessário informar o modelo instalado; o CLI não baixa nem escolhe outro provedor. O worker solicita CUDA/float16, enquanto áudio, carregamento e coordenação ainda podem usar CPU e RAM. O CLI recusa nome de provedor inválido ou ausente.
+
+Para legendas verticais, `--size 1080x1920` pode ser usado antes ou depois da mídia. Escolha a saída com `-o arquivo.html` ou `--out arquivo.html`; resolução inválida e opção de saída sem caminho falham antes da transcrição.
+
+A saída não pode apontar para a mídia de entrada, inclusive por link físico; destinos que sejam links simbólicos são recusados. O CLI confere antes e depois da transcrição e publica a legenda por renomeação de um temporário exclusivo, sem truncar um link físico que apareça após a conferência. Alterações externas concorrentes nos diretórios ou no caminho da própria entrada ainda não são totalmente controladas.
+
 Aceite real opt-in: defina `FF_TEST_PYTHON`, `FF_TEST_MODEL`, `FF_TEST_CUDA_PATHS` e `FF_TEST_AUDIO` (por exemplo, `video-teste.mp4`) com os recursos locais, além de `FRANKFRAMES_HOME` para o vendor principal; execute `node --test --test-name-pattern="aceite real opt-in" packages/cli/test/studio-transcribe.test.ts`. O teste copia a mídia para um projeto temporário e verifica transcrição e aplicação de legendas.
 
 Em 29/11/2026, a detecção automática de Python e CUDA e a seleção do modelo `base` instalado também foram verificadas pela API do Studio sem overrides ou `.env`: um vídeo local de teste copiado gerou e aplicou 24 palavras. A execução usou a RTX 4060, o vendor do projeto e permaneceu offline. O roteiro local ignorado pelo Git é `output/aceite-studio-faster-auto.mjs`; não mede precisão perceptiva ou pico de memória.
@@ -127,6 +141,12 @@ node --test scripts/acceptance/edt130-real.test.ts
 ```
 
 O teste usa a API do Studio com Faster Whisper CUDA, aplica karaokê e compara tempos das palavras com a transformação do trecho (offset 1 s, velocidade 1,5, duração 3 s). Exporta com `strictVram` e exige `cef-vulkan` e faixa de áudio; mede PSNR entre três quadros da prévia e do MP4. A prévia esconde os controles e espera o seek de mídia e o paint antes da captura; cada quadro exige PSNR ≥ 35 dB. Esse piso tem margem sobre o mínimo observado de 36,76 dB neste material e não comprova sincronismo perceptivo ou fidelidade de outros conteúdos. O teste verifica duração da faixa de áudio, não alinhamento audível. Os artefatos persistem para inspeção e devem ser removidos pelo operador quando não forem mais necessários.
+
+Repetição local em 2026-12-01 com modelo `base` offline e política GPU atual: 15 palavras verificadas, exportação `cef-vulkan` com áudio e PSNR de 37,15/36,80/36,76 dB nos quadros 6/15/19. A prévia e a comparação desse teste usam software e leem pixels; ele não mede ocupação da GPU, precisão perceptiva ou cópias internas.
+
+Aceite repetido após habilitar GPU no Chrome: 15 palavras, exportação CEF/Vulkan com áudio e PSNR de 37,13/36,80/36,78 dB nos mesmos quadros. O CDP informou NVIDIA e recursos de composição e decodificação habilitados. Isso não identifica o decoder efetivamente usado pelo preview nem comprova ocupação de GPU ou ausência de cópias internas; a captura PNG e a comparação PSNR leem pixels e processam no host. A transcrição continua local, offline, com CUDA configurado; precisão e sincronismo audível não foram avaliados.
+
+O mesmo aceite foi ampliado para 360×640 e 640×360. Em ambos foram verificadas 15 palavras e as caixas de legenda visíveis em três quadros estavam dentro da composição. A comparação horizontal teve PSNR de 39,29/39,81/39,70 dB, com exportação CEF/Vulkan e áudio. O teste verifica apenas esses quadros e a caixa geométrica, não legibilidade em todas as telas, posicionamento seguro para interfaces de redes sociais ou sincronismo audível.
 
 Execução local em 2026-11-29 no HEAD `35f5206`, modelo small em cache, Python 3.12 e vendor principal: 16 palavras no trecho e tempos aprovados; exportação estrita `cef-vulkan` com áudio concluída; duração do áudio aprovada. PSNR dos quadros 2, 12 e 16: 20,93, 20,37 e 20,14 dB. A divergência visual exige investigação; equivalência visual e sincronismo audível não foram comprovados. A execução não envia mídia à rede e não altera a fonte nem `.env`.
 

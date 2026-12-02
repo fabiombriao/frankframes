@@ -5,9 +5,10 @@ import { copyFile, mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
-import { probeDuration, probeVideo, removeOrWarn } from "@frankframes/engine";
+import { probeVideo, probeVideoDuration, removeOrWarn } from "@frankframes/engine";
 import { inspectVulkanLuma, inspectVulkanLumaGroup, vulkanLumaReadbackBytes, writeFrameLumaShader } from "./frame-luma-vulkan.ts";
 import { physicalVideoGpuPolicy } from "./video-gpu-policy.ts";
+import { withExclusiveVideoWork, withVideoGpuSlot } from "./gpu-slot.ts";
 
 const run = promisify(execFile);
 
@@ -144,13 +145,17 @@ export interface InspectFramesOptions {
 export function inspectFrames(options: InspectFramesOptions & { statsOnly?: false }): Promise<FramesReport>;
 export function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport>;
 export async function inspectFrames(options: InspectFramesOptions): Promise<FramesMetricsReport> {
+  return withVideoGpuSlot(() => withExclusiveVideoWork(() => inspectFramesInternal(options), options.signal), options.signal);
+}
+
+async function inspectFramesInternal(options: InspectFramesOptions): Promise<FramesMetricsReport> {
   options.signal?.throwIfAborted();
   if (!existsSync(options.input)) {
     throw new FramesError("E_FRAMES_INPUT", `arquivo ausente: ${options.input}`, "renderize antes: `frankframes render … --preset draft`");
   }
   let durationSeconds: number;
   try {
-    durationSeconds = await probeDuration(options.ffprobe, options.input, options.signal);
+    durationSeconds = await probeVideoDuration(options.ffprobe, options.input, options.signal);
   } catch (error) {
     options.signal?.throwIfAborted();
     throw new FramesError("E_FRAMES_INPUT", `não consegui medir a duração de ${options.input}: ${(error as Error).message}`, "renderize antes: `frankframes render … --preset draft`");
