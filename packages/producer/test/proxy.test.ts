@@ -252,10 +252,11 @@ try {
   execFileSync(process.execPath, ["--experimental-test-module-mocks", "--input-type=module", "-e", script], { stdio: "pipe" });
 });
 
-test("EDT-127: proxy dentro da vaga já adquirida não lê a fonte duas vezes antes do probe", () => {
+test("EDT-127: proxy dentro da vaga já adquirida não lê a fonte duas vezes antes do probe", async () => {
+  await withTempDir("ff-proxy-slot-hash-", async dir => {
   const script = `import {mock} from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
-const dir=await mkdtemp(join(tmpdir(),'ff-proxy-slot-hash-'));const source=join(dir,'source.mp4');await writeFile(source,'amostra');
+import {writeFile,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
+const dir=${JSON.stringify(dir)};const source=join(dir,'source.mp4');await writeFile(source,'amostra');
 process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR=dir;
 const fs=await import('node:fs');let reads=0;
 mock.module('node:fs',{namedExports:{...fs,createReadStream:(file,...args)=>{if(file===source)reads++;return fs.createReadStream(file,...args)}}});
@@ -264,14 +265,16 @@ mock.module('@frankframes/encode',{namedExports:{...policy,detectFfmpeg:async()=
 const {generateProxy}=await import(${JSON.stringify(new URL('../src/proxy.ts', import.meta.url).href)});
 const {withVideoGpuSlot}=await import(${JSON.stringify(new URL('../src/gpu-slot.ts', import.meta.url).href)});
 try {await assert.rejects(withVideoGpuSlot(()=>generateProxy({source,cacheDir:join(dir,'cache'),ffmpeg:'fake',ffprobe:'fake'})),{code:'E_PROXY_IO'});assert.equal(reads,1);}
-finally {const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));await rm(dir,{recursive:true,force:true});}`;
+finally {const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));}`;
   execFileSync(process.execPath,["--experimental-test-module-mocks","--input-type=module","-e",script],{stdio:"pipe"});
+  });
 });
 
-test("EDT-127: proxy revalida fonte se a reserva inicial expirar durante a leitura", () => {
+test("EDT-127: proxy revalida fonte se a reserva inicial expirar durante a leitura", async () => {
+  await withTempDir("ff-proxy-expired-slot-", async dir => {
   const script=`import {mock} from 'node:test';import assert from 'node:assert/strict';import {Readable} from 'node:stream';
-import {mkdtemp,writeFile,rm,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
-const dir=await mkdtemp(join(tmpdir(),'ff-proxy-expired-slot-'));const source=join(dir,'source.mp4');await writeFile(source,'original');process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR=dir;
+import {writeFile,realpath} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,relative,isAbsolute,sep} from 'node:path';
+const dir=${JSON.stringify(dir)};const source=join(dir,'source.mp4');await writeFile(source,'original');process.env.FRANKFRAMES_STUDIO_COORDINATION_DIR=dir;
 const fs=await import('node:fs');let reads=0;const readDone=Promise.withResolvers(),resume=Promise.withResolvers(),waiting=Promise.withResolvers();
 mock.module('node:fs',{namedExports:{...fs,createReadStream:(file,...args)=>{const inner=fs.createReadStream(file,...args);if(file!==source)return inner;const count=++reads;
   return Readable.from((async function*(){for await(const chunk of inner)yield chunk;if(count===1){readDone.resolve();await resume.promise;}})());}}});
@@ -286,8 +289,9 @@ try {
   await Promise.race([waiting.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('não aguardou nova vaga')),5000))]);
   await writeFile(source,'alterado');release.resolve();await holder;
   const error=await job;assert.equal(error?.code,'E_PROXY_CHANGED');assert.equal(reads,2);
-} finally {resume.resolve();release.resolve();const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));await rm(dir,{recursive:true,force:true});}`;
+} finally {resume.resolve();release.resolve();const p=relative(await realpath(tmpdir()),await realpath(dir));assert.ok(p && !isAbsolute(p) && p!=='..' && !p.startsWith('..'+sep));}`;
   execFileSync(process.execPath,["--experimental-test-module-mocks","--input-type=module","-e",script],{stdio:"pipe",timeout:15000});
+  });
 });
 
 test("publicadores de fontes distintas disputam uma vaga no cache", async () => {
